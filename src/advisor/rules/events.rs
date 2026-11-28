@@ -191,18 +191,13 @@ impl Rule for PermissionWaits {
             Some(inner) => crate::tools::command_shape(inner.trim_end_matches(')')),
             None => super::ident(key),
         };
-        // Claude Code's own suggestion, else the shape's rule.
-        let rule = ask
-            .rule
-            .clone()
-            .filter(|r| r.contains('('))
-            .unwrap_or_else(|| {
-                if key.starts_with("Bash(") {
-                    format!("Bash({shape}:*)")
-                } else {
-                    key.clone()
-                }
-            });
+        // Claude Code's own suggestion, else the key's own words when its
+        // shape kept them all; a key whose shape lost words gets no rule.
+        let rule = match ask.rule.clone().filter(|r| r.contains('(')) {
+            Some(r) => r,
+            None if key.starts_with("Bash(") => super::fallback_bash_rule(key)?,
+            None => key.clone(),
+        };
         if state.allow_rules.iter().any(|r| r == &rule) {
             return None;
         }

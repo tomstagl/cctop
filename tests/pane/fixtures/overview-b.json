@@ -550,7 +550,7 @@
           "text": "first turn writes the cache"
         }
       ],
-      "note": "stays warm ≈ 60 minutes",
+      "note": "stays warm ≈ 1 hour",
       "readouts": [
         {
           "text": "Turn 1: the first turn writes the cache.",

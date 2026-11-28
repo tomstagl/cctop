@@ -232,18 +232,35 @@ pub(crate) fn about_usd(state: &State, tokens: u64, kind: PriceKind) -> String {
 pub(crate) fn spoken(ms: i64) -> String {
     let s = ms.max(0) / 1000;
     let unit = |n: i64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    // Whole minutes, rounded; 59 m 30 s and up reads as an hour, never
+    // "60 minutes".
+    let min = (s + 30) / 60;
     if s < 90 {
         unit(s, "second")
-    } else if s < 3600 {
-        unit((s + 30) / 60, "minute")
+    } else if min < 60 {
+        unit(min, "minute")
     } else {
         let (h, m) = (s / 3600, (s % 3600) / 60);
+        let (h, m) = if s < 3600 { (1, 0) } else { (h, m) };
         if m == 0 {
             unit(h, "hour")
         } else {
             format!("{} {}", unit(h, "hour"), unit(m, "minute"))
         }
     }
+}
+
+/// The allow rule to suggest for a Bash permission key (`Bash(<argv0>
+/// <sub>)`) when Claude Code gave none: `Bash(<argv0> <sub>:*)`, only when
+/// the command's shape kept every word of the key. A rule built from a
+/// shape that dropped words would allow more than was approved
+/// (`python3 manage.py` → `python3`) or match nothing (a path cut to its
+/// basename); one with an env assignment or a quote would show a value.
+/// Those get no rule: `None`.
+pub fn fallback_bash_rule(key: &str) -> Option<String> {
+    let inner = key.strip_prefix("Bash(")?.strip_suffix(')')?;
+    (!inner.is_empty() && crate::tools::command_shape(inner) == inner)
+        .then(|| format!("Bash({inner}:*)"))
 }
 
 /// A structural name (a file's basename, a server, hook, plugin, agent or
@@ -294,6 +311,40 @@ pub(crate) mod fixtures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fallback_rule_never_allows_more_or_matches_nothing() {
+        assert_eq!(
+            fallback_bash_rule("Bash(gh api)").as_deref(),
+            Some("Bash(gh api:*)")
+        );
+        assert_eq!(
+            fallback_bash_rule("Bash(cargo)").as_deref(),
+            Some("Bash(cargo:*)")
+        );
+        // The shape drops words: any Python, any rm, a basename that
+        // matches nothing, an assignment's value.
+        for key in [
+            "Bash(python3 manage.py)",
+            "Bash(rm build)",
+            "Bash(bash x.sh)",
+            "Bash(./scripts/release.sh v1)",
+            "Bash(TOKEN=x gh)",
+            "Bash",
+            "Edit",
+        ] {
+            assert_eq!(fallback_bash_rule(key), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn spoken_rounds_to_minutes_and_rolls_into_hours() {
+        assert_eq!(spoken(45_000), "45 seconds");
+        assert_eq!(spoken(3_510_000), "59 minutes");
+        assert_eq!(spoken(3_590_000), "1 hour");
+        assert_eq!(spoken(3_600_000), "1 hour");
+        assert_eq!(spoken(3_900_000), "1 hour 5 minutes");
+    }
 
     #[test]
     fn catalog_is_sorted_and_explained() {
