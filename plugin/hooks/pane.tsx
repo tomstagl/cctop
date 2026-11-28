@@ -22,13 +22,15 @@ import {
   type SessionFacts,
   type View,
 } from './model';
+import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
 import { chartsDecision, drawPicture, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
-import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, settledRules, type NotifyState } from './notify';
+import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, openerFor, settingsPath, settingsScope, statusLine, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
+import { agentRows } from './views/agents';
 import { renderView } from './views/index';
 import { badgesLine, header, type OverviewActions } from './views/overview';
 import { maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
@@ -297,22 +299,26 @@ function replaceModel($: EngineInterface, next: Model): void {
   if (model.query.agents !== before.query.agents) agentsPolled($);
 }
 
-// Ids already asked of `$.agent.list()` because a poll showed them running
-// and unmapped; each is asked once (a session change forgets them).
-const agentsAsked = new Set<string>();
+// How many reads of `$.agent.list()` each running, unmapped id has caused (a
+// session change forgets them). The engine may not list an agent yet when the
+// first read lands: the id is asked again on later polls, AGENT_ASK_TRIES in all.
+const agentsAsked = new Map<string, number>();
+const AGENT_ASK_TRIES = 3;
 
 // An agent that starts mid-turn is not in `liveAgents` (read on turn.start /
-// turn.complete / the agents view opening): a running row whose id is neither
-// there nor already asked for reads the list once.
+// turn.complete / the agents view opening): a running row the live list does
+// not map (as the Buttons map it) reads the list again, at most one read per
+// poll and AGENT_ASK_TRIES per id.
 function agentsPolled($: EngineInterface): void {
   const agents = (model.query.agents as { agents?: unknown } | null | undefined)?.agents;
   if (!Array.isArray(agents)) return;
-  const known = new Set(model.liveAgents.map((a) => a.id));
+  const mapped = mapAgents(agentRows(agents), model.liveAgents);
   let ask = false;
   for (const a of agents as { id?: unknown; state?: unknown }[]) {
     if (a === null || typeof a !== 'object' || a.state !== 'running' || typeof a.id !== 'string') continue;
-    if (known.has(a.id) || agentsAsked.has(a.id)) continue;
-    agentsAsked.add(a.id);
+    const tries = agentsAsked.get(a.id) ?? 0;
+    if (mapped.has(a.id) || tries >= AGENT_ASK_TRIES) continue;
+    agentsAsked.set(a.id, tries + 1);
     ask = true;
   }
   if (ask) void readAgents($);
@@ -623,12 +629,16 @@ export async function probeCharts($: EngineInterface, requestId: string, key: st
   }
 }
 
+// After a `disabled` / `no-channel` answer nothing more is asked: no call,
+// and the reset timers already booked are dropped.
 function sendNotify($: EngineInterface, text: string, key: string, options: { at?: number; untilBack?: boolean } = {}): void {
+  if (notifyState.disabled) return;
   $.ui
     .notify(text, { title: 'cctop', key, ...options })
     .then((result) => {
       const line = noteResult(notifyState, key, result);
       if (line !== null) $.ui.log(line);
+      if (notifyState.disabled) clearResetTimers();
     })
     .catch((err: unknown) => {
       const line = noteFailure(notifyState, key, err);
@@ -677,7 +687,7 @@ function bookReset($: EngineInterface, text: string, key: string, waitMs: number
     key,
     $.clock.after(waitMs, () => {
       resetTimers.delete(key);
-      sendNotify($, text, key, { untilBack: true });
+      if (resetFired(notifyState, key)) sendNotify($, text, key, { untilBack: true });
     }),
   );
 }

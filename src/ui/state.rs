@@ -488,10 +488,12 @@ pub struct State {
     /// PreToolUse / PermissionRequest timestamps awaiting their PostToolUse.
     hook_pre: std::collections::HashMap<String, i64>,
     hook_perm: std::collections::HashMap<String, (i64, String)>,
-    /// Open MCP elicitation prompts: when each was raised (epoch ms), oldest
-    /// first, per server. An `ElicitationResult` pops the server's oldest;
-    /// `Stop` and `UserPromptSubmit` clear them all.
-    pub elicitations: std::collections::BTreeMap<String, std::collections::VecDeque<i64>>,
+    /// Open MCP elicitation prompts, per server, oldest first: the hook's
+    /// `elicitation_id` (when it gave one) and when it was raised (epoch ms).
+    /// An `ElicitationResult` closes the prompt with its id, else the
+    /// server's oldest; `Stop` and `UserPromptSubmit` clear them all.
+    pub elicitations:
+        std::collections::BTreeMap<String, std::collections::VecDeque<(Option<String>, i64)>>,
     /// The completed prompts' accounting.
     pub elicitation_waits: ElicitationWaits,
     /// `ConfigChange` hooks: `(epoch ms, source)`, in arrival order. The
@@ -1061,7 +1063,7 @@ impl State {
                 self.elicitations
                     .entry(server.clone())
                     .or_default()
-                    .push_back(at);
+                    .push_back((pstr("elicitation_id"), at));
                 self.events.push(crate::events::Event {
                     at,
                     kind: Kind::Hook,
@@ -1071,10 +1073,16 @@ impl State {
             "ElicitationResult" => {
                 let server = pstr("mcp_server_name").unwrap_or_else(|| "unknown".into());
                 let action = pstr("action").unwrap_or_default();
-                let opened = self
-                    .elicitations
-                    .get_mut(&server)
-                    .and_then(|q| q.pop_front());
+                // The prompt with the result's id; without one (or with an id
+                // no open prompt has), the server's oldest.
+                let id = pstr("elicitation_id");
+                let opened = self.elicitations.get_mut(&server).and_then(|q| {
+                    let i = id
+                        .as_ref()
+                        .and_then(|id| q.iter().position(|(e, _)| e.as_ref() == Some(id)))
+                        .unwrap_or(0);
+                    q.remove(i).map(|(_, at)| at)
+                });
                 if self.elicitations.get(&server).is_some_and(|q| q.is_empty()) {
                     self.elicitations.remove(&server);
                 }
@@ -2074,11 +2082,27 @@ impl State {
     /// Feed one main-transcript line to every collector.
     pub fn apply(&mut self, line: &Line) {
         let turns_before = self.agg.turns.len();
+        // The config-change marks read only the closed responses and the two
+        // miss lists, all append-only: a line that adds to none of them
+        // leaves the marks as they are, so the rescan is skipped.
+        let marked_from = (
+            self.requests.responses().len(),
+            self.requests.misses_len(),
+            self.agg.cache_misses.len(),
+        );
         self.agg.push(line);
         let ttl = self.cache_ttl_ms().max(0) as u64;
         let turn = self.agg.current_turn().map(|t| t.number);
         self.requests.apply(line, turn, ttl);
-        self.mark_config_changes();
+        if marked_from
+            != (
+                self.requests.responses().len(),
+                self.requests.misses_len(),
+                self.agg.cache_misses.len(),
+            )
+        {
+            self.mark_config_changes();
+        }
         if self.agg.turns.len() > turns_before {
             self.files.new_turn();
         }
@@ -2573,7 +2597,7 @@ impl State {
     pub fn open_elicitation(&self) -> Option<(&str, i64)> {
         self.elicitations
             .iter()
-            .filter_map(|(server, q)| q.front().map(|at| (server.as_str(), *at)))
+            .filter_map(|(server, q)| q.front().map(|(_, at)| (server.as_str(), *at)))
             .min_by_key(|(_, at)| *at)
     }
 

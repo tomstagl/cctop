@@ -886,6 +886,29 @@ mod state_tests {
     }
 
     #[test]
+    fn an_mcp_result_closes_the_prompt_with_its_id() {
+        let mut s = State::new(Pricing::bundled());
+        let el = |event: &str, at: i64, id: &str| {
+            with(
+                event,
+                at,
+                "",
+                serde_json::json!({"mcp_server_name": "github", "action": "accept", "elicitation_id": id}),
+            )
+        };
+        s.apply_hook(&el("Elicitation", 1_000, "e1"));
+        s.apply_hook(&el("Elicitation", 9_000, "e2"));
+        // e2 is answered first: e1 stays open, since 1 s.
+        s.apply_hook(&el("ElicitationResult", 10_000, "e2"));
+        assert_eq!(s.open_elicitation(), Some(("github", 1_000)));
+        assert_eq!(s.elicitation_waits.total_wait_ms, 1_000);
+        // An id no open prompt has falls back on the oldest.
+        s.apply_hook(&el("ElicitationResult", 11_000, "e9"));
+        assert!(s.open_elicitation().is_none());
+        assert_eq!(s.elicitation_waits.total_wait_ms, 11_000);
+    }
+
+    #[test]
     fn stop_and_the_next_prompt_clear_every_open_mcp_prompt() {
         for closer in ["Stop", "UserPromptSubmit"] {
             let mut s = State::new(Pricing::bundled());

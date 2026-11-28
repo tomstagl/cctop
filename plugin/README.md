@@ -240,8 +240,11 @@ the pane raises a native notification, through the channel your
   its own timer; a new reset time replaces the wait, and dropping below 90 %
   cancels it).
 
-Notifications are sent only while the pane module is running in the session:
-a reset is not announced after you quit Claude Code. A terminal (iTerm2,
+Notifications are sent only while the pane is open (`/cctop-pane`): both
+moments are read by the pane's own polls (the coach and the usage read),
+which stop while it is closed, and a reset is not announced after you quit
+Claude Code. A reset booked while the pane was open still fires after you
+close it. A terminal (iTerm2,
 kitty, Ghostty, the bell) raises a notification the moment it is sent and
 has nothing to take back, so on a terminal "taken back" does nothing once
 shown; `untilBack` (drop it if you have returned) and held delivery apply

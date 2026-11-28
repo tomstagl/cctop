@@ -115,3 +115,59 @@ test('a running row that appears mid-turn reads $.agent.list once; the same row 
   await settle();
   assert.equal(reads - before, 1, 'the same row again: no second read');
 });
+
+test('an agent the engine does not list yet is asked again on later polls, three reads in all', async () => {
+  const { $, dispatch, render } = await boot();
+  let reads = 0;
+  const list = $.agent.list;
+  $.agent.list = async () => {
+    reads++;
+    return list();
+  };
+  await dispatch('turn.start', { text: 'hi', turnId: 't1' }, () => ({ turnId: 't1' }));
+  await settle();
+  const before = reads;
+  const agents = fixture<{ agents: Array<Record<string, unknown>> }>('agents');
+  const running = { ...agents, agents: agents.agents.map((a, i) => (i === 0 ? { ...a, state: 'running' } : a)) };
+  const poll = async () => {
+    // A fresh object each time, so the model sees a change.
+    $.process.script[`cctop query agents --session ${SESSION} --surface pane`] = ok(JSON.stringify(running));
+    $.clock.tick(10_000);
+    await settle();
+    await settle();
+  };
+  // The first read lands before the engine lists the agent.
+  await poll();
+  assert.equal(reads - before, 1);
+  $.agent.live.push(live(agentRow.id));
+  await poll();
+  assert.equal(reads - before, 2, 'asked again');
+  await render();
+  $.ui.press(`agent-${agentRow.id}`);
+  await settle();
+  assert.deepEqual($.ui.views, [{ agentId: agentRow.id }], 'the row became a Button');
+  await poll();
+  assert.equal(reads - before, 2, 'mapped: no more reads');
+});
+
+test('an agent the engine never lists costs three reads, no more', async () => {
+  const { $, dispatch } = await boot();
+  let reads = 0;
+  const list = $.agent.list;
+  $.agent.list = async () => {
+    reads++;
+    return list();
+  };
+  await dispatch('turn.start', { text: 'hi', turnId: 't1' }, () => ({ turnId: 't1' }));
+  await settle();
+  const before = reads;
+  const agents = fixture<{ agents: Array<Record<string, unknown>> }>('agents');
+  const running = { ...agents, agents: agents.agents.map((a, i) => (i === 0 ? { ...a, state: 'running' } : a)) };
+  for (let i = 0; i < 5; i++) {
+    $.process.script[`cctop query agents --session ${SESSION} --surface pane`] = ok(JSON.stringify(running));
+    $.clock.tick(10_000);
+    await settle();
+    await settle();
+  }
+  assert.equal(reads - before, 3);
+});

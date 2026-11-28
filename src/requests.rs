@@ -524,6 +524,10 @@ impl RequestChain {
         &self.responses
     }
 
+    pub fn misses_len(&self) -> usize {
+        self.misses.len()
+    }
+
     pub fn misses_mut(&mut self) -> &mut [LocatedMiss] {
         &mut self.misses
     }

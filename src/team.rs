@@ -426,7 +426,12 @@ impl Team {
     pub fn note_idle(&mut self, name: &str, at: i64) -> bool {
         match self.members.get_mut(name) {
             Some(m) => {
-                m.hook_idle_at = Some(at);
+                // The later word wins: the lead's spool replays its older
+                // TeammateIdle on every tick, after the member's own spool
+                // may have given a newer one.
+                if m.hook_idle_at.is_none_or(|h| at > h) {
+                    m.hook_idle_at = Some(at);
+                }
                 true
             }
             None => false,
@@ -1352,6 +1357,11 @@ mod tests {
         let before = later - 1;
         let just = m.waste(before, Liveness::Active).unwrap();
         assert_eq!(just.usd, 0.0);
+        // An older word (the lead's spool, replayed each tick) never
+        // replaces a newer one (the member's own spool).
+        assert!(team.note_idle("t", t0 + 30_000));
+        assert!(team.note_idle("t", t0 + 20_000));
+        assert_eq!(w(&team).unwrap().idle_ms, Some(30_000));
         // Work after the hook clears it.
         team.members
             .get_mut("t")
