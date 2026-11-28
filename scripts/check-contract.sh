@@ -42,9 +42,11 @@ pass() { echo "check-contract: ok: $1"; }
 
 # --- 1. the load check -------------------------------------------------------
 echo "check-contract: claude $claude_version, plugin $plugin_version"
-# env -u: an exported key would turn the noop into a model call.
+# env -u: an exported key, token or cloud-provider switch would turn the
+# noop into a model call.
 HOME="$work/home" CLAUDE_CONFIG_DIR="$work/config" CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 \
-  env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN \
+  env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN \
+    -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
   claude -p --debug --plugin-dir ./plugin "noop" </dev/null >"$work/stdout.txt" 2>&1
 exit_code=$?
 log="$work/config/debug/latest"

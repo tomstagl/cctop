@@ -655,7 +655,7 @@ hooks are off or before its module is accepted.
     A01** (request ledger PRD §9).
     Setup: a real session on Claude Code 2.1.302 or later; switch effort
     (`/effort`) or model (`/model`) part-way through, send another prompt,
-    then `cctop query dashboard --session <id>`.
+    then `cctop query summary --session <id>`.
     Expected: `cache.located_misses` has an entry whose cause is
     `params_changed`.
     Claude Code version:
