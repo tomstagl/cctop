@@ -16,6 +16,17 @@ pub fn cctop_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".cctop"))
 }
 
+/// Whether a session id is safe to use as a file name: ASCII letters, digits,
+/// `-` and `_` only (Claude Code's ids are UUIDs). The writers refuse any other
+/// id, so a crafted `../x` never leaves `~/.cctop`.
+pub fn is_safe_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 pub fn status_path(session_id: &str) -> PathBuf {
     cctop_dir()
         .join("status")
@@ -288,7 +299,7 @@ pub fn store_in(home: &Path, payload: &[u8]) -> std::io::Result<Option<PathBuf>>
     let Some(s) = std::str::from_utf8(payload).ok().and_then(Sample::parse) else {
         return Ok(None);
     };
-    let Some(id) = s.session_id.filter(|i| !i.is_empty()) else {
+    let Some(id) = s.session_id.filter(|i| is_safe_session_id(i)) else {
         return Ok(None);
     };
     let path = home.join("status").join(format!("{id}.json"));
@@ -527,6 +538,12 @@ mod tests {
         assert_eq!(w.series_5h.len(), 2);
         assert_eq!(w.series_5h[1].1, 64.0);
         assert!(store_in(&home, b"{\"no_session\":1}").unwrap().is_none());
+        assert!(
+            store_in(&home, br#"{"session_id":"../../../tmp/x"}"#)
+                .unwrap()
+                .is_none(),
+            "a path in the id writes nothing"
+        );
     }
 
     #[test]

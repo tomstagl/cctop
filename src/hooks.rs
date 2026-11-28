@@ -218,7 +218,7 @@ fn agent_response_facts(resp: &Value) -> Value {
 pub fn record(home: &Path, at: i64, payload: &[u8]) -> Option<PathBuf> {
     let v: Value = serde_json::from_slice(payload).ok()?;
     let ev = HookEvent::from_stdin(at, v)?;
-    if ev.session_id.is_empty() {
+    if !crate::status::is_safe_session_id(&ev.session_id) {
         return None;
     }
     let path = spool_path(home, &ev.session_id);
@@ -411,6 +411,23 @@ mod tests {
             v["tool_use_id"] = serde_json::json!(i);
         }
         serde_json::to_vec(&v).unwrap()
+    }
+
+    #[test]
+    fn a_session_id_with_a_path_in_it_writes_nothing() {
+        let home = std::env::temp_dir().join(format!("cctop-hooks-trav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for id in ["../../escape", "a/b", "..", "x.y", ""] {
+            let payload = serde_json::to_vec(
+                &serde_json::json!({"session_id": id, "hook_event_name": "Stop"}),
+            )
+            .unwrap();
+            assert!(record(&home, 1, &payload).is_none(), "{id:?}");
+        }
+        assert!(!home.exists(), "nothing created for a refused id");
+        let ok = serde_json::to_vec(&serde_json::json!({"session_id": "0b3f8a2e-11c4-4d5e-9f00-aa11bb22cc33", "hook_event_name": "Stop"})).unwrap();
+        assert!(record(&home, 1, &ok).is_some());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
