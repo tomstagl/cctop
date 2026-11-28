@@ -102,8 +102,15 @@ pub enum Span {
 
 /// Spans kept per session (ring).
 pub const SPAN_RING: usize = 2000;
-/// Largest request body accepted; more is a 413.
+/// Largest `/v1/traces` body accepted; more is a 413.
 pub const MAX_BODY: usize = 4 << 20;
+/// Largest `/v1/metrics` and `/v1/logs` body: log batches carry tool
+/// results and run larger than trace batches.
+pub const MAX_BODY_OTHER: usize = 64 << 20;
+/// At most this much of a refused body is read and dropped before the
+/// socket closes (closing with unread data resets the connection, and the
+/// exporter would see that instead of the answer).
+const DRAIN_MAX: u64 = 64 << 20;
 
 /// Everything received for one session id.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -458,7 +465,7 @@ fn check_dump_dir(dir: &Path) -> std::io::Result<()> {
         if let Ok(m) = std::fs::metadata(dir) {
             if m.is_dir() && m.permissions().mode() & 0o077 != 0 {
                 return Err(std::io::Error::other(format!(
-                    "--dump-otel {} is accessible to other users (mode {:o}); the dumped bodies hold account identifiers and prompt text: chmod 700 it or choose a new directory",
+                    "--dump-otel {} is accessible to other users (mode {:o}); the dumped bodies show the session's shape: chmod 700 it or choose a new directory",
                     dir.display(),
                     m.permissions().mode() & 0o777
                 )));
@@ -469,13 +476,95 @@ fn check_dump_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Write one raw request body to `<dir>/<unix-ms>-<path-tail>.json`
-/// (`cctop run --dump-otel`). Best effort: a failed write never fails the
-/// request. Bodies are kept as received, whatever the path or content type,
-/// so they CONTAIN account identifiers (email, user and organization ids) and
-/// prompt text: the directory is created 0700 and the files 0600 on Unix;
-/// keep it private and delete it afterwards.
+/// String attributes a dump keeps verbatim: the keys cctop reads and the
+/// enum-like values worth learning (span kinds, deciders, models, ids that
+/// join spans). Every other string value is replaced by its length.
+const DUMP_KEPT: &[&str] = &[
+    "anthropic.mcp.server.name",
+    "claude.session_id",
+    "decision",
+    "error.type",
+    "event.name",
+    "gen_ai.response.id",
+    "gen_ai.tool.name",
+    "hook_event",
+    "hook_name",
+    "llm_request.context",
+    "model",
+    "parent.source",
+    "query_source",
+    "query_source_safe",
+    "service.name",
+    "service.version",
+    "session.id",
+    "session_id",
+    "source",
+    "span.type",
+    "tool_name",
+    "tool_name_safe",
+    "tool_use_id",
+    "trigger",
+    "type",
+];
+
+/// An OTLP/JSON body with the prose taken out: a string (or array / kvlist)
+/// attribute whose key is not in `DUMP_KEPT`, and every log record `body`,
+/// becomes `"<redacted N chars>"`. Keys, span and metric names, numbers
+/// and booleans stay, so the shape of what Claude Code sends can still be
+/// read (the no-prose rule: prompts, emails and account ids never reach
+/// the disk).
+fn redact_otlp(v: &mut Value) {
+    fn marker(v: &Value) -> Value {
+        let n = match v.get("stringValue").and_then(Value::as_str) {
+            Some(s) => s.chars().count(),
+            None => v.to_string().chars().count(),
+        };
+        serde_json::json!({ "stringValue": format!("<redacted {n} chars>") })
+    }
+    match v {
+        Value::Object(m) => {
+            let kept = m
+                .get("key")
+                .and_then(Value::as_str)
+                .is_some_and(|k| DUMP_KEPT.contains(&k));
+            if m.contains_key("key") && !kept {
+                if let Some(val) = m.get_mut("value") {
+                    let prose = val.get("stringValue").is_some()
+                        || val.get("arrayValue").is_some()
+                        || val.get("kvlistValue").is_some()
+                        || val.get("bytesValue").is_some();
+                    if prose {
+                        *val = marker(val);
+                    }
+                }
+            }
+            if let Some(body) = m.get_mut("body") {
+                if !body.is_null() {
+                    *body = marker(body);
+                }
+            }
+            for (_, x) in m.iter_mut() {
+                redact_otlp(x);
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(redact_otlp),
+        _ => {}
+    }
+}
+
+/// Write one request body, prose redacted (`redact_otlp`), to
+/// `<dir>/<unix-ms>-<seq>-<path-tail>.json` (`cctop run --dump-otel`). The
+/// sequence number keeps two bodies in one millisecond apart. A body that
+/// is not JSON (protobuf) is not written. Best effort: a failed write never
+/// fails the request. The directory is created 0700 and the files 0600 on
+/// Unix.
 fn dump_body(dir: &Path, path: &str, body: &[u8]) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let Ok(mut v) = serde_json::from_slice::<Value>(body) else {
+        return;
+    };
+    redact_otlp(&mut v);
+    let body = v.to_string();
     let tail: String = path
         .rsplit('/')
         .next()
@@ -486,6 +575,8 @@ fn dump_body(dir: &Path, path: &str, body: &[u8]) {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{ms}-{seq}-{tail}.json");
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -495,19 +586,32 @@ fn dump_body(dir: &Path, path: &str, body: &[u8]) {
             .create(dir);
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .mode(0o600)
-            .open(dir.join(format!("{ms}-{tail}.json")))
+            .open(dir.join(&name))
         {
-            let _ = f.write_all(body);
+            let _ = f.write_all(body.as_bytes());
         }
     }
     #[cfg(not(unix))]
     {
         let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(dir.join(format!("{ms}-{tail}.json")), body);
+        let _ = std::fs::write(dir.join(&name), body);
     }
+}
+
+/// Answer `status` and close, after reading and dropping what the client is
+/// still sending (at most `DRAIN_MAX`, bounded by the read timeout): closing
+/// with unread data sends a reset, and the exporter would log that instead.
+fn refuse(stream: &mut TcpStream, reader: &mut BufReader<TcpStream>, status: &str, body: &str) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.flush();
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = std::io::copy(&mut reader.take(DRAIN_MAX), &mut std::io::sink());
 }
 
 /// Handle one HTTP/1.1 request on `stream`.
@@ -540,23 +644,24 @@ fn handle(mut stream: TcpStream, store: &Shared, dump: Option<&Path>) {
             ctype = v.trim().to_string();
         }
     }
-    if chunked && len == 0 {
-        let b = r#"{"error":"send Content-Length; chunked bodies are not decoded"}"#;
-        let _ = write!(
-            stream,
-            "HTTP/1.1 411 Length Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
-            b.len()
+    // Transfer-Encoding overrides Content-Length (RFC 9112 §6.3): a chunked
+    // body is never read as a fixed length, framing and all.
+    if chunked {
+        return refuse(
+            &mut stream,
+            &mut reader,
+            "411 Length Required",
+            r#"{"error":"send Content-Length; chunked bodies are not decoded"}"#,
         );
-        return;
     }
-    if len > MAX_BODY {
-        let b = r#"{"error":"body over 4 MB"}"#;
-        let _ = write!(
-            stream,
-            "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
-            b.len()
-        );
-        return;
+    let cap = if path == "/v1/traces" {
+        MAX_BODY
+    } else {
+        MAX_BODY_OTHER
+    };
+    if len > cap {
+        let b = format!(r#"{{"error":"body over {} MB"}}"#, cap >> 20);
+        return refuse(&mut stream, &mut reader, "413 Payload Too Large", &b);
     }
     let mut body = vec![0u8; len];
     let _ = reader.read_exact(&mut body);
@@ -876,9 +981,60 @@ mod tests {
             "POST /v1/traces HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
         )
         .unwrap();
+        c.shutdown(std::net::Shutdown::Write).unwrap();
         let mut out = String::new();
         c.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 411"), "{out}");
+        // Chunked wins over a Content-Length beside it: never read as a
+        // fixed-length body with the framing in it.
+        let mut c = TcpStream::connect(addr).unwrap();
+        write!(
+            c,
+            "POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nContent-Length: 7\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n"
+        )
+        .unwrap();
+        c.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 411"), "{out}");
+    }
+
+    #[test]
+    fn a_refused_body_still_being_sent_gets_the_answer_not_a_reset() {
+        let (_st, addr) = serve("127.0.0.1:0", None).unwrap();
+        let c = TcpStream::connect(addr).unwrap();
+        let mut w = c.try_clone().unwrap();
+        let n = 6 << 20;
+        let writer = std::thread::spawn(move || {
+            let _ = write!(w, "POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {n}\r\n\r\n");
+            let chunk = vec![b' '; 64 << 10];
+            for _ in 0..(n / chunk.len()) {
+                if w.write_all(&chunk).is_err() {
+                    break;
+                }
+            }
+            let _ = w.shutdown(std::net::Shutdown::Write);
+        });
+        let mut out = String::new();
+        let mut r = c;
+        r.read_to_string(&mut out).unwrap();
+        writer.join().unwrap();
+        assert!(
+            out.starts_with("HTTP/1.1 413") && out.contains("over 4 MB"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn logs_and_metrics_keep_the_larger_cap() {
+        let (store, addr) = serve("127.0.0.1:0", None).unwrap();
+        let pad = " ".repeat(5 << 20);
+        let big = format!("{LOGS}{pad}");
+        assert!(post(addr, "/v1/logs", "application/json", &big).starts_with("HTTP/1.1 200"));
+        assert_eq!(
+            store.lock().unwrap().sessions["sess-1"].tool_results.len(),
+            2
+        );
     }
 
     #[test]
@@ -1065,9 +1221,47 @@ mod tests {
         assert!(post(addr, "/v1/traces", "application/json", &at_cap).starts_with("HTTP/1.1 200"));
         let mut c = TcpStream::connect(addr).unwrap();
         write!(c, "POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", (4 << 20) + 1).unwrap();
+        c.shutdown(std::net::Shutdown::Write).unwrap();
         let mut out = String::new();
         c.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 413"), "{out}");
+    }
+
+    #[test]
+    fn a_dump_keeps_keys_and_enums_but_never_prose() {
+        let mut v: Value = serde_json::from_str(r#"{"resourceSpans":[{"resource":{"attributes":[
+            {"key":"session.id","value":{"stringValue":"sess-9"}},
+            {"key":"user.email","value":{"stringValue":"someone@example.com"}},
+            {"key":"organization.id","value":{"stringValue":"org-123"}}]},
+          "scopeSpans":[{"spans":[{"name":"claude_code.tool.blocked_on_user","attributes":[
+            {"key":"source","value":{"stringValue":"user_temporary"}},
+            {"key":"duration_ms","value":{"intValue":"40"}},
+            {"key":"user_prompt","value":{"stringValue":"please fix the bug"}},
+            {"key":"tags","value":{"arrayValue":{"values":[{"stringValue":"secret"}]}}}]}]}]}],
+          "resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"stringValue":"my prompt"},"attributes":[]}]}]}]}"#).unwrap();
+        redact_otlp(&mut v);
+        let out = v.to_string();
+        for kept in [
+            "session.id",
+            "sess-9",
+            "user.email",
+            "claude_code.tool.blocked_on_user",
+            "user_temporary",
+            "\"40\"",
+            "user_prompt",
+        ] {
+            assert!(out.contains(kept), "{kept} in {out}");
+        }
+        for gone in [
+            "someone@example.com",
+            "org-123",
+            "please fix the bug",
+            "secret",
+            "my prompt",
+        ] {
+            assert!(!out.contains(gone), "{gone} in {out}");
+        }
+        assert!(out.contains("<redacted 19 chars>"), "{out}");
     }
 
     #[test]
@@ -1085,6 +1279,11 @@ mod tests {
         let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.ends_with("-traces.json"), "{name}");
         assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), body);
+        // Two bodies in a row never share a file.
+        for _ in 0..2 {
+            post(addr, "/v1/traces", "application/json", body);
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

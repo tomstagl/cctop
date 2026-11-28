@@ -157,31 +157,24 @@ impl Rule for PermissionWaits {
     }
     fn fire(&self, state: &State) -> Option<Advice> {
         let s = &state.session;
-        // With traces, only the person's own decisions count: a wait the
-        // classifier, a hook or a rule decided is not one the person made.
-        // A wait no span joined to (yet) is counted as theirs: never fewer
-        // than without traces.
+        // With traces, a wait the classifier, a hook or a rule decided is
+        // not one the person made: those are taken off. Every other ask
+        // stays counted (no span joined yet, no measured wait, a denial with
+        // no Post event), so never fewer than without traces.
         let traced = s.permission_records.iter().any(|r| r.source.is_some());
         let mut own = s.permission_asks.clone();
         let mut wait_ms = s.permission_wait_ms;
         let mut waits = s.permission_waits;
-        if traced {
-            for a in own.values_mut() {
-                a.count = 0;
+        for r in s.permission_records.iter().filter(|r| {
+            r.source
+                .as_deref()
+                .is_some_and(|src| !crate::ui::state::is_person_source(src))
+        }) {
+            if let Some(a) = own.get_mut(&r.key) {
+                a.count = a.count.saturating_sub(1);
             }
-            wait_ms = 0;
-            waits = 0;
-            for r in s
-                .permission_records
-                .iter()
-                .filter(|r| matches!(r.source.as_deref(), None | Some("user")))
-            {
-                if let Some(a) = own.get_mut(&r.key) {
-                    a.count += 1;
-                }
-                wait_ms += r.wait_ms;
-                waits += 1;
-            }
+            wait_ms = (wait_ms - r.wait_ms).max(0);
+            waits = waits.saturating_sub(1);
         }
         let (key, ask) = own
             .iter()
@@ -748,10 +741,40 @@ mod tests {
         };
         s.apply_otel(&data);
         assert!(PermissionWaits.evaluate(&s).is_none());
-        // The person's own approvals still count.
-        data.spans = trace_spans(&["user", "user", "user"]).into();
+        // The person's own approvals still count, as 2.1.332 names them.
+        data.spans = trace_spans(&["user_temporary", "user_permanent", "user_reject"]).into();
         s.apply_otel(&data);
         let a = PermissionWaits.evaluate(&s).expect("fires");
+        assert!(a.headline.contains("3 times"), "{}", a.headline);
+    }
+
+    #[test]
+    fn traces_never_count_fewer_asks_than_without() {
+        use crate::ui::state::tests_support::{state_with_waits, trace_spans};
+        // 2 measured waits, then 2 more prompts denied with no PostToolUse.
+        let mut s = state_with_waits(2);
+        for i in 2..4 {
+            let p = serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                "tool_use_id": format!("t{i}"), "tool_input": {"command": "gh api x"}});
+            s.apply_hook(&crate::hooks::HookEvent::from_stdin(9_000 + i, p).unwrap());
+        }
+        assert!(
+            PermissionWaits.evaluate(&s).is_some(),
+            "4 asks without traces"
+        );
+        // One wait joins to a span: the person's. All 4 stay counted.
+        s.apply_otel(&crate::otel::SessionData {
+            spans: trace_spans(&["user_temporary"]).into(),
+            ..Default::default()
+        });
+        let a = PermissionWaits.evaluate(&s).expect("still fires");
+        assert!(a.headline.contains("4 times"), "{}", a.headline);
+        // A classifier decision is taken off: 3 left, still over the bar.
+        s.apply_otel(&crate::otel::SessionData {
+            spans: trace_spans(&["user_temporary", "classifier"]).into(),
+            ..Default::default()
+        });
+        let a = PermissionWaits.evaluate(&s).expect("3 of the person's");
         assert!(a.headline.contains("3 times"), "{}", a.headline);
     }
 }

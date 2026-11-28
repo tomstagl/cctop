@@ -396,7 +396,7 @@ Everything on screen is defined once in a metrics registry (`src/metrics/registr
 
 Traces need two more lines in the block: `OTEL_TRACES_EXPORTER=otlp` and `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`. They are a Claude Code beta and are the only way to see who decided a permission.
 
-**What it costs, and what cctop keeps.** Every exported span carries account identifiers (`user.email`, `user.id`, `organization.id`), and the interaction span carries the prompt unless `OTEL_LOG_USER_PROMPTS` is unset — keep it unset. cctop keeps none of that: its receiver stores an allowlist of timing and outcome attributes per span (never identifiers, prompts, content or tool inputs) and drops the rest even when present. It holds the last 2000 spans per session, refuses bodies over 4 MB, and does not accept protobuf (`http/json` only). Spans whose names it does not know are counted, not stored.
+**What it costs, and what cctop keeps.** Every exported span carries account identifiers (`user.email`, `user.id`, `organization.id`), and the interaction span carries the prompt unless `OTEL_LOG_USER_PROMPTS` is unset — keep it unset. cctop keeps none of that: its receiver stores an allowlist of timing and outcome attributes per span (never identifiers, prompts, content or tool inputs) and drops the rest even when present. It holds the last 2000 spans per session, refuses trace bodies over 4 MB (metrics and logs over 64 MB), and does not accept protobuf (`http/json` only). Spans whose names it does not know are counted, not stored.
 
 OTel data is live in `cctop run --otlp` only: `cctop query` and the pane run in other processes and do not see it. Without `--otlp`, or without traces, every surface is exactly what it was.
 

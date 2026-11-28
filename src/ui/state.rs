@@ -114,11 +114,19 @@ pub struct PermissionRecord {
     pub source: Option<String>,
 }
 
+/// Whether a permission `source` is the person's own decision. Claude Code
+/// 2.1.332 says `user_temporary` (allow once), `user_permanent` (always
+/// allow, the click and later cache hits), `user_reject` or `user_abort`;
+/// a bare `user` is kept for older builds.
+pub fn is_person_source(source: &str) -> bool {
+    source == "user" || source.starts_with("user_")
+}
+
 /// The display group of a permission `source`: `you`, `rule`, `classifier`,
 /// `hook`; anything else (including an unknown value) is `other`.
 pub fn decider_group(source: &str) -> &'static str {
     match source {
-        "user" => "you",
+        s if is_person_source(s) => "you",
         "config" => "rule",
         "classifier" => "classifier",
         "hook" => "hook",
@@ -1499,7 +1507,9 @@ impl State {
     /// Hook time per turn and event, from `claude_code.hook` spans. A span
     /// belongs to the turn whose start (the user line's timestamp) is the
     /// latest one not after the span's start; spans before the first turn
-    /// are not assigned. Returns `(turn number, by_event ms, last span end ms)`.
+    /// are not assigned. A `UserPromptSubmit` span runs around its prompt's
+    /// line, often starting just before it, so it goes to the turn whose
+    /// start is nearest, never to the one before. Returns `(turn number, by_event ms, last span end ms)`.
     pub fn hook_ms_by_turn(&self) -> Vec<(usize, std::collections::BTreeMap<String, u64>, i64)> {
         let Some(o) = &self.otel else {
             return Vec::new();
@@ -1525,7 +1535,12 @@ impl State {
                 continue;
             };
             let start_ms = (ids.start_ns / 1_000_000) as i64;
-            let Some((number, _)) = starts.iter().rev().find(|(_, at)| *at <= start_ms) else {
+            let turn = if hook_event.as_deref() == Some("UserPromptSubmit") {
+                starts.iter().min_by_key(|(_, at)| (*at - start_ms).abs())
+            } else {
+                starts.iter().rev().find(|(_, at)| *at <= start_ms)
+            };
+            let Some((number, _)) = turn else {
                 continue;
             };
             let ms = duration_ms.unwrap_or(ids.end_ns.saturating_sub(ids.start_ns) / 1_000_000);
@@ -1710,7 +1725,7 @@ impl State {
                         let dur = duration_ms
                             .map(|d| d.saturating_mul(1_000_000))
                             .unwrap_or(ids.end_ns.saturating_sub(ids.start_ns));
-                        (src == "user" || dur > 0).then_some(src)
+                        (is_person_source(src) || dur > 0).then_some(src)
                     }
                     _ => None,
                 })
@@ -3486,18 +3501,33 @@ mod tests {
         let mut s = state_with_waits(3);
         assert!(s.permission_split().is_none(), "no traces: nothing new");
         let data = crate::otel::SessionData {
-            spans: trace_spans(&["user", "config", "weird"]).into(),
+            spans: trace_spans(&["user_permanent", "config", "weird"]).into(),
             ..Default::default()
         };
         s.apply_otel(&data);
         let r = &s.session.permission_records;
-        assert_eq!(r[0].source.as_deref(), Some("user"));
+        assert_eq!(r[0].source.as_deref(), Some("user_permanent"));
         assert_eq!(r[0].decision.as_deref(), Some("accept"));
         assert_eq!(r[1].source.as_deref(), Some("config"));
         assert_eq!(
             s.permission_split(),
             Some((3, vec![("you", 1), ("rule", 1), ("other", 1)]))
         );
+    }
+
+    #[test]
+    fn every_user_source_of_2_1_332_is_the_person() {
+        for s in [
+            "user",
+            "user_temporary",
+            "user_permanent",
+            "user_reject",
+            "user_abort",
+        ] {
+            assert_eq!(decider_group(s), "you", "{s}");
+        }
+        assert_eq!(decider_group("username"), "other");
+        assert_eq!(decider_group("config"), "rule");
     }
 
     #[test]
@@ -3528,7 +3558,7 @@ mod tests {
         use super::tests_support::trace_spans;
         use crate::otel::Span;
         let mut s = State::new(Pricing::bundled());
-        let mut spans = trace_spans(&["user", "config", "config"]);
+        let mut spans = trace_spans(&["user_temporary", "config", "config"]);
         // The auto-allowed call (config, zero duration) is not a wait.
         for sp in &mut spans {
             if let Span::Permission {
@@ -3745,6 +3775,29 @@ mod tests {
         assert_eq!(by[0].0, 1);
         assert_eq!(by[0].1["PreToolUse"], 900);
         assert_eq!(by[1].1["Stop"], 400);
+    }
+
+    #[test]
+    fn a_prompt_hook_starting_before_its_line_counts_in_its_own_turn() {
+        let mut s = hooked_state();
+        // Turn 2's line is at 600 s; its UserPromptSubmit hook started 1 s
+        // before. A Stop hook at the same moment stays in turn 1.
+        apply_hooks(
+            &mut s,
+            vec![
+                hook_span("UserPromptSubmit", 599, 700),
+                hook_span("Stop", 599, 100),
+            ],
+        );
+        let by = s.hook_ms_by_turn();
+        let turn = |n: usize| {
+            by.iter()
+                .find(|(t, _, _)| *t == n)
+                .map(|(_, m, _)| m.clone())
+        };
+        assert_eq!(turn(2).unwrap()["UserPromptSubmit"], 700);
+        assert!(!turn(1).unwrap().contains_key("UserPromptSubmit"));
+        assert_eq!(turn(1).unwrap()["Stop"], 100);
     }
 
     #[test]
