@@ -205,8 +205,12 @@ pub fn state_from_prefix(transcript: &Path, info: SessionInfo, n: usize) -> Stat
     if let Some(s) = status.latest.as_ref() {
         state.apply_status(s, &status.series_5h);
     }
-    if let Some(s) = crate::context_spool::read(&state.session.session_id) {
-        state.apply_context_spool(s);
+    // The pane's spool describes the window now: never for a point in time
+    // (`--lines`) or a fixture file (no session id).
+    if n == usize::MAX && !state.session.session_id.is_empty() {
+        if let Some(s) = crate::context_spool::read(&state.session.session_id) {
+            state.apply_context_spool(s);
+        }
     }
     // Account facts only for a session of this machine, never for a fixture
     // file (the pane fixtures are generated from one).

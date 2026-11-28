@@ -260,7 +260,13 @@ pub fn run_hook() -> i32 {
 
 /// Delete spool files untouched for longer than [`PRUNE_AFTER_MS`].
 pub fn prune(home: &Path, now_ms: i64) -> usize {
-    let Ok(entries) = std::fs::read_dir(spool_dir(home)) else {
+    prune_dir(&spool_dir(home), now_ms)
+}
+
+/// Delete the files in `dir` untouched for longer than [`PRUNE_AFTER_MS`]
+/// (the hook spools, and the pane's context spools).
+pub fn prune_dir(dir: &Path, now_ms: i64) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     let mut n = 0;

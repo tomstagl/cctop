@@ -2238,7 +2238,9 @@ impl State {
         }
     }
 
-    /// The time of the last Compact or Microcompact boundary, epoch ms.
+    /// The time of the last Compact or Microcompact boundary, epoch ms. A
+    /// `/clear` is not one: it starts a new session (its slash line opens
+    /// the new file, `continued-in` closes the old), which has no capture.
     pub fn last_compaction_ms(&self) -> Option<i64> {
         self.agg
             .boundaries

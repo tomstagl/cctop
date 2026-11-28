@@ -127,6 +127,13 @@ pub fn path_in(home: &std::path::Path, session_id: &str) -> PathBuf {
     home.join("context").join(format!("{session_id}.json"))
 }
 
+/// Delete context spools untouched for longer than the hook spools'
+/// [`crate::hooks::PRUNE_AFTER_MS`]: one file per session, never read again
+/// once its session is over.
+pub fn prune(home: &std::path::Path, now_ms: i64) -> usize {
+    crate::hooks::prune_dir(&home.join("context"), now_ms)
+}
+
 /// Read the spool once, if present and understood.
 pub fn read(session_id: &str) -> Option<SpoolCapture> {
     parse(&std::fs::read_to_string(path(session_id)).ok()?)
@@ -169,6 +176,19 @@ mod tests {
     use super::*;
 
     const SPOOL: &str = r#"{"v":1,"at":1789000000000,"tokens":88700,"window":1000000,"model":"claude-opus-5","categories":[{"name":"System prompt","tokens":6000,"kind":"used"},{"name":"System tools","tokens":12000,"kind":"used"},{"name":"MCP tools (deferred)","tokens":900,"kind":"deferred"},{"name":"Messages","tokens":70000,"kind":"used"},{"name":"Free space","tokens":850000,"kind":"free"},{"name":"Autocompact buffer","tokens":33000,"kind":"buffer"}],"autocompact_threshold":967000,"is_autocompact_enabled":true,"memory_files":[{"path":"/x/CLAUDE.md","tokens":500}],"mcp_tools":[{"name":"a","tokens":300},{"name":"b","tokens":600}],"skills":{"count":4,"tokens":1200},"agents":[]}"#;
+
+    #[test]
+    fn prune_removes_old_context_spools() {
+        let home = std::env::temp_dir().join(format!("cctop-ctx-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("context")).unwrap();
+        std::fs::write(path_in(&home, "s1"), SPOOL).unwrap();
+        let now = crate::app::now_ms();
+        assert_eq!(prune(&home, now), 0);
+        assert_eq!(prune(&home, now + crate::hooks::PRUNE_AFTER_MS + 60_000), 1);
+        assert!(!path_in(&home, "s1").exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn parses_v1() {

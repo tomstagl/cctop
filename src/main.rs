@@ -615,6 +615,7 @@ fn run(args: RunArgs) {
         ));
     }
     cctop::hooks::prune(&cctop::status::cctop_dir(), app.state.now_ms);
+    cctop::context_spool::prune(&cctop::status::cctop_dir(), app.state.now_ms);
 
     if headless.once {
         match headless.lines {

@@ -6,6 +6,7 @@
 // the model; the Overview is the default.
 import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
 import {
+  BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
   HIDDEN_STATUS,
   initialModel,
@@ -122,6 +123,8 @@ let renderPending = false;
 // Visibility watch: the timer that calls the pane hidden when an invalidate
 // draws no render, and the resolvers of opens waiting for their first render.
 let hiddenTimer: Timer | null = null;
+// The one deferred spool write a skipped breakdown read leaves behind.
+let breakdownTimer: Timer | null = null;
 let renderWaiters: (() => void)[] = [];
 // Whether HIDDEN_STATUS is pinned under the prompt right now.
 let statusPinned = false;
@@ -1155,20 +1158,33 @@ function readUsage($: EngineInterface): void {
 // Reads /context's breakdown (`summary`: an estimate, no token-count
 // request, never `full`) and writes the spool cctop reads. Called after a
 // turn.complete or session.compact has run `next(e)`, at most once per
-// BREAKDOWN_DEBOUNCE_MS, and only with a session bound.
+// BREAKDOWN_DEBOUNCE_MS, and only with a session bound. A call inside the
+// debounce leaves one deferred write for its end, so the last turn or
+// compaction always reaches the spool. A session rotated during the reads
+// writes nothing: the answer describes the new session, the path the old.
 async function writeBreakdown($: EngineInterface): Promise<void> {
   const sessionId = model.sessionId;
   if (sessionId === null) return;
   const at = await clockNow($);
-  if (!breakdownDue(model, at)) return;
+  if (!breakdownDue(model, at)) {
+    if (breakdownTimer === null && model.lastBreakdownAt !== null) {
+      breakdownTimer = $.clock.after(Math.max(1, model.lastBreakdownAt + BREAKDOWN_DEBOUNCE_MS - at), () => {
+        breakdownTimer = null;
+        void writeBreakdown($);
+      });
+    }
+    return;
+  }
   // Bookkeeping only (the debounce's clock): nothing on screen changes, so no redraw.
   model = reduce(model, { type: 'breakdown.read', at });
   try {
     const usage = await $.session.usage({ breakdown: 'summary' });
+    if (model.sessionId !== sessionId) return;
     const text = spoolText(usage, at);
     if (text === null) return;
     const home = await $.env.get('HOME');
     if (typeof home !== 'string' || home === '') return;
+    if (model.sessionId !== sessionId) return;
     await $.fs.write(`${home}/.cctop/context/${sessionId}.json`, text);
   } catch (err) {
     if (breakdownFailureLogged) return;
@@ -1426,6 +1442,8 @@ export const register: Register = (on) => {
   stopUsageTimer();
   stopRenderTimer();
   stopHiddenTimer();
+  breakdownTimer?.cancel();
+  breakdownTimer = null;
   renderWaiters = [];
   statusPinned = false;
   notifyOn = false;
