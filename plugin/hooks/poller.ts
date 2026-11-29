@@ -157,6 +157,12 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   let startedAt = 0;
   // Verbs that failed since their last success, so each failure is logged once.
   const failing = new Set<string>();
+  // Each query's number, and per verb the newest one applied: a round's
+  // query and a `queryNow` of the same verb can overlap (a resize asks the
+  // overview again with a new --max-turns), and an older answer landing
+  // after a newer one is dropped.
+  let asked = 0;
+  const applied = new Map<QueryVerb, number>();
 
   const dispatch = (action: Action): void => setModel(reduce(getModel(), action));
 
@@ -183,8 +189,11 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   // exactly which transcript to read, the id is looked up in the registry.
   const queryKey = (sessionId: string): string => getModel().sessionFacts?.transcriptPath || sessionId;
 
-  const query = async (verb: QueryVerb, sessionId: string): Promise<boolean> => {
-    const gen = generation;
+  // `gen`: the generation the round began in (a round's later queries are
+  // judged by its start, not their own).
+  const query = async (verb: QueryVerb, sessionId: string, gen = generation): Promise<boolean> => {
+    asked += 1;
+    const seq = asked;
     try {
       // `--surface pane`: a fire the binary promotes for this pane (no
       // dashboard running) is recorded as shown here.
@@ -197,8 +206,11 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       // answer predates the next start, whose first answers are the
       // pane's baseline, so it is dropped.
       if (generation !== gen) return false;
+      if (seq < (applied.get(verb) ?? 0)) return false;
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}: ${result.stderr.trim()}`);
-      dispatch({ type: 'query', verb, data: JSON.parse(result.stdout) as unknown });
+      const data = JSON.parse(result.stdout) as unknown;
+      applied.set(verb, seq);
+      dispatch({ type: 'query', verb, data });
       failing.delete(verb);
       return true;
     } catch (err) {
@@ -243,18 +255,23 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     const sessionId = getModel().sessionId;
     if (sessionId === null || getModel().binary !== 'present') return;
     if (getModel().verbs === null) await readVerbs();
+    // A stop (the pane closed) ends the round: no query after it, no tick,
+    // no marker; the next start's first answers are the baseline.
+    const gen = generation;
     let ok = true;
     let called = 0;
     const busy = getModel().turn.state === 'busy';
     for (const verb of QUERY_VERBS) {
+      if (generation !== gen) return;
       if (!isSupported(getModel(), verb)) continue;
       // The busy tick is the coach's: the slow verbs wait for the idle one.
       if (busy && IDLE_ONLY_VERBS.includes(verb)) continue;
       // The overview's charts are read only while body 1 shows them.
       if (SHOWN_ONLY_VERBS.includes(verb) && !overviewShown(getModel())) continue;
       called += 1;
-      if (!(await query(verb, sessionId))) ok = false;
+      if (!(await query(verb, sessionId, gen))) ok = false;
     }
+    if (generation !== gen) return;
     dispatch({ type: 'tick', at: await $.clock.now(), ok: ok && called > 0 });
     await updateStale();
     await writeMarker($, getModel());

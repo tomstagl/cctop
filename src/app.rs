@@ -616,14 +616,18 @@ impl App {
                     && self.state.console_body() == 0 =>
             {
                 // Console, the overview: scroll the body (j/k a row, PgUp/PgDn ten).
+                // From the offset the last frame drew: a resize can leave the
+                // stored one past the new end, where a key would look dead.
                 let s = &mut self.state;
+                let max = s.console_offset_max.get();
+                let at = s.console_offset.min(max);
                 s.console_offset = match key.code {
-                    KeyCode::Char('k') | KeyCode::Up => s.console_offset.saturating_sub(1),
-                    KeyCode::PageUp => s.console_offset.saturating_sub(10),
-                    KeyCode::PageDown => s.console_offset + 10,
-                    _ => s.console_offset + 1,
+                    KeyCode::Char('k') | KeyCode::Up => at.saturating_sub(1),
+                    KeyCode::PageUp => at.saturating_sub(10),
+                    KeyCode::PageDown => at + 10,
+                    _ => at + 1,
                 }
-                .min(s.console_offset_max.get());
+                .min(max);
             }
             KeyCode::Char('a') if self.state.open.is_none() => {
                 // Console: the advisor body.
@@ -1244,6 +1248,20 @@ mod tests {
     /// `--coach auto`: the writer assigns the arm once the model is known,
     /// alternating within the stratum, logs it, and the control arm draws
     /// no nudge while the fires are recorded.
+    #[test]
+    fn a_key_after_a_resize_moves_from_what_is_drawn() {
+        let mut app = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        app.state.view = crate::ui::state::View::Dashboard;
+        app.state.console_body = Some(0);
+        app.state.console_offset = 60;
+        app.state.console_offset_max.set(30); // the terminal grew
+        app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.state.console_offset, 29, "the first k moves one row");
+    }
+
     #[test]
     fn coach_auto_alternates_the_arm_and_logs_it() {
         let home = std::env::temp_dir().join(format!("cctop-app-arm-{}", std::process::id()));

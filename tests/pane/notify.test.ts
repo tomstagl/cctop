@@ -10,6 +10,7 @@ import {
   noteFailure,
   resetCancels,
   resetActions,
+  resetFired,
   settledRules,
   type NudgeInput,
 } from '../../plugin/hooks/notify';
@@ -185,6 +186,42 @@ test('a new resets_at replaces the booking; below 90 % cancels it and takes the 
   second.$.clock.tick(4 * 3600_000);
   await settle();
   assert.deepEqual(second.$.ui.notifies, []);
+});
+
+test('a fired reset is forgotten: the new window below 90 % takes nothing back', () => {
+  const s = initialNotifyState();
+  resetActions(s, [{ key: 'reset-5h', usedPct: 95, resetsAtMs: 5000 }], 0);
+  assert.equal(resetFired(s, 'reset-5h'), true);
+  assert.deepEqual(resetCancels(s, [{ key: 'reset-5h', usedPct: 2 }]), []);
+  s.disabled = true;
+  assert.equal(resetFired(s, 'reset-5h'), false, 'nothing is sent after no-channel / disabled');
+});
+
+test('the reset notification is not taken back when the next read shows the new window', async () => {
+  const at = Date.UTC(2026, 8, 12, 15, 0, 0);
+  const { $, dispatch } = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
+  await turn(dispatch);
+  $.clock.tick(3 * 3600_000);
+  await settle();
+  assert.equal($.ui.notifies.length, 1);
+  $.session.scripted.usage = rl(2, at + 5 * 3600_000);
+  await turn(dispatch);
+  assert.deepEqual($.ui.cancels, [], 'the notification just delivered stays');
+});
+
+test('a booked reset does not fire after a no-channel answer', async () => {
+  const at = Date.UTC(2026, 8, 12, 15, 0, 0);
+  const { $, dispatch } = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
+  await turn(dispatch);
+  $.ui.notifyAnswer.current = { isSent: false, reason: 'no-channel' };
+  $.process.script[`cctop query coach --session ${SESSION} --surface pane`] = ok(JSON.stringify(nowCoach('NOW', 2)));
+  $.clock.tick(10_000);
+  await settle();
+  await settle();
+  assert.equal($.ui.notifies.length, 1, 'the nudge asked once and was told no-channel');
+  $.clock.tick(3 * 3600_000);
+  await settle();
+  assert.equal($.ui.notifies.length, 1, 'the reset is not asked');
 });
 
 test('a NOW nudge with no fire time is not notified', async () => {

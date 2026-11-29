@@ -10,7 +10,11 @@
 //! The session itself is never read here: its part comes from the loaded
 //! [`State`], live. Each relative is read once per version of its file:
 //! what it says is kept in `~/.cctop/lineage-cache.json`, keyed by path,
-//! size and mtime, so a finished ancestor is never loaded twice.
+//! size and mtime, so a finished ancestor is never loaded twice. The file
+//! also records the prices its costs were read at ([`Pricing::fingerprint`]
+//! and the cctop version); a different price table drops every entry.
+//!
+//! [`Pricing::fingerprint`]: crate::metrics::Pricing::fingerprint
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -99,7 +103,26 @@ struct Entry {
 pub struct Cache {
     file: Option<PathBuf>,
     entries: BTreeMap<String, Entry>,
+    /// The prices the entries' costs were read at.
+    prices: String,
     dirty: bool,
+}
+
+/// The cache file: the entries and the prices they were read at.
+#[derive(Serialize, Deserialize)]
+struct CacheFile {
+    prices: String,
+    entries: BTreeMap<String, Entry>,
+}
+
+/// What a relative's cost depends on besides its file: this build and the
+/// price table a load reads (bundled rows plus the user's overrides).
+fn prices_now() -> String {
+    format!(
+        "{}:{}",
+        env!("CARGO_PKG_VERSION"),
+        crate::metrics::Pricing::load().fingerprint()
+    )
 }
 
 /// `~/.cctop/lineage-cache.json`.
@@ -119,15 +142,24 @@ fn stamp(path: &Path) -> Option<(u64, u64)> {
 }
 
 impl Cache {
-    /// The cache kept in `file` (empty when it is missing or unreadable).
+    /// The cache kept in `file` (empty when it is missing, unreadable, or
+    /// was read at other prices).
     pub fn open(file: PathBuf) -> Cache {
+        Cache::open_at(file, prices_now())
+    }
+
+    /// [`Cache::open`] with the prices fingerprint given.
+    fn open_at(file: PathBuf, prices: String) -> Cache {
         let entries = std::fs::read(&file)
             .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok())
+            .filter(|f| f.prices == prices)
+            .map(|f| f.entries)
             .unwrap_or_default();
         Cache {
             file: Some(file),
             entries,
+            prices,
             dirty: false,
         }
     }
@@ -159,6 +191,9 @@ impl Cache {
             },
         );
         self.dirty = true;
+        // Saved at once: a one-shot query killed mid-walk (the pane's
+        // timeout) keeps every relative it finished, and the next one goes on.
+        self.save();
         s
     }
 
@@ -169,7 +204,13 @@ impl Cache {
             return;
         };
         self.entries.retain(|k, _| Path::new(k).is_file());
-        let Ok(bytes) = serde_json::to_vec(&self.entries) else {
+        let file_body = CacheFile {
+            prices: self.prices.clone(),
+            entries: std::mem::take(&mut self.entries),
+        };
+        let bytes = serde_json::to_vec(&file_body);
+        self.entries = file_body.entries;
+        let Ok(bytes) = bytes else {
             return;
         };
         if let Some(dir) = file.parent() {
@@ -306,12 +347,17 @@ pub fn ancestors(ask: &Ask, projects_root: &Path, cache: &mut Cache) -> (Vec<Mem
     (out, missing)
 }
 
-/// The ancestors' (finished) cost: the part of the chain's cost that is
-/// not this session's. Cached in `cache`, which is saved.
-pub fn ancestors_usd(ask: &Ask, projects_root: &Path, cache: &mut Cache) -> f64 {
-    let (members, _) = ancestors(ask, projects_root, cache);
+/// The ancestors' cost: the part of the chain's cost that is not this
+/// session's. `None` when an ancestor's transcript is missing or none could
+/// be priced, so a chain total never claims the earlier sessions were free.
+/// Cached in `cache`, which is saved.
+pub fn ancestors_usd(ask: &Ask, projects_root: &Path, cache: &mut Cache) -> Option<f64> {
+    let (members, missing) = ancestors(ask, projects_root, cache);
     cache.save();
-    members.iter().filter_map(|m| m.cost_usd).sum()
+    if missing > 0 || members.iter().all(|m| m.cost_usd.is_none()) {
+        return None;
+    }
+    Some(members.iter().filter_map(|m| m.cost_usd).sum())
 }
 
 /// The chain's cost: the ancestors' finished cost plus this session's live
@@ -572,7 +618,7 @@ mod tests {
         assert_eq!(ask.parent.as_deref(), Some("bbb"));
         let _ = loads();
         // Miss: each ancestor loaded once, the session itself never.
-        let usd = ancestors_usd(&ask, &root, &mut Cache::open(file.clone()));
+        let usd = ancestors_usd(&ask, &root, &mut Cache::open(file.clone())).unwrap();
         assert_eq!(loads(), [p.join("bbb.jsonl"), p.join("aaa.jsonl")]);
         assert!(file.is_file(), "the cache is written under the cctop dir");
         let each = state.cost_combined().unwrap().usd;
@@ -580,7 +626,7 @@ mod tests {
         // Hit: a new process (a fresh `Cache::open`) loads nothing.
         let again = ancestors_usd(&ask, &root, &mut Cache::open(file.clone()));
         assert!(loads().is_empty());
-        assert_eq!(again, usd);
+        assert_eq!(again, Some(usd));
         // A changed file is a miss for that file only.
         let mut f = std::fs::OpenOptions::new()
             .append(true)
@@ -592,7 +638,7 @@ mod tests {
         )
         .unwrap();
         drop(f);
-        let grown = ancestors_usd(&ask, &root, &mut Cache::open(file.clone()));
+        let grown = ancestors_usd(&ask, &root, &mut Cache::open(file.clone())).unwrap();
         assert_eq!(loads(), [p.join("aaa.jsonl")]);
         assert!((grown - 3.0 * each).abs() < 1e-9);
         // The lineage verb's chain reads the session from the state too.
@@ -600,6 +646,61 @@ mod tests {
         assert!(loads().is_empty());
         assert_eq!(l.ancestors.len(), 2);
         assert!((l.chain_cost_usd - 4.0 * each).abs() < 1e-9);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missing_ancestor_gives_no_chain_total() {
+        let root = tmp("nochain");
+        let p = root.join("proj");
+        write(&p, "bbb", Some(("gone", "clear")), None);
+        let path = p.join("bbb.jsonl");
+        let mut state = crate::load::state_from(&path, SessionInfo::from_transcript(&path));
+        assert_eq!(
+            ancestors_usd(&Ask::of(&state), &root, &mut Cache::in_memory()),
+            None
+        );
+        state.refresh_lineage_with(&root, &mut Cache::in_memory());
+        assert_eq!(state.chain_usd(), None, "no total that calls `gone` free");
+        let v = crate::query::overview(&state, 50);
+        assert!(!v.to_string().contains("with the sessions it came from"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn other_prices_drop_the_cached_costs() {
+        let root = tmp("prices");
+        let p = root.join("proj");
+        write(&p, "aaa", None, None);
+        write(&p, "bbb", Some(("aaa", "clear")), None);
+        let path = p.join("bbb.jsonl");
+        let state = crate::load::state_from(&path, SessionInfo::from_transcript(&path));
+        let ask = Ask::of(&state);
+        let file = root.join("home/lineage-cache.json");
+        let _ = loads();
+        ancestors_usd(&ask, &root, &mut Cache::open_at(file.clone(), "p1".into()));
+        assert_eq!(loads(), [p.join("aaa.jsonl")]);
+        ancestors_usd(&ask, &root, &mut Cache::open_at(file.clone(), "p1".into()));
+        assert!(loads().is_empty(), "same prices: a hit");
+        ancestors_usd(&ask, &root, &mut Cache::open_at(file, "p2".into()));
+        assert_eq!(loads(), [p.join("aaa.jsonl")], "new prices: read again");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_ancestors_are_read_again_after_a_minute() {
+        let root = tmp("recheck");
+        let p = root.join("proj");
+        write(&p, "aaa", None, None);
+        write(&p, "bbb", Some(("aaa", "subprocess")), None);
+        let path = p.join("bbb.jsonl");
+        let mut state = crate::load::state_from(&path, SessionInfo::from_transcript(&path));
+        state.refresh_lineage_with(&root, &mut Cache::in_memory());
+        let (_, _, at) = state.ancestors_usd.clone().unwrap();
+        assert!(state.lineage_due_at(at + 1_000).is_none());
+        assert!(state
+            .lineage_due_at(at + crate::ui::state::LINEAGE_RECHECK_MS)
+            .is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 

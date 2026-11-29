@@ -153,6 +153,16 @@ test('another schema draws one line naming the cctop this pane needs, never an i
   has(raw(build({ dashboard: false, binary: 'missing' }), 85), NEEDS_BINARY);
 });
 
+test('a binary without the overview verb draws body 1 from the dashboard\'s context rows', () => {
+  const dash = fixture<{ bodies: { id: string; rows: { text: string }[][] }[] }>('dashboard');
+  const ctx = dash.bodies.find((b) => b.id === 'context')!;
+  const first = ctx.rows.find((r) => r.length > 0)!.map((s) => s.text).join('').trim();
+  const model = reduce(build({ body: 'context' }), { type: 'verbs', verbs: ['summary', 'dashboard', 'coach'] });
+  const lines = raw(model, 100);
+  assert.ok(!lines.some((l) => l.includes('overview:')), JSON.stringify(lines));
+  has(lines, first.slice(0, 30));
+});
+
 test('the width ladder: three cells per row at 80, two below; wide, mid and short forms; every row fits', () => {
   const d = dashboardOf(fixture('dashboard'))!;
   const model = build();

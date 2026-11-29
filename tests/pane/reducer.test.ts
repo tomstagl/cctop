@@ -338,13 +338,63 @@ test('turn.complete and session.compact write the breakdown spool, once per debo
   assert.ok(path, 'the spool is written');
   assert.deepEqual(reads.breakdowns, ['summary']);
   assert.equal((JSON.parse($.fs.files.get(path) ?? '{}') as { v?: number }).v, 1);
+  // The spool write runs several awaits deep, on the hook and off the timer.
+  const drain = async () => {
+    for (let i = 0; i < 5; i++) await settle();
+  };
   await dispatch('session.compact', { trigger: 'auto', messages: [] }, () => ({ tokensBefore: 1, tokensAfter: 1 }));
-  await settle();
-  assert.equal(reads.breakdowns.length, 1, 'inside the debounce: no second read');
+  await drain();
+  assert.equal(reads.breakdowns.length, 1, 'inside the debounce: no second read yet');
   $.clock.tick(15_000);
+  await drain();
+  assert.deepEqual(reads.breakdowns, ['summary', 'summary'], 'the skipped compaction is written when the debounce ends, with no further event');
+  // However many calls land inside one debounce, one deferred write follows.
+  await turnComplete();
   await dispatch('session.compact', { trigger: 'auto', messages: [] }, () => ({ tokensBefore: 1, tokensAfter: 1 }));
+  await drain();
+  assert.equal(reads.breakdowns.length, 2);
+  $.clock.tick(15_000);
+  await drain();
+  assert.equal(reads.breakdowns.length, 3);
+  $.clock.tick(60_000);
+  await drain();
+  assert.equal(reads.breakdowns.length, 3, 'nothing pending: no further read');
+});
+
+// A /clear between the breakdown read and the write: the answer describes the
+// new session, so nothing is written under the old one's id.
+test('a session rotated during the breakdown read writes no spool under the old id', async () => {
+  const usage = {
+    startedAt: 0,
+    context: {
+      window: 200000,
+      breakdown: { categories: [], totalTokens: 10, rawMaxTokens: 200000, model: 'm', memoryFiles: [], mcpTools: [], agents: [], isAutoCompactEnabled: true },
+    },
+    rateLimits: [],
+  } as unknown as SessionUsage;
+  const { $, dispatch, start, turnStart, turnComplete, settle } = boot(usage);
+  $.env.values.HOME = '/home/u';
+  await start();
   await settle();
-  assert.deepEqual(reads.breakdowns, ['summary', 'summary']);
+  const oldId = await $.session.id();
+  await dispatch('command.run', { command: 'cctop-pane', args: '', origin: 'person' });
+  await settle();
+  const counted = $.session.usage;
+  $.session.usage = async (args) => {
+    const answer = await counted(args);
+    if (args?.breakdown !== undefined) {
+      // The rotation lands while the breakdown read is in flight.
+      $.session.scripted.id = 'rotated-session';
+      await turnStart();
+    }
+    return answer;
+  };
+  await turnStart();
+  await turnComplete();
+  await settle();
+  await settle();
+  const written = [...$.fs.files.keys()].filter((f) => f.startsWith('/home/u/.cctop/context/'));
+  assert.ok(!written.includes(`/home/u/.cctop/context/${oldId}.json`), `nothing under the old id: ${written.join(', ')}`);
 });
 
 // A breakdown read that fails (the spool cannot be written): one log line per

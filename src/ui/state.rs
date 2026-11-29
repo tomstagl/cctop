@@ -12,6 +12,9 @@ use crate::ui::panel::PanelId;
 
 /// How long a toast stays in the footer.
 pub const TOAST_MS: i64 = 3_000;
+/// How long a read of the ancestors' cost stands before the TUI checks
+/// their transcripts again.
+pub const LINEAGE_RECHECK_MS: i64 = 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SessionStatus {
@@ -114,11 +117,19 @@ pub struct PermissionRecord {
     pub source: Option<String>,
 }
 
+/// Whether a permission `source` is the person's own decision. Claude Code
+/// 2.1.332 says `user_temporary` (allow once), `user_permanent` (always
+/// allow, the click and later cache hits), `user_reject` or `user_abort`;
+/// a bare `user` is kept for older builds.
+pub fn is_person_source(source: &str) -> bool {
+    source == "user" || source.starts_with("user_")
+}
+
 /// The display group of a permission `source`: `you`, `rule`, `classifier`,
 /// `hook`; anything else (including an unknown value) is `other`.
 pub fn decider_group(source: &str) -> &'static str {
     match source {
-        "user" => "you",
+        s if is_person_source(s) => "you",
         "config" => "rule",
         "classifier" => "classifier",
         "hook" => "hook",
@@ -488,10 +499,12 @@ pub struct State {
     /// PreToolUse / PermissionRequest timestamps awaiting their PostToolUse.
     hook_pre: std::collections::HashMap<String, i64>,
     hook_perm: std::collections::HashMap<String, (i64, String)>,
-    /// Open MCP elicitation prompts: when each was raised (epoch ms), oldest
-    /// first, per server. An `ElicitationResult` pops the server's oldest;
-    /// `Stop` and `UserPromptSubmit` clear them all.
-    pub elicitations: std::collections::BTreeMap<String, std::collections::VecDeque<i64>>,
+    /// Open MCP elicitation prompts, per server, oldest first: the hook's
+    /// `elicitation_id` (when it gave one) and when it was raised (epoch ms).
+    /// An `ElicitationResult` closes the prompt with its id, else the
+    /// server's oldest; `Stop` and `UserPromptSubmit` clear them all.
+    pub elicitations:
+        std::collections::BTreeMap<String, std::collections::VecDeque<(Option<String>, i64)>>,
     /// The completed prompts' accounting.
     pub elicitation_waits: ElicitationWaits,
     /// `ConfigChange` hooks: `(epoch ms, source)`, in arrival order. The
@@ -570,9 +583,10 @@ pub struct State {
     pub console_offset_max: std::cell::Cell<usize>,
     /// The session's transcript, for the lineage chain's cost.
     pub transcript: Option<std::path::PathBuf>,
-    /// The ancestors' finished cost (PRD 4), with the parent id it was read
-    /// for: `chain_usd` adds this session's live cost to it.
-    pub ancestors_usd: Option<(String, f64)>,
+    /// The ancestors' cost (PRD 4): the parent id it was read for, the
+    /// cost (`None` when an ancestor is missing or unpriced) and the epoch ms
+    /// it was read at. `chain_usd` adds this session's live cost to it.
+    pub ancestors_usd: Option<(String, Option<f64>, i64)>,
     /// A view the open panel owns on top of itself (`Enter`: a ledger, a
     /// call's detail, an explanation), closed with Esc.
     pub overlay: Option<PanelId>,
@@ -1061,7 +1075,7 @@ impl State {
                 self.elicitations
                     .entry(server.clone())
                     .or_default()
-                    .push_back(at);
+                    .push_back((pstr("elicitation_id"), at));
                 self.events.push(crate::events::Event {
                     at,
                     kind: Kind::Hook,
@@ -1071,10 +1085,16 @@ impl State {
             "ElicitationResult" => {
                 let server = pstr("mcp_server_name").unwrap_or_else(|| "unknown".into());
                 let action = pstr("action").unwrap_or_default();
-                let opened = self
-                    .elicitations
-                    .get_mut(&server)
-                    .and_then(|q| q.pop_front());
+                // The prompt with the result's id; without one (or with an id
+                // no open prompt has), the server's oldest.
+                let id = pstr("elicitation_id");
+                let opened = self.elicitations.get_mut(&server).and_then(|q| {
+                    let i = id
+                        .as_ref()
+                        .and_then(|id| q.iter().position(|(e, _)| e.as_ref() == Some(id)))
+                        .unwrap_or(0);
+                    q.remove(i).map(|(_, at)| at)
+                });
                 if self.elicitations.get(&server).is_some_and(|q| q.is_empty()) {
                     self.elicitations.remove(&server);
                 }
@@ -1491,7 +1511,9 @@ impl State {
     /// Hook time per turn and event, from `claude_code.hook` spans. A span
     /// belongs to the turn whose start (the user line's timestamp) is the
     /// latest one not after the span's start; spans before the first turn
-    /// are not assigned. Returns `(turn number, by_event ms, last span end ms)`.
+    /// are not assigned. A `UserPromptSubmit` span runs around its prompt's
+    /// line, often starting just before it, so it goes to the turn whose
+    /// start is nearest, never to the one before. Returns `(turn number, by_event ms, last span end ms)`.
     pub fn hook_ms_by_turn(&self) -> Vec<(usize, std::collections::BTreeMap<String, u64>, i64)> {
         let Some(o) = &self.otel else {
             return Vec::new();
@@ -1517,7 +1539,12 @@ impl State {
                 continue;
             };
             let start_ms = (ids.start_ns / 1_000_000) as i64;
-            let Some((number, _)) = starts.iter().rev().find(|(_, at)| *at <= start_ms) else {
+            let turn = if hook_event.as_deref() == Some("UserPromptSubmit") {
+                starts.iter().min_by_key(|(_, at)| (*at - start_ms).abs())
+            } else {
+                starts.iter().rev().find(|(_, at)| *at <= start_ms)
+            };
+            let Some((number, _)) = turn else {
                 continue;
             };
             let ms = duration_ms.unwrap_or(ids.end_ns.saturating_sub(ids.start_ns) / 1_000_000);
@@ -1702,7 +1729,7 @@ impl State {
                         let dur = duration_ms
                             .map(|d| d.saturating_mul(1_000_000))
                             .unwrap_or(ids.end_ns.saturating_sub(ids.start_ns));
-                        (src == "user" || dur > 0).then_some(src)
+                        (is_person_source(src) || dur > 0).then_some(src)
                     }
                     _ => None,
                 })
@@ -2001,22 +2028,33 @@ impl State {
 
     /// The cost of this session and the ones it came from (PRD 4): the
     /// ancestors' cost read for the current parent, plus this session's
-    /// live cost. `None` for a session not derived from another, or until
-    /// the ancestors were read ([`State::lineage_due`]).
+    /// live cost. `None` for a session not derived from another, until
+    /// the ancestors were read ([`State::lineage_due`]), or when one of them
+    /// is missing or none could be priced.
     pub fn chain_usd(&self) -> Option<f64> {
         let (parent, _) = self.agg.derived_from.as_ref()?;
-        let (_, ancestors) = self.ancestors_usd.as_ref().filter(|(p, _)| p == parent)?;
-        Some(crate::lineage::chain_usd(*ancestors, self))
+        let (_, ancestors, _) = self
+            .ancestors_usd
+            .as_ref()
+            .filter(|(p, _, _)| p == parent)?;
+        Some(crate::lineage::chain_usd((*ancestors)?, self))
     }
 
     /// What to read the ancestors' cost from, when the session is derived
-    /// and they were not read for its current parent yet.
+    /// and they were not read for its current parent yet, or were read more
+    /// than [`LINEAGE_RECHECK_MS`] ago (a parent can still be spending; the
+    /// cache makes an unchanged file free).
     pub fn lineage_due(&self) -> Option<crate::lineage::Ask> {
+        self.lineage_due_at(crate::app::now_ms())
+    }
+
+    /// [`State::lineage_due`] at a given clock.
+    pub fn lineage_due_at(&self, now_ms: i64) -> Option<crate::lineage::Ask> {
         let (parent, _) = self.agg.derived_from.as_ref()?;
         if self
             .ancestors_usd
             .as_ref()
-            .is_some_and(|(p, _)| p == parent)
+            .is_some_and(|(p, _, at)| p == parent && now_ms - at < LINEAGE_RECHECK_MS)
         {
             return None;
         }
@@ -2045,7 +2083,7 @@ impl State {
             return;
         };
         let usd = crate::lineage::ancestors_usd(&ask, projects_root, cache);
-        self.ancestors_usd = ask.parent.map(|p| (p, usd));
+        self.ancestors_usd = ask.parent.map(|p| (p, usd, crate::app::now_ms()));
     }
 
     /// Console's open body: the index a key set, else events (home).
@@ -2074,11 +2112,27 @@ impl State {
     /// Feed one main-transcript line to every collector.
     pub fn apply(&mut self, line: &Line) {
         let turns_before = self.agg.turns.len();
+        // The config-change marks read only the closed responses and the two
+        // miss lists, all append-only: a line that adds to none of them
+        // leaves the marks as they are, so the rescan is skipped.
+        let marked_from = (
+            self.requests.responses().len(),
+            self.requests.misses_len(),
+            self.agg.cache_misses.len(),
+        );
         self.agg.push(line);
         let ttl = self.cache_ttl_ms().max(0) as u64;
         let turn = self.agg.current_turn().map(|t| t.number);
         self.requests.apply(line, turn, ttl);
-        self.mark_config_changes();
+        if marked_from
+            != (
+                self.requests.responses().len(),
+                self.requests.misses_len(),
+                self.agg.cache_misses.len(),
+            )
+        {
+            self.mark_config_changes();
+        }
         if self.agg.turns.len() > turns_before {
             self.files.new_turn();
         }
@@ -2238,7 +2292,9 @@ impl State {
         }
     }
 
-    /// The time of the last Compact or Microcompact boundary, epoch ms.
+    /// The time of the last Compact or Microcompact boundary, epoch ms. A
+    /// `/clear` is not one: it starts a new session (its slash line opens
+    /// the new file, `continued-in` closes the old), which has no capture.
     pub fn last_compaction_ms(&self) -> Option<i64> {
         self.agg
             .boundaries
@@ -2571,7 +2627,7 @@ impl State {
     pub fn open_elicitation(&self) -> Option<(&str, i64)> {
         self.elicitations
             .iter()
-            .filter_map(|(server, q)| q.front().map(|at| (server.as_str(), *at)))
+            .filter_map(|(server, q)| q.front().map(|(_, at)| (server.as_str(), *at)))
             .min_by_key(|(_, at)| *at)
     }
 
@@ -3460,18 +3516,33 @@ mod tests {
         let mut s = state_with_waits(3);
         assert!(s.permission_split().is_none(), "no traces: nothing new");
         let data = crate::otel::SessionData {
-            spans: trace_spans(&["user", "config", "weird"]).into(),
+            spans: trace_spans(&["user_permanent", "config", "weird"]).into(),
             ..Default::default()
         };
         s.apply_otel(&data);
         let r = &s.session.permission_records;
-        assert_eq!(r[0].source.as_deref(), Some("user"));
+        assert_eq!(r[0].source.as_deref(), Some("user_permanent"));
         assert_eq!(r[0].decision.as_deref(), Some("accept"));
         assert_eq!(r[1].source.as_deref(), Some("config"));
         assert_eq!(
             s.permission_split(),
             Some((3, vec![("you", 1), ("rule", 1), ("other", 1)]))
         );
+    }
+
+    #[test]
+    fn every_user_source_of_2_1_332_is_the_person() {
+        for s in [
+            "user",
+            "user_temporary",
+            "user_permanent",
+            "user_reject",
+            "user_abort",
+        ] {
+            assert_eq!(decider_group(s), "you", "{s}");
+        }
+        assert_eq!(decider_group("username"), "other");
+        assert_eq!(decider_group("config"), "rule");
     }
 
     #[test]
@@ -3502,7 +3573,7 @@ mod tests {
         use super::tests_support::trace_spans;
         use crate::otel::Span;
         let mut s = State::new(Pricing::bundled());
-        let mut spans = trace_spans(&["user", "config", "config"]);
+        let mut spans = trace_spans(&["user_temporary", "config", "config"]);
         // The auto-allowed call (config, zero duration) is not a wait.
         for sp in &mut spans {
             if let Span::Permission {
@@ -3719,6 +3790,29 @@ mod tests {
         assert_eq!(by[0].0, 1);
         assert_eq!(by[0].1["PreToolUse"], 900);
         assert_eq!(by[1].1["Stop"], 400);
+    }
+
+    #[test]
+    fn a_prompt_hook_starting_before_its_line_counts_in_its_own_turn() {
+        let mut s = hooked_state();
+        // Turn 2's line is at 600 s; its UserPromptSubmit hook started 1 s
+        // before. A Stop hook at the same moment stays in turn 1.
+        apply_hooks(
+            &mut s,
+            vec![
+                hook_span("UserPromptSubmit", 599, 700),
+                hook_span("Stop", 599, 100),
+            ],
+        );
+        let by = s.hook_ms_by_turn();
+        let turn = |n: usize| {
+            by.iter()
+                .find(|(t, _, _)| *t == n)
+                .map(|(_, m, _)| m.clone())
+        };
+        assert_eq!(turn(2).unwrap()["UserPromptSubmit"], 700);
+        assert!(!turn(1).unwrap().contains_key("UserPromptSubmit"));
+        assert_eq!(turn(1).unwrap()["Stop"], 100);
     }
 
     #[test]

@@ -92,11 +92,13 @@ test('20 model changes in 1 s produce at most 4 invalidates plus one trailing', 
   assert.ok(burst >= 3, `${burst} invalidates: the throttle starves the pane`);
   // The surface draws on its frame, which also stands the hidden watch down.
   await settle();
-  assert.equal($.clock.pending(), 1, 'one trailing call waits');
+  // Beside it waits the one deferred breakdown write the compactions inside
+  // the spool's 15 s debounce left behind; it draws nothing.
+  assert.equal($.clock.pending(), 2, 'one trailing call waits, and the deferred spool write');
   $.clock.tick(250);
   assert.equal(invalidates() - base, burst + 1, 'the trailing call lands once the gap has passed');
   await settle();
-  assert.equal($.clock.pending(), 0);
+  assert.equal($.clock.pending(), 1, 'only the deferred spool write is left');
   $.clock.tick(5000);
   assert.equal(invalidates() - base, burst + 1, 'nothing more without a change');
 });
@@ -114,7 +116,9 @@ test('two changes in one tick, while the clock is being read, ask for one redraw
   await Promise.all([compact(), compact()]);
   assert.equal(invalidates(), before + 1, 'the second change folds into the first request');
   await settle();
-  assert.equal($.clock.pending(), 0, 'no trailing call: nothing changed inside the gap');
+  // The one timer left is the spool's: the second compaction landed inside
+  // the breakdown debounce and left its deferred write.
+  assert.equal($.clock.pending(), 1, 'no trailing redraw: nothing changed inside the gap');
 });
 
 test('no invalidate while the pane is closed', async () => {

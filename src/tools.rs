@@ -308,14 +308,61 @@ const SUBCOMMAND_TOOLS: &[&str] = &[
 /// §5.6): argv0 as a name, leading `VAR=…` assignments dropped, plus one
 /// subcommand for the tools that have them (`gh pr`, `cargo test`,
 /// `make check`); never an argument.
+/// The whitespace-separated words of a shell command; a quoted span (`'…'`
+/// or `"…"`, a backslash escaping the next character) stays inside its
+/// word, so `TOKEN="a b" gh` is two words, never three.
+pub fn shell_words(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, c) {
+            (_, '\\') if quote != Some('\'') => {
+                escaped = true;
+                start.get_or_insert(i);
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                start.get_or_insert(i);
+            }
+            (None, c) if c.is_whitespace() => {
+                if let Some(st) = start.take() {
+                    out.push(&s[st..i]);
+                }
+            }
+            (None, _) => {
+                start.get_or_insert(i);
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
+}
+
+/// The command's name, or nothing when what is left still holds a quote
+/// (an assignment or argument the split could not close): never a piece
+/// of a quoted value as a name.
+fn argv0_of<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<String> {
+    let argv0 = words.next()?;
+    (!argv0.contains(['"', '\''])).then(|| argv0_name(argv0))
+}
+
 pub fn command_shape(cmd: &str) -> String {
-    let mut words = command_core(cmd)
-        .split_whitespace()
+    let mut words = shell_words(command_core(cmd))
+        .into_iter()
         .skip_while(|w| is_env_assignment(w));
-    let Some(argv0) = words.next() else {
+    let Some(name) = argv0_of(&mut words) else {
         return String::new();
     };
-    let name = argv0_name(argv0);
     match words.next() {
         Some(w) if SUBCOMMAND_TOOLS.contains(&name.as_str()) && is_subcommand(w) => {
             format!("{name} {w}")
@@ -831,6 +878,27 @@ mod tests {
 
     fn fixture() -> Vec<Line> {
         parse_file(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-a.jsonl")).unwrap()
+    }
+
+    #[test]
+    fn a_quoted_assignment_never_becomes_the_command_name() {
+        for (cmd, shape) in [
+            (r#"API_TOKEN="abc def" gh pr view"#, "gh pr"),
+            (
+                r#"GIT_AUTHOR_NAME="Jane Doe" git commit -m x"#,
+                "git commit",
+            ),
+            ("NAME='a b c' cargo test", "cargo test"),
+            (r#"X=a\ b npm test"#, "npm test"),
+            // A quote the split cannot close: no name at all.
+            (r#"TOKEN="abc def gh pr"#, ""),
+        ] {
+            assert_eq!(command_shape(cmd), shape, "{cmd}");
+        }
+        assert_eq!(
+            shell_words(r#"a "b c" 'd e' f\ g"#),
+            ["a", r#""b c""#, "'d e'", r"f\ g"]
+        );
     }
 
     #[test]

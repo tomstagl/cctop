@@ -89,6 +89,13 @@ test('a located miss is one dim row with the cause and what it re-wrote; an unlo
   assert.deepEqual(missPlacements({}), []);
 });
 
+test('two located misses in one turn are two rows, each keeping its id as the list grows', () => {
+  const first = missPlacements(summaryWith([miss(7), miss(7, 'params_changed', 'effort changed')]));
+  assert.deepEqual(first.map((r) => r.id), ['miss-7', 'miss-7-2']);
+  const later = missPlacements(summaryWith([miss(7), miss(7, 'params_changed', 'effort changed'), miss(8)]));
+  assert.deepEqual(later.map((r) => r.id), ['miss-7', 'miss-7-2', 'miss-8']);
+});
+
 async function boot(coach: unknown, summary: unknown, opts: { startTurn?: boolean } = {}) {
   const script: Record<string, ProcessRunResult> = {
     'cctop --version': ok('cctop 0.2.0\n'),
@@ -185,6 +192,22 @@ test('the placed row draws through ui.render, and settles once the nudge is gone
   const other = await dispatch<RenderElement | undefined>('ui.render', placedRender('nudge-5', 100, 'someone-else'));
   assert.equal(other, undefined);
   assert.deepEqual($.ui.places, ['nudge-5'], 'nothing placed again');
+});
+
+test('a placed card\'s agents button opens the pane on the agents view while it is closed', async () => {
+  const { $, set, poll, draw, pane } = await boot({ ...idle, nudge: null }, summaryWith([]));
+  set('coach', nowCoach('NOW', 6, { actions: [{ kind: 'key', label: 'Open the agents view (6, Enter)', payload: '6 Enter' }] }));
+  await poll();
+  assert.deepEqual($.ui.places, ['nudge-6']);
+  await pane('close');
+  const opensBefore = $.ui.opens.filter((o) => o.id === 'cctop').length;
+  await draw('nudge-6');
+  const key = [...$.ui.presses.keys()].find((k) => k.startsWith('coach-placed-6') && k.includes('agents'));
+  assert.ok(key !== undefined, [...$.ui.presses.keys()].join(', '));
+  $.ui.press(key);
+  await settle();
+  await settle();
+  assert.equal($.ui.opens.filter((o) => o.id === 'cctop').length, opensBefore + 1, 'the press opened the pane');
 });
 
 function sources(dir: string): string[] {

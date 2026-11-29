@@ -6,6 +6,7 @@
 // the model; the Overview is the default.
 import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
 import {
+  BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
   HIDDEN_STATUS,
   initialModel,
@@ -21,13 +22,15 @@ import {
   type SessionFacts,
   type View,
 } from './model';
+import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
 import { chartsDecision, drawPicture, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
-import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, settledRules, type NotifyState } from './notify';
-import { coachOf, copiedText, DRAFT_KEPT, openerFor, settingsPath, settingsScope, statusLine, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
+import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
+import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, statusLine, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
+import { agentRows } from './views/agents';
 import { renderView } from './views/index';
 import { badgesLine, header, type OverviewActions } from './views/overview';
 import { maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
@@ -122,6 +125,8 @@ let renderPending = false;
 // Visibility watch: the timer that calls the pane hidden when an invalidate
 // draws no render, and the resolvers of opens waiting for their first render.
 let hiddenTimer: Timer | null = null;
+// The one deferred spool write a skipped breakdown read leaves behind.
+let breakdownTimer: Timer | null = null;
 let renderWaiters: (() => void)[] = [];
 // Whether HIDDEN_STATUS is pinned under the prompt right now.
 let statusPinned = false;
@@ -294,22 +299,26 @@ function replaceModel($: EngineInterface, next: Model): void {
   if (model.query.agents !== before.query.agents) agentsPolled($);
 }
 
-// Ids already asked of `$.agent.list()` because a poll showed them running
-// and unmapped; each is asked once (a session change forgets them).
-const agentsAsked = new Set<string>();
+// How many reads of `$.agent.list()` each running, unmapped id has caused (a
+// session change forgets them). The engine may not list an agent yet when the
+// first read lands: the id is asked again on later polls, AGENT_ASK_TRIES in all.
+const agentsAsked = new Map<string, number>();
+const AGENT_ASK_TRIES = 3;
 
 // An agent that starts mid-turn is not in `liveAgents` (read on turn.start /
-// turn.complete / the agents view opening): a running row whose id is neither
-// there nor already asked for reads the list once.
+// turn.complete / the agents view opening): a running row the live list does
+// not map (as the Buttons map it) reads the list again, at most one read per
+// poll and AGENT_ASK_TRIES per id.
 function agentsPolled($: EngineInterface): void {
   const agents = (model.query.agents as { agents?: unknown } | null | undefined)?.agents;
   if (!Array.isArray(agents)) return;
-  const known = new Set(model.liveAgents.map((a) => a.id));
+  const mapped = mapAgents(agentRows(agents), model.liveAgents);
   let ask = false;
   for (const a of agents as { id?: unknown; state?: unknown }[]) {
     if (a === null || typeof a !== 'object' || a.state !== 'running' || typeof a.id !== 'string') continue;
-    if (known.has(a.id) || agentsAsked.has(a.id)) continue;
-    agentsAsked.add(a.id);
+    const tries = agentsAsked.get(a.id) ?? 0;
+    if (mapped.has(a.id) || tries >= AGENT_ASK_TRIES) continue;
+    agentsAsked.set(a.id, tries + 1);
     ask = true;
   }
   if (ask) void readAgents($);
@@ -620,12 +629,16 @@ export async function probeCharts($: EngineInterface, requestId: string, key: st
   }
 }
 
+// After a `disabled` / `no-channel` answer nothing more is asked: no call,
+// and the reset timers already booked are dropped.
 function sendNotify($: EngineInterface, text: string, key: string, options: { at?: number; untilBack?: boolean } = {}): void {
+  if (notifyState.disabled) return;
   $.ui
     .notify(text, { title: 'cctop', key, ...options })
     .then((result) => {
       const line = noteResult(notifyState, key, result);
       if (line !== null) $.ui.log(line);
+      if (notifyState.disabled) clearResetTimers();
     })
     .catch((err: unknown) => {
       const line = noteFailure(notifyState, key, err);
@@ -674,7 +687,7 @@ function bookReset($: EngineInterface, text: string, key: string, waitMs: number
     key,
     $.clock.after(waitMs, () => {
       resetTimers.delete(key);
-      sendNotify($, text, key, { untilBack: true });
+      if (resetFired(notifyState, key)) sendNotify($, text, key, { untilBack: true });
     }),
   );
 }
@@ -712,7 +725,12 @@ function coachActions($: EngineInterface): CoachActions {
     openSettings: (kind) => openSettings($, kind),
     snooze: (rule) => snoozeRule($, rule, '--snooze'),
     gotIt: (rule) => snoozeRule($, rule, '--snooze-session'),
-    agents: () => selectView($, 'agents'),
+    // A card placed in the transcript is pressable while the pane is closed:
+    // then the press opens it on the agents view.
+    agents: () => {
+      if (model.open) selectView($, 'agents');
+      else openPane($, 'agents').catch((err: unknown) => $.ui.log(`cctop: open failed: ${String(err)}`));
+    },
     light: (light: LightId | 'none') => apply($, { type: 'coach.light', light }),
     next: (id) => apply($, { type: 'coach.next', id }),
     act: (id) => openAct($, id),
@@ -820,13 +838,23 @@ function fillPrompt($: EngineInterface, text: string): void {
         notice($, DRAFT_KEPT);
         return;
       }
-      return $.prompt.fill({ text, mode: 'append' }).then(({ isFilled }) => {
-        if (!isFilled) {
-          notice($, 'cctop: the prompt box is busy — the action was not filled');
-          return;
-        }
-        apply($, { type: 'coach.filled', text });
-      });
+      // `append`, so a draft typed after the read is never replaced; read
+      // once more, and a box holding more than the fill is the person's
+      // text with ours after it: no "it's in your prompt box, press Enter".
+      return $.prompt
+        .fill({ text, mode: 'append' })
+        .then(({ isFilled }) => (isFilled ? readPromptBox($) : undefined))
+        .then((after) => {
+          if (after === undefined) {
+            notice($, 'cctop: the prompt box is busy — the action was not filled');
+            return;
+          }
+          if (after !== null && after !== text) {
+            notice($, MIXED_FILL);
+            return;
+          }
+          apply($, { type: 'coach.filled', text });
+        });
     })
     .catch((err: unknown) => $.ui.log(`cctop: prompt.fill failed: ${String(err)}`));
 }
@@ -865,10 +893,20 @@ async function settingsFile($: EngineInterface, kind: SettingsKind): Promise<str
   return typeof home === 'string' && home !== '' ? settingsPath('user', '', home) : null;
 }
 
+// The copy first: a settings path that cannot be looked up (no session
+// root, no HOME) still gets the notice, naming the file the way a person
+// finds it by hand.
 function copySetting($: EngineInterface, text: string, kind: SettingsKind): void {
-  Promise.all([$.ui.copy({ text }), settingsFile($, kind)])
-    .then(([copied, path]) => {
-      notice($, copied.isCopied ? copiedText(text, kind, path ?? USER_SETTINGS) : `cctop: nothing was copied (${copied.reason})`);
+  $.ui
+    .copy({ text })
+    .then(async (copied) => {
+      if (!copied.isCopied) {
+        notice($, `cctop: nothing was copied (${copied.reason})`);
+        return;
+      }
+      const path = await settingsFile($, kind).catch(() => null);
+      const byHand = settingsScope(kind) === 'project' ? PROJECT_SETTINGS : USER_SETTINGS;
+      notice($, copiedText(text, kind, path ?? byHand));
     })
     .catch((err: unknown) => $.ui.log(`cctop: copy failed: ${String(err)}`));
 }
@@ -1155,20 +1193,33 @@ function readUsage($: EngineInterface): void {
 // Reads /context's breakdown (`summary`: an estimate, no token-count
 // request, never `full`) and writes the spool cctop reads. Called after a
 // turn.complete or session.compact has run `next(e)`, at most once per
-// BREAKDOWN_DEBOUNCE_MS, and only with a session bound.
+// BREAKDOWN_DEBOUNCE_MS, and only with a session bound. A call inside the
+// debounce leaves one deferred write for its end, so the last turn or
+// compaction always reaches the spool. A session rotated during the reads
+// writes nothing: the answer describes the new session, the path the old.
 async function writeBreakdown($: EngineInterface): Promise<void> {
   const sessionId = model.sessionId;
   if (sessionId === null) return;
   const at = await clockNow($);
-  if (!breakdownDue(model, at)) return;
+  if (!breakdownDue(model, at)) {
+    if (breakdownTimer === null && model.lastBreakdownAt !== null) {
+      breakdownTimer = $.clock.after(Math.max(1, model.lastBreakdownAt + BREAKDOWN_DEBOUNCE_MS - at), () => {
+        breakdownTimer = null;
+        void writeBreakdown($);
+      });
+    }
+    return;
+  }
   // Bookkeeping only (the debounce's clock): nothing on screen changes, so no redraw.
   model = reduce(model, { type: 'breakdown.read', at });
   try {
     const usage = await $.session.usage({ breakdown: 'summary' });
+    if (model.sessionId !== sessionId) return;
     const text = spoolText(usage, at);
     if (text === null) return;
     const home = await $.env.get('HOME');
     if (typeof home !== 'string' || home === '') return;
+    if (model.sessionId !== sessionId) return;
     await $.fs.write(`${home}/.cctop/context/${sessionId}.json`, text);
   } catch (err) {
     if (breakdownFailureLogged) return;
@@ -1426,6 +1477,8 @@ export const register: Register = (on) => {
   stopUsageTimer();
   stopRenderTimer();
   stopHiddenTimer();
+  breakdownTimer?.cancel();
+  breakdownTimer = null;
   renderWaiters = [];
   statusPinned = false;
   notifyOn = false;

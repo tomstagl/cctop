@@ -765,7 +765,10 @@ impl Aggregate {
             }
             Line::DerivedFrom(d) => {
                 let own: Vec<&str> = self.session_id.as_deref().into_iter().collect();
-                self.derived_from = d.parent(&own).map(|s| (s.id.clone(), s.via.clone()));
+                // A later line naming only the session itself keeps the parent.
+                if let Some(s) = d.parent(&own) {
+                    self.derived_from = Some((s.id.clone(), s.via.clone()));
+                }
             }
             Line::ContinuedIn(c) => {
                 if let Some(id) = c.continued_in_session_id.as_ref().filter(|i| !i.is_empty()) {
@@ -1000,6 +1003,15 @@ mod tests {
         let agg = Aggregate::from_lines(&[line(
             r#"{"type":"claude_code_session","id":"parent-1234","via":"clear"},{"type":"claude_code_session","id":"me","via":"compact"}"#,
         )]);
+        assert_eq!(
+            agg.derived_from,
+            Some(("parent-1234".into(), "clear".into()))
+        );
+        // A later line naming only the session itself keeps the parent.
+        let agg = Aggregate::from_lines(&[
+            line(r#"{"type":"claude_code_session","id":"parent-1234","via":"clear"}"#),
+            line(r#"{"type":"claude_code_session","id":"me","via":"compact"}"#),
+        ]);
         assert_eq!(
             agg.derived_from,
             Some(("parent-1234".into(), "clear".into()))

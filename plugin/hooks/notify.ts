@@ -96,6 +96,17 @@ export function resetCancels(s: NotifyState, windows: { key: 'reset-5h' | 'reset
   return keys;
 }
 
+/**
+ * A booked reset's timer fired: the booking is spent. Forgetting it keeps
+ * `resetCancels` from taking back the notification just delivered when the
+ * new window reads below the threshold. Returns whether to send it (not after
+ * a `disabled` / `no-channel` answer).
+ */
+export function resetFired(s: NotifyState, key: string): boolean {
+  s.scheduledReset.delete(key);
+  return !s.disabled;
+}
+
 /** `$.ui.notify`'s answer for `key`: stops all further calls on `disabled` / `no-channel`; returns the line to log the first time for this key, else null. */
 export function noteResult(
   s: NotifyState,

@@ -202,10 +202,11 @@ struct RunArgs {
     /// Host an OTLP/HTTP receiver (loopback only) for Claude Code telemetry.
     #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = cctop::otel::DEFAULT_ADDR)]
     otlp: Option<String>,
-    /// With --otlp, write each raw OTLP request body to DIR as
-    /// `<unix-ms>-<path-tail>.json` (for learning what Claude Code sends).
-    /// The bodies contain account identifiers and prompt text: the directory
-    /// is created private (0700); keep it so and delete it afterwards.
+    /// With --otlp, write each OTLP/JSON request body to DIR as
+    /// `<unix-ms>-<seq>-<path-tail>.json` (for learning what Claude Code
+    /// sends): keys, span names, numbers and enum-like values stay; every
+    /// other string (prompts, emails, account ids, log bodies) is replaced by
+    /// its length. The directory is created private (0700).
     #[arg(long, value_name = "DIR", requires = "otlp")]
     dump_otel: Option<PathBuf>,
 }
@@ -615,6 +616,7 @@ fn run(args: RunArgs) {
         ));
     }
     cctop::hooks::prune(&cctop::status::cctop_dir(), app.state.now_ms);
+    cctop::context_spool::prune(&cctop::status::cctop_dir(), app.state.now_ms);
 
     if headless.once {
         match headless.lines {

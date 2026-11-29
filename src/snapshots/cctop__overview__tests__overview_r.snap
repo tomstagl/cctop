@@ -354,7 +354,7 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
       "figure": "reused 91 %",
       "verdict": {
         "level": "good",
-        "text": "Reused 91 %. But all 3 rebuilds (362k tokens, about $0.91) were avoidable. How, below.",
+        "text": "Reused 91 %. But all 3 rebuilds (362k tokens, about $1.01) were avoidable. How, below.",
         "todo": "Do: reply before the cache expires, or /clear before a long break.",
         "metric_id": "verdict_cache"
       },

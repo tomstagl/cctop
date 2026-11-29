@@ -256,9 +256,13 @@ export function settingsPath(scope: SettingsScope, root: string, home: string): 
 
 /** How the person's own settings file is named when HOME is unknown: for them to open by hand, never for a command (no shell expands `~`). */
 export const USER_SETTINGS = '~/.claude/settings.json';
+/** The project's local settings file when the session root is unknown: relative to the project, for them to open by hand. */
+export const PROJECT_SETTINGS = '.claude/settings.local.json';
 
 /** What a press that would fill says when the box holds a draft (or cctop cannot tell): the draft is never replaced. */
 export const DRAFT_KEPT = 'cctop: Your draft is kept — clear the prompt box, then press again';
+/** A fill that landed after text typed between the look and the fill: nothing said to be ready to send. */
+export const MIXED_FILL = 'cctop: You were typing — the action went after your text; check the prompt box before you send';
 
 /** The command that opens a file in the person's editor on `platform` (`$.session.info()`), or null where cctop knows none. */
 export function openerFor(platform: string | undefined): 'open' | 'xdg-open' | null {

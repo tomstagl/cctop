@@ -511,7 +511,7 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
         "todo": "Do: reply within 1 hour so the cache stays warm.",
         "metric_id": "verdict_cache"
       },
-      "note": "stays warm ≈ 60 minutes",
+      "note": "stays warm ≈ 1 hour",
       "spec": {
         "kind": "pills",
         "x": {

@@ -54,9 +54,21 @@ fn source_edits_since(state: &State, since_ms: i64) -> Vec<&Call> {
         .collect()
 }
 
+/// Commands whose shape alone runs nothing: what they run is in their
+/// arguments (`npx vitest run`, `python -m pytest`), which a shape drops.
+const BARE_RUNNERS: &[&str] = &[
+    "npx", "bunx", "pnpx", "uvx", "python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl",
+    "php", "poetry", "pipenv", "env", "time", "nice", "sudo", "xargs", "exec",
+];
+
+/// What a fix prompt calls a test command whose shape would not run it.
+const THE_TESTS: &str = "the tests";
+
 /// The test command this session runs: the last confirmed check, else the
 /// last test-class Bash; its shape (`cargo test`, `make check`), never its
-/// arguments.
+/// arguments. A shape that would not run the command when typed (a bare
+/// runner like `npx`, or a script reached by a path, cut to its basename)
+/// is "the tests": the fix prompts go to Claude, who ran the command.
 fn known_test(state: &State) -> Option<String> {
     let tests = || {
         state
@@ -70,7 +82,19 @@ fn known_test(state: &State) -> Option<String> {
         .find(|c| c.is_confirmed_test())
         .or_else(|| tests().next())?;
     let shape = command_shape(&c.input_summary);
-    (!shape.is_empty()).then_some(shape)
+    if shape.is_empty() {
+        return None;
+    }
+    let argv0 = crate::tools::shell_words(command_core(&c.input_summary))
+        .into_iter()
+        .find(|w| !crate::tools::is_env_assignment(w))
+        .unwrap_or("");
+    let bare = !shape.contains(' ') && BARE_RUNNERS.contains(&shape.as_str());
+    Some(if bare || argv0.contains('/') {
+        THE_TESTS.to_string()
+    } else {
+        shape
+    })
 }
 
 /// A confirmed check that failed: the exit status, or the output's own
@@ -98,14 +122,13 @@ fn retry_key(c: &Call) -> String {
     if c.name != "Bash" {
         return fmt::clip(&c.name, 40);
     }
-    let mut words = command_core(&c.input_summary)
-        .split_whitespace()
-        .skip_while(|w| crate::tools::is_env_assignment(w));
-    let mut out: Vec<String> = words
-        .next()
-        .map(crate::tools::argv0_name)
+    let mut words = crate::tools::shell_words(command_core(&c.input_summary))
         .into_iter()
-        .collect();
+        .skip_while(|w| crate::tools::is_env_assignment(w));
+    let Some(name) = words.next().filter(|w| !w.contains(['"', '\''])) else {
+        return String::new();
+    };
+    let mut out: Vec<String> = vec![crate::tools::argv0_name(name)];
     out.extend(
         words
             .take(2)
@@ -1441,21 +1464,17 @@ impl Rule for DenialStreak {
             &last.name,
             (last.name == "Bash").then(|| command_core(&last.input_summary)),
         );
-        let rule = state
+        let suggested = state
             .session
             .permission_asks
             .get(&key)
             .and_then(|a| a.rule.clone())
-            .filter(|r| r.contains('('))
-            .unwrap_or_else(|| {
-                if key.starts_with("Bash(") && !p.is_empty() {
-                    format!("Bash({p}:*)")
-                } else if key.starts_with("Bash(") {
-                    "Bash".to_string()
-                } else {
-                    key.clone()
-                }
-            });
+            .filter(|r| r.contains('('));
+        let rule = match suggested {
+            Some(r) => r,
+            None if key.starts_with("Bash(") => super::fallback_bash_rule(&key)?,
+            None => key.clone(),
+        };
         if rule == "Bash" || state.allow_rules.contains(&rule) {
             return None;
         }
@@ -1680,7 +1699,12 @@ impl Rule for TurnDied {
                         format!(
                             "; it resets at {} (in {})",
                             fmt::clock_hhmm(r),
-                            spoken(r - now)
+                            // Whole minutes down, as the headline's
+                            // `short_duration`: one card, one time.
+                            spoken(match (r - now).max(0) {
+                                left if left >= 90_000 => left - left % 60_000,
+                                left => left,
+                            })
                         )
                     })
                     .unwrap_or_default(),
@@ -1885,6 +1909,31 @@ mod tests {
         docs.now_ms = t("2026-01-01T10:12:00Z");
         turn_end(&mut docs, "2026-01-01T10:12:00Z");
         assert!(VerifyGap.evaluate(&docs).is_none());
+    }
+
+    #[test]
+    fn a_test_command_whose_shape_runs_nothing_is_the_tests() {
+        for (i, (cmd, want)) in [
+            ("cargo test --lib", "cargo test"),
+            ("npx vitest run", "the tests"),
+            ("python -m pytest tests/", "the tests"),
+            ("./node_modules/.bin/vitest run", "the tests"),
+            ("pytest -q", "pytest"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut s = fresh();
+            bash(
+                &mut s,
+                &format!("t{i}"),
+                "2026-01-01T10:00:30Z",
+                cmd,
+                "3 passed, 0 failed",
+                "",
+            );
+            assert_eq!(known_test(&s).as_deref(), Some(want), "{cmd}");
+        }
     }
 
     #[test]
@@ -2808,7 +2857,7 @@ mod tests {
             ["read"]
         );
         assert!(
-            a.body.starts_with("The turn ended on the 5-hour usage limit, not on a reply; it resets at 11:00 (in 59 minutes)."),
+            a.body.starts_with("The turn ended on the 5-hour usage limit, not on a reply; it resets at 11:00 (in 58 minutes)."),
             "{}",
             a.body
         );

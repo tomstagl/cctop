@@ -84,6 +84,16 @@ impl Pricing {
         }
     }
 
+    /// A short stable digest of the table (FNV-1a over its rows), so a
+    /// cost read at other prices can be told apart.
+    pub fn fingerprint(&self) -> String {
+        let text = format!("{:?}", self.models);
+        let h = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        format!("{h:016x}")
+    }
+
     /// Longest model-id prefix match, so dated ids resolve to their family.
     pub fn price(&self, model: &str) -> Option<&Price> {
         self.models

@@ -655,7 +655,7 @@ hooks are off or before its module is accepted.
     A01** (request ledger PRD §9).
     Setup: a real session on Claude Code 2.1.302 or later; switch effort
     (`/effort`) or model (`/model`) part-way through, send another prompt,
-    then `cctop query dashboard --session <id>`.
+    then `cctop query summary --session <id>`.
     Expected: `cache.located_misses` has an entry whose cause is
     `params_changed`.
     Claude Code version:
@@ -734,11 +734,12 @@ hooks are off or before its module is accepted.
     to it) in the environment Claude Code starts in, and `cctop run --otlp
     --dump-otel /tmp/otel` for that session in a real terminal; accept one
     permission prompt, call one MCP tool, run one Bash command. The dumped
-    bodies contain account identifiers (email, user and organization ids)
-    and prompt text: cctop creates the directory 0700 and the files 0600;
-    keep it private and delete it afterwards.
-    Expected: `blocked_on_user` spans with `source` `user` for the prompt
-    you accepted; note every other `source` value, and whether
+    bodies keep keys, span names, numbers and the enum-like values cctop
+    reads; every other string (prompts, emails, account ids, log bodies) is
+    replaced by `<redacted N chars>`. cctop creates the directory 0700 and
+    the files 0600.
+    Expected: `blocked_on_user` spans with `source` `user_temporary` (allow
+    once) or `user_permanent` (always allow) for the prompt you accepted; note every other `source` value, and whether
     `claude_code.mcp.rpc` and `claude_code.bash.subprocess` spans appear in
     `/tmp/otel/*-traces.json`.
     Headless capture (Claude Code 2.1.332, `claude -p --max-turns 2`, one

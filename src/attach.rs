@@ -88,16 +88,17 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     }
 
     // The lineage chain's ancestors (PRD 4): read on a thread of their own
-    // whenever the parent changes (at attach, for a derived session), never
-    // on the draw path. Their cost is finished; `State::chain_usd` adds
-    // this session's live cost to it on every frame.
-    let mut reading: Option<(String, std::sync::mpsc::Receiver<f64>)> = None;
+    // whenever the parent changes (at attach, for a derived session) and
+    // again each `LINEAGE_RECHECK_MS` (a parent may still be spending; an
+    // unchanged file is a cache hit), never on the draw path.
+    // `State::chain_usd` adds this session's live cost on every frame.
+    let mut reading: Option<(String, std::sync::mpsc::Receiver<Option<f64>>)> = None;
     let mut failed: Option<String> = None;
     app.tick_hooks.push(Box::new(move |state: &mut State| {
         use std::sync::mpsc::TryRecvError;
         if let Some((parent, rx)) = &reading {
             match rx.try_recv() {
-                Ok(usd) => state.ancestors_usd = Some((parent.clone(), usd)),
+                Ok(usd) => state.ancestors_usd = Some((parent.clone(), usd, crate::app::now_ms())),
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => failed = Some(parent.clone()),
             }

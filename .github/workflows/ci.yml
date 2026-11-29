@@ -48,8 +48,9 @@ jobs:
     # call: the prompt is `noop`, which stops at "Not logged in"), the
     # contract surface (extracted from the claude binary) diffed against
     # the checked-in d.ts, `claude plugin validate --strict`, and
-    # the version pins (scripts/check-contract.sh). The step summary
-    # carries the result line §A records.
+    # the version pins (scripts/check-contract.sh), after the extractor's
+    # own test (scripts/test-extract-dts.sh); both via `make check-contract`.
+    # The step summary carries the result line §A records.
     runs-on: ubuntu-latest
     env:
       DISABLE_AUTOUPDATER: "1"
@@ -64,4 +65,4 @@ jobs:
           claude --version
       - name: zstd
         run: command -v zstd || sudo apt-get install -y zstd
-      - run: ./scripts/check-contract.sh
+      - run: make check-contract

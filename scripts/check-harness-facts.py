@@ -227,7 +227,7 @@ def probe_autocompact(text: str, facts: str, r: Report) -> None:
     if m and not m.group(1).isdigit():
         warn = const_value(text, m.group(1)) or warn
     else:
-        warn = m.group(1) if m else None
+        warn = m.group(1) if m else warn
     r.add("autocompact::WARN_TOKENS", num(want["WARN_TOKENS"]), num(warn) if warn else None, "warn at threshold − this")
     # The threshold itself: `{let r=e-13000,s=n.testPctOverride`, the 13000 a
     # named constant from 2.1.332 (`let r=e-VUe,g=n.testPctOverride`).

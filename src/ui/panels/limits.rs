@@ -59,7 +59,8 @@ impl Panel for LimitsPanel {
         // The budget a `--max-budget-usd` run was given: one formatter, shared
         // with the dashboard's limits cell.
         let budget_line = crate::dashboard::budget_line(state).map(|(t, ratio, eta)| {
-            let style = band_style(&state.theme, ratio, 0.6, 0.9);
+            // Red from 90 %, as the dashboard's limits cell and body draw it.
+            let style = band_style(&state.theme, ratio, 0.9, 0.9);
             let mut spans = vec![Span::styled(format!(" {t}  "), style)];
             spans.extend(gauge(&state.theme, ratio, 10, style));
             if let Some(e) = eta {

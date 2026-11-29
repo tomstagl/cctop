@@ -325,12 +325,8 @@ fn located_misses(state: &State) -> Value {
                     },
                 });
                 // What re-writing those tokens cost at the cache-write price
-                // (the price A01 and the overview use); absent when unpriced.
-                if let Some(usd) = crate::advisor::rules::usd(
-                    state,
-                    l.tokens,
-                    crate::advisor::rules::PriceKind::CacheWrite,
-                ) {
+                // of the model that wrote them; absent when unpriced.
+                if let Some(usd) = crate::advisor::rules::miss_usd(state, l) {
                     row["cost"] = m(usd, "USD", "cache_miss_cost", true);
                 }
                 // The `ConfigChange` source this request followed (PRD 5).
@@ -856,7 +852,7 @@ pub fn prefix(state: &State) -> Value {
         .prefix
         .rows(ctx.prefix, state.requests.latest_shape())
         .iter()
-        .map(|r| json!({"kind": format!("{:?}", r.kind).to_lowercase(), "name": r.name, "bytes": r.bytes, "tokens": m(r.tokens_est, "tokens", "context_prefix", true), "count": r.count, "exact": r.exact}))
+        .map(|r| json!({"kind": format!("{:?}", r.kind).to_lowercase(), "name": r.name, "bytes": r.bytes, "tokens": m(r.tokens_est, "tokens", "context_prefix", true), "count": r.count, "exact": r.exact, "in_total": r.name != crate::prefix::DEFERRED_ROW}))
         .collect();
     json!({"total": m(ctx.prefix, "tokens", "context_prefix", false), "rows": rows})
 }
@@ -1081,6 +1077,21 @@ mod tests {
                 assert!(!text.contains(secret), "{verb} leaks {secret}: {text}");
             }
         }
+    }
+
+    #[test]
+    fn the_deferred_prefix_row_is_marked_outside_the_total() {
+        let path = std::path::Path::new("fixtures/session-r.jsonl");
+        let info = crate::ui::state::SessionInfo::from_fixture(path);
+        let s = crate::load::state_from(path, info);
+        let rows = prefix(&s)["rows"].as_array().unwrap().clone();
+        let outside: Vec<&str> = rows
+            .iter()
+            .filter(|r| r["in_total"] == false)
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(outside, [crate::prefix::DEFERRED_ROW]);
+        assert!(rows.iter().all(|r| r["in_total"].is_boolean()));
     }
 
     #[test]

@@ -35,5 +35,7 @@ wasm:
 	$(WASM_ENV) RUSTFLAGS="-C link-arg=--max-memory=67108864" $(WASM_CARGO) build --target wasm32-unknown-unknown --profile wasm -p cctop-charts
 	cp target/wasm32-unknown-unknown/wasm/cctop_charts.wasm plugin/hooks/charts.wasm
 	@if command -v wasm-opt >/dev/null 2>&1; then wasm-opt -Oz plugin/hooks/charts.wasm -o plugin/hooks/charts.wasm; fi
-	printf 'sources %s\nrustc %s\n' "$$(python3 scripts/wasm-inputs.py)" "$$($(WASM_ENV) $(WASM_RUSTC) -V)" > plugin/hooks/charts.wasm.inputs
+	@src=$$(python3 scripts/wasm-inputs.py) && [ -n "$$src" ] || { echo "make wasm: scripts/wasm-inputs.py gave no hash" >&2; exit 1; }; \
+	rustc_v=$$($(WASM_ENV) $(WASM_RUSTC) -V) && [ -n "$$rustc_v" ] || { echo "make wasm: no rustc version" >&2; exit 1; }; \
+	printf 'sources %s\nrustc %s\n' "$$src" "$$rustc_v" > plugin/hooks/charts.wasm.inputs
 	@ls -l plugin/hooks/charts.wasm

@@ -296,6 +296,16 @@ pub struct Advice {
     pub foot: String,
 }
 
+/// The words for `variant`; an unknown one gets the default (`""`) words,
+/// never another case's, and only a rule without default words its first.
+fn words_for<'a>(words: &'a [Words], variant: &str) -> Option<&'a Words> {
+    words
+        .iter()
+        .find(|w| w.variant == variant)
+        .or_else(|| words.iter().find(|w| w.variant.is_empty()))
+        .or_else(|| words.first())
+}
+
 impl Advice {
     /// Set a hole the rule's words read.
     pub fn hole(&mut self, name: &'static str, value: impl Into<String>) {
@@ -309,17 +319,13 @@ impl Advice {
     /// primary, then the rule's extras.
     pub fn complete(&mut self, name: &'static str, words: &[Words]) {
         self.name = name;
-        let w = words
-            .iter()
-            .find(|w| w.variant == self.variant)
-            .or_else(|| {
-                debug_assert!(
-                    false,
-                    "{}: no words for variant {:?}",
-                    self.rule, self.variant
-                );
-                words.first()
-            });
+        debug_assert!(
+            words.iter().any(|w| w.variant == self.variant),
+            "{}: no words for variant {:?}",
+            self.rule,
+            self.variant
+        );
+        let w = words_for(words, self.variant);
         if let Some(w) = w {
             self.body = fill(w.body, &self.holes);
             self.fix_prompt = w.fix_prompt.map(|f| fill(f, &self.holes));
@@ -1250,20 +1256,27 @@ impl Engine {
 
         let mut current: Vec<Advice> = Vec::with_capacity(fired.len() + 1);
         if let Some(o) = &self.occupant {
-            let mut a = o.advice.clone();
-            // The occupant's text follows its evidence while it still fires.
-            if let Some(fresh) = self
+            // The occupant's words follow its evidence while it still fires:
+            // everything the rule fills (headline, body, holes, fix prompt,
+            // actions, foot, evidence rows) comes from the fresh evaluation,
+            // as a reader process rebuilding the slot shows it. What the
+            // engine decided when it fired stays: the urgency, the first
+            // turn, the `acted` mark, the next-row demotion.
+            let a = match self
                 .rules
                 .iter()
-                .find(|r| r.id() == a.rule)
+                .find(|r| r.id() == o.advice.rule)
                 .and_then(|r| r.evaluate(state))
             {
-                a.headline = fresh.headline;
-                a.evidence = fresh.evidence;
-                a.action = fresh.action;
-                a.action_text = fresh.action_text;
-                a.saving = fresh.saving;
-            }
+                Some(fresh) => Advice {
+                    urgency: o.advice.urgency,
+                    since_turn: o.advice.since_turn,
+                    mark: o.advice.mark,
+                    next_row_only: o.advice.next_row_only,
+                    ..fresh
+                },
+                None => o.advice.clone(),
+            };
             current.push(a);
         }
         current.extend(fired);
@@ -1717,6 +1730,95 @@ mod tests {
         assert_eq!((next.rule, cond), ("W", "when the slot frees"));
         assert_eq!(e.drain_events().len(), 1, "one fire row");
         assert!(e.drain_events().is_empty());
+    }
+
+    #[test]
+    fn the_occupants_full_words_follow_its_evidence() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static AGE: AtomicU64 = AtomicU64::new(45);
+        const WORDS: &[Words] = &[
+            Words {
+                variant: "",
+                body: "waited {age} s",
+                fix_prompt: Some("fix after {age} s"),
+                foot: "since {age} s",
+            },
+            Words {
+                variant: "other",
+                body: "the other case",
+                fix_prompt: None,
+                foot: "",
+            },
+        ];
+        struct Aging;
+        impl Rule for Aging {
+            fn id(&self) -> &'static str {
+                "G"
+            }
+            fn family(&self) -> &'static str {
+                "waiting"
+            }
+            fn urgency(&self) -> Urgency {
+                Urgency::Next
+            }
+            fn name(&self) -> &'static str {
+                "aging rule"
+            }
+            fn words(&self) -> &'static [Words] {
+                WORDS
+            }
+            fn fire(&self, _: &State) -> Option<Advice> {
+                let age = AGE.load(Ordering::Relaxed);
+                let mut a = Advice::new("G", "waiting", Urgency::Next);
+                a.headline = format!("WAITING {age}");
+                a.mark = age;
+                a.hole("age", age.to_string());
+                Some(a)
+            }
+        }
+        let mut e = Engine::new(vec![Box::new(Aging)]);
+        let s = state_with_turns(3);
+        e.evaluate(&s);
+        assert_eq!(e.current[0].body, "waited 45 s");
+        AGE.store(190, Ordering::Relaxed);
+        e.evaluate(&s);
+        let a = &e.current[0];
+        assert_eq!(a.headline, "WAITING 190");
+        assert_eq!(a.body, "waited 190 s", "the body is not the first fire's");
+        assert_eq!(a.fix_prompt.as_deref(), Some("fix after 190 s"));
+        assert_eq!(a.foot, "since 190 s");
+        assert!(a.actions.iter().any(|x| x.payload == "fix after 190 s"));
+        assert_eq!(a.mark, 45, "the acted mark is the fire's");
+    }
+
+    #[test]
+    fn an_unknown_variant_falls_back_on_the_default_words() {
+        const WORDS: &[Words] = &[
+            Words {
+                variant: "special",
+                body: "the special case",
+                fix_prompt: None,
+                foot: "",
+            },
+            Words {
+                variant: "",
+                body: "the default case",
+                fix_prompt: None,
+                foot: "",
+            },
+        ];
+        assert_eq!(
+            words_for(WORDS, "missing").unwrap().body,
+            "the default case"
+        );
+        assert_eq!(
+            words_for(WORDS, "special").unwrap().body,
+            "the special case"
+        );
+        assert_eq!(
+            words_for(&WORDS[..1], "missing").unwrap().body,
+            "the special case"
+        );
     }
 
     #[test]

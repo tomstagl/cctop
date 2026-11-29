@@ -218,7 +218,7 @@ fn agent_response_facts(resp: &Value) -> Value {
 pub fn record(home: &Path, at: i64, payload: &[u8]) -> Option<PathBuf> {
     let v: Value = serde_json::from_slice(payload).ok()?;
     let ev = HookEvent::from_stdin(at, v)?;
-    if ev.session_id.is_empty() {
+    if !crate::status::is_safe_session_id(&ev.session_id) {
         return None;
     }
     let path = spool_path(home, &ev.session_id);
@@ -260,7 +260,13 @@ pub fn run_hook() -> i32 {
 
 /// Delete spool files untouched for longer than [`PRUNE_AFTER_MS`].
 pub fn prune(home: &Path, now_ms: i64) -> usize {
-    let Ok(entries) = std::fs::read_dir(spool_dir(home)) else {
+    prune_dir(&spool_dir(home), now_ms)
+}
+
+/// Delete the files in `dir` untouched for longer than [`PRUNE_AFTER_MS`]
+/// (the hook spools, and the pane's context spools).
+pub fn prune_dir(dir: &Path, now_ms: i64) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     let mut n = 0;
@@ -405,6 +411,23 @@ mod tests {
             v["tool_use_id"] = serde_json::json!(i);
         }
         serde_json::to_vec(&v).unwrap()
+    }
+
+    #[test]
+    fn a_session_id_with_a_path_in_it_writes_nothing() {
+        let home = std::env::temp_dir().join(format!("cctop-hooks-trav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for id in ["../../escape", "a/b", "..", "x.y", ""] {
+            let payload = serde_json::to_vec(
+                &serde_json::json!({"session_id": id, "hook_event_name": "Stop"}),
+            )
+            .unwrap();
+            assert!(record(&home, 1, &payload).is_none(), "{id:?}");
+        }
+        assert!(!home.exists(), "nothing created for a refused id");
+        let ok = serde_json::to_vec(&serde_json::json!({"session_id": "0b3f8a2e-11c4-4d5e-9f00-aa11bb22cc33", "hook_event_name": "Stop"})).unwrap();
+        assert!(record(&home, 1, &ok).is_some());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -877,6 +900,29 @@ mod state_tests {
             (3, 1)
         );
         assert!(s.waiting().is_none());
+    }
+
+    #[test]
+    fn an_mcp_result_closes_the_prompt_with_its_id() {
+        let mut s = State::new(Pricing::bundled());
+        let el = |event: &str, at: i64, id: &str| {
+            with(
+                event,
+                at,
+                "",
+                serde_json::json!({"mcp_server_name": "github", "action": "accept", "elicitation_id": id}),
+            )
+        };
+        s.apply_hook(&el("Elicitation", 1_000, "e1"));
+        s.apply_hook(&el("Elicitation", 9_000, "e2"));
+        // e2 is answered first: e1 stays open, since 1 s.
+        s.apply_hook(&el("ElicitationResult", 10_000, "e2"));
+        assert_eq!(s.open_elicitation(), Some(("github", 1_000)));
+        assert_eq!(s.elicitation_waits.total_wait_ms, 1_000);
+        // An id no open prompt has falls back on the oldest.
+        s.apply_hook(&el("ElicitationResult", 11_000, "e9"));
+        assert!(s.open_elicitation().is_none());
+        assert_eq!(s.elicitation_waits.total_wait_ms, 11_000);
     }
 
     #[test]

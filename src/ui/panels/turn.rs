@@ -335,7 +335,7 @@ mod tests {
         let now = app.state.clock_ms();
         app.state
             .elicitations
-            .insert("github".into(), [now - 75_000].into());
+            .insert("github".into(), [(None, now - 75_000)].into());
         let w = app.state.waiting().unwrap();
         assert_eq!(w.kind, WaitingKind::Elicitation);
         let out = render_to_string(&app, 100, 20);

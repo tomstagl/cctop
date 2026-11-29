@@ -173,6 +173,12 @@ pub struct LocatedMiss {
     pub at: Option<String>,
     /// The miss's cache write, in tokens.
     pub tokens: u64,
+    /// The part of `tokens` written at the 1-hour and 5-minute TTLs (both 0
+    /// on a transcript too old to split them).
+    pub tokens_1h: u64,
+    pub tokens_5m: u64,
+    /// The model of the response that wrote them.
+    pub model: String,
     pub cause: LocatedCause,
     /// The API's own `diagnostics.cache_miss_reason.type`, kept beside the
     /// located cause.
@@ -355,6 +361,9 @@ pub struct RequestChain {
     /// `last_sent` as it was when `pending` was sent.
     pending_prior: Option<usize>,
     prev: Option<Closed>,
+    /// The newest main-thread reply's cache read and write, kept even when
+    /// `prev` is dropped at a gap: a miss is still seen, only not located.
+    last_usage: Option<(u64, u64)>,
     misses: Vec<LocatedMiss>,
     by_id: HashMap<String, usize>,
     /// Every main-thread response closed, hit or miss: its message id and
@@ -392,10 +401,18 @@ impl RequestChain {
                 {
                     return;
                 }
+                // A reply with no request waiting (its request line could
+                // not be read): the chain has a gap it cannot see, so the
+                // next miss must not be compared across it.
+                let usage = &a.message.usage;
+                let prior_usage = self.last_usage.replace((
+                    usage.cache_read_input_tokens,
+                    usage.cache_creation_input_tokens,
+                ));
                 let Some(request) = self.pending.take() else {
+                    self.prev = None;
                     return;
                 };
-                let usage = &a.message.usage;
                 let cur = Closed {
                     request,
                     message_id: a.message.id.clone(),
@@ -407,8 +424,8 @@ impl RequestChain {
                 self.responses
                     .push((cur.message_id.clone(), a.timestamp.clone()));
                 let reason = a.cache_miss_reason().map(|r| r.kind.clone());
-                let shrank = self.prev.as_ref().is_some_and(|p| {
-                    (p.cache_read + p.cache_creation).saturating_sub(cur.cache_read) >= MISS_TOKENS
+                let shrank = prior_usage.is_some_and(|(read, creation)| {
+                    (read + creation).saturating_sub(cur.cache_read) >= MISS_TOKENS
                 });
                 // `unavailable` says the API could not tell: a miss only if
                 // the prefix also shrank.
@@ -432,6 +449,9 @@ impl RequestChain {
                         turn,
                         at: a.timestamp.clone(),
                         tokens: cur.cache_creation,
+                        tokens_1h: usage.cache_creation.ephemeral_1h_input_tokens,
+                        tokens_5m: usage.cache_creation.ephemeral_5m_input_tokens,
+                        model: a.message.model.clone(),
                         cause,
                         api_reason: reason,
                         after_config_change: None,
@@ -463,6 +483,18 @@ impl RequestChain {
                     self.drops.insert(id, change_kinds);
                 }
             }
+            // A main-thread request line that did not parse: whatever is
+            // pending is not what the next reply answers.
+            Line::Unknown(v)
+                if v.get("type").and_then(serde_json::Value::as_str) == Some("api-request")
+                    && v.get("querySource")
+                        .and_then(serde_json::Value::as_str)
+                        .is_none_or(is_main_thread) =>
+            {
+                self.pending = None;
+                self.pending_prior = None;
+                self.last_sent = None;
+            }
             Line::System(s) if s.kind() == SystemKind::CompactBoundary => self.reset(),
             Line::ContinuedIn(_) => self.reset(),
             _ => {}
@@ -474,6 +506,7 @@ impl RequestChain {
         self.last_sent = None;
         self.pending_prior = None;
         self.prev = None;
+        self.last_usage = None;
     }
 
     pub fn misses(&self) -> &[LocatedMiss] {
@@ -498,6 +531,10 @@ impl RequestChain {
     /// Every closed main-thread response as (message id, timestamp).
     pub fn responses(&self) -> &[(String, Option<String>)] {
         &self.responses
+    }
+
+    pub fn misses_len(&self) -> usize {
+        self.misses.len()
     }
 
     pub fn misses_mut(&mut self) -> &mut [LocatedMiss] {
@@ -622,6 +659,27 @@ mod tests {
             to: Some("max".into()),
         };
         assert_eq!(p.compact(), "effort high→max");
+    }
+
+    /// A reply whose request line could not be read breaks the chain: the
+    /// next miss is never compared against the request before the gap.
+    #[test]
+    fn an_unread_request_breaks_the_chain() {
+        let c = run(&[
+            req("s1", 10, 2, "high", T0),
+            reply("a", 0, 40_000, T0, None),
+            // `keep` is not a number: the line is Line::Unknown.
+            parse(
+                json!({"type": "api-request", "querySource": "repl_main_thread", "keep": "x", "timestamp": T7}),
+            ),
+            reply("b", 40_000, 500, T7, None),
+            req("s1", 12, 1, "high", "2026-11-27T10:07:30Z"),
+            reply("c", 5_000, 30_000, "2026-11-27T10:07:30Z", None),
+        ]);
+        let m = &c.misses()[0];
+        assert_eq!(m.message_id, "c");
+        // Against `a` (7.5 min earlier) this would read "cache expired".
+        assert_eq!(m.cause, LocatedCause::Unlocated);
     }
 
     #[test]
