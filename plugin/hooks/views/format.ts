@@ -83,19 +83,40 @@ export function formatBytes(b: number): string {
 
 /** Dollars as the TUI's fmt::usd: `$4.37`, `$12.5`, `$137`, `$0.004`. */
 export function formatUsd(v: number): string {
-  if (v >= 100) return `$${v.toFixed(0)}`;
-  if (v >= 10) return `$${v.toFixed(1)}`;
-  if (v >= 0.01) return `$${v.toFixed(2)}`;
-  return `$${v.toFixed(3)}`;
+  if (v >= 100) return `$${rustFixed(v, 0)}`;
+  if (v >= 10) return `$${rustFixed(v, 1)}`;
+  if (v >= 0.01) return `$${rustFixed(v, 2)}`;
+  return `$${rustFixed(v, 3)}`;
 }
 
-/** Tokens as the TUI's fmt::tokens: `812`, `4.8k`, `42k`, `1.00M`. */
+/**
+ * `v` to `d` decimals as Rust's `{:.d}` prints it. Both round the exact
+ * binary value, so only an exact tie differs: JS takes the larger, Rust the
+ * even one. A tie is read off the exact digits (`toFixed(100)` is exact for
+ * every value the pane prints), never off `v * 10 ** d`, whose own rounding
+ * makes false ties (1.05 is a hair above, 1.15 a hair below).
+ */
+export function rustFixed(v: number, d: number): string {
+  if (!Number.isFinite(v) || Math.abs(v) >= 1e21) return v.toFixed(d);
+  const exact = Math.abs(v).toFixed(100);
+  const dot = exact.indexOf('.');
+  const tail = exact.slice(dot + 1 + d);
+  if (!/^50*$/.test(tail)) return v.toFixed(d);
+  // An exact tie: the digits kept, plus one step only when the last is odd.
+  const kept = d === 0 ? exact.slice(0, dot) : exact.slice(0, dot + 1 + d);
+  const sign = v < 0 ? '-' : '';
+  if (Number(kept[kept.length - 1]) % 2 === 0) return sign + kept;
+  const step = 10 ** -d;
+  return (Number(sign + kept) + (v < 0 ? -step : step)).toFixed(d);
+}
+
+/** Tokens as the TUI's fmt::tokens (a whole count): `812`, `4.8k`, `42k`, `1.00M`. */
 export function formatTokensTui(n: number): string {
-  const t = Math.max(0, Math.round(n));
-  if (t < 1000) return String(t);
-  if (t < 10_000) return `${(t / 1e3).toFixed(1)}k`;
-  if (t < 1_000_000) return `${Math.floor(t / 1000)}k`;
-  return `${(t / 1e6).toFixed(2)}M`;
+  const t = Math.max(0, Math.floor(n));
+  if (t <= 999) return String(t);
+  if (t <= 9_999) return `${rustFixed(t / 1e3, 1)}k`;
+  if (t <= 999_999) return `${Math.floor(t / 1000)}k`;
+  return `${rustFixed(t / 1e6, 2)}M`;
 }
 
 /** An age as the coach's `ago` (src/coach.rs): `42s`, `3m`, `1h05`. */

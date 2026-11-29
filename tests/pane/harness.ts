@@ -189,7 +189,7 @@ export type FakeExtras = {
     fills: string[];
     /** Every `$.prompt.fill` mode, in order (`replace` when left out, as the engine takes it). */
     fillModes: string[];
-    /** When set, what the person types right after a `$.prompt.read()` answers: the draft becomes it. */
+    /** When set, what the person types right after the next `$.prompt.read()` answers: the draft becomes it (once). */
     typedAfterRead: string | null;
     /** What the next fills answer (`isFilled`). */
     filled: boolean;
@@ -519,7 +519,10 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
       read: async (): Promise<PromptBox> => {
         if (engine.prompt.readFails) throw new Error('fakeEngine: prompt.read failed');
         const box = { text: engine.prompt.draft, cursor: engine.prompt.draft.length };
-        if (engine.prompt.typedAfterRead !== null) engine.prompt.draft = engine.prompt.typedAfterRead;
+        if (engine.prompt.typedAfterRead !== null) {
+          engine.prompt.draft = engine.prompt.typedAfterRead;
+          engine.prompt.typedAfterRead = null; // typed once
+        }
         return box;
       },
       // The return type is spelled so the body may read `engine` back (a

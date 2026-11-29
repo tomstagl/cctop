@@ -440,6 +440,42 @@ test('an answer to a query begun before a stop is dropped: the next start\'s fir
   assert.equal(model().query.summary, undefined, 'the answer predates the stop');
 });
 
+test('an older answer landing after a newer one of the same verb is dropped', async () => {
+  let answer: (r: ProcessRunResult) => void = () => {};
+  let calls = 0;
+  const scripts = binaryScripts();
+  scripts[`cctop query summary --session ${SESSION} --surface pane`] = () => {
+    calls += 1;
+    if (calls === 1) return new Promise<ProcessRunResult>((resolve) => (answer = resolve));
+    return Promise.resolve(ok(JSON.stringify({ which: 'newer' })));
+  };
+  const { poller, model } = bootPoller(scripts);
+  poller.start();
+  await settle();
+  await poller.queryNow('summary');
+  assert.deepEqual(model().query.summary, { which: 'newer' });
+  answer(ok(JSON.stringify({ which: 'older' })));
+  for (let i = 0; i < 5; i++) await settle();
+  assert.deepEqual(model().query.summary, { which: 'newer' }, 'the round\'s older answer does not overwrite it');
+});
+
+test('a round running when the pane closes asks nothing more and applies nothing after the stop', async () => {
+  let answer: (r: ProcessRunResult) => void = () => {};
+  const scripts = binaryScripts();
+  scripts[`cctop query summary --session ${SESSION} --surface pane`] = () => new Promise<ProcessRunResult>((resolve) => (answer = resolve));
+  const { $, poller, model } = bootPoller(scripts);
+  poller.start();
+  await settle();
+  const asked = queries($).length;
+  const ticks = model().queryAt;
+  poller.stop();
+  answer(ok(JSON.stringify(fixture('summary'))));
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(queries($).length, asked, 'no verb after the summary is queried');
+  assert.deepEqual(model().query, {}, 'nothing applied');
+  assert.equal(model().queryAt, ticks, 'no tick');
+});
+
 test('/clear between turns: the open pane follows the new id at the next turn, with no session.start', async () => {
   const { $, start, open, turnStart, turnComplete, render } = bootHooks(binaryScripts());
   await start();

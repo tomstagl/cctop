@@ -10,6 +10,7 @@ import { initialModel, reduce, type Action, type Model } from '../../plugin/hook
 import { register } from '../../plugin/hooks/pane';
 import {
   DRAFT_KEPT,
+  MIXED_FILL,
   FILLED_FIX,
   coachOf,
   compositionCells,
@@ -514,6 +515,18 @@ test('the Coach tab: the status line once per change, the fix card fills and nev
   assert.ok(!flat((await render(72)).rows).includes("It's in your prompt box"));
 });
 
+test('a copy whose settings file cannot be looked up still says where the text goes', async () => {
+  const { $ } = await boot(withNudge(A09));
+  $.session.root = async () => {
+    throw new Error('no root here');
+  };
+  $.ui.press('coach-now-0-copy');
+  await settle();
+  await settle();
+  assert.deepEqual($.ui.copies, ['Bash(gh api:*)']);
+  assert.ok($.ui.toasts.includes('cctop: copied Bash(gh api:*). Paste it under permissions.allow in .claude/settings.local.json'), JSON.stringify($.ui.toasts));
+});
+
 test('copy and open settings.json go through $.ui.copy and `open`/`xdg-open`; nothing writes the file', async () => {
   const { $ } = await boot(withNudge(A09));
   const project = '/home/user/project/.claude/settings.local.json';
@@ -603,13 +616,16 @@ test('a fill never replaces a draft: only an empty box is filled; a draft or an 
 
 test('the fill appends to the box it read empty: a draft typed between the read and the fill is kept', async () => {
   const raw = withNudge(A38);
-  const { $ } = await boot(raw);
+  const { $, render } = await boot(raw);
   $.prompt.typedAfterRead = 'typed meanwhile ';
   $.ui.press('coach-now-fix-0');
   await settle();
   await settle();
   assert.deepEqual($.prompt.fillModes, ['append']);
   assert.equal($.prompt.draft, `typed meanwhile ${A38.fix_prompt}`, 'the draft survives, the text after it');
+  // Mixed with what was typed: said so, and the card never says it is ready to send.
+  assert.ok($.ui.toasts.includes(MIXED_FILL), JSON.stringify($.ui.toasts));
+  assert.ok(!flat((await render(72)).rows).includes("It's in your prompt box"));
 });
 
 test('a snooze answered after /clear is the old session\'s: it is not taken into the new one', async () => {

@@ -12,6 +12,7 @@ import { IMAGE_MAX_CELLS, clipCells, drawPicture, fromBase64, toBase64, instanti
 import {
   PAIRS,
   SPARKLINE,
+  axisLabel,
   barKey,
   chartKey,
   dims,
@@ -20,6 +21,7 @@ import {
   overviewOf,
   pictureJobs,
   renderOverviewCharts,
+  tokens,
   sectionWidth,
   turnAreas,
   turnNumbers,
@@ -29,6 +31,7 @@ import {
   type Overview,
   type Pictures,
 } from '../../plugin/hooks/views/overview-charts';
+import { formatTokensTui, formatUsd } from '../../plugin/hooks/views/format';
 
 // The overview in the pane (mod-pane US-007) from `cctop query overview` on
 // fixture B (tests/pane/fixtures/overview-b.json) and on a synthetic 300-turn
@@ -631,4 +634,18 @@ test('a picked readout: a second press on its turn, or a new turn, brings the la
   assert.deepEqual(m.readouts, { cache: 5 });
   m = reduce(m, { type: 'turn.start', at: 1 });
   assert.deepEqual(m.readouts, {}, 'a new turn is the latest again');
+});
+
+test('numbers print as Rust prints them: exact ties to even, near-ties by their exact value', () => {
+  // Checked against src/ui/fmt.rs with rustc.
+  const cases: [number, string][] = [[1050, '1.1k'], [1150, '1.1k'], [1250, '1.2k'], [3250, '3.2k'], [9950, '9.9k'], [1_005_000, '1.00M'], [1_015_000, '1.01M'], [2_125_000, '2.12M']];
+  for (const [n, want] of cases) {
+    assert.equal(tokens(n), want, `tokens(${n})`);
+    assert.equal(formatTokensTui(n), want, `formatTokensTui(${n})`);
+  }
+  assert.equal(formatUsd(0.125), '$0.12');
+  assert.equal(formatUsd(10.25), '$10.2');
+  assert.equal(formatUsd(102.5), '$102');
+  assert.equal(formatUsd(103.5), '$104');
+  assert.equal(axisLabel('USD', 2.125), '$2.12');
 });

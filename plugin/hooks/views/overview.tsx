@@ -13,7 +13,7 @@
 // needs (FR-16). Inline placement (the classic renderer's few rows above the
 // prompt) is the strip: the status line, the coach's L1 line, the act line.
 import type { ElementTable, RenderElement } from 'claude-code';
-import { TESTED_WITH, UNSUPPORTED, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
+import { TESTED_WITH, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
 import { DASH, at, formatDuration, isMissing, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
 import { overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
@@ -484,7 +484,9 @@ function overviewBody(model: Model, el: ViewElements, columns: number, buttons: 
   const { Box } = el;
   const o = overviewOf(model.query.overview);
   if (o === null) {
-    const text = isSupported(model, 'overview') ? 'waiting for cctop query overview…' : `overview: ${UNSUPPORTED}`;
+    // Drawn only when the binary has the verb (an older one draws the
+    // dashboard's context rows instead): until it answers, a wait.
+    const text = 'waiting for cctop query overview…';
     return (
       <Box flexDirection="column">
         {textRow([dim(` ${text}`)], el, 'body_context')}
@@ -549,10 +551,13 @@ export function renderOverview(
   const acts = actRows(d, open, columns, bel, actions);
   const shown = d.bodies.find((b) => b.id === open) ?? d.bodies.find((b) => b.id === 'events') ?? d.bodies[0];
   // Over the charts the act line is pinned beneath them; over a body, above it.
-  if (shown?.id !== 'context') body.push(...acts);
+  // A binary without the overview verb draws body 1 as it did before it:
+  // the dashboard's own context rows.
+  const charts = shown?.id === 'context' && isSupported(model, 'overview');
+  if (!charts) body.push(...acts);
   if (shown !== undefined) {
     body.push(ruleRow(shown, model.keys, columns, bel, actions));
-    if (shown.id === 'context') body.push(overviewBody(model, el, columns, buttons, acts));
+    if (charts) body.push(overviewBody(model, el, columns, buttons, acts));
     else shown.rows.forEach((row, i) => body.push(textRow(row.length === 0 ? [seg('')] : fit(row, columns), el, i === 0 ? `body_${shown.id}` : undefined)));
   }
   return <Box flexDirection="column">{body}</Box>;

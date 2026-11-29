@@ -27,7 +27,7 @@ import { spoolText } from './breakdown';
 import { chartsDecision, drawPicture, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
-import { coachOf, copiedText, DRAFT_KEPT, openerFor, settingsPath, settingsScope, statusLine, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
+import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, statusLine, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows } from './views/agents';
@@ -725,7 +725,12 @@ function coachActions($: EngineInterface): CoachActions {
     openSettings: (kind) => openSettings($, kind),
     snooze: (rule) => snoozeRule($, rule, '--snooze'),
     gotIt: (rule) => snoozeRule($, rule, '--snooze-session'),
-    agents: () => selectView($, 'agents'),
+    // A card placed in the transcript is pressable while the pane is closed:
+    // then the press opens it on the agents view.
+    agents: () => {
+      if (model.open) selectView($, 'agents');
+      else openPane($, 'agents').catch((err: unknown) => $.ui.log(`cctop: open failed: ${String(err)}`));
+    },
     light: (light: LightId | 'none') => apply($, { type: 'coach.light', light }),
     next: (id) => apply($, { type: 'coach.next', id }),
     act: (id) => openAct($, id),
@@ -833,13 +838,23 @@ function fillPrompt($: EngineInterface, text: string): void {
         notice($, DRAFT_KEPT);
         return;
       }
-      return $.prompt.fill({ text, mode: 'append' }).then(({ isFilled }) => {
-        if (!isFilled) {
-          notice($, 'cctop: the prompt box is busy — the action was not filled');
-          return;
-        }
-        apply($, { type: 'coach.filled', text });
-      });
+      // `append`, so a draft typed after the read is never replaced; read
+      // once more, and a box holding more than the fill is the person's
+      // text with ours after it: no "it's in your prompt box, press Enter".
+      return $.prompt
+        .fill({ text, mode: 'append' })
+        .then(({ isFilled }) => (isFilled ? readPromptBox($) : undefined))
+        .then((after) => {
+          if (after === undefined) {
+            notice($, 'cctop: the prompt box is busy — the action was not filled');
+            return;
+          }
+          if (after !== null && after !== text) {
+            notice($, MIXED_FILL);
+            return;
+          }
+          apply($, { type: 'coach.filled', text });
+        });
     })
     .catch((err: unknown) => $.ui.log(`cctop: prompt.fill failed: ${String(err)}`));
 }
@@ -878,10 +893,20 @@ async function settingsFile($: EngineInterface, kind: SettingsKind): Promise<str
   return typeof home === 'string' && home !== '' ? settingsPath('user', '', home) : null;
 }
 
+// The copy first: a settings path that cannot be looked up (no session
+// root, no HOME) still gets the notice, naming the file the way a person
+// finds it by hand.
 function copySetting($: EngineInterface, text: string, kind: SettingsKind): void {
-  Promise.all([$.ui.copy({ text }), settingsFile($, kind)])
-    .then(([copied, path]) => {
-      notice($, copied.isCopied ? copiedText(text, kind, path ?? USER_SETTINGS) : `cctop: nothing was copied (${copied.reason})`);
+  $.ui
+    .copy({ text })
+    .then(async (copied) => {
+      if (!copied.isCopied) {
+        notice($, `cctop: nothing was copied (${copied.reason})`);
+        return;
+      }
+      const path = await settingsFile($, kind).catch(() => null);
+      const byHand = settingsScope(kind) === 'project' ? PROJECT_SETTINGS : USER_SETTINGS;
+      notice($, copiedText(text, kind, path ?? byHand));
     })
     .catch((err: unknown) => $.ui.log(`cctop: copy failed: ${String(err)}`));
 }

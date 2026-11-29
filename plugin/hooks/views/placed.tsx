@@ -38,11 +38,17 @@ export function missText(turn: number, cause: string, tokens: number | null, usd
   return `turn ${turn} · cache miss here: ${what}${written}${after === null ? '' : ', after a settings change'}`;
 }
 
-/** Every located miss of `cache.located_misses` with a turn, as `miss-<turn>` rows (an unlocated one has no cause to name). */
+/**
+ * Every located miss of `cache.located_misses` with a turn (an unlocated one
+ * has no cause to name). The first of a turn is `miss-<turn>`, a later one
+ * of the same turn `miss-<turn>-<k>` (k = 2, 3, …): the list only grows, in
+ * order, so each miss keeps its id from one summary to the next.
+ */
 export function missPlacements(summary: unknown): { id: string; row: PlacedRow }[] {
   const all = at(summary, 'cache', 'located_misses');
   if (!Array.isArray(all)) return [];
   const out: { id: string; row: PlacedRow }[] = [];
+  const seen = new Map<number, number>();
   for (const m of all) {
     const turn = at(m, 'turn');
     const kind = stringAt(at(m, 'located'), 'kind');
@@ -50,8 +56,10 @@ export function missPlacements(summary: unknown): { id: string; row: PlacedRow }
     const tokens = at(m, 'tokens', 'value');
     const usd = at(m, 'cost', 'value');
     const after = stringAt(m, 'after_config_change');
+    const k = (seen.get(turn) ?? 0) + 1;
+    seen.set(turn, k);
     out.push({
-      id: `miss-${turn}`,
+      id: k === 1 ? `miss-${turn}` : `miss-${turn}-${k}`,
       row: { kind: 'miss', turn, text: missText(turn, stringAt(at(m, 'located'), 'words') ?? stringAt(at(m, 'located'), 'detail') ?? '', typeof tokens === 'number' ? tokens : null, typeof usd === 'number' ? usd : null, after) },
     });
   }

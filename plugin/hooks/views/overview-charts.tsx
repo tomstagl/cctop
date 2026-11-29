@@ -20,7 +20,7 @@
 // pointer.
 import type { ElementTable, RenderElement } from 'claude-code';
 import type { Picture, PictureJob, RasterCells } from '../charts';
-import { at, stringAt } from './format';
+import { at, formatTokensTui, rustFixed, stringAt } from './format';
 import { ACCENT, THEME, dim, seg, textRow, width, type Line, type Seg } from './frame';
 
 /** Two columns from this many body columns; the pairs stack below (the TUI's `PAIRS`). */
@@ -196,25 +196,10 @@ export function chartSize(spec: ChartSpec, avail: number): [number, number] {
   return [a, rows];
 }
 
-/** `v` to `d` decimals as Rust's `{:.d}` prints it: ties to even. */
-function fixed(v: number, d: number): string {
-  const scaled = v * 10 ** d;
-  if (Number.isInteger(scaled * 2) && !Number.isInteger(scaled)) {
-    const down = Math.floor(scaled);
-    const even = down % 2 === 0 ? down : down + 1;
-    return (even / 10 ** d).toFixed(d);
-  }
-  return v.toFixed(d);
-}
+const fixed = rustFixed;
 
-/** Tokens as the TUI prints them (src/ui/fmt.rs `tokens`). */
-export function tokens(n: number): string {
-  const v = Math.max(0, Math.floor(n));
-  if (v <= 999) return String(v);
-  if (v <= 9_999) return `${fixed(v / 1e3, 1)}k`;
-  if (v <= 999_999) return `${Math.floor(v / 1000)}k`;
-  return `${fixed(v / 1e6, 2)}M`;
-}
+/** Tokens as the TUI prints them (src/ui/fmt.rs `tokens`): the pane's one formatter. */
+export const tokens = formatTokensTui;
 
 /** An axis label: tokens as `412k`, dollars compact past $100 (the TUI's `axis_label`). */
 export function axisLabel(unit: string, v: number): string {
