@@ -40,7 +40,8 @@ and prints the `claude plugin add …` line as a caveat.
 
 `Cargo.toml` carries the crates.io metadata (`description`, `license`,
 `repository`, `keywords`, `categories`, `readme`). The package is published
-as **`cctop-tui`**: the crates.io name `cctop` belongs to another project
+as **`cctop-tui`** (not yet published — until it is, the install line is
+`cargo install --git https://github.com/tomstagl/cctop cctop-tui`): the crates.io name `cctop` belongs to another project
 (flolep2607/cctop, unrelated). The library and the installed command are
 still `cctop` (`[lib]` and `[[bin]]` in `Cargo.toml`), so
 `cargo install cctop-tui` installs `cctop`. The repository is a

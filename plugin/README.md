@@ -15,7 +15,7 @@ Two skills, plus a docked pane on builds with function hooks:
 The binary first:
 
 ```
-brew install tomstagl/tap/cctop     # currently v0.10.0; or: cargo install cctop-tui
+brew install tomstagl/tap/cctop     # currently v0.10.0; or: cargo install --git https://github.com/tomstagl/cctop cctop-tui
 ```
 
 Then the plugin, from a local checkout or the marketplace entry:
