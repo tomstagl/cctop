@@ -134,7 +134,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "cctop"
+name = "cctop-charts"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "png",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tiny-skia",
+]
+
+[[package]]
+name = "cctop-tui"
 version = "0.10.0"
 dependencies = [
  "anyhow",
@@ -153,18 +165,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
-]
-
-[[package]]
-name = "cctop-charts"
-version = "0.1.0"
-dependencies = [
- "insta",
- "png",
- "serde",
- "serde_json",
- "sha2",
- "tiny-skia",
 ]
 
 [[package]]

@@ -21,7 +21,8 @@ git tag v0.1.0 && git push origin v0.1.0
    `HOMEBREW_TAP_TOKEN` (PAT with `contents: write` on the tap) are set;
 5. runs `cargo publish --workspace --dry-run --locked` (the real publish is
    manual: `cargo publish --workspace` with a crates.io token, which publishes
-   `cctop-charts` before `cctop`, in dependency order).
+   `cctop-charts` before `cctop-tui`, in dependency order). A dry run never
+   checks who owns a name on crates.io.
 
 ## Homebrew tap
 
@@ -38,8 +39,12 @@ and prints the `claude plugin add …` line as a caveat.
 ## cargo
 
 `Cargo.toml` carries the crates.io metadata (`description`, `license`,
-`repository`, `keywords`, `categories`, `readme`). The repository is a
-workspace: `cctop` depends on the chart renderer `crates/cctop-charts`, which
+`repository`, `keywords`, `categories`, `readme`). The package is published
+as **`cctop-tui`**: the crates.io name `cctop` belongs to another project
+(flolep2607/cctop, unrelated). The library and the installed command are
+still `cctop` (`[lib]` and `[[bin]]` in `Cargo.toml`), so
+`cargo install cctop-tui` installs `cctop`. The repository is a
+workspace: `cctop-tui` depends on the chart renderer `crates/cctop-charts`, which
 is published alongside it, so every publish step names `--workspace`
 (Cargo ≥ 1.90). `cargo publish --workspace --dry-run` passes locally and in CI. Package contents are trimmed by the `exclude` list
 in `Cargo.toml` (fixtures, brand assets, planning files stay out of the crate).
