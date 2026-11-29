@@ -16,7 +16,7 @@ import type { ElementTable, RenderElement } from 'claude-code';
 import { TESTED_WITH, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
 import { DASH, at, formatDuration, isMissing, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
-import { overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
+import { PALETTE, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
 
 /** The elements a view draws with, as `$.ui.resolve(e)` answers them. */
 export type ViewElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text'>;
@@ -119,6 +119,8 @@ export type Dashboard = {
   /** Nudges are shown this session; false on the control arm of the coach's own measurement (`cctop run --coach off|auto`). */
   exposed: boolean;
   lines: { l1: string; l2: string };
+  /** The session's model id, turn and length (`header.model`, `header.turn`, `header.elapsed`): the view bar's right end. */
+  facts: { model: string; turn: number | null; elapsed: string };
 };
 
 /** A tone as the binary tags it, to the pane's segment style: the series
@@ -215,7 +217,31 @@ export function dashboardOf(query: unknown): Dashboard | null {
     })),
     exposed: at(query, 'exposed') !== false,
     lines: { l1: stringAt(query, 'lines', 'l1') ?? '', l2: stringAt(query, 'lines', 'l2') ?? '' },
+    facts: {
+      model: stringAt(query, 'header', 'model') ?? '',
+      turn: typeof at(query, 'header', 'turn') === 'number' ? (at(query, 'header', 'turn') as number) : null,
+      elapsed: stringAt(query, 'header', 'elapsed') ?? '',
+    },
   };
+}
+
+/** `claude-opus-5-5` → `Opus 5.5`, `claude-sonnet-4-5-20250929` → `Sonnet 4.5`; any other id as it is. */
+export function modelName(id: string): string {
+  const parts = id.replace(/^claude-/, '').split('-');
+  if (parts.length > 1 && /^\d{8}$/.test(parts.at(-1) ?? '')) parts.pop();
+  const [family, ...version] = parts;
+  if (family === undefined || !/^[a-z]+$/.test(family) || version.length === 0 || !version.every((v) => /^\d+$/.test(v))) return id;
+  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${version.join('.')}`;
+}
+
+/** The view bar's right end (POC 7): `Opus 5.5 · turn 14 · 41m`, from the dashboard's header, else what the engine knows. */
+export function barFacts(model: Model): string {
+  const d = dashboardOf(model.query.dashboard);
+  const id = d?.facts.model || model.modelName || '';
+  const turn = d?.facts.turn ?? (model.turn.number > 0 ? model.turn.number : null);
+  const parts = [id === '' ? '' : modelName(id), turn === null ? '' : `turn ${turn}`, d?.facts.elapsed ?? ''].filter((p) => p !== '');
+  // A screen reader reads a lone `·` as a token: commas there.
+  return parts.join(model.sessionFacts?.isScreenReader === true ? ', ' : ' · ');
 }
 
 /** The line the pane draws on a binary whose object is another schema (FR-16). */
@@ -232,6 +258,8 @@ export type OverviewActions = {
   keys(keys: boolean): void;
   /** A turn number pressed under one of the overview's per-turn charts: show that turn's readout. */
   readout(chart: string, turn: number): void;
+  /** The nudge's `open in Coach` pressed: the Coach view. */
+  coach?(): void;
 };
 
 /** What body 1 draws its charts with: the full element table (Raster, Image) and the pictures pane.tsx rendered. */
@@ -490,7 +518,9 @@ function overviewBody(model: Model, el: ViewElements, columns: number, buttons: 
     return (
       <Box flexDirection="column">
         {textRow([dim(` ${text}`)], el, 'body_context')}
-        {pinned}
+        <Box flexDirection="column" paddingLeft={1}>
+          {pinned}
+        </Box>
       </Box>
     );
   }
@@ -507,9 +537,47 @@ function overviewBody(model: Model, el: ViewElements, columns: number, buttons: 
   });
 }
 
+/** The urgency word an act line's tag opens with (`NEXT · turn 8`), and its colour. */
+const URGENCY: Record<string, string> = { NOW: THEME.red, NEXT: THEME.yellow, LATER: ACCENT };
+
+/**
+ * The coach's nudge under the charts (POC 7): ` NOW ` in its colour,
+ * inverse, the nudge's short copy, `[ c  open in Coach ]` at the right — a
+ * press opens the Coach view. None while the coach is quiet.
+ */
+function nudgeRow(d: Dashboard, columns: number, el: OverviewElements, actions: OverviewActions | undefined): RenderElement | null {
+  if (d.act.nudge === null) return null;
+  const { Box, Button, Text } = el;
+  const word = d.act.tag.split(' · ')[0] ?? '';
+  const color = URGENCY[word];
+  const badge: Line = color === undefined ? [] : [seg(` ${word} `, { color, inverse: true, bold: true }), seg(' ')];
+  const text = d.act.short.filter((s) => s.text.trim() !== '▸');
+  const open = '[ c  open in Coach ]';
+  // Inside the charts' one-cell margin on either side.
+  const w = Math.max(1, columns - 2);
+  const room = Math.max(1, w - lineWidth(badge) - (columns >= ACT_TAIL ? width(open) + 2 : 0));
+  const line = fit(text.map((s) => ({ ...s, dim: false, bold: false })), room);
+  const gap = Math.max(1, w - lineWidth(badge) - lineWidth(line) - width(open));
+  if (columns < ACT_TAIL || actions?.coach === undefined) return textRow([...badge, ...line], el, 'advice_saving');
+  const coach = actions.coach;
+  return (
+    <Box key="advice_saving" flexDirection="row">
+      {textRow([...badge, ...line, seg(' '.repeat(gap))], el)}
+      <Button key="nudge-coach" label="open in Coach" plain onPress={() => coach()}>
+        <Text color={PALETTE.accent} bold>
+          {open}
+        </Text>
+      </Button>
+    </Box>
+  );
+}
+
 /**
  * Console: the header line, the six cells, the act line, the rule line and
- * the open body's rows. Inline placement draws the strip (renderInline).
+ * the open body's rows. Over the charts (a binary with the overview verb)
+ * the approved board's layout instead (POC 7): a blank row, the charts, the
+ * coach's nudge, the footer — the view bar carries the session's facts.
+ * Inline placement draws the strip (renderInline).
  */
 export function renderOverview(
   model: Model,
@@ -543,6 +611,14 @@ export function renderOverview(
   }
   const bel: OverviewElements = buttons?.el ?? { ...el, Button: el.Box as OverviewElements['Button'] };
   const actions = buttons?.actions;
+  if (isSupported(model, 'overview')) {
+    body.push(textRow([seg('')], el, 'session_status'));
+    // The workflow strip, verbatim, while a run is live.
+    if (d.workflow !== null) body.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));
+    const nudge = nudgeRow(d, columns, bel, actions);
+    body.push(overviewBody(model, el, columns, buttons, nudge === null ? [] : [nudge]));
+    return <Box flexDirection="column">{body}</Box>;
+  }
   const open = model.body;
   body.push(textRow(headerLine(d, columns), el, 'session_status'));
   // The workflow strip, verbatim, above the cells while a run is live (the TUI's row 2).
@@ -550,15 +626,12 @@ export function renderOverview(
   body.push(...cellRows(d, open, columns, bel, actions));
   const acts = actRows(d, open, columns, bel, actions);
   const shown = d.bodies.find((b) => b.id === open) ?? d.bodies.find((b) => b.id === 'events') ?? d.bodies[0];
-  // Over the charts the act line is pinned beneath them; over a body, above it.
   // A binary without the overview verb draws body 1 as it did before it:
   // the dashboard's own context rows.
-  const charts = shown?.id === 'context' && isSupported(model, 'overview');
-  if (!charts) body.push(...acts);
+  body.push(...acts);
   if (shown !== undefined) {
     body.push(ruleRow(shown, model.keys, columns, bel, actions));
-    if (charts) body.push(overviewBody(model, el, columns, buttons, acts));
-    else shown.rows.forEach((row, i) => body.push(textRow(row.length === 0 ? [seg('')] : fit(row, columns), el, i === 0 ? `body_${shown.id}` : undefined)));
+    shown.rows.forEach((row, i) => body.push(textRow(row.length === 0 ? [seg('')] : fit(row, columns), el, i === 0 ? `body_${shown.id}` : undefined)));
   }
   return <Box flexDirection="column">{body}</Box>;
 }

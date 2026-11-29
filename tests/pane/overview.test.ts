@@ -22,6 +22,7 @@ import {
   wrap,
   type OverviewActions,
 } from '../../plugin/hooks/views/overview';
+import { PALETTE } from '../../plugin/hooks/views/overview-charts';
 
 // Console (PRD dashboard-v2 §4) from the fixtures: `cctop query dashboard`
 // (schema 2) on fixture A (tests/pane/fixtures/dashboard.json) and fixture B
@@ -48,9 +49,11 @@ function build(opts: Options = {}): Model {
   if (opts.summary ?? true) actions.push({ type: 'query', verb: 'summary', data: fixture('summary') });
   const dash = opts.dashboard ?? true;
   if (dash !== false) actions.push({ type: 'query', verb: 'dashboard', data: dash === true ? fixture('dashboard') : dash });
-  // The bodies as the TUI opens Console (events, the way home): the TUI
-  // snapshots these rows are compared with. The pane's own default, the
-  // overview's charts, is tested below and in overview-charts.test.ts.
+  // A binary without the overview verb: the pane draws Console, the header,
+  // the cells and the bodies as the TUI opens it (events, the way home) —
+  // the TUI snapshots these rows are compared with. With the verb the
+  // Overview is the charts (POC 7), tested below and in overview-charts.test.ts.
+  actions.push({ type: 'verbs', verbs: ['summary', 'dashboard', 'coach', 'tools', 'files', 'agents', 'advice', 'events'] });
   actions.push({ type: 'overview.body', id: opts.body ?? 'events' });
   return actions.reduce(reduce, initialModel());
 }
@@ -308,10 +311,23 @@ test('every keyed metric row is a metric id from docs/metrics.md and colours are
   };
   visit(tree, false);
   assert.ok(texts > 20, `only ${texts} Texts`);
+  // One exception: the charts' own palette (overview-charts.tsx PALETTE),
+  // so a swatch is the colour of what it names in the picture.
+  const palette = /export const PALETTE[^}]*\}/;
   const dir = join(repo, 'plugin', 'hooks', 'views');
   for (const file of readdirSync(dir)) {
-    const src = readFileSync(join(dir, file), 'utf8');
+    const src = readFileSync(join(dir, file), 'utf8').replace(palette, '');
     assert.doesNotMatch(src, /['"`]#[0-9a-f]{3,8}\b|rgb\(|ansi256/i, `${file} uses a non-palette colour`);
+  }
+});
+
+test('the charts\' palette is the pictures\' own (crates/cctop-charts Theme::DARK)', () => {
+  const theme = readFileSync(join(repo, 'crates', 'cctop-charts', 'src', 'theme.rs'), 'utf8');
+  const dark = theme.slice(theme.indexOf('pub const DARK'), theme.indexOf('pub const CELLS'));
+  for (const [role, hex] of Object.entries(PALETTE)) {
+    const m = new RegExp(`\\b${role}: \\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\\)`).exec(dark);
+    assert.ok(m !== null, role);
+    assert.equal(hex.toUpperCase(), `#${m[1]}${m[2]}${m[3]}`, role);
   }
 });
 
@@ -438,25 +454,29 @@ test('the rules badge renders row-identical on both surfaces and is absent witho
 
 // Spec §5.2 / POC 7: the Overview opens on the charts (body 1), the act line
 // (the nudge) pinned under them above the footer; `0` still goes home.
-test('the Overview opens on the charts, the act line pinned under them above the footer', () => {
-  const model = [
+test('the Overview is the charts (POC 7): a blank row, the charts, the nudge under them above the footer', () => {
+  const base = [
     { type: 'binary', binary: 'present' },
     { type: 'query', verb: 'dashboard', data: fixture('dashboard-b') },
     { type: 'query', verb: 'overview', data: fixture('overview-b') },
   ].reduce((m, a) => reduce(m, a as Action), initialModel());
-  assert.equal(model.body, 'context');
-  const lines = raw(model, 105, 'dock', { open: () => undefined, keys: () => undefined, readout: () => undefined });
-  const rule = lines.findIndex((l) => l.startsWith('─── context '));
-  assert.ok(rule > 0, JSON.stringify(lines));
-  assert.ok(lines[rule + 1]?.startsWith(' Context window'), lines[rule + 1]);
-  const act = lines.findIndex((l) => l.startsWith(' ▸ '));
-  assert.ok(act > rule, `the act line is under the charts: ${act} > ${rule}`);
-  assert.equal(lines.at(-1), ' spent so far $18.75 · what this session would cost at API prices');
-  assert.ok(act < lines.length - 1);
-  // Before the overview arrives: the waiting line, the act line under it.
-  const waiting = raw(reduce(model, { type: 'query', verb: 'overview', data: null }), 105);
-  assert.equal(waiting[waiting.findIndex((l) => l.startsWith('─── context ')) + 1], ' waiting for cctop query overview…');
-  assert.ok(waiting.at(-1)?.startsWith(' ') && waiting.some((l) => l.startsWith(' ▸ ')));
+  // Whatever body Console last had open.
+  for (const model of [base, reduce(base, { type: 'overview.body', id: 'limits' })]) {
+    const pressed: string[] = [];
+    const lines = raw(model, 105, 'dock', { open: () => undefined, keys: () => undefined, readout: () => undefined, coach: () => pressed.push('coach') });
+    assert.equal(lines[0], '', JSON.stringify(lines.slice(0, 3)));
+    assert.ok(lines[1]?.startsWith(' Context window'), lines[1]);
+    assert.ok(!lines.some((l) => l.startsWith('─── ') || l.includes('0: home')), 'no Console rule line');
+    // The nudge: its urgency, its short copy, the way to the Coach view.
+    const nudge = lines.findIndex((l) => l.startsWith('  LATER  A shell command blocked the turn for 9:09'));
+    assert.ok(nudge > 1 && nudge < lines.length - 1, JSON.stringify(lines.slice(-4)));
+    assert.ok(lines[nudge]!.includes('open in Coach'), lines[nudge]);
+    assert.equal(lines.at(-1), ' spent so far $18.75 at API prices');
+  }
+  // Before the overview arrives: the waiting line, the nudge under it.
+  const waiting = raw(reduce(base, { type: 'query', verb: 'overview', data: null }), 105);
+  assert.equal(waiting[1], ' waiting for cctop query overview…');
+  assert.ok(waiting.some((l) => l.startsWith('  LATER  ')));
 });
 
 // A surface without Raster and Image (no terminal table): the pictures are

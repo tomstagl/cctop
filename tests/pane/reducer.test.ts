@@ -236,7 +236,7 @@ test('turn.complete records the context size for the sparkline, capped at HISTOR
   const withDashboard = reduce(withSummary, { type: 'query', verb: 'dashboard', data: fixture('dashboard') });
   const opened = reduce(withDashboard, { type: 'overview.body', id: 'context' });
   const waiting = renderToText(renderOverview({ ...opened, binary: 'present' }, fakeElements(new Map()), 80, 'dock', T0), 80);
-  assert.ok(waiting.some((r) => r.startsWith('─── context ')), JSON.stringify(waiting));
+  assert.ok(!waiting.some((r) => r.startsWith('─── ')), JSON.stringify(waiting));
   assert.ok(waiting.includes(' waiting for cctop query overview…'), JSON.stringify(waiting));
   const drawn = reduce(opened, { type: 'query', verb: 'overview', data: fixture('overview-b') });
   const lines = renderToText(renderOverview({ ...drawn, binary: 'present' }, fakeElements(new Map()), 80, 'dock', T0), 80);

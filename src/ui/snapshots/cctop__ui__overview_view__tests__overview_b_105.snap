@@ -1,0 +1,52 @@
+---
+source: src/ui/overview_view.rs
+expression: text(&lines)
+---
+ Context window  142k of 1M · 14 %                                                  per /context, 2m ago
+ Good  Plenty of room: 857k free.
+
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ■ system + tools 41k  ■ memory + skills 4.8k  ■ conversation 42k  free 877k  ■ reserve 33k
+                                                                                       auto-compact 567k
+ 1M
+
+                                                                                 ▄▄▄▄▄▄
+      ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀ ▀▄▀▄▀▀▀▀▀▀▀▀▀▀▀▄▀ ▀ ▀ ▀ ▀ ▀ ▀
+ 500k                                                               ▄▄▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄
+                                                    ▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄
+         ▄▄▄▄▄▄▄▄▄▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄▀
+ 0    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+      turn 1                                                                              6 · now · 142k
+ ───────────────────────────────────────────────────────────────────────────────────────────────────────
+ Spend                  $18.75 · ≈ $19.76 in an hour│Cost per turn                       ≈ $2.07 typical
+ Good  $0.02 a minute. Two jumps: a costly turn in  │Good  Turns cost about $2.07 each. Do: keep
+       turn 2 ($5.95) and a costly turn in turn 4   │      unrelated tasks apart with /clear; turns get
+       ($9.26). Do: /clear between unrelated tasks  │      dearer as the context grows.
+       to keep it that way.                         │
+                                                    │
+ $24                                                │$10           ▄▄
+         ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀▀▀│              ▀▀
+        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│              ▀▀
+        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│        ▀▀    ▀▀
+ $12   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│        ▀▀    ▀▀
+       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│        ▀▀    ▀▀
+      ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│     ▀▀ ▀▀    ▀▀ ▄▄
+ $0   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│$0   ▀▀ ▀▀ ▄▄ ▀▀ ▀▀ ▄▄
+      0 min                                  626 min│     1  2  3  4  5  6
+ ● turn 2 · costly turn $5.95                       │Turn 6 · $0.36. A normal turn.
+ ● turn 4 · costly turn $9.26                       │
+ ───────────────────────────────────────────────────────────────────────────────────────────────────────
+ Prompt cache                            reused 99 %│Tool calls per turn                       140 calls
+ Good  Reused 99 %. Do: reply within 1 hour so the  │Good  140 calls, 2 failed. Do: ask Claude to
+       cache stays warm.                            │      search (grep) before it reads whole files.
+                                                    │
+ ▀▀ ▀▀ ▀▀ ▀▀ ▀▀ ▀▀                                  │        Bash ▀▀▀▀▀▀▀▀▀▀▀▀  78
+ ▀▀ ▀▀ ▀▀ ▀▀ ▀▀ ▀▀                                  │        Read ▀▀▀▀▀▀▀▀▀▀▀▀  30
+ 1  2  3  4  5  6                                   │        Edit ▀▀▀▀▀▀▀▀▀▀▀▀  29
+ stays warm ≈ 1 hour  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│AskUserQues… ▀▀▀▀▀▀▀▀▀▀▀▀  1
+                                                    │  TaskUpdate ▀▀▀▀▀▀▀▀▀▀▀▀  1
+                                                    │       other ▀▀▀▀▀▀▀▀▀▀▀▀  1
+                                                    │             1         6
+                                                    │turn →   brighter = more calls   ■ failed
+ ───────────────────────────────────────────────────────────────────────────────────────────────────────
+ spent so far $18.75 at API prices

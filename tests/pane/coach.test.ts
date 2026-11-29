@@ -178,7 +178,7 @@ test('every moment parses; the state line and the light rows are the object\'s s
   }
   const waiting = coachOf(moment('waiting'))!;
   assert.equal(waiting.stateLine, '◆ WAITING 4:00 · Claude asked a question');
-  assert.ok(waiting.footer.startsWith('spent so far ') && waiting.footer.endsWith(' · what this session would cost at API prices'), waiting.footer);
+  assert.ok(waiting.footer.startsWith('spent so far ') && waiting.footer.endsWith(' at API prices'), waiting.footer);
   const cold = coachOf(moment('cold'))!;
   assert.equal(cold.lights[1].text, 'cold · 193k re-write');
   assert.equal(highestLight(cold), 'context');

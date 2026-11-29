@@ -113,7 +113,10 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
 pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme, fill: AreaFill) {
     let (w, h, u) = (cv.w, cv.h, cv.u);
     let margin = 2.0 * u;
-    let px = |x: f64| (frac(x, &spec.x).clamp(0.0, 1.0) as f32) * w;
+    // The right edge keeps a dot's radius clear: `now` and a compaction at
+    // the last turn are whole dots, not halves (POC 7).
+    let inset = 5.0 * u;
+    let px = |x: f64| (frac(x, &spec.x).clamp(0.0, 1.0) as f32) * (w - inset);
     let py = |y: f64| (h - margin) - (frac(y, &spec.y).clamp(0.0, 1.0) as f32) * (h - 2.0 * margin);
     // A series' line and the area under it, down to the bottom edge.
     let shape = |points: &[Point]| -> Option<(Vec<Xy>, Vec<Xy>)> {

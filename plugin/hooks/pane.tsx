@@ -32,8 +32,8 @@ import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './vi
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows } from './views/agents';
 import { renderView } from './views/index';
-import { badgesLine, header, type OverviewActions } from './views/overview';
-import { maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
+import { barFacts, type OverviewActions } from './views/overview';
+import { PALETTE, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
 
 // Re-exported so the checked-in `$` contract's own version (US-009) has one
 // source (`model.ts`, already imported by both this file and the views) and
@@ -360,6 +360,7 @@ function overviewActions($: EngineInterface): OverviewActions {
     open: (id) => apply($, { type: 'overview.body', id }),
     keys: (keys) => apply($, { type: 'overview.keys', keys }),
     readout: (chart, turn) => apply($, { type: 'overview.readout', chart, turn }),
+    coach: () => selectView($, 'coach'),
   };
 }
 
@@ -1394,7 +1395,7 @@ function viewBar(
   const { Box, Text, Button } = el;
   const lines: RenderElement[][] = [
     [
-      <Text wrap="truncate" bold>
+      <Text wrap="truncate" color={PALETTE.accent} bold>
         {BAR_LEAD}
       </Text>,
     ],
@@ -1445,18 +1446,15 @@ function viewBar(
       used += (used === 0 ? 0 : 2) + back.length + 2;
     }
   }
-  // The `bin · shim · hooks 2.1.273` badges after the tabs, when they fit:
-  // Console's header is the object's, identical on both surfaces.
-  const badges = badgesLine(header(model, 0).badges);
-  const badgesWidth = badges.reduce((n, b) => n + b.text.length, 0);
-  if (used + 2 + badgesWidth <= columns) {
+  // The session's facts right-aligned after the tabs, when they fit
+  // (POC 7): `Opus 5.5 · turn 14 · 41m`.
+  const facts = barFacts(model);
+  if (facts !== '' && used + 2 + facts.length <= columns) {
     lines.at(-1)?.push(
-      <Text wrap="truncate">{'  '}</Text>,
-      ...badges.map((b) => (
-        <Text wrap="truncate" color={b.color} dimColor={b.dim}>
-          {b.text}
-        </Text>
-      )),
+      <Text wrap="truncate">{' '.repeat(columns - used - facts.length)}</Text>,
+      <Text wrap="truncate" dimColor>
+        {facts}
+      </Text>,
     );
   }
   return (
