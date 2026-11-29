@@ -14,7 +14,7 @@ pane; **never print dashboard output into the conversation**.
 1. Check the binary: `command -v cctop`. If missing, stop and tell the user:
 
    ```
-   brew install tomstagl/tap/cctop     # or: cargo install cctop
+   brew install tomstagl/tap/cctop     # or: cargo install cctop-tui
    ```
 
 2. First run only — if `~/.cctop/installed` does not exist, ask once:

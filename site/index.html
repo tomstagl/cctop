@@ -297,7 +297,7 @@ tr:target td{background:var(--spot-soft)}
       <li><span>Runs in</span><span>tmux, zellij, WezTerm, Kitty, iTerm2 — or no multiplexer at all in the docked panel.</span></li>
       <li><span>Reads</span><span>What Claude Code already writes under <code>~/.claude</code>, plus the process tree. It changes nothing about your session.</span></li>
       <li><span>Sends</span><span>Nothing. No account, no telemetry, no model call.</span></li>
-      <li><span>Install</span><span><span class="install"><code id="install-line">brew install tomstagl/tap/cctop</code><button id="copy" type="button" hidden>copy</button></span><span class="also">or <code>cargo install cctop</code> · then <code>claude plugin add tomstagl/cctop</code> and type <code>/cctop</code></span></span></li>
+      <li><span>Install</span><span><span class="install"><code id="install-line">brew install tomstagl/tap/cctop</code><button id="copy" type="button" hidden>copy</button></span><span class="also">or <code>cargo install cctop-tui</code> · then <code>claude plugin add tomstagl/cctop</code> and type <code>/cctop</code></span></span></li>
     </ul>
     <figure>
       <div class="plate">
@@ -514,7 +514,7 @@ prices</pre></div><figcaption><b>Fig. 3</b>The Coach view of the docked panel: t
     <span class="note"><b>Undo</b><code>cctop uninstall</code> restores your settings from the backup it made.</span></div>
   <div class="body">
     <h2>Four lines, then <code style="font-size:.9em">/cctop</code></h2>
-    <pre class="block">brew install tomstagl/tap/cctop           <span class="c"># currently v0.10.0; or: cargo install cctop</span>
+    <pre class="block">brew install tomstagl/tap/cctop           <span class="c"># currently v0.10.0; or: cargo install cctop-tui</span>
 claude plugin marketplace add tomstagl/cctop
 claude plugin install cctop               <span class="c"># adds /cctop and cctop-insights</span>
 /cctop                                     <span class="c"># opens the dashboard: panel or terminal split</span></pre>

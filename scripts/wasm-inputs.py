@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """SHA-256 of what charts.wasm is built from: the cctop-charts manifest and
-sources, and Cargo.lock without cctop's own entry (its version moves on
+sources, and Cargo.lock without cctop's own entry (package `cctop-tui`) (its version moves on
 every release and does not reach the wasm), the root Cargo.toml's
 [profile.wasm] block and the RUSTFLAGS="..." of the Makefile's wasm recipe
 (both change the bytes without touching the crate). Prints the hex digest.
@@ -17,7 +17,7 @@ for f in sorted(files, key=lambda p: p.relative_to(root).as_posix()):
     h.update(data)
 blocks = (root / "Cargo.lock").read_text().split("\n\n")
 lock = "\n\n".join(
-    b for b in blocks if not b.lstrip("\n").startswith('[[package]]\nname = "cctop"\n')
+    b for b in blocks if not b.lstrip("\n").startswith('[[package]]\nname = "cctop-tui"\n')
 ).encode()
 h.update(f"Cargo.lock\0{len(lock)}\0".encode())
 h.update(lock)

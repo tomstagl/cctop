@@ -49,7 +49,7 @@ fn sources_hash() -> String {
         .split("\n\n")
         .filter(|b| {
             !b.trim_start_matches('\n')
-                .starts_with("[[package]]\nname = \"cctop\"\n")
+                .starts_with("[[package]]\nname = \"cctop-tui\"\n")
         })
         .collect::<Vec<_>>()
         .join("\n\n");

@@ -1,5 +1,7 @@
 [package]
-name = "cctop"
+# crates.io's `cctop` is another project's (flolep2607/cctop); this one is
+# published as `cctop-tui`. The library and the command keep the name cctop.
+name = "cctop-tui"
 version = "0.10.0"
 edition = "2021"
 rust-version = "1.85"
@@ -10,6 +12,14 @@ readme = "README.md"
 keywords = ["claude", "tui", "dashboard", "terminal"]
 categories = ["command-line-utilities", "development-tools"]
 exclude = ["brand/", "fixtures/", "ralph/", "tasks/", "docs/verification/", "site/", "plugin/", ".github/", "scripts/", "packaging/"]
+
+[lib]
+name = "cctop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cctop"
+path = "src/main.rs"
 
 [workspace]
 members = [".", "crates/cctop-charts"]
