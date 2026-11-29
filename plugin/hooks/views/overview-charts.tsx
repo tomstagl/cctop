@@ -1,10 +1,12 @@
-// The overview in the pane (mod-pane US-007): Console's body 1 drawn from
-// `cctop query overview`, the way the TUI draws it (src/ui/overview_view.rs):
-// context across the width, then spend beside cost per turn, then the cache
-// beside the tool calls, stacked below PAIRS columns, the footer last. The
-// sizes are the TUI's for the same width — `layout`, `dims`, `chartSize` and
-// `maxTurnsFor` mirror its functions — so a chart the person sees in the pane
-// is the chart the TUI draws, cell for cell (row identity).
+// The overview in the pane (mod-pane US-007): the Overview view drawn from
+// `cctop query overview` row for row as the approved Ghostty board lays it
+// out (POC 7) and as the TUI draws it (src/ui/overview_view.rs): context
+// across the width, then spend beside cost per turn, then the cache beside
+// the tool calls — one `│` between, the heads of a pair padded so both
+// charts start on one row — stacked below PAIRS columns, the footer last.
+// The sizes are the TUI's for the same width — `layout`, `dims`,
+// `chartSize` and `maxTurnsFor` mirror its functions — so a chart the person
+// sees in the pane is the chart the TUI draws, cell for cell (row identity).
 //
 // Every chart is a picture placed on whole cells: an `Image` (a PNG from
 // charts.wasm) or a `Raster` (cells), as the session's picture-or-cells
@@ -28,7 +30,11 @@ export const PAIRS = 100;
 /** Below this many body columns every chart is one row of cells (spec §5.2). */
 export const SPARKLINE = 60;
 /** The y-axis labels' least column beside a chart. */
-const GUTTER = 6;
+const GUTTER = 5;
+/** The heat map's per-tool totals beside it: two cells of gap, four digits (the TUI's `TOTALS`). */
+export const TOTALS = 6;
+/** Where a rebuild's cause and habit start, after `turn 11 ` (the TUI's `PREVENT_INDENT`). */
+const PREVENT_INDENT = 8;
 /** Cells a turn takes in a per-turn chart when the turns are few: two for the mark, one of gap. */
 const TURN_CELLS = 3;
 /** The cache countdown bar's widest. */
@@ -44,6 +50,9 @@ export type Axis = { from: number; to: number; unit: string };
 export type ChartSpec = { kind: string; x: Axis; y: Axis; series: { name: string }[] };
 export type Readout = { x: number; text: string };
 export type Legend = { role: string; text: string };
+export type AxisMark = { x: number; text: string; role: string };
+export type Marker = { kind: string; x: number; role: string };
+export type Threshold = { name: string; y: number };
 export type Prevent = { turn: number; cause: string; tokens: number; habit: string };
 export type Level = 'good' | 'watch' | 'act';
 export type Chart = {
@@ -59,6 +68,11 @@ export type Chart = {
   readouts: Readout[];
   legend: Legend[];
   barLegend: Legend[];
+  /** The x axis' labels after its first value (`6 · now · 142k`), each at its `x`. */
+  axis: AxisMark[];
+  /** The spec's markers and thresholds as the view reads them (the jumps' key, the threshold's name). */
+  markers: Marker[];
+  thresholds: Threshold[];
   prevent: Prevent[];
   fallback: RasterCells | undefined;
   barFallback: RasterCells | undefined;
@@ -120,6 +134,15 @@ export function overviewOf(query: unknown): Overview | null {
         : [],
       legend: legendOf(at(c, 'legend')),
       barLegend: legendOf(at(c, 'bar_legend')),
+      axis: Array.isArray(at(c, 'axis'))
+        ? (at(c, 'axis') as unknown[]).map((m) => ({ x: num(at(m, 'x')), text: stringAt(m, 'text') ?? '', role: stringAt(m, 'role') ?? 'dim' }))
+        : [],
+      markers: Array.isArray(at(c, 'spec', 'markers'))
+        ? (at(c, 'spec', 'markers') as unknown[]).map((m) => ({ kind: stringAt(m, 'kind') ?? '', x: num(at(m, 'x')), role: stringAt(m, 'role') ?? 'fg' }))
+        : [],
+      thresholds: Array.isArray(at(c, 'spec', 'thresholds'))
+        ? (at(c, 'spec', 'thresholds') as unknown[]).map((t) => ({ name: stringAt(t, 'name') ?? '', y: num(at(t, 'y')) }))
+        : [],
       prevent: Array.isArray(at(c, 'prevent'))
         ? (at(c, 'prevent') as unknown[]).map((p) => ({
             turn: num(at(p, 'turn')),
@@ -137,14 +160,13 @@ export function overviewOf(query: unknown): Overview | null {
 
 // --------------------------------------------------------------------- sizes
 
-/** The screen split: context across `inner` cells, the pairs in `left` and `right` from PAIRS columns, else stacked. The TUI's `layout`. */
+/** The screen split: context across `inner` cells, the pairs in `left` and `right` with a one-cell rule between from PAIRS columns, else stacked. The TUI's `layout`. */
 export type Layout = { inner: number; two: boolean; left: number; right: number; sparkline: boolean };
 
 export function layout(columns: number): Layout {
   const inner = Math.max(1, columns - 2);
-  // The rule between the columns takes three cells.
-  const left = Math.floor(Math.max(0, inner - 3) / 2);
-  return { inner, two: columns >= PAIRS, left, right: Math.max(0, inner - 3) - left, sparkline: columns < SPARKLINE };
+  const left = Math.floor(Math.max(0, inner - 1) / 2);
+  return { inner, two: columns >= PAIRS, left, right: Math.max(0, inner - 1) - left, sparkline: columns < SPARKLINE };
 }
 
 /** The cells a chart's section is drawn in (the TUI's `Layout::section_width`). */
@@ -155,11 +177,11 @@ export function sectionWidth(l: Layout, id: string): number {
   return l.inner;
 }
 
-/** The turns a per-turn chart keeps at this width: two cells a turn beside the heat map's names (the TUI's `build`). */
+/** The turns a per-turn chart keeps at this width: two cells a turn beside the heat map's names and totals (the TUI's `max_turns`). */
 export function maxTurnsFor(columns: number): number {
   const l = layout(columns);
   const narrowest = l.two ? l.right : l.inner;
-  return Math.max(1, Math.floor(Math.max(0, narrowest - (NAME_MAX + 1)) / 2));
+  return Math.max(1, Math.floor(Math.max(0, narrowest - (NAME_MAX + 1 + TOTALS)) / 2));
 }
 
 /** The turns a per-turn chart's x axis spans. */
@@ -186,13 +208,13 @@ export function defaultSize(spec: ChartSpec): [number, number] {
   }
 }
 
-/** The cells a chart takes beside its axis labels: the whole width, except a per-turn chart, three cells a turn when the turns are few. */
+/** The cells a chart takes beside its axis labels: the whole width, except a per-turn chart, three cells a turn when the turns are few, and the heat map, two a turn beside its totals. */
 export function chartSize(spec: ChartSpec, avail: number): [number, number] {
   const a = Math.min(MAX_COLS, Math.max(1, avail));
   const [, rows] = defaultSize(spec);
   const n = turnsIn(spec);
   if (spec.kind === 'bars' || spec.kind === 'pills') return [Math.max(1, Math.min(a, n * TURN_CELLS)), rows];
-  if (spec.kind === 'heat') return [Math.max(1, Math.min(a, n * 2)), rows];
+  if (spec.kind === 'heat') return [Math.max(1, Math.min(Math.max(0, a - TOTALS), n * 2)), rows];
   return [a, rows];
 }
 
@@ -201,22 +223,25 @@ const fixed = rustFixed;
 /** Tokens as the TUI prints them (src/ui/fmt.rs `tokens`): the pane's one formatter. */
 export const tokens = formatTokensTui;
 
-/** An axis label: tokens as `412k`, dollars compact past $100 (the TUI's `axis_label`). */
+/** An axis label: tokens as `412k` or `1M`, dollars without cents when whole, compact past $100 (the TUI's `axis_label`). */
 export function axisLabel(unit: string, v: number): string {
-  if (unit === 'tokens') return tokens(v);
+  if (unit === 'tokens') {
+    const s = tokens(v);
+    return s.endsWith('M') && s.includes('.') ? `${s.slice(0, -1).replace(/0+$/, '').replace(/\.$/, '')}M` : s;
+  }
   if (unit === 'USD') {
     if (v === 0) return '$0';
     if (v >= 1000) return `$${fixed(v / 1000, 1)}k`;
-    if (v >= 100) return `$${fixed(v, 0)}`;
+    if (v >= 100 || Number.isInteger(v)) return `$${fixed(v, 0)}`;
     return `$${fixed(v, 2)}`;
   }
   return fixed(v, 0);
 }
 
-/** The top, middle and bottom labels of a chart's y axis. */
+/** The top, middle and bottom labels of a chart's y axis: the middle one on a tall chart, never on the bars. */
 function yLabels(spec: ChartSpec, rows: number): [string, string, string] {
   const y = spec.y;
-  return [axisLabel(y.unit, y.to), rows >= 6 ? axisLabel(y.unit, (y.from + y.to) / 2) : '', axisLabel(y.unit, y.from)];
+  return [axisLabel(y.unit, y.to), rows >= 6 && spec.kind !== 'bars' ? axisLabel(y.unit, (y.from + y.to) / 2) : '', axisLabel(y.unit, y.from)];
 }
 
 /** `s` cut to `max` characters with `…`, as the TUI's `fmt::clip` (zero keeps the ellipsis). */
@@ -247,9 +272,15 @@ export function dims(c: Chart, w: number, sparkline = false): Dims {
 export const chartKey = (id: string): string => `chart-${id}`;
 export const barKey = (id: string): string => `chart-${id}-bar`;
 
-/** The cache countdown's width: what is left beside its note, at most COUNTDOWN. */
+/** `stays warm` and how long, apart: the countdown row's two styles. */
+function countdownParts(note: string): [string, string] {
+  return note.startsWith('stays warm ') ? ['stays warm ', note.slice('stays warm '.length)] : ['', note];
+}
+
+/** The cache countdown's width: what is left beside its label and two cells, at most COUNTDOWN. */
 function countdownWidth(note: string, w: number): number {
-  return Math.min(COUNTDOWN, Math.max(1, w - width(`${note} `)));
+  const [lead, rest] = countdownParts(note);
+  return Math.min(COUNTDOWN, Math.max(1, w - width(`${lead}${rest}  `)));
 }
 
 /** Every picture the overview draws at `columns`, at the size it is drawn: what pane.tsx renders off the render hook. */
@@ -283,18 +314,24 @@ export type ChartsActions = {
 };
 
 /**
- * A legend swatch's style by the role it names: the pane draws in the
- * theme's four colours and no hex (views/frame.tsx), so the series steps
- * s0 / s1 / s2 go by weight — dim, plain, bold — as Console's bars do.
+ * A role's colour: the pictures' own palette (crates/cctop-charts
+ * Theme::DARK, POC 7), so a swatch is the colour of what it names.
  */
-const ROLE_STYLE: Record<string, Omit<Seg, 'text'>> = {
-  accent: { color: ACCENT },
-  ok: { color: THEME.green },
-  warn: { color: THEME.yellow },
-  crit: { color: THEME.red },
-  dim: { dim: true },
-  s0: { dim: true },
-  s2: { bold: true },
+export const PALETTE: Record<string, string> = {
+  accent: '#4CC2C2',
+  ok: '#5FC77E',
+  warn: '#E2B04A',
+  crit: '#E5605E',
+  s0: '#7FA8C9',
+  s1: '#B48CE0',
+  s2: '#4CC2C2',
+};
+
+const ROLE_STYLE = (role: string): Omit<Seg, 'text'> => {
+  if (role === 'dim') return { dim: true };
+  if (role === 'fg') return {};
+  const color = PALETTE[role];
+  return color === undefined ? {} : { color };
 };
 
 const LEVEL: Record<Level, { label: string; color: string }> = {
@@ -344,63 +381,136 @@ type Ctx = {
 };
 
 const textBlock = (line: Line, ctx: Ctx, key?: string): Block => ({ el: textRow(line.length === 0 ? [seg('')] : line, ctx.el, key), rows: 1 });
+const blankBlock = (ctx: Ctx): Block => textBlock([], ctx);
 
-/** `Title  figure`, the note (or the "last N turns" label) right-aligned when it fits. */
+/**
+ * The title row. Context: `Title  figure` with the note right-aligned. The
+ * others: `Title` with the figure (and a "last N turns" label) right-aligned,
+ * the cache's figure in its verdict's colour (the TUI's `title_line`).
+ */
 function titleLine(c: Chart, w: number): Line {
-  // The cache's note (the countdown) is drawn once, beside its bar.
-  const right = (c.id === 'cache' ? null : c.note) ?? c.label ?? '';
-  const figure = clipChars(c.figure, Math.max(0, w - (width(c.title) + 2)));
-  const used = width(c.title) + 2 + width(figure);
-  const shown = width(right) + 2 + used <= w ? right : '';
-  const gap = Math.max(0, w - (used + width(shown)));
-  return [seg(c.title, { bold: true }), seg('  '), seg(figure, { color: ACCENT }), seg(' '.repeat(gap)), dim(shown)];
+  const title = width(c.title);
+  if (c.id === 'context') {
+    const right = c.note ?? '';
+    const figure = clipChars(c.figure, Math.max(0, w - (title + 2)));
+    const used = title + 2 + width(figure);
+    const shown = width(right) + 2 + used <= w ? right : '';
+    const gap = Math.max(0, w - (used + width(shown)));
+    return [seg(c.title, { bold: true }), seg('  '), seg(figure, { color: PALETTE.accent! }), seg(' '.repeat(gap)), dim(shown)];
+  }
+  const right = clipChars(c.label === null ? c.figure : `${c.figure} · ${c.label}`, Math.max(0, w - (title + 2)));
+  const gap = Math.max(0, w - (title + width(right)));
+  const style: Omit<Seg, 'text'> = c.id === 'cache' ? { color: LEVEL[c.verdict.level].color } : { dim: true };
+  return [seg(c.title, { bold: true }), seg(' '.repeat(gap)), seg(right, style)];
 }
 
-/** `Good` / `Watch` / `Act` in its colour, the sentence, the `Do:` bold, wrapped under the word. */
+/** `Good` / `Watch` / `Act` bold in its colour, two cells, the sentence, the `Do:` bold, wrapped under the sentence. */
 function verdictLines(c: Chart, w: number): Line[] {
   const level = LEVEL[c.verdict.level];
-  const segs: Seg[] = [seg(`${level.label} `, { color: level.color }), seg(c.verdict.text)];
+  const segs: Seg[] = [seg(level.label, { color: level.color, bold: true }), seg('  '), seg(c.verdict.text)];
   if (c.verdict.todo !== null) segs.push(seg(' '), seg(c.verdict.todo, { bold: true }));
-  return wrap(segs, w, width(level.label) + 1);
+  return wrap(segs, w, width(level.label) + 2);
 }
 
-/** `■ text` per entry, the swatch in the chart's colour, wrapped at `w`; an entry longer than the row is clipped. */
-function legendLines(items: Legend[], w: number): Line[] {
+/** A key's entry: its glyph (`■`, or `●` for a marker on the line) and what it says. */
+type KeyItem = { glyph: string; legend: Legend };
+
+/** The entries of a key wrapped at `w`, `sep` cells apart: the swatch in its colour, a dim entry as its text alone; an entry longer than the row is clipped (the TUI's `key_lines`). */
+function keyLines(items: KeyItem[], w: number, sep: number): Line[] {
   const rows: Line[] = [[]];
   let used = 0;
-  for (const l of items) {
-    const text = clipChars(l.text, Math.max(0, w - 2));
-    const n = 2 + width(text);
-    if (used > 0 && used + 2 + n > w) {
+  for (const { glyph, legend } of items) {
+    const swatch = legend.role !== 'dim';
+    const lead = swatch ? 2 : 0;
+    const text = clipChars(legend.text, Math.max(0, w - lead));
+    const n = lead + width(text);
+    if (used > 0 && used + sep + n > w) {
       rows.push([]);
       used = 0;
     }
     const row = rows.at(-1)!;
     if (used > 0) {
-      row.push(seg('  '));
-      used += 2;
+      row.push(seg(' '.repeat(sep)));
+      used += sep;
     }
-    row.push(seg('■', ROLE_STYLE[l.role] ?? {}), dim(` ${text}`));
+    if (swatch) row.push(seg(glyph, ROLE_STYLE(legend.role)), dim(` ${text}`));
+    else row.push(dim(text));
     used += n;
   }
   return rows.filter((r) => r.length > 0);
 }
 
-/** The turn numbers' places under a per-turn chart: where each fits (the TUI's `turn_numbers`). */
+const legendItems = (ls: Legend[]): KeyItem[] => ls.map((legend) => ({ glyph: '■', legend }));
+
+/** The spend chart's key: a `●` per jump on the line, as its readout words it, then the legend (a budget, a spend limit). */
+export function spendKey(c: Chart): KeyItem[] {
+  const out: KeyItem[] = [];
+  for (const m of c.markers) {
+    if (m.kind !== 'jump') continue;
+    const r = c.readouts.find((x) => x.x === m.x);
+    if (r !== undefined) out.push({ glyph: '●', legend: { role: m.role, text: r.text } });
+  }
+  return [...out, ...legendItems(c.legend)];
+}
+
+/** The turn numbers' places under a per-turn chart: every turn where it fits, or on the heat map the first, every fifth and the last (the TUI's `turn_number_places`). */
 export function turnNumbers(spec: ChartSpec, cols: number): { at: number; label: string; turn: number }[] {
   const n = turnsIn(spec);
   const first = Math.floor(spec.x.from);
+  const last = first + n - 1;
+  const sparse = spec.kind === 'heat';
   const out: { at: number; label: string; turn: number }[] = [];
   let used = 0;
   for (let i = 0; i < n; i++) {
+    const turn = first + i;
+    if (sparse && !(turn === first || turn === last || turn % 5 === 0)) continue;
     const at = Math.floor((i * cols) / n);
-    const label = String(first + i);
-    if (!(at > used || (at === 0 && used === 0))) continue;
-    used = at;
-    if (at + label.length <= cols) {
-      out.push({ at, label, turn: first + i });
-      used += label.length + 1;
+    const label = String(turn);
+    // On the heat map the last turn's label wins over a fifth's it would touch.
+    if (sparse && turn === last && used > 0 && at < used + 1) {
+      const prev = out.pop();
+      if (prev !== undefined) used = prev.at;
     }
+    if ((at < used && used > 0) || at + label.length > cols) continue;
+    used = at + label.length + 1;
+    out.push({ at, label, turn });
+  }
+  return out;
+}
+
+/** The x axis' labels under a time chart: its first value, then the object's marks at their `x`, one at the end right-aligned (the TUI's `axis_places`). */
+export function axisPlaces(c: Chart, cols: number): { at: number; text: string; role: string }[] {
+  const x = c.spec.x;
+  const first = x.unit === 'min' ? `${axisLabel(x.unit, x.from)} min` : `${x.unit} ${axisLabel(x.unit, x.from)}`;
+  const atEnd = (v: number): boolean => v >= x.to - 1e-9;
+  const marks = c.axis.map((m) => ({ ...m }));
+  if (!marks.some((m) => atEnd(m.x))) {
+    const end = axisLabel(x.unit, x.to);
+    marks.push({ x: x.to, text: x.unit === 'min' ? `${end} min` : end, role: 'dim' });
+  }
+  // The end first: it is placed whatever else fits (a stable sort, as Rust's).
+  marks.sort((a, b) => Number(!atEnd(a.x)) - Number(!atEnd(b.x)));
+  const out = [{ at: 0, text: first, role: 'dim' }];
+  const span = Math.max(x.to - x.from, Number.MIN_VALUE);
+  for (const m of marks) {
+    const len = width(m.text);
+    if (len > cols) continue;
+    const start = atEnd(m.x) ? cols - len : Math.min(Math.round(((m.x - x.from) / span) * Math.max(0, cols - 1)), cols - len);
+    const clear = out.every((p) => {
+      const e = p.at + width(p.text);
+      return start >= e + 2 || start + len + 2 <= p.at;
+    });
+    if (clear) out.push({ at: start, text: m.text, role: m.role });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+function axisRow(c: Chart, indent: number, cols: number): Line {
+  const out: Line = [seg(' '.repeat(indent))];
+  let used = 0;
+  for (const p of axisPlaces(c, cols)) {
+    out.push(seg(' '.repeat(p.at - used)), seg(p.text, ROLE_STYLE(p.role)));
+    used = p.at + width(p.text);
   }
   return out;
 }
@@ -475,31 +585,32 @@ function pictureEl(key: string, cols: number, rows: number, alt: string, ctx: Ct
   return { el: <Raster key={key} columns={p.cols} rows={p.rows} cells={p.cells} />, cols: p.cols, rows: p.rows };
 }
 
-/** The chart's cells beside its label column. */
-function chartBand(c: Chart, d: Dims, labels: string[], ctx: Ctx): { block: Block; cols: number } {
+/** The chart's cells beside its label column, and what follows them on each row (the heat map's totals). */
+function chartBand(c: Chart, d: Dims, labels: string[], ctx: Ctx, after: string[] = []): { block: Block; cols: number } {
   const { Box, Text } = ctx.el;
   const alt = c.readouts.at(-1)?.text ?? `${c.title} ${c.figure}`;
   const pic = pictureEl(chartKey(c.id), d.cols, d.rows, alt, ctx);
-  const gutter =
-    d.gutter > 0 ? (
-      <Box flexDirection="column" width={d.gutter} flexShrink={0}>
-        {Array.from({ length: pic.rows }, (_, i) => (
-          <Box key={`axis-${c.id}-${i}`}>
-            <Text wrap="truncate" dimColor>
-              {(labels[i] ?? '').padEnd(d.gutter)}
-            </Text>
-          </Box>
-        ))}
-      </Box>
-    ) : null;
+  const column = (lines: string[], w: number, key: string): RenderElement => (
+    <Box key={key} flexDirection="column" width={w} flexShrink={0}>
+      {Array.from({ length: pic.rows }, (_, i) => (
+        <Box key={`${key}-${i}`}>
+          <Text wrap="truncate" dimColor>
+            {(lines[i] ?? '').padEnd(w)}
+          </Text>
+        </Box>
+      ))}
+    </Box>
+  );
+  const totals = Math.max(0, ...after.map((t) => width(t)));
   return {
     block: {
       el: (
         <Box flexDirection="row" height={pic.rows}>
-          {gutter}
+          {d.gutter > 0 ? column(labels, d.gutter, `axis-${c.id}`) : null}
           <Box key={`plot-${c.id}`} width={pic.cols} height={pic.rows} flexShrink={0} position="relative">
             {pic.el}
           </Box>
+          {totals > 0 ? column(after, totals, `after-${c.id}`) : null}
         </Box>
       ),
       rows: pic.rows,
@@ -508,53 +619,45 @@ function chartBand(c: Chart, d: Dims, labels: string[], ctx: Ctx): { block: Bloc
   };
 }
 
-/** The y labels per row of a chart with an axis column: top, middle, bottom. */
+/** The y labels per row of a chart with an axis column: top, middle (half way down), bottom. */
 function axisColumn(c: Chart, rows: number): string[] {
   const [top, mid, bottom] = yLabels(c.spec, rows);
   const last = rows - 1;
-  return Array.from({ length: rows }, (_, i) => (i === 0 ? top : i === last ? bottom : i === Math.floor(last / 2) ? mid : ''));
+  return Array.from({ length: rows }, (_, i) => (i === 0 ? top : i === last ? bottom : i === Math.ceil(last / 2) ? mid : ''));
 }
 
-/** The x axis' ends under a time chart: `turn 1 … 6`, `min 0 … 626`. */
-function xAxisLine(c: Chart, gutter: number, cols: number): Line {
-  const x = c.spec.x;
-  const from = `${x.unit} ${axisLabel(x.unit, x.from)}`;
-  const to = axisLabel(x.unit, x.to);
-  const gap = Math.max(0, cols - (width(from) + width(to)));
-  return [seg(' '.repeat(gutter)), dim(`${from}${' '.repeat(gap)}${to}`)];
-}
-
-/** The readout lines a text takes: wrapped dim under the chart, at most two rows. */
+/** The readout lines a text takes: wrapped under the chart, at most two rows. */
 function readoutLines(text: string, w: number): Line[] {
-  return wrap([dim(text)], w, 2).slice(0, 2);
+  return wrap([seg(text)], w, 2).slice(0, 2);
+}
+
+/** The readouts a per-turn chart reveals: one per turn shown, the latest when none is picked. */
+function turnReadouts(c: Chart): Readout[] {
+  const n = turnsIn(c.spec);
+  const first = Math.floor(c.spec.x.from);
+  return c.readouts.filter((r) => r.x >= first && r.x < first + n && Number.isInteger(r.x));
+}
+
+function padded(lines: Line[], rows: number, w: number): string[] {
+  return Array.from({ length: rows }, (_, i) => (lines[i] ?? []).map((s) => s.text).join('').padEnd(w).slice(0, Math.max(w, 0)));
 }
 
 /**
- * The readout under a chart: the turn the person picked (a turn number's
- * press) or the latest. Over a per-turn chart, one hidden Box per turn laid
- * over it, revealed while its turn column is hovered.
+ * Rows `base` with each turn's readout laid over them, hidden until its turn
+ * column is hovered (a turn number's press pins one as the base instead).
  */
-function readoutBlock(c: Chart, w: number, ctx: Ctx, hover: boolean): Block | null {
-  if (c.readouts.length === 0) return null;
+function overlaid(c: Chart, base: Line[], w: number, ctx: Ctx, key: string, cap?: number): Block {
   const { Box, Text } = ctx.el;
-  const picked = ctx.readouts[c.id];
-  const shown = c.readouts.find((r) => r.x === picked) ?? c.readouts.at(-1)!;
-  const base = readoutLines(shown.text, w);
-  if (!hover) return { el: <Box flexDirection="column">{base.map((l, i) => textRow(l, ctx.el, `readout-${c.id}-row-${i}`))}</Box>, rows: base.length };
-  const n = turnsIn(c.spec);
-  const first = Math.floor(c.spec.x.from);
-  const turns = c.readouts.filter((r) => r.x >= first && r.x < first + n && Number.isInteger(r.x));
-  const rows = Math.max(base.length, ...turns.map((r) => readoutLines(r.text, w).length));
-  const padded = (lines: Line[]): string[] =>
-    Array.from({ length: rows }, (_, i) => (lines[i] ?? []).map((s) => s.text).join('').padEnd(w).slice(0, Math.max(w, 0)));
+  const turns = turnReadouts(c);
+  const rows = cap ?? Math.max(base.length, ...turns.map((r) => readoutLines(r.text, w).length));
   return {
     el: (
-      <Box key={`readout-${c.id}`} flexDirection="column" height={rows} position="relative">
-        {Array.from({ length: rows }, (_, i) => textRow(base[i] ?? [seg('')], ctx.el, `readout-${c.id}-row-${i}`))}
+      <Box key={key} flexDirection="column" height={rows} position="relative">
+        {Array.from({ length: rows }, (_, i) => textRow(base[i] ?? [seg('')], ctx.el, `${key}-row-${i}`))}
         {turns.map((r) => (
-          <Box key={`readout-${c.id}-${r.x}`} position="absolute" top={0} left={0} width={w} height={rows} flexDirection="column" display="none" hover={{ scope: turnScope(c.id, r.x), display: 'flex' }}>
-            {padded(readoutLines(r.text, w)).map((line, i) => (
-              <Box key={`readout-${c.id}-${r.x}-${i}`}>
+          <Box key={`${key}-${r.x}`} position="absolute" top={0} left={0} width={w} height={rows} flexDirection="column" display="none" hover={{ scope: turnScope(c.id, r.x), display: 'flex' }}>
+            {padded(readoutLines(r.text, w), rows, w).map((line, i) => (
+              <Box key={`${key}-${r.x}-${i}`}>
                 <Text wrap="truncate">{line}</Text>
               </Box>
             ))}
@@ -563,6 +666,40 @@ function readoutBlock(c: Chart, w: number, ctx: Ctx, hover: boolean): Block | nu
       </Box>
     ),
     rows,
+  };
+}
+
+/** The readout picked by a turn number's press, else the latest: the cost chart's row. */
+function shownReadout(c: Chart, ctx: Ctx): Readout | undefined {
+  const picked = ctx.readouts[c.id];
+  return c.readouts.find((r) => r.x === picked) ?? c.readouts.at(-1);
+}
+
+/**
+ * The cache's readouts: nothing on the screen until a turn column is
+ * hovered or pressed, then that turn's sentence in the flow under the
+ * countdown (beside the taller heat map, so the pair does not move).
+ */
+function hiddenReadouts(c: Chart, w: number, ctx: Ctx): Block | null {
+  const { Box, Text } = ctx.el;
+  const turns = turnReadouts(c);
+  if (turns.length === 0) return null;
+  const picked = ctx.readouts[c.id];
+  return {
+    el: (
+      <Box key={`readout-${c.id}`} flexDirection="column">
+        {turns.map((r) => (
+          <Box key={`readout-${c.id}-${r.x}`} flexDirection="column" {...(r.x === picked ? {} : { display: 'none' as const, hover: { scope: turnScope(c.id, r.x), display: 'flex' as const } })}>
+            {readoutLines(r.text, w).map((l, i) => (
+              <Box key={`readout-${c.id}-${r.x}-${i}`}>
+                <Text wrap="truncate">{l.map((s) => s.text).join('')}</Text>
+              </Box>
+            ))}
+          </Box>
+        ))}
+      </Box>
+    ),
+    rows: turns.some((r) => r.x === picked) ? readoutLines(turns.find((r) => r.x === picked)!.text, w).length : 0,
   };
 }
 
@@ -576,63 +713,68 @@ function lines(ls: Line[], ctx: Ctx): Block[] {
   return ls.map((l) => textBlock(l, ctx));
 }
 
-function head(c: Chart, w: number, ctx: Ctx): Block[] {
-  return [textBlock(titleLine(c, w), ctx, c.verdict.metricId ?? undefined), ...lines(verdictLines(c, w), ctx)];
+/** A section's head (title and verdict) and body (what follows the blank row), apart so a pair can align its bodies. */
+type Section = { head: Block[]; body: Block[] };
+
+function head(c: Chart, w: number, wrapW: number, ctx: Ctx): Block[] {
+  return [textBlock(titleLine(c, w), ctx, c.verdict.metricId ?? undefined), ...lines(verdictLines(c, wrapW), ctx)];
 }
 
-/** A chart with its y axis on the left, the x axis' ends (or the turn numbers) under it. */
-function axisChart(c: Chart, w: number, ctx: Ctx, numbers: boolean): Block[] {
+/** A chart with its y axis on the left. */
+function axisChart(c: Chart, w: number, ctx: Ctx): { block: Block; d: Dims; cols: number } {
   const d = dims(c, w, ctx.sparkline);
   const band = chartBand(c, d, axisColumn(c, d.rows), ctx);
-  const out = [band.block];
-  out.push(numbers ? numbersRow(c, d.gutter, band.cols, ctx) : textBlock(xAxisLine(c, d.gutter, band.cols), ctx));
-  return out;
+  return { block: band.block, d, cols: band.cols };
 }
 
-function contextSection(c: Chart, w: number, ctx: Ctx): Block[] {
-  const out = head(c, w, ctx);
+function contextBody(c: Chart, w: number, ctx: Ctx): Block[] {
+  const out: Block[] = [];
   if (c.bar !== null) {
     const alt = c.barLegend.map((l) => l.text).join(' · ') || ' ';
     const bar = pictureEl(barKey(c.id), Math.min(MAX_COLS, Math.max(1, w)), 1, alt, ctx);
     out.push({ el: bar.el, rows: bar.rows });
-    out.push(...lines(legendLines(c.barLegend, w), ctx));
+    out.push(...lines(keyLines(legendItems(c.barLegend), w, 2), ctx));
   }
-  out.push(...lines(legendLines(c.legend, w), ctx));
-  out.push(...axisChart(c, w, ctx, false));
-  const r = readoutBlock(c, w, ctx, false);
-  if (r !== null) out.push(r);
+  // The threshold's name right-aligned above the chart (`auto-compact 967k`).
+  const mark = clipChars(c.thresholds.map((t) => `${t.name} ${axisLabel(c.spec.y.unit, t.y)}`).join(' · '), w);
+  out.push(textBlock([seg(' '.repeat(Math.max(0, w - width(mark)))), seg(mark, ROLE_STYLE('warn'))], ctx));
+  const chart = axisChart(c, w, ctx);
+  out.push(chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols), ctx));
+  out.push(...lines(keyLines(legendItems(c.legend), w, 2), ctx));
   return out;
 }
 
-function spendSection(c: Chart, w: number, ctx: Ctx): Block[] {
-  return [...head(c, w, ctx), ...lines(legendLines(c.legend, w), ctx), ...axisChart(c, w, ctx, false)];
+function spendBody(c: Chart, w: number, ctx: Ctx): Block[] {
+  const chart = axisChart(c, w, ctx);
+  return [chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols), ctx), ...lines(keyLines(spendKey(c), w, 2), ctx)];
 }
 
-function costSection(c: Chart, w: number, ctx: Ctx): Block[] {
-  const out = [...head(c, w, ctx), ...lines(legendLines(c.legend, w), ctx), ...axisChart(c, w, ctx, true)];
-  const r = readoutBlock(c, w, ctx, true);
-  if (r !== null) out.push(r);
+function costBody(c: Chart, w: number, ctx: Ctx): Block[] {
+  const chart = axisChart(c, w, ctx);
+  const out = [chart.block, numbersRow(c, chart.d.gutter, chart.cols, ctx)];
+  const shown = shownReadout(c, ctx);
+  if (shown !== undefined) out.push(overlaid(c, readoutLines(shown.text, w), w, ctx, `readout-${c.id}`));
+  out.push(...lines(keyLines(legendItems(c.legend), w, 2), ctx));
   return out;
 }
 
-function cacheSection(c: Chart, w: number, ctx: Ctx): Block[] {
-  const out = [...head(c, w, ctx), ...lines(legendLines(c.legend, w), ctx)];
+function cacheBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const d = dims(c, w, ctx.sparkline);
   const band = chartBand(c, d, [], ctx);
-  out.push(band.block, numbersRow(c, 0, band.cols, ctx));
-  const r = readoutBlock(c, w, ctx, true);
-  if (r !== null) out.push(r);
+  const out = [band.block, numbersRow(c, 0, band.cols, ctx), ...lines(keyLines(legendItems(c.legend), w, 2), ctx)];
   if (c.note !== null && c.bar !== null) {
     const { Box } = ctx.el;
-    const label = `${c.note} `;
+    const [lead, rest] = countdownParts(c.note);
     const bar = pictureEl(barKey(c.id), countdownWidth(c.note, w), 1, c.note, ctx);
-    out.push({ el: <Box flexDirection="row">{textRow([dim(label)], ctx.el)}{bar.el}</Box>, rows: 1 });
+    out.push({ el: <Box flexDirection="row">{textRow([dim(lead), seg(rest, { bold: true }), seg('  ')], ctx.el)}{bar.el}</Box>, rows: 1 });
   }
+  const hidden = hiddenReadouts(c, w, ctx);
+  if (hidden !== null) out.push(hidden);
   if (c.prevent.length > 0) {
-    out.push(textBlock([], ctx), textBlock([{ text: 'How to avoid each rebuild', dim: true, bold: true }], ctx));
+    out.push(blankBlock(ctx), textBlock([{ text: 'How to avoid each rebuild', dim: true, bold: true }], ctx));
     for (const p of c.prevent) {
       const headText = `turn ${p.turn}`;
-      const indent = Math.max(9, width(headText) + 1);
+      const indent = Math.max(PREVENT_INDENT, width(headText) + 1);
       out.push(textBlock([seg(headText, { color: THEME.red }), seg(' '.repeat(indent - width(headText))), dim(clipChars(`${p.cause} · ${tokens(p.tokens)}`, Math.max(0, w - indent)))], ctx));
       out.push(textBlock([seg(' '.repeat(indent)), seg(clipChars(p.habit, Math.max(0, w - indent)))], ctx));
     }
@@ -640,45 +782,58 @@ function cacheSection(c: Chart, w: number, ctx: Ctx): Block[] {
   return out;
 }
 
-function toolsSection(c: Chart, w: number, ctx: Ctx): Block[] {
-  const out = [...head(c, w, ctx), ...lines(legendLines(c.legend, w), ctx)];
+/** A tool's calls over the turns shown, beside its row of the heat map (the TUI's `heat_total`). */
+export function heatTotal(s: { points?: { y: number }[] }): string {
+  return String(Math.round((s.points ?? []).reduce((n, p) => n + Math.max(0, p.y), 0)));
+}
+
+function toolsBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const d = dims(c, w, ctx.sparkline);
   const names = c.spec.series.map((s) => clipChars(s.name, NAME_MAX));
   const labels = d.gutter === 0 ? [] : names.map((n) => `${n.padStart(d.gutter - 1)} `);
-  const band = chartBand(c, d, labels, ctx);
-  out.push(band.block, numbersRow(c, d.gutter, band.cols, ctx));
-  const r = readoutBlock(c, w, ctx, true);
-  if (r !== null) out.push(r);
+  const room = w - (d.gutter + d.cols);
+  const totals = ctx.sparkline ? [] : c.spec.series.map((s) => heatTotal(s as { points?: { y: number }[] })).map((t) => (room >= 2 + t.length ? `  ${t}` : ''));
+  const band = chartBand(c, d, labels, ctx, totals);
+  const key = keyLines(legendItems(c.legend), w, 3);
+  const out = [band.block, numbersRow(c, d.gutter, band.cols, ctx)];
+  // Over the key's own rows: the pair does not grow under the pointer.
+  if (key.length > 0) out.push(overlaid(c, key, w, ctx, `readout-${c.id}`, key.length));
   return out;
 }
 
-function section(c: Chart, w: number, ctx: Ctx): Block[] {
+function section(c: Chart, w: number, wrapW: number, ctx: Ctx): Section {
+  const h = head(c, w, wrapW, ctx);
   switch (c.id) {
     case 'context':
-      return contextSection(c, w, ctx);
+      return { head: h, body: contextBody(c, w, ctx) };
     case 'spend':
-      return spendSection(c, w, ctx);
+      return { head: h, body: spendBody(c, w, ctx) };
     case 'cost_per_turn':
-      return costSection(c, w, ctx);
+      return { head: h, body: costBody(c, w, ctx) };
     case 'cache':
-      return cacheSection(c, w, ctx);
+      return { head: h, body: cacheBody(c, w, ctx) };
     default:
-      return toolsSection(c, w, ctx);
+      return { head: h, body: toolsBody(c, w, ctx) };
   }
 }
 
+/** A section stacked: its head, a blank row, its body. */
+const stacked = (s: Section, ctx: Ctx): Block[] => [...s.head, blankBlock(ctx), ...s.body];
+
 const rule = (w: number): Line => [dim('─'.repeat(w))];
 
-/** Two sections side by side, ` │ ` between them as tall as the taller. */
-function pair(a: Block[], b: Block[], l: Layout, ctx: Ctx): Block {
+/** Two sections side by side, a one-cell `│` between as tall as the taller; the heads padded to one height so both bodies start on one row. */
+function pair(a: Section, b: Section, l: Layout, ctx: Ctx): Block {
   const { Box } = ctx.el;
-  const left = column(a, ctx, l.left);
-  const right = column(b, ctx, l.right);
+  const heads = Math.max(a.head.length, b.head.length);
+  const aligned = (s: Section): Block[] => [...s.head, ...Array.from({ length: heads + 1 - s.head.length }, () => blankBlock(ctx)), ...s.body];
+  const left = column(aligned(a), ctx, l.left);
+  const right = column(aligned(b), ctx, l.right);
   const rows = Math.max(left.rows, right.rows);
   const sep = column(
-    Array.from({ length: rows }, () => textBlock([dim(' │ ')], ctx)),
+    Array.from({ length: rows }, () => textBlock([dim('│')], ctx)),
     ctx,
-    3,
+    1,
   );
   return {
     el: (
@@ -695,7 +850,7 @@ function pair(a: Block[], b: Block[], l: Layout, ctx: Ctx): Block {
 /** What the overview body draws with: the elements, the pictures pane.tsx rendered, the picked readouts, the presses. */
 export type OverviewChartsInput = {
   el: ChartElements;
-  /** Rows pinned under the charts, above the footer: Console's act line (the nudge). */
+  /** Rows pinned under the charts, above the footer: the coach's nudge. */
   pinned?: RenderElement[];
   pictures?: Pictures;
   readouts?: Record<string, number>;
@@ -711,7 +866,7 @@ export function renderOverviewCharts(o: Overview, columns: number, input: Overvi
   const out: Block[] = [];
   const context = by('context');
   if (context !== undefined) {
-    out.push(...section(context, l.inner, ctx), textBlock(rule(l.inner), ctx));
+    out.push(...stacked(section(context, l.inner, l.inner, ctx), ctx), textBlock(rule(l.inner), ctx));
   }
   for (const [ida, idb] of [
     ['spend', 'cost_per_turn'],
@@ -720,12 +875,13 @@ export function renderOverviewCharts(o: Overview, columns: number, input: Overvi
     const a = by(ida);
     const b = by(idb);
     if (a === undefined || b === undefined) continue;
-    if (l.two) out.push(pair(section(a, l.left, ctx), section(b, l.right, ctx), l, ctx));
-    else out.push(...section(a, l.inner, ctx), textBlock([], ctx), ...section(b, l.inner, ctx));
+    // The left verdict keeps a cell clear of the rule.
+    if (l.two) out.push(pair(section(a, l.left, Math.max(1, l.left - 1), ctx), section(b, l.right, l.right, ctx), l, ctx));
+    else out.push(...stacked(section(a, l.inner, l.inner, ctx), ctx), blankBlock(ctx), ...stacked(section(b, l.inner, l.inner, ctx), ctx));
     out.push(textBlock(rule(l.inner), ctx));
   }
   for (const p of input.pinned ?? []) out.push({ el: p, rows: 1 });
-  // Wrapped, never cut: one row from 66 columns, as the TUI draws it.
+  // Wrapped, never cut, as the TUI draws it.
   out.push(...lines(wrap([dim(o.footer)], l.inner, 0), ctx));
   return (
     <Box flexDirection="column" paddingLeft={1}>

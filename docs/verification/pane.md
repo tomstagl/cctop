@@ -895,13 +895,40 @@ hooks are off or before its module is accepted.
     Setup: as item 47 or 48, body 1 open, a session with five or more
     turns.
     Expected: moving the pointer over a turn's column of cost per turn,
-    the cache strip or the tool-call heat map shows that turn's readout in
-    the row under the chart (`Turn 4 · $9.26. A costly turn …`), and the
-    latest turn's readout comes back when the pointer leaves. Clicking a
+    the cache strip or the tool-call heat map shows that turn's readout:
+    in cost per turn's readout row (`Turn 4 · $9.26. A costly turn …`),
+    over the heat map's key row, and for the cache under its countdown
+    (beside the taller heat map, so the pair does not move); the latest
+    turn's readout comes back when the pointer leaves. Clicking a
     turn number under the chart pins that turn's readout, also in a
     terminal that reports no pointer movement. Record whether the hover
     areas, drawn over the picture, take the pointer in Ghostty and in
     Terminal.app.
+    Claude Code version:
+    Result: pending
+
+55. **The Overview looks like the approved Ghostty board (POC 7).**
+    Setup: Ghostty, `font-family = JetBrains Mono`, `font-size = 13`,
+    `adjust-cell-height = 23%`; a session with ten or more turns; the pane
+    dragged to 103 columns or wider (two columns from 100), then again at
+    the default dock width.
+    Expected: the view bar reads `cctop  Coach  Overview  …` with
+    `Opus 5.5 · turn N · elapsed` at its right; no Console header, cells or
+    rule line, one blank row, then the board's rows: `Context window` with
+    the figure in teal and the note at the right; the verdict's word bold
+    in its colour, two cells, the sentence; the rounded composition bar
+    and one row of grouped swatches; `auto-compact …` right-aligned in
+    amber above the area chart (translucent teal under a crisp line, the
+    blue system band, whole `now` dot); `turn 1 … N · now · …` under it;
+    then spend beside cost per turn and the cache beside the tool calls,
+    one `│` between, both charts of a pair starting on one row, figures
+    right-aligned; the spend jumps as `●` rows; the tool totals right of
+    the heat map; the nudge as ` NOW `/` NEXT `/` LATER ` with
+    `[ c  open in Coach ]` (a click opens the Coach view); the footer
+    `spent so far $X at API prices`. At the default width the same rows
+    stack. Compare with
+    https://claude.ai/artifact/13BthbakcasCgCQk8Zed7B#artboard-Poc7Ghostty
+    side by side and note every difference.
     Claude Code version:
     Result: pending
 

@@ -69,7 +69,7 @@ fi
 
 # The overview object at length (`overview<suffix>.json` above is each
 # fixture's at the binary's default): a synthetic 300-turn session at the turns that fit a
-# 105-column pane body (two cells a turn: `--max-turns 18`), for the "last N
+# 105-column pane body (two cells a turn beside the names and totals: `--max-turns 16`), for the "last N
 # turns" form. The synthetic transcript is generated here and thrown away: a
 # prompt, one Bash call and one answer per turn, the shapes the Rust tests
 # build (src/advisor/rules/mod.rs `fixtures`).
@@ -88,7 +88,7 @@ with open(sys.argv[1], "w") as f:
         line({"type": "user", "timestamp": ts(10), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": "x" * 200}]}})
         line({"type": "assistant", "timestamp": ts(20), "message": {"id": f"r{i}", "model": "claude-opus-5", "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "usage": {"input_tokens": 5, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 20000 + i * 500, "output_tokens": 10}}})
 EOF
-  cargo run -q -- query overview --session "$long" --max-turns 18 > "$out/overview-long.json"
+  cargo run -q -- query overview --session "$long" --max-turns 16 > "$out/overview-long.json"
   rm -f "$long"
   rmdir "$tmp"
   echo "$out/overview-long.json"

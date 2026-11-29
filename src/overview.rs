@@ -51,7 +51,14 @@ pub struct Chart {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bar: Option<ChartSpec>,
     pub readouts: Vec<Readout>,
+    /// What the chart's colours mean beyond the obvious: the entries that
+    /// appear only with their case (a helper agent, a rebuild, a budget).
     pub legend: Vec<Legend>,
+    /// Labels on the x axis after its first value, each at its `x`:
+    /// `6 · now · 142k, +19k a turn`, `43 · forecast`, `now` (POC 7's
+    /// axis row). One at the axis' end is right-aligned under it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub axis: Vec<AxisMark>,
     /// The composition bar's own legend (context only): one entry per
     /// category, in the bar's order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -136,6 +143,13 @@ pub struct Prevent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AxisMark {
+    pub x: f64,
+    pub text: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Legend {
     pub role: Role,
     pub text: String,
@@ -190,12 +204,12 @@ pub fn build_with(state: &State, opts: &Options) -> Overview {
     }
 }
 
-/// `spent so far $14.82 · what this session would cost at API prices`: the
+/// `spent so far $14.82 at API prices`: the
 /// footer of the overview and of the coach, one sentence on both.
 pub fn spend_footer(state: &State) -> String {
     match state.cost_combined() {
         Some(c) => format!(
-            "spent so far {}{} · what this session would cost at API prices",
+            "spent so far {}{} at API prices",
             if c.approx { "≈" } else { "" },
             money(c.usd)
         ),
@@ -260,7 +274,8 @@ fn context(state: &State) -> Chart {
     let last = turns.last().map(|t| t.number as f64);
     let mut spec_x_to = last.unwrap_or(1.0);
     let mut forecast = None;
-    let mut legend_rows = vec![legend(Role::Accent, "context so far")];
+    let legend_rows: Vec<Legend> = Vec::new();
+    let mut per_turn: Option<f64> = None;
     if let (Some(last), Some(vel), Some(n)) = (
         last,
         v.velocity.filter(|v| *v > 0.0),
@@ -286,10 +301,7 @@ fn context(state: &State) -> Chart {
             role: Role::Accent,
         });
         spec_x_to = last + horizon;
-        legend_rows.push(legend(
-            Role::Accent,
-            format!("forecast · +{} a turn", fmt::tokens(vel.round() as u64)),
-        ));
+        per_turn = Some(vel);
     }
     let mut spec = ChartSpec::new(
         Kind::AreaForecast,
@@ -321,7 +333,6 @@ fn context(state: &State) -> Chart {
         });
         // The band is today's prefix size under every turn, not what each
         // turn carried.
-        legend_rows.push(legend(Role::S0, "system + tools (now)"));
     }
     spec.forecast = forecast;
     if v.window > 0 {
@@ -330,10 +341,6 @@ fn context(state: &State) -> Chart {
             y: v.threshold as f64,
             role: Role::Warn,
         });
-        legend_rows.push(legend(
-            Role::Warn,
-            format!("auto-compact at {}", fmt::tokens(v.threshold)),
-        ));
     }
     for c in &v.compactions {
         spec.markers.push(Marker {
@@ -344,6 +351,7 @@ fn context(state: &State) -> Chart {
             role: Role::Warn,
         });
     }
+    let mut axis_marks = Vec::new();
     if let Some(last) = last {
         spec.markers.push(Marker {
             kind: "now".into(),
@@ -352,6 +360,22 @@ fn context(state: &State) -> Chart {
             row: None,
             role: Role::Fg,
         });
+        let mut text = format!("{} · now · {}", last, fmt::tokens(v.size));
+        if let Some(vel) = per_turn {
+            text.push_str(&format!(", +{} a turn", fmt::tokens(vel.round() as u64)));
+        }
+        axis_marks.push(AxisMark {
+            x: last,
+            text,
+            role: Role::Fg,
+        });
+        if spec_x_to > last {
+            axis_marks.push(AxisMark {
+                x: spec_x_to,
+                text: format!("{} · forecast", spec_x_to),
+                role: Role::Dim,
+            });
+        }
     }
     // One readout per point drawn.
     let mut readouts = Vec::new();
@@ -380,14 +404,24 @@ fn context(state: &State) -> Chart {
             axis(0.0, v.window as f64, "tokens"),
             axis(0.0, 1.0, "tokens"),
         );
-        for (name, tokens) in &c.items {
-            let role = composition_role(name);
+        // Six groups, in the bar's order (POC 7): what Claude Code loads,
+        // MCP, what the person adds, the conversation, free, the reserve.
+        for (group, role) in COMPOSITION_GROUPS {
+            let tokens: u64 = c
+                .items
+                .iter()
+                .filter(|(name, _)| composition_group(name) == *group)
+                .map(|(_, t)| *t)
+                .sum();
+            if tokens == 0 {
+                continue;
+            }
             bar.series.push(Series {
-                name: name.clone(),
-                role,
-                points: vec![point(0.0, *tokens as f64)],
+                name: (*group).into(),
+                role: *role,
+                points: vec![point(0.0, tokens as f64)],
             });
-            bar_legend.push(legend(role, format!("{} {}", name, fmt::tokens(*tokens))));
+            bar_legend.push(legend(*role, format!("{} {}", group, fmt::tokens(tokens))));
         }
         bar.finish()
     });
@@ -407,6 +441,7 @@ fn context(state: &State) -> Chart {
         bar,
         readouts,
         legend: legend_rows,
+        axis: axis_marks,
         prevent: Vec::new(),
         bar_legend,
         fallback_cells: Raster::default(),
@@ -414,16 +449,60 @@ fn context(state: &State) -> Chart {
     }
 }
 
-/// A `/context` category's role: what cannot change this session (S0),
-/// what the person adds and can drop (S2), free space and the reserve.
-fn composition_role(name: &str) -> Role {
-    match name.to_lowercase().as_str() {
-        "messages" => Role::S2,
-        "mcp tools" | "skills" | "custom agents" | "memory files" => Role::S1,
-        "free" => Role::Dim,
-        "buffer" => Role::Crit,
-        _ => Role::S0,
+/// The composition bar's groups and their colours, in the bar's order.
+const COMPOSITION_GROUPS: &[(&str, Role)] = &[
+    ("system + tools", Role::S0),
+    ("MCP", Role::S1),
+    ("memory + skills", Role::Warn),
+    ("conversation", Role::S2),
+    ("free", Role::Dim),
+    ("reserve", Role::Crit),
+];
+
+/// The group a `/context` category is drawn in: what Claude Code loads
+/// whatever the person does (system + tools), MCP, what the person adds
+/// (memory + skills), the conversation, free space and the reserve.
+fn composition_group(name: &str) -> &'static str {
+    let n = name.to_lowercase();
+    match n.as_str() {
+        "messages" => "conversation",
+        "memory files" | "skills" => "memory + skills",
+        "free" => "free",
+        "buffer" => "reserve",
+        _ if n.starts_with("mcp") => "MCP",
+        _ => "system + tools",
     }
+}
+
+/// A `/context` category's role: its group's colour.
+fn composition_role(name: &str) -> Role {
+    let group = composition_group(name);
+    COMPOSITION_GROUPS
+        .iter()
+        .find(|(g, _)| *g == group)
+        .map_or(Role::S0, |(_, r)| *r)
+}
+
+/// A dollar axis ends on a number whose half is as round (`$2.40`, `$10`,
+/// `$24`), so its three labels read cleanly (POC 7).
+pub fn nice_ceil(v: f64) -> f64 {
+    if v.is_nan() || v <= 0.0 || !v.is_finite() {
+        return if v.is_finite() { v.max(0.0) } else { 0.0 };
+    }
+    const STEPS: [f64; 11] = [1.0, 1.2, 1.5, 2.0, 2.4, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0];
+    let exp = 10f64.powf(v.log10().floor());
+    let m = v / exp;
+    let step = STEPS
+        .iter()
+        .copied()
+        .find(|s| m <= s * (1.0 + 1e-9))
+        .unwrap_or(10.0);
+    step * exp
+}
+
+fn nice_usd(mut spec: ChartSpec) -> ChartSpec {
+    spec.y.to = nice_ceil(spec.y.to);
+    spec
 }
 
 // -- spend ----------------------------------------------------------------
@@ -462,9 +541,11 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
     } else {
         minutes(state.clock_ms()).max(points.last().map_or(0.0, |p| p.x))
     };
+    // `now` on the axis only when the session has spent something.
+    let points_now = (!points.is_empty()).then_some(now);
     let mut x_to = now.max(1.0);
     let mut y_to = cum;
-    let mut legend_rows = vec![legend(Role::Accent, "spent")];
+    let mut legend_rows: Vec<Legend> = Vec::new();
     let mut figure = match facts.total {
         Some(t) => money(t),
         None => "—".to_string(),
@@ -494,10 +575,6 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
         figure.push_str(&format!(
             " · ≈ {} {when}",
             money(facts.total.unwrap_or(cum) + ahead)
-        ));
-        legend_rows.push(legend(
-            Role::Accent,
-            format!("forecast · {} a minute", money(rate)),
         ));
     }
     let mut spec = ChartSpec::new(
@@ -594,10 +671,19 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
         verdict,
         note: None,
         label: None,
-        spec: spec.finish(),
+        spec: nice_usd(spec).finish(),
         bar: None,
         readouts,
         legend: legend_rows,
+        axis: if points_now.is_some() {
+            vec![AxisMark {
+                x: now,
+                text: "now".into(),
+                role: Role::Fg,
+            }]
+        } else {
+            Vec::new()
+        },
         prevent: Vec::new(),
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
@@ -827,7 +913,7 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         role: Role::Accent,
         points,
     });
-    let mut legend_rows = vec![legend(Role::Accent, "a turn")];
+    let mut legend_rows: Vec<Legend> = Vec::new();
     if any_agent {
         legend_rows.push(legend(Role::S1, "with a helper agent"));
     }
@@ -847,10 +933,11 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         verdict,
         note: None,
         label,
-        spec: spec.finish(),
+        spec: nice_usd(spec).finish(),
         bar: None,
         readouts,
         legend: legend_rows,
+        axis: Vec::new(),
         prevent: Vec::new(),
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
@@ -865,7 +952,7 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
     let mut points = Vec::new();
     let mut readouts = Vec::new();
     let mut prevent = Vec::new();
-    let (mut any_miss, mut any_first, mut any_drop) = (false, false, false);
+    let (mut any_miss, mut any_drop) = (false, false);
     for t in &pt.turns {
         let n = t.number;
         let misses: Vec<&crate::requests::LocatedMiss> = state
@@ -910,7 +997,6 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             text.push('.');
             (Some(Role::Crit), text)
         } else if pt.first_call_turn == Some(n) {
-            any_first = true;
             (
                 Some(Role::Dim),
                 format!("Turn {n}: the first turn writes the cache."),
@@ -953,12 +1039,9 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         role: Role::Ok,
         points,
     });
-    let mut legend_rows = vec![legend(Role::Ok, "reused")];
+    let mut legend_rows: Vec<Legend> = Vec::new();
     if any_miss {
         legend_rows.push(legend(Role::Crit, "rebuilt"));
-    }
-    if any_first {
-        legend_rows.push(legend(Role::Dim, "first turn writes the cache"));
     }
     if any_drop {
         legend_rows.push(legend(Role::Warn, "thinking dropped"));
@@ -1011,6 +1094,7 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar,
         readouts,
         legend: legend_rows,
+        axis: Vec::new(),
         prevent,
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
@@ -1151,7 +1235,8 @@ fn tool_calls(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             Readout { x: *n as f64, text }
         })
         .collect();
-    let mut legend_rows = vec![legend(Role::Accent, "brighter = more calls")];
+    // The key under the heat map (POC 7): the dim entry has no swatch.
+    let mut legend_rows = vec![legend(Role::Dim, "turn →   brighter = more calls")];
     if !spec.markers.is_empty() {
         legend_rows.push(legend(Role::Crit, "failed"));
     }
@@ -1170,6 +1255,7 @@ fn tool_calls(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar: None,
         readouts,
         legend: legend_rows,
+        axis: Vec::new(),
         prevent: Vec::new(),
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
@@ -1533,9 +1619,7 @@ mod tests {
         let e = crate::advisor::Engine::for_state(&s);
         assert_eq!(crate::coach::snapshot(&s, &e).footer, o.footer);
         assert!(
-            o.footer.starts_with("spent so far $")
-                && o.footer
-                    .ends_with(" · what this session would cost at API prices"),
+            o.footer.starts_with("spent so far $") && o.footer.ends_with(" at API prices"),
             "{}",
             o.footer
         );

@@ -128,8 +128,7 @@ its hotkey; its Coach view is the coach's advice in full, with buttons:
 │   rewind 1 checkpoints this turn                         │
 │   from the transcript                                    │
 ╰──────────────────────────────────────────────────────────╯
-spent so far ≈$19.26 · what this session would cost at API
-prices
+spent so far ≈$19.26 at API prices
 ```
 
 The view bar switches between the Overview, the Coach, Tools, Agents, Files,

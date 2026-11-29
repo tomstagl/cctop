@@ -12,6 +12,7 @@ import { IMAGE_MAX_CELLS, clipCells, drawPicture, fromBase64, toBase64, instanti
 import {
   PAIRS,
   SPARKLINE,
+  TOTALS,
   axisLabel,
   barKey,
   chartKey,
@@ -117,15 +118,15 @@ function missing(want: string[], have: string[]): string | null {
   return null;
 }
 
-/** Lines split into what spans the width and the two columns of a pair (` │ ` after `left` cells). */
+/** Lines split into what spans the width and the two columns of a pair (`│` after `left` cells). */
 function streams(lines: string[], columns: number): { full: string[]; left: string[]; right: string[] } {
   const l = layout(columns);
   const at = 1 + l.left;
   const out = { full: [] as string[], left: [] as string[], right: [] as string[] };
   for (const line of lines) {
-    if (l.two && line.slice(at, at + 3) === ' │ ') {
+    if (l.two && line.slice(at, at + 1) === '│') {
       out.left.push(line.slice(0, at).replace(/\s+$/, ''));
-      out.right.push(line.slice(at + 3).replace(/\s+$/, ''));
+      out.right.push(line.slice(at + 1).replace(/\s+$/, ''));
     } else out.full.push(line.replace(/\s+$/, ''));
   }
   return out;
@@ -135,8 +136,8 @@ function streams(lines: string[], columns: number): { full: string[]; left: stri
 // at the same width the pane draws every row the TUI draws — the charts cell
 // for cell, at the same sizes, the labels, verdicts, legends and axes — in
 // the same order; the pane only adds the readout rows its hover reveals into.
-test('fixture B: the pane draws the TUI\'s rows at 80, 122 and 190 columns', async () => {
-  for (const columns of [80, 122, 190]) {
+test('fixture B: the pane draws the TUI\'s rows at 80, 105, 122 and 190 columns', async () => {
+  for (const columns of [80, 105, 122, 190]) {
     const snap = readFileSync(join(repo, 'src', 'ui', 'snapshots', `cctop__ui__overview_view__tests__overview_b_${columns}.snap`), 'utf8');
     const tui = snap.split('\n---\n')[1].split('\n').map((l) => l.replace(/\s+$/, ''));
     while (tui.length > 0 && tui[tui.length - 1] === '') tui.pop();
@@ -153,15 +154,15 @@ test('fixture B: the pane draws the TUI\'s rows at 80, 122 and 190 columns', asy
 });
 
 test('the turns that fit are the TUI\'s: two cells a turn beside the heat map\'s names', () => {
-  // overview_t_122 (fixture T, 56 turns) reads "last 23 turns" at 122 columns.
-  assert.equal(maxTurnsFor(122), 23);
-  assert.equal(maxTurnsFor(105), 18);
-  assert.equal(maxTurnsFor(99), 42);
-  assert.equal(maxTurnsFor(59), 22);
+  // overview_t_122 (fixture T, 56 turns) reads "last 20 turns" at 122 columns.
+  assert.equal(maxTurnsFor(122), 20);
+  assert.equal(maxTurnsFor(105), 16);
+  assert.equal(maxTurnsFor(99), 39);
+  assert.equal(maxTurnsFor(59), 19);
   for (const columns of [59, 80, 99, 105, 122, 190]) {
     const l = layout(columns);
     const narrowest = l.two ? l.right : l.inner;
-    assert.ok(maxTurnsFor(columns) * 2 + 13 <= narrowest, `${columns}`);
+    assert.ok(maxTurnsFor(columns) * 2 + 13 + TOTALS <= narrowest, `${columns}`);
   }
 });
 
@@ -211,7 +212,7 @@ test('pictures where the terminal draws them: one keyed Image per chart, at its 
   assert.equal(all(tree, 'Raster').length, 0);
   // The labels stay text beside the picture: the axis and the title are drawn as rows.
   assert.ok(lines.some((l) => l.startsWith(' Context window  142k of 1M')));
-  assert.ok(lines.some((l) => /^ 1\.00M\s+▒+$/.test(l)), JSON.stringify(lines.slice(0, 14)));
+  assert.ok(lines.some((l) => /^ 1M\s+▒+$/.test(l)), JSON.stringify(lines.slice(0, 14)));
 });
 
 test('the query\'s cells when the wasm is not there, drawn at their own size', async () => {
@@ -267,8 +268,8 @@ test('before the pictures are drawn: blank boxes of their size, the labels alrea
   const tree = renderOverviewCharts(o, 122, { el });
   assert.equal(all(tree, 'Raster').length + all(tree, 'Image').length, 0);
   const lines = renderToText(tree, 122);
-  assert.ok(lines.some((l) => l.startsWith(' 1.00M')));
-  assert.ok(lines.some((l) => l.startsWith(' Spend  $18.75')));
+  assert.ok(lines.some((l) => l.startsWith(' 1M')));
+  assert.ok(lines.some((l) => /^ Spend +\$18\.75 · /.test(l)), JSON.stringify(lines));
 });
 
 // Hover (spec §3): no code runs on hover, so every per-turn readout is drawn
@@ -348,19 +349,19 @@ test('a 300-turn session: the per-turn charts show the last turns that fit at tw
     const pic = pictureOf(tree, chartKey(id))!;
     assert.ok((pic.props?.columns as number) >= 2 * n, `${id}: ${String(pic.props?.columns)} cells for ${n} turns`);
     assert.equal(all(tree, 'Box').filter((b) => String(b.props?.key).startsWith(`hover-${id}-`)).length, n);
-    assert.ok(all(tree, 'Button').some((b) => b.props?.key === `turn-${id}-283`), `${id}: the first turn shown is numbered`);
+    assert.ok(all(tree, 'Button').some((b) => b.props?.key === `turn-${id}-${300 - n + 1}`), `${id}: the first turn shown is numbered`);
   }
-  assert.ok(lines.some((l) => /Cost per turn .* last 18 turns$/.test(l)), JSON.stringify(lines));
-  assert.ok(lines.some((l) => /Prompt cache .* last 18 turns │ Tool calls per turn .* last 18 turns$/.test(l)), JSON.stringify(lines));
-  // Context covers turn 1 to 300.
-  assert.ok(lines.some((l) => /^ {7}turn 1 +300$/.test(l)), JSON.stringify(lines));
+  assert.ok(lines.some((l) => new RegExp(`Cost per turn .* · last ${n} turns$`).test(l)), JSON.stringify(lines));
+  assert.ok(lines.some((l) => new RegExp(`Prompt cache .* · last ${n} turns│Tool calls per turn .* · last ${n} turns$`).test(l)), JSON.stringify(lines));
+  // Context covers turn 1 to 300, now at its end.
+  assert.ok(lines.some((l) => /^ {6}turn 1 +300 · now · \S+$/.test(l)), JSON.stringify(lines));
 });
 
 test('the footer says what the dollars are, wrapped rather than cut in a narrow pane', async () => {
   const { lines } = await draw(B(), 105);
-  assert.equal(lines.at(-1), ' spent so far $18.75 · what this session would cost at API prices');
-  const narrow = (await draw(B(), 59)).lines;
-  assert.deepEqual(narrow.slice(-2), [' spent so far $18.75 · what this session would cost at', ' API prices']);
+  assert.equal(lines.at(-1), ' spent so far $18.75 at API prices');
+  const narrow = (await draw(B(), 34)).lines;
+  assert.deepEqual(narrow.slice(-2), [' spent so far $18.75 at API', ' prices']);
 });
 
 test('the whole Console with the overview stays under the engine\'s 2000 nodes at 190 columns', async () => {
@@ -391,8 +392,8 @@ test('PRD 1: located rebuilds come with the habit that avoids each, and the sect
   });
   const { tree, lines } = await draw(o, 105);
   assert.ok(lines.some((l) => l.includes('How to avoid each rebuild')), JSON.stringify(lines));
-  assert.ok(lines.some((l) => /^ turn 4 {3}a new MCP tool loaded · 112k/.test(l)), JSON.stringify(lines));
-  assert.ok(lines.some((l) => l.startsWith(' ' + ' '.repeat(9) + 'Connect the MCP servers')), JSON.stringify(lines));
+  assert.ok(lines.some((l) => /^ turn 4 {2}a new MCP tool loaded · 112k/.test(l)), JSON.stringify(lines));
+  assert.ok(lines.some((l) => l.startsWith(' ' + ' '.repeat(8) + 'Connect the MCP servers')), JSON.stringify(lines));
   const reveal = all(tree, 'Box').find((b) => (b.props?.hover as { scope?: string })?.scope === turnScope('cache', 4) && b.props?.display === 'none');
   assert.ok(textOf(reveal?.children).includes('after settings change'));
 });
@@ -401,7 +402,7 @@ test('PRD 3: the composition bar with its age is drawn while a capture exists, a
   const withBar = await draw(B(), 105);
   assert.ok(pictureOf(withBar.tree, barKey('context')) !== undefined);
   assert.ok(withBar.lines.some((l) => l.includes('per /context, 2m ago')));
-  assert.ok(withBar.lines.some((l) => l.includes('■ System prompt 10k')));
+  assert.ok(withBar.lines.some((l) => l.includes('■ system + tools 41k')));
   const o = edit('context', (c) => {
     delete c.bar;
     delete c.bar_legend;
@@ -410,7 +411,7 @@ test('PRD 3: the composition bar with its age is drawn while a capture exists, a
   });
   const { tree, lines } = await draw(o, 105);
   assert.equal(pictureOf(tree, barKey('context')), undefined);
-  assert.ok(!lines.some((l) => l.includes('per /context') || l.includes('System prompt')));
+  assert.ok(!lines.some((l) => l.includes('per /context') || l.includes('system + tools 41k')));
   assert.ok(!pictureJobs(o, 105).some((j) => j.key === barKey('context')));
 });
 
@@ -423,7 +424,7 @@ test('PRD 2, 4, 7: the spend limit, the budget and the hook overhead reach the s
   const { lines } = await draw(o, 105);
   assert.ok(lines.some((l) => l.includes('■ spend limit $50.00')), JSON.stringify(lines));
   assert.ok(lines.some((l) => l.includes('budget $25.00 · halts in ~40 min')), JSON.stringify(lines));
-  assert.ok(lines.some((l) => l.includes(`Watch ${tools.text}`)), JSON.stringify(lines));
+  assert.ok(lines.some((l) => l.includes(`Watch  ${tools.text}`)), JSON.stringify(lines));
   const plain = await draw(B(), 105);
   assert.ok(!plain.lines.some((l) => l.includes('spend limit') || l.includes('budget') || l.includes('Hooks add')));
 });
@@ -457,7 +458,7 @@ test('every keyed text row of the overview is a metric id from docs/metrics.md',
   const ids = new Set([...doc.matchAll(/<a id="([a-z0-9_]+)"><\/a>/g)].map((m) => m[1]));
   const { tree } = await draw(B(), 122);
   const rows = all(tree, 'Box').filter((b) => typeof b.props?.key === 'string' && (b.children ?? []).some((c) => typeof c === 'object' && c.type === 'Text'));
-  const keys = rows.map((b) => String(b.props?.key)).filter((k) => !/^(hover|readout|plot|axis)-/.test(k));
+  const keys = rows.map((b) => String(b.props?.key)).filter((k) => !/^(hover|readout|plot|axis|after)-/.test(k));
   assert.deepEqual(keys.sort(), ['verdict_cache', 'verdict_context', 'verdict_cost_per_turn', 'verdict_spend', 'verdict_tool_calls']);
   for (const k of keys) assert.ok(ids.has(k), k);
 });

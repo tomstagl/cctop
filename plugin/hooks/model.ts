@@ -477,7 +477,8 @@ export function outcomeText(model: Model, viewLabel?: string): string {
 
 /** Whether the pane shows the overview's charts: Console's body 1, docked. */
 export function overviewShown(model: Model): boolean {
-  return model.open && model.view === 'overview' && model.body === 'context' && model.placement === 'dock';
+  // The Overview view is the charts (POC 7): whatever body Console last had open.
+  return model.open && model.view === 'overview' && model.placement === 'dock';
 }
 
 /** Whether `verb` may be polled: unknown until `--help` is read, then as listed. */
