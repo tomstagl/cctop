@@ -737,7 +737,10 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             }
         };
         let agent = pt.agents.get(&t.number).copied().filter(|a| *a > 0.0);
-        let miss = pt.located.contains_key(&t.number) || pt.miss_label.contains_key(&t.number);
+        // The cache chart's precedence: a located miss, then the first turn's
+        // write (never a rebuild), then the API's own miss reason.
+        let miss = pt.located.contains_key(&t.number)
+            || (pt.first_call_turn != Some(t.number) && pt.miss_label.contains_key(&t.number));
         let role = if miss {
             any_miss = true;
             Some(Role::Crit)
@@ -1302,6 +1305,24 @@ mod tests {
             chart(&o, "cache").readouts[0].text,
             "Turn 1: the first turn writes the cache."
         );
+    }
+
+    /// The first turn's write is never a rebuild, in either chart, even when
+    /// its response carries an API miss reason.
+    #[test]
+    fn the_first_turn_is_no_rebuild_in_either_chart() {
+        let mut s = State::new(Pricing::bundled());
+        s.apply(&prompt("2026-01-01T10:00:00.000Z"));
+        s.apply(&response("r1", "2026-01-01T10:00:10.000Z", 5, 30_000, 0));
+        s.agg.miss_causes_by_turn.push((1, "model changed".into()));
+        let o = build(&s);
+        assert_eq!(
+            chart(&o, "cache").readouts[0].text,
+            "Turn 1: the first turn writes the cache."
+        );
+        let cost = chart(&o, "cost_per_turn");
+        assert_ne!(cost.spec.series[0].points[0].role, Some(Role::Crit));
+        assert!(cost.readouts.iter().all(|r| !r.text.contains("rebuilt")));
     }
 
     /// Review focus 3: 300 turns — the per-turn charts keep the last N with

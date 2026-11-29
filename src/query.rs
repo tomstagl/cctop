@@ -325,12 +325,8 @@ fn located_misses(state: &State) -> Value {
                     },
                 });
                 // What re-writing those tokens cost at the cache-write price
-                // (the price A01 and the overview use); absent when unpriced.
-                if let Some(usd) = crate::advisor::rules::usd(
-                    state,
-                    l.tokens,
-                    crate::advisor::rules::PriceKind::CacheWrite,
-                ) {
+                // of the model that wrote them; absent when unpriced.
+                if let Some(usd) = crate::advisor::rules::miss_usd(state, l) {
                     row["cost"] = m(usd, "USD", "cache_miss_cost", true);
                 }
                 // The `ConfigChange` source this request followed (PRD 5).

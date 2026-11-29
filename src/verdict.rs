@@ -535,7 +535,8 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
     let by_mcp = f
         .mcp_tokens
         .map_or(Level::Good, |t| CTX_MCP.level(t as f64));
-    let level = worst(&[by_turns, by_room, by_size, by_mcp]).min(f.light);
+    let measured = worst(&[by_turns, by_room, by_size, by_mcp]);
+    let level = measured.min(f.light);
     let size = fmt::tokens(f.size);
     let window = window_words(f.window);
     match level {
@@ -605,13 +606,20 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
             }
         }
         Level::Good => {
+            // The coach's light can cap a worse measure at Good: then the
+            // figures are said plainly, never as "plenty of room".
+            let lead = if measured > Level::Good {
+                format!("{size} of {window}")
+            } else {
+                "Plenty of room".to_string()
+            };
             let mut text = match f.turns_left {
                 Some(n) => format!(
-                    "Plenty of room: about {} before Claude Code compacts on its own.",
+                    "{lead}: about {} before Claude Code compacts on its own.",
                     turns_word(n)
                 ),
                 None => format!(
-                    "Plenty of room: {} free.",
+                    "{lead}: {} free.",
                     fmt::tokens(f.window.saturating_sub(f.size))
                 ),
             };
@@ -1067,10 +1075,14 @@ impl CacheFacts {
             .iter()
             .filter_map(Miss::of)
             .collect();
-        let avoidable: u64 = misses
+        // Each avoidable rebuild at the price of the model that wrote it;
+        // `None` when one of them is unpriced.
+        let avoidable_usd: Option<f64> = state
+            .requests
+            .misses()
             .iter()
-            .filter(|m| m.habit().is_some())
-            .map(|m| m.tokens)
+            .filter(|l| Miss::of(l).is_some_and(|m| m.habit().is_some()))
+            .map(|l| crate::advisor::rules::miss_usd(state, l))
             .sum();
         CacheFacts {
             turns: state.agg.turns.iter().filter(|t| t.api_calls > 0).count(),
@@ -1078,11 +1090,7 @@ impl CacheFacts {
                 .cache
                 .hit_ratio
                 .or_else(|| state.agg.total.cache_hit_ratio()),
-            avoidable_usd: crate::advisor::rules::usd(
-                state,
-                avoidable,
-                crate::advisor::rules::PriceKind::CacheWrite,
-            ),
+            avoidable_usd,
             misses,
             ttl_words: match state.cache_ttl_ms() {
                 3_600_000 => "1 hour",
@@ -1221,10 +1229,15 @@ impl ToolFacts {
             .filter(|f| f.reads_since_edit > 0)
             .max_by_key(|f| (f.reads_since_edit, std::cmp::Reverse(f.path.clone())))
             .map(|f| {
+                // The tokens of the reads the count is of: the file's last
+                // `reads_since_edit` reads, still in the window.
                 let tokens: u64 = calls
                     .iter()
-                    .filter(|c| c.path.as_deref() == Some(f.path.as_str()) && !c.cleared)
+                    .rev()
+                    .filter(|c| c.path.as_deref() == Some(f.path.as_str()))
                     .filter(|c| c.class == crate::phase::ToolClass::Explore)
+                    .take(f.reads_since_edit)
+                    .filter(|c| !c.cleared)
                     .map(|c| c.result_tokens_est)
                     .sum();
                 (basename(&f.path), f.reads_since_edit, tokens)
@@ -1364,22 +1377,17 @@ pub fn agent_costs(state: &State) -> std::collections::BTreeMap<usize, f64> {
     agents
 }
 
-/// USD of each turn's located cache rebuilds, at the cache-write price.
+/// USD of each turn's located cache rebuilds, each at the cache-write
+/// price of the model that wrote it. Unpriced rebuilds are left out.
 pub fn rebuild_costs(state: &State) -> std::collections::BTreeMap<usize, f64> {
-    let mut tokens: std::collections::BTreeMap<usize, u64> = Default::default();
+    let mut out: std::collections::BTreeMap<usize, f64> = Default::default();
     for m in state.requests.misses() {
-        if let Some(t) = m.turn {
-            *tokens.entry(t).or_default() += m.tokens;
-        }
+        let (Some(t), Some(usd)) = (m.turn, crate::advisor::rules::miss_usd(state, m)) else {
+            continue;
+        };
+        *out.entry(t).or_default() += usd;
     }
-    tokens
-        .into_iter()
-        .filter_map(|(t, n)| {
-            let usd =
-                crate::advisor::rules::usd(state, n, crate::advisor::rules::PriceKind::CacheWrite)?;
-            Some((t, usd))
-        })
-        .collect()
+    out
 }
 
 /// `(turn, USD)` for every turn that made an API call: its own calls priced
@@ -1527,11 +1535,46 @@ mod tests {
         f.size = 142_000;
         f.turns_left = Some(3.0);
         f.light = Level::Good;
-        assert_eq!(context_from(&f).level, Level::Good);
+        let v = context_from(&f);
+        assert_eq!(v.level, Level::Good);
+        assert!(!v.text.contains("Plenty of room"), "{}", v.text);
+        assert!(v.text.contains("about 3 more turns"), "{}", v.text);
         f.light = Level::Watch;
         let v = context_from(&f);
         assert_eq!(v.level, Level::Watch);
         assert!(v.text.starts_with("About 3 more turns"), "{}", v.text);
+    }
+
+    #[test]
+    fn a_reread_counts_the_tokens_of_the_reads_since_the_last_edit() {
+        use crate::advisor::rules::fixtures::{prompt, tool};
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        s.apply(&prompt("2026-01-01T10:00:00.000Z"));
+        let mut n = 0;
+        let mut call = |s: &mut State, name: &str| {
+            n += 1;
+            for l in tool(
+                &format!("t{n}"),
+                "2026-01-01T10:00:05.000Z",
+                name,
+                "/w/a.rs",
+                4000,
+            ) {
+                s.apply(&l);
+            }
+        };
+        for _ in 0..10 {
+            call(&mut s, "Read");
+        }
+        call(&mut s, "Edit");
+        for _ in 0..3 {
+            call(&mut s, "Read");
+        }
+        let one = s.tools.calls[0].result_tokens_est;
+        assert!(one > 0);
+        let (name, reads, tokens) = ToolFacts::of(&s).reread.unwrap();
+        assert_eq!((name.as_str(), reads), ("a.rs", 3));
+        assert_eq!(tokens, 3 * one, "the 3 reads since the edit, not all 13");
     }
 
     #[test]

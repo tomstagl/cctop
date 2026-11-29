@@ -12,6 +12,9 @@ use crate::ui::panel::PanelId;
 
 /// How long a toast stays in the footer.
 pub const TOAST_MS: i64 = 3_000;
+/// How long a read of the ancestors' cost stands before the TUI checks
+/// their transcripts again.
+pub const LINEAGE_RECHECK_MS: i64 = 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SessionStatus {
@@ -580,9 +583,10 @@ pub struct State {
     pub console_offset_max: std::cell::Cell<usize>,
     /// The session's transcript, for the lineage chain's cost.
     pub transcript: Option<std::path::PathBuf>,
-    /// The ancestors' finished cost (PRD 4), with the parent id it was read
-    /// for: `chain_usd` adds this session's live cost to it.
-    pub ancestors_usd: Option<(String, f64)>,
+    /// The ancestors' cost (PRD 4): the parent id it was read for, the
+    /// cost (`None` when an ancestor is missing or unpriced) and the epoch ms
+    /// it was read at. `chain_usd` adds this session's live cost to it.
+    pub ancestors_usd: Option<(String, Option<f64>, i64)>,
     /// A view the open panel owns on top of itself (`Enter`: a ledger, a
     /// call's detail, an explanation), closed with Esc.
     pub overlay: Option<PanelId>,
@@ -2024,22 +2028,33 @@ impl State {
 
     /// The cost of this session and the ones it came from (PRD 4): the
     /// ancestors' cost read for the current parent, plus this session's
-    /// live cost. `None` for a session not derived from another, or until
-    /// the ancestors were read ([`State::lineage_due`]).
+    /// live cost. `None` for a session not derived from another, until
+    /// the ancestors were read ([`State::lineage_due`]), or when one of them
+    /// is missing or none could be priced.
     pub fn chain_usd(&self) -> Option<f64> {
         let (parent, _) = self.agg.derived_from.as_ref()?;
-        let (_, ancestors) = self.ancestors_usd.as_ref().filter(|(p, _)| p == parent)?;
-        Some(crate::lineage::chain_usd(*ancestors, self))
+        let (_, ancestors, _) = self
+            .ancestors_usd
+            .as_ref()
+            .filter(|(p, _, _)| p == parent)?;
+        Some(crate::lineage::chain_usd((*ancestors)?, self))
     }
 
     /// What to read the ancestors' cost from, when the session is derived
-    /// and they were not read for its current parent yet.
+    /// and they were not read for its current parent yet, or were read more
+    /// than [`LINEAGE_RECHECK_MS`] ago (a parent can still be spending; the
+    /// cache makes an unchanged file free).
     pub fn lineage_due(&self) -> Option<crate::lineage::Ask> {
+        self.lineage_due_at(crate::app::now_ms())
+    }
+
+    /// [`State::lineage_due`] at a given clock.
+    pub fn lineage_due_at(&self, now_ms: i64) -> Option<crate::lineage::Ask> {
         let (parent, _) = self.agg.derived_from.as_ref()?;
         if self
             .ancestors_usd
             .as_ref()
-            .is_some_and(|(p, _)| p == parent)
+            .is_some_and(|(p, _, at)| p == parent && now_ms - at < LINEAGE_RECHECK_MS)
         {
             return None;
         }
@@ -2068,7 +2083,7 @@ impl State {
             return;
         };
         let usd = crate::lineage::ancestors_usd(&ask, projects_root, cache);
-        self.ancestors_usd = ask.parent.map(|p| (p, usd));
+        self.ancestors_usd = ask.parent.map(|p| (p, usd, crate::app::now_ms()));
     }
 
     /// Console's open body: the index a key set, else events (home).

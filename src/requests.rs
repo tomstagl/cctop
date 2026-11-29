@@ -173,6 +173,12 @@ pub struct LocatedMiss {
     pub at: Option<String>,
     /// The miss's cache write, in tokens.
     pub tokens: u64,
+    /// The part of `tokens` written at the 1-hour and 5-minute TTLs (both 0
+    /// on a transcript too old to split them).
+    pub tokens_1h: u64,
+    pub tokens_5m: u64,
+    /// The model of the response that wrote them.
+    pub model: String,
     pub cause: LocatedCause,
     /// The API's own `diagnostics.cache_miss_reason.type`, kept beside the
     /// located cause.
@@ -443,6 +449,9 @@ impl RequestChain {
                         turn,
                         at: a.timestamp.clone(),
                         tokens: cur.cache_creation,
+                        tokens_1h: usage.cache_creation.ephemeral_1h_input_tokens,
+                        tokens_5m: usage.cache_creation.ephemeral_5m_input_tokens,
+                        model: a.message.model.clone(),
                         cause,
                         api_reason: reason,
                         after_config_change: None,

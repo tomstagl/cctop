@@ -188,6 +188,24 @@ pub(crate) fn usd(state: &State, tokens: u64, kind: PriceKind) -> Option<f64> {
     Some(tokens as f64 * per_m / 1e6)
 }
 
+/// USD of re-writing a located miss's tokens, at the cache-write price of
+/// the model whose response wrote them (the session's model when the
+/// response names none) and at the TTLs it wrote them at (the session's
+/// observed TTL on a transcript too old to split them).
+pub(crate) fn miss_usd(state: &State, m: &crate::requests::LocatedMiss) -> Option<f64> {
+    let own = Some(m.model.as_str()).filter(|s| !s.is_empty() && !s.starts_with('<'));
+    let p = state.cost.pricing().price(own.or(state.model())?)?;
+    if m.tokens_1h + m.tokens_5m == 0 {
+        let per_m = match state.agg.observed_ttl {
+            Some(crate::transcript::CacheTtl::OneHour) => p.cache_write_1h(),
+            _ => p.cache_write_5m(),
+        };
+        return Some(m.tokens as f64 * per_m / 1e6);
+    }
+    let rest = m.tokens.saturating_sub(m.tokens_1h);
+    Some((m.tokens_1h as f64 * p.cache_write_1h() + rest as f64 * p.cache_write_5m()) / 1e6)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum PriceKind {
     CacheRead,
@@ -311,6 +329,34 @@ pub(crate) mod fixtures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_miss_is_priced_at_the_model_and_ttl_that_wrote_it() {
+        let mut state = State::new(crate::metrics::Pricing::bundled());
+        state.agg.model = Some("claude-haiku-4-5".into()); // the session moved on
+        let miss = |model: &str, t1h: u64, t5m: u64| crate::requests::LocatedMiss {
+            message_id: "m".into(),
+            request_id: None,
+            turn: Some(1),
+            at: None,
+            tokens: 1_000_000,
+            tokens_1h: t1h,
+            tokens_5m: t5m,
+            model: model.into(),
+            cause: crate::requests::LocatedCause::Unlocated,
+            api_reason: None,
+            after_config_change: None,
+        };
+        // Opus 5 wrote it: $5/M input, 5-minute write ×1.25, 1-hour ×2.
+        let opus = miss_usd(&state, &miss("claude-opus-5", 0, 1_000_000)).unwrap();
+        assert!((opus - 6.25).abs() < 1e-9, "{opus}");
+        let split = miss_usd(&state, &miss("claude-opus-5", 500_000, 500_000)).unwrap();
+        assert!((split - (5.0 + 3.125)).abs() < 1e-9, "{split}");
+        // No model on the response: the session's (Haiku, $1/M).
+        let own = miss_usd(&state, &miss("", 0, 1_000_000)).unwrap();
+        assert!((own - 1.25).abs() < 1e-9, "{own}");
+        assert_eq!(miss_usd(&state, &miss("no-such-model", 0, 1)), None);
+    }
 
     #[test]
     fn the_fallback_rule_never_allows_more_or_matches_nothing() {
