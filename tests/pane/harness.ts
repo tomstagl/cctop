@@ -721,6 +721,17 @@ export function paneRender(
   };
 }
 
+// A `ui.render` event for the `StatusLine`, the person's command having printed `text`.
+export function statusRender(text: string | null, maxRows = 5): RenderInput<'StatusLine', 'terminal'> {
+  return {
+    surface: 'terminal',
+    component: 'StatusLine',
+    requestId: 'status-line',
+    viewport: { columns: 120, rows: 40 },
+    props: { text, isManaged: false, isWorking: false, maxRows, columns: 120 },
+  };
+}
+
 // A `ui.render` event for this plugin's `BesidePrompt` cell, `maxColumns` across.
 export function besideRender(maxColumns: number, isWorking = false): RenderInput<'BesidePrompt', 'terminal'> {
   return {

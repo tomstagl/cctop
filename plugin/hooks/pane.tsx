@@ -34,6 +34,7 @@ import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, s
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { bandNudge, bandTree } from './views/band';
 import { besideRows, besideTree } from './views/beside';
+import { statusRow, withStatusRow } from './views/statusline';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows } from './views/agents';
 import { renderView } from './views/index';
@@ -1752,6 +1753,17 @@ export const register: Register = (on) => {
     return rows === null ? next(e) : besideTree(rows, $.ui.resolve(e));
   }).catch(($, e, next) => {
     $.ui.log(`cctop: gauges failed: ${next.error.message ?? next.error.kind}`);
+    return next(e);
+  });
+
+  // The status row (POC 4): appended under the person's own line, only
+  // when the 5h window or the cache needs attention; their text is kept.
+  on('ui.render', { component: 'StatusLine' }, ($, e, next) => {
+    const row = surfacesOn(model) ? statusRow(model.query.summary) : null;
+    const text = row === null ? null : withStatusRow(e.props.text, row, e.props.maxRows);
+    return text === null ? next(e) : next({ ...e, props: { ...e.props, text } });
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: status row failed: ${next.error.message ?? next.error.kind}`);
     return next(e);
   });
 
