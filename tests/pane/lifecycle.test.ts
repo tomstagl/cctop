@@ -228,6 +228,7 @@ function expectedMarker(rest: Record<string, unknown>): Record<string, unknown> 
     loaded: true,
     loadedAt: new Date(T0).toISOString(),
     placement: 'dock',
+    mini: false,
     // What the fake engine's `$.agent.limits()` answers.
     facts: { agentLimits: { concurrent: 20, depth: 3, isBackgroundEnabled: true } },
     // HOME only in the fake environment: no terminal named, the wasm compiled.

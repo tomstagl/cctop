@@ -463,11 +463,13 @@ function actionItems(a: Advice, where: string, actions: CoachActions, counter: C
 }
 
 /** The two Buttons a transcript card keeps: the advice's first action and Snooze. A nudge whose only step is a key press has just Snooze. */
-export function mainButtons(a: Advice, where: string, actions: CoachActions): FrameButton[] {
+export function mainButtons(a: Advice, where: string, actions: CoachActions, hotkeys = false): FrameButton[] {
   const { buttons } = actionItems(a, where, actions, { n: 1, hotkeys: false, said: { filled: false } }, true);
   const first = buttons.length > 1 ? buttons[0] : undefined;
   const snooze = buttons[buttons.length - 1];
-  return [...(first ? [first] : []), ...(snooze ? [snooze] : [])];
+  const two = [...(first ? [first] : []), ...(snooze ? [snooze] : [])];
+  // Numbered 1, 2 where a bare digit presses them (the band above the prompt).
+  return hotkeys ? two.map((b, i) => ({ ...b, hotkey: String(i + 1) })) : two;
 }
 
 // An advice's actions, by kind and in the binary's order: a key is a step

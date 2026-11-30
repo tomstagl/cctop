@@ -932,6 +932,68 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+56. **`/cctop-pane mini` takes the pane off screen and keeps cctop running.**
+    Setup: `/tui fullscreen`, 110+ columns, the pane docked on any view.
+    Keys: `/cctop-pane mini`, work a few turns, `/cctop-pane`, then
+    `/cctop-pane mini` and `/cctop-pane close`.
+    Expected: `mini` answers `cctop mini: the pane is off screen, …`, the
+    pane goes and the transcript takes its width; the marker file
+    `~/.cctop/pane/<session>.json` reads `mini: true`, `open: false` with a
+    heartbeat under 30 s old (`cctop pane status` says "pane closed": it
+    does not read `mini`); `/cctop-pane` docks the pane again on the same
+    view; `close` from mini answers `cctop pane closed` and nothing of
+    cctop stays around the prompt. Restart Claude Code while mini: it
+    comes back mini, not docked.
+    Claude Code version:
+    Result: pending
+
+57. **The band above the prompt shows the nudge until it is acted on.**
+    Setup: mini, a session where a NOW nudge fires (a failing retry loop
+    gives A38) and later a NEXT one.
+    Keys: `ctrl+x tab` to the band, `1`, then wait for the next nudge;
+    press `2` (snooze) on that one.
+    Expected: one row: ` NOW ` inverse in red, the headline, `1: <first
+    action>  2: Snooze`; mid-turn `Esc stops the turn` dim at its end
+    (not for NEXT). `1` fills the prompt box (never sent) and the band
+    goes; it stays down for that nudge, also after acting from the coach
+    card or the act dialog, and comes back only for a new nudge. A
+    survey takes the band over while it is up. Nothing shows with the
+    pane docked.
+    Claude Code version:
+    Result: pending
+
+58. **The gauges beside the prompt keep their width.**
+    Setup: mini in `/tui fullscreen`; open the Overview once before going
+    mini so the sparkline has data.
+    Keys: narrow the terminal step by step until the cell disappears.
+    Expected: three rows beside the prompt — `ctx` bar and %, `5h` bar
+    and % (a red `!` when the window fills before its reset), `cache Nm
+    $X` and the cost-per-turn sparkline — at 24 columns; then 18 (no
+    sparkline), then 10 (figures only), then nothing; the cell never
+    jitters as the numbers change. Not shown in the classic renderer or
+    with the pane docked.
+    Claude Code version:
+    Result: pending
+
+59. **The status row appears only when something needs attention, also behind `/diff`.**
+    Setup: mini, your own `statusLine` command set; then the pane docked
+    and `/diff` opened over it.
+    Keys: stay idle past the cache TTL (5 min or 1 h).
+    Expected: under your own status line, unchanged, one dim row `cctop
+    cache cold, next turn re-writes …` (or `cache Nm left` in the last
+    5 minutes, `5h full in …` when the window fills before its reset);
+    no row otherwise. With the pane behind `/diff` the band, gauges and
+    row show as in mini, and the "hidden behind the /diff panel" notice
+    stays; `/diff` again hides them as the pane returns.
+    Claude Code version:
+    Result: pending
+
+60. **No coach status line under the prompt.**
+    Setup: the pane docked on the Coach view with a nudge in the slot.
+    Expected: no `⚠ cctop: ◐… ○… ○…` line under the prompt at any width.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
