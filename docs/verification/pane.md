@@ -994,6 +994,15 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+61. **The pane has the session's background, not a grey one.**
+    Setup: `/cctop-pane`, docked, then seated inline at a narrow width.
+    Expected: the pane's body has the same background as the transcript
+    beside it (the pane opens with `backgroundColor: "transparent"`), in
+    the dark and the light theme; the coloured cells and gauges keep their
+    own colours.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

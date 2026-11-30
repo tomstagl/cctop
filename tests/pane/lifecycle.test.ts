@@ -189,7 +189,7 @@ test('store round-trip: an interactive session.start reopens the pane on the sav
   assert.deepEqual($.ui.opens, [], 'the restore waits for the binary check');
   await settle();
   await settle();
-  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop' }]);
+  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop', backgroundColor: 'transparent' }]);
   assert.equal($.process.calls[0].join(' '), 'cctop --version');
   assert.ok(queries().length > 0, 'the poller starts with the restored pane');
   assert.deepEqual(stored($), { open: true, view: 'files' });

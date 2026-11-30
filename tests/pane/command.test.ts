@@ -66,7 +66,7 @@ test('no args toggles the pane and remembers it', async () => {
 
   const opened = await run('');
   assert.equal(opened.text, `cctop pane ${DOCKED}`);
-  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop' }]);
+  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop', backgroundColor: 'transparent' }]);
   assert.ok(!('focus' in $.ui.opens[0]), 'open asked for focus');
   assert.deepEqual($.ui.closes, []);
   assert.deepEqual(stored($), { open: true, view: 'overview' });
@@ -87,7 +87,7 @@ test('a view name opens the pane on that view', async () => {
   const { $, run, render } = await boot({ binary: 'present' });
   const result = await run('tools');
   assert.equal(result.text, `cctop pane on Tools ${DOCKED}`);
-  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop' }]);
+  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop', backgroundColor: 'transparent' }]);
   assert.deepEqual(stored($), { open: true, view: 'tools' });
   const { rows } = await render(80);
   assert.match(rows[1], /^╭5 Tools/, JSON.stringify(rows));
@@ -194,7 +194,7 @@ test('the /cctop skill prompt opens the pane and hands the model the outcome to 
   const { $, dispatch } = await boot();
   assert.deepEqual($.ui.opens, []);
   const result = await dispatch<SkillPromptResult>('skill.prompt', { skill: 'cctop', text: 'original skill text' });
-  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop' }]);
+  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop', backgroundColor: 'transparent' }]);
   assert.equal(
     result.text,
     `The cctop pane was just opened by the plugin; its state is: "cctop pane ${DOCKED}" Reply with exactly that sentence and nothing else. Do not run any tool.`,
