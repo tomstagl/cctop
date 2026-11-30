@@ -23,7 +23,6 @@ import {
   renderCoach,
   settingsPath,
   settingsScope,
-  statusLine,
   type CoachActions,
 } from '../../plugin/hooks/views/coach';
 import { clip } from '../../plugin/hooks/views/frame';
@@ -485,18 +484,14 @@ async function boot(coach: unknown, platform: string | null = 'macos', env: Reco
   return { $, dispatch, render };
 }
 
-test('the Coach tab: the status line once per change, the fix card fills and never sends, the line says so', async () => {
+test('the Coach tab: no coach status is pinned, the fix card fills and never sends, the line says so', async () => {
   const raw = withNudge(A38);
   const { $, render, dispatch } = await boot(raw);
   const { rows } = await render(72);
   assert.ok(rows[0].startsWith('cctop  Coach  Overview  Tools'), rows[0]);
-  const c = coachOf(raw)!;
-  assert.deepEqual(
-    $.ui.statuses.filter((s): s is string => typeof s === 'string'),
-    [statusLine(c, 72)],
-  );
+  assert.deepEqual($.ui.statuses, [], 'the coach pins no status line');
   await render(72);
-  assert.equal($.ui.statuses.filter((s) => typeof s === 'string').length, 1);
+  assert.deepEqual($.ui.statuses, []);
   $.ui.press('coach-now-fix-0');
   await settle();
   assert.deepEqual($.prompt.fills, [A38.fix_prompt]);

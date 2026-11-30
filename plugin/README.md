@@ -85,9 +85,7 @@ into an empty prompt box (`$.prompt.fill`, after `$.prompt.read`: a draft is
 never replaced) and is never submitted; a rule is copied (`$.ui.copy`) and
 the project's `.claude/settings.local.json` opened in your editor, a setting
 copied and `~/.claude/settings.json` opened, neither ever written; a
-key-kind nudge (stop the turn) is a step you take with Esc; the
-coach's one-line form sits under the prompt (`$.ui.status`) and changes only
-when a light's level or the nudge changes.
+key-kind nudge (stop the turn) is a step you take with Esc.
 
 `/cctop-pane [view|close]` opens the pane (optionally straight to a view — one
 of `coach`, `overview`, `tools`, `agents`, `files`, `events`, `advisor`), or

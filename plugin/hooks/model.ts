@@ -141,8 +141,6 @@ export type Model = {
   /** `id:fired_at_ms` of the nudge last toasted, and the turn it was toasted in (one toast per turn). */
   coachToasted: string | null;
   coachToastTurn: number | null;
-  /** The last `$.ui.status` line the coach set; set again only when it changes. */
-  coachStatus: string | null;
   /** The act dialog (`cctop-act`) is open. */
   actOpen: boolean;
   /** The act dialog's selected item (a rule id); null = the first. */
@@ -200,7 +198,6 @@ export type Action =
   | { type: 'coach.next'; id: string }
   | { type: 'coach.filled'; text: string | null }
   | { type: 'coach.toasted'; key: string; turn: number }
-  | { type: 'coach.status'; status: string | null }
   | { type: 'act.open'; id: string | null }
   | { type: 'act.close' }
   | { type: 'act.select'; id: string }
@@ -264,7 +261,6 @@ export function initialModel(): Model {
     coachFilled: null,
     coachToasted: null,
     coachToastTurn: null,
-    coachStatus: null,
     actOpen: false,
     actSel: null,
     actNote: null,
@@ -385,7 +381,6 @@ export function reduce(model: Model, action: Action): Model {
         contextHistory: [],
         coachToasted: null,
         coachToastTurn: null,
-        coachStatus: null,
         coachNext: null,
         coachFilled: null,
         actSel: null,
@@ -430,8 +425,6 @@ export function reduce(model: Model, action: Action): Model {
       return model.actNote === action.text ? model : { ...model, actNote: action.text };
     case 'coach.toasted':
       return { ...model, coachToasted: action.key, coachToastTurn: action.turn };
-    case 'coach.status':
-      return model.coachStatus === action.status ? model : { ...model, coachStatus: action.status };
     case 'overview.body':
       return model.body === action.id ? model : { ...model, body: action.id };
     case 'overview.keys':

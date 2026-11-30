@@ -27,7 +27,7 @@ import { spoolText } from './breakdown';
 import { chartsDecision, drawPicture, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
-import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, statusLine, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
+import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows } from './views/agents';
@@ -193,8 +193,6 @@ function unpinStatus($: EngineInterface): void {
   if (!statusPinned) return;
   $.ui.status(undefined);
   statusPinned = false;
-  model = reduce(model, { type: 'coach.status', status: null });
-  coachChanged($);
 }
 
 // A render arrived: the pane is drawn, here and this wide. Settles every
@@ -220,8 +218,6 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   }
   stopHiddenTimer();
   unpinStatus($);
-  // The width may have changed the status line's form.
-  coachChanged($);
   const waiters = renderWaiters;
   renderWaiters = [];
   for (const resolve of waiters) resolve();
@@ -324,23 +320,14 @@ function agentsPolled($: EngineInterface): void {
   if (ask) void readAgents($);
 }
 
-// The coach's own surfaces beyond the pane, kept from the last `cctop
-// query coach`: the status line under the prompt (L0 / L1 / L2 by the
-// pane's width, set again only when it changes) and the one toast the
-// coach raises — a NOW-class nudge taking the slot, once per fire and at
-// most once per turn. The hidden notice keeps the status line while the
-// pane is not drawn.
+// The coach's own reach beyond the pane, kept from the last `cctop query
+// coach`: the notification and the one toast the coach raises — a
+// NOW-class nudge taking the slot, once per fire and at most once per
+// turn. No status line is pinned for the coach (the person's ruling,
+// 2026-11-30: it had no benefit).
 function coachChanged($: EngineInterface): void {
   const c = coachOf(model.query.coach);
   if (c === null) return;
-  // The width decides the form, so nothing is pinned before the first render.
-  if (model.open && !statusPinned && model.bodyColumns !== null) {
-    const status = statusLine(c, model.bodyColumns);
-    if (status !== model.coachStatus) {
-      $.ui.status(status);
-      model = reduce(model, { type: 'coach.status', status });
-    }
-  }
   notifyNudge($, c);
   const n = c.nudge;
   if (n !== null && n.cls === 'NOW') {
@@ -1315,10 +1302,6 @@ function paneClosed($: EngineInterface): void {
   stopHiddenTimer();
   stopChartTimers();
   unpinStatus($);
-  if (model.coachStatus !== null) {
-    $.ui.status(undefined);
-    model = reduce(model, { type: 'coach.status', status: null });
-  }
   persistPane($);
   updateMarker($);
 }
