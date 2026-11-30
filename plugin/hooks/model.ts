@@ -108,7 +108,10 @@ export type Model = {
   /** The verbs `cctop query --help` lists; null until the poller has read it. */
   verbs: readonly QueryVerb[] | null;
   view: View;
+  /** The Pane is open (the marker's `open`). */
   open: boolean;
+  /** `/cctop-pane mini`: cctop runs (poller, timers, marker) with the Pane closed. */
+  mini: boolean;
   /** When the pane was last opened (the marker's `openedAt`); null before the first open. */
   openedAt: number | null;
   /** True when the last successful `cctop query` tick is older than 30 s. */
@@ -244,6 +247,7 @@ export function initialModel(): Model {
     verbs: null,
     view: 'overview',
     open: false,
+    mini: false,
     openedAt: null,
     stale: false,
     placement: 'dock',
@@ -466,6 +470,16 @@ export function outcomeText(model: Model, viewLabel?: string): string {
     return `${subject} drawn above the prompt: the terminal is ${columns} columns wide, ${MIN_DOCK_COLUMNS} or more dock it beside the transcript.`;
   }
   return `${subject} drawn above the prompt: /tui fullscreen docks it beside the transcript.`;
+}
+
+/** cctop is running: the Pane is open, or it is mini. */
+export function cctopOn(model: Model): boolean {
+  return model.open || model.mini;
+}
+
+/** The prompt surfaces (band, gauges, status row) show: cctop on and its Pane not on screen (POC 4). */
+export function surfacesOn(model: Model): boolean {
+  return model.mini || (model.open && model.visibility === 'hidden');
 }
 
 /** Whether the pane shows the overview's charts: Console's body 1, docked. */

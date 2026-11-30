@@ -121,6 +121,8 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
     openedAt: model.openedAt === null ? null : new Date(model.openedAt).toISOString(),
     heartbeatAt: new Date(now).toISOString(),
     open: model.open,
+    // `/cctop-pane mini`: cctop runs with the Pane closed (`open` stays the Pane's).
+    mini: model.mini,
     // Where the engine drew it last and whether it still does; `unknown`
     // before the first render after an open (docs/claude-code-panels.md §5.4).
     visibility: model.visibility,

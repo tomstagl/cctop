@@ -182,3 +182,21 @@ test('the skill prompt relays the outcome, hidden included', async () => {
   assert.match(result.text ?? '', /its state is: "cctop pane is open but not shown: the \/diff panel holds the side dock\./);
   assert.deepEqual($.ui.statuses, [HIDDEN_STATUS]);
 });
+
+test('the pane going hidden, and shown again, asks for a redraw so the prompt surfaces follow', async () => {
+  const { $, dispatch, run, surface } = await boot({ columns: 162, bodyColumns: 72 });
+  await run('');
+  surface.hidden = true;
+  $.clock.tick(1000);
+  await dispatch('session.compact', { trigger: 'auto', messages: [] }, () => ({}));
+  await settle();
+  const before = $.ui.invalidates['ui.render'] ?? 0;
+  $.clock.tick(HIDDEN_AFTER_MS);
+  await settle();
+  const hidden = $.ui.invalidates['ui.render'] ?? 0;
+  assert.ok(hidden > before, 'hidden: the band, gauges and status row are asked for');
+  surface.hidden = false;
+  await dispatch('ui.render', paneRender('cctop', 162, { bodyColumns: 72 }));
+  await settle();
+  assert.ok(($.ui.invalidates['ui.render'] ?? 0) > hidden, 'shown again: they are asked to go');
+});

@@ -8,6 +8,7 @@ import type { ElementTable, EngineInterface, Register, RenderElement, RenderInpu
 import {
   BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
+  cctopOn,
   HIDDEN_STATUS,
   initialModel,
   outcomeText,
@@ -73,7 +74,8 @@ const VIEWS: { view: View; label: string }[] = [
   { view: 'events', label: 'Events' },
   { view: 'advisor', label: 'Advisor' },
 ];
-const USAGE = `usage: /${COMMAND} [${VIEWS.map((v) => v.view).join('|')}|close]`;
+const USAGE = `usage: /${COMMAND} [${VIEWS.map((v) => v.view).join('|')}|mini|close]`;
+const MINI_TEXT = `cctop mini: the pane is off screen, its nudge, gauges and alerts sit around the prompt. /${COMMAND} brings the pane back, /${COMMAND} close turns cctop off.`;
 // The `$.store` key under which `{ open, view }` survives a reload: an
 // interactive session.start reopens the pane on that view.
 const STORE_KEY = 'pane';
@@ -187,6 +189,8 @@ function markHidden($: EngineInterface): void {
   $.ui.status(HIDDEN_STATUS);
   statusPinned = true;
   updateMarker($);
+  // The prompt surfaces show while the Pane is not drawn (POC 4).
+  $.ui.invalidate('ui.render');
 }
 
 function unpinStatus($: EngineInterface): void {
@@ -221,7 +225,11 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   const waiters = renderWaiters;
   renderWaiters = [];
   for (const resolve of waiters) resolve();
-  if (wasHidden) updateMarker($);
+  if (wasHidden) {
+    updateMarker($);
+    // Drawn again: the prompt surfaces go.
+    $.ui.invalidate('ui.render');
+  }
 }
 
 // Resolves on the next render of the pane, or after OPEN_SETTLE_MS without
@@ -279,7 +287,7 @@ function stopRenderTimer(): void {
 function replaceModel($: EngineInterface, next: Model): void {
   const before = model;
   model = next;
-  if (model.open || model.actOpen) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  if (model.open || model.mini || model.actOpen) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
   if (model.query.coach !== before.query.coach) coachChanged($);
   if (model.query.coach !== before.query.coach || model.query.summary !== before.query.summary) placeNotes($, model.query.coach !== before.query.coach, model.query.summary !== before.query.summary);
   if (model.queryAt !== before.queryAt) checkFilled($);
@@ -1048,7 +1056,7 @@ function detectBinary($: EngineInterface): Promise<void> {
     )
     .then((binary) => {
       apply($, { type: 'binary', binary });
-      if (binary === 'present' && model.open) poller?.start();
+      if (binary === 'present' && cctopOn(model)) poller?.start();
     })
     .catch((err: unknown) => $.ui.log(`cctop: binary detection failed: ${String(err)}`));
 }
@@ -1073,10 +1081,14 @@ function restorePane($: EngineInterface, isInteractive: boolean): Promise<void> 
   return $.store
     .get(STORE_KEY)
     .then((saved) => {
-      if (model.open || saved === null || typeof saved !== 'object') return;
-      const { open, view } = saved as { open?: unknown; view?: unknown };
-      if (open !== true) return;
+      if (cctopOn(model) || saved === null || typeof saved !== 'object') return;
+      const { open, view, mini } = saved as { open?: unknown; view?: unknown; mini?: unknown };
       const known = VIEWS.find((v) => v.view === view);
+      if (mini === true) {
+        if (known !== undefined) model = { ...model, view: known.view };
+        return enterMini($).then(() => undefined);
+      }
+      if (open !== true) return;
       // A restore has nobody to answer; the outcome reaches the person
       // through the status line (hidden) or the pane itself.
       return openPane($, known?.view ?? 'overview').then(() => undefined);
@@ -1162,7 +1174,7 @@ function followSession($: EngineInterface): void {
       // and the limits the model dropped with the old session.
       await readSessionInfo($);
       if (rotated) await readAgentLimits($);
-      if (!rotated || !model.open) return;
+      if (!rotated || !cctopOn(model)) return;
       readUsage($);
       void poller?.tick();
     })
@@ -1240,11 +1252,11 @@ function startUsageTimer($: EngineInterface): void {
   });
 }
 
-// Remembers `{ open, view }` so the next session.start can reopen the pane
-// on the same view.
+// Remembers `{ open, view }` (and `mini: true` while mini) so the next
+// session.start can reopen the pane on the same view, or mini again.
 function persistPane($: EngineInterface): void {
   $.store
-    .set(STORE_KEY, { open: model.open, view: model.view })
+    .set(STORE_KEY, { open: model.open, view: model.view, ...(model.mini ? { mini: true } : {}) })
     .catch((err: unknown) => $.ui.log(`cctop: store.set failed: ${String(err)}`));
 }
 
@@ -1256,12 +1268,15 @@ function persistPane($: EngineInterface): void {
 async function openPane($: EngineInterface, view?: View): Promise<string> {
   await $.ui.open({ id: PANE_ID, title: 'cctop' });
   const opened = model.open;
+  // From mini cctop already runs: only the Pane comes back.
+  const running = cctopOn(model);
   const label = view === undefined ? undefined : VIEWS.find((v) => v.view === view)?.label;
   const openedAt = opened ? model.openedAt : await clockNow($);
   const before = model;
   model = {
     ...model,
     open: true,
+    mini: false,
     view: view ?? model.view,
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
@@ -1269,19 +1284,7 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
   overviewChanged($, before);
   persistPane($);
   if (model.view === 'agents') void readAgents($);
-  if (!opened) {
-    // Whatever happened while the pane was closed is history: the first
-    // coach and summary answers after this open are the placed rows'
-    // baseline again, so a miss located meanwhile is not placed here.
-    standingTaken = { coach: false, summary: false };
-    // The id first, so a `/clear` since the last look does not wipe the
-    // usage read next.
-    await poller?.sync();
-    if (model.binary === 'present') poller?.start();
-    if (model.turn.state === 'busy') startUsageTimer($);
-    readUsage($);
-    updateMarker($);
-  }
+  if (!running) await startCctop($);
   const rendered = awaitRender($);
   await invalidateNow($);
   await rendered;
@@ -1296,19 +1299,75 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
 function paneClosed($: EngineInterface): void {
   if (!model.open) return;
   model = { ...model, open: false, visibility: 'unknown' };
-  poller?.stop();
-  stopUsageTimer();
+  // Into mini the poller and the usage timer keep running; only the Pane's own stop.
+  if (!model.mini) stopCctop();
   stopRenderTimer();
   stopHiddenTimer();
   stopChartTimers();
   unpinStatus($);
   persistPane($);
   updateMarker($);
+  // The prompt surfaces follow the Pane: drawn or gone at the next frame.
+  $.ui.invalidate('ui.render');
 }
 
 async function closePane($: EngineInterface): Promise<void> {
   await $.ui.close({ id: PANE_ID });
   paneClosed($);
+}
+
+// What starts with cctop, Pane or mini: whatever happened while it was off
+// is history (the first coach and summary answers are the placed rows'
+// baseline again, so a miss located meanwhile is not placed), then the
+// poller (the id first, so a `/clear` since the last look does not wipe
+// the usage read next), the usage timer mid-turn and a usage read.
+async function startCctop($: EngineInterface): Promise<void> {
+  standingTaken = { coach: false, summary: false };
+  await poller?.sync();
+  if (model.binary === 'present') poller?.start();
+  if (model.turn.state === 'busy') startUsageTimer($);
+  readUsage($);
+  updateMarker($);
+}
+
+function stopCctop(): void {
+  poller?.stop();
+  stopUsageTimer();
+}
+
+// `/cctop-pane mini`: the Pane goes, cctop keeps running, the prompt
+// surfaces show (POC 4).
+async function enterMini($: EngineInterface): Promise<string> {
+  if (model.mini) return 'cctop is already mini.';
+  const wasOpen = model.open;
+  model = { ...model, mini: true };
+  if (wasOpen) await closePane($);
+  else {
+    await startCctop($);
+    persistPane($);
+    updateMarker($);
+    $.ui.invalidate('ui.render');
+  }
+  return MINI_TEXT;
+}
+
+// `/cctop-pane close` (or the toggle): cctop off, Pane or mini.
+async function turnOff($: EngineInterface): Promise<void> {
+  if (model.open) {
+    model = { ...model, mini: false };
+    await closePane($);
+    return;
+  }
+  if (!model.mini) {
+    // Harmless when nothing is open: the engine leaves an id that is not open alone.
+    await closePane($);
+    return;
+  }
+  model = { ...model, mini: false };
+  stopCctop();
+  persistPane($);
+  updateMarker($);
+  $.ui.invalidate('ui.render');
 }
 
 // A view-bar press: the view changes, the choice is remembered, the pane
@@ -1517,7 +1576,7 @@ export const register: Register = (on) => {
   on('turn.start', async ($, e, next) => {
     apply($, { type: 'turn.start', at: await clockNow($) });
     void readAgents($);
-    if (model.open) startUsageTimer($);
+    if (cctopOn(model)) startUsageTimer($);
     poller?.reschedule();
     followSession($);
     return next(e);
@@ -1532,7 +1591,7 @@ export const register: Register = (on) => {
     stopUsageTimer();
     poller?.reschedule();
     const result = await next(e);
-    if (model.open) readUsage($);
+    if (cctopOn(model)) readUsage($);
     void writeBreakdown($);
     void readAgentLimits($);
     void readAgents($);
@@ -1592,12 +1651,13 @@ export const register: Register = (on) => {
   on('command.run', { command: COMMAND }, async ($, e) => {
     const arg = e.args.trim();
     if (arg === 'close') {
-      await closePane($);
+      await turnOff($);
       return { text: 'cctop pane closed' };
     }
+    if (arg === 'mini') return { text: await enterMini($) };
     if (arg === '') {
       if (model.open) {
-        await closePane($);
+        await turnOff($);
         return { text: 'cctop pane closed' };
       }
       return { text: await openPane($) };
