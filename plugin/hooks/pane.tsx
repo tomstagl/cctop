@@ -9,6 +9,8 @@ import {
   BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
   cctopOn,
+  nudgeKey,
+  surfacesOn,
   HIDDEN_STATUS,
   initialModel,
   outcomeText,
@@ -30,6 +32,7 @@ import { createPoller, writeMarker, type Poller, type PollerEngine } from './pol
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
+import { bandNudge, bandTree } from './views/band';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows } from './views/agents';
 import { renderView } from './views/index';
@@ -707,6 +710,14 @@ function noteStop($: EngineInterface): void {
   poller?.pollNow();
 }
 
+// A press on the slot's nudge (in the band, the coach card, a placed card
+// or the act dialog): the band stays down for that fire (the person's
+// ruling, 2026-11-30: not visible once an action has been taken).
+function markActed($: EngineInterface): void {
+  const n = coachOf(model.query.coach)?.nudge ?? null;
+  if (n !== null) apply($, { type: 'coach.acted', key: nudgeKey(n) });
+}
+
 // What the coach view's Buttons do. None of it acts on the session: `fill`
 // drafts in an empty prompt box (never submits, never replaces a draft; the
 // card then says nothing was sent), `copy` puts a rule or a setting on the
@@ -716,11 +727,26 @@ function noteStop($: EngineInterface): void {
 // answer; `agents`, `light` and `next` are view state.
 function coachActions($: EngineInterface): CoachActions {
   return {
-    fill: (text) => fillPrompt($, text),
-    copy: (text, kind) => copySetting($, text, kind),
-    openSettings: (kind) => openSettings($, kind),
-    snooze: (rule) => snoozeRule($, rule, '--snooze'),
-    gotIt: (rule) => snoozeRule($, rule, '--snooze-session'),
+    fill: (text) => {
+      markActed($);
+      fillPrompt($, text);
+    },
+    copy: (text, kind) => {
+      markActed($);
+      copySetting($, text, kind);
+    },
+    openSettings: (kind) => {
+      markActed($);
+      openSettings($, kind);
+    },
+    snooze: (rule) => {
+      markActed($);
+      snoozeRule($, rule, '--snooze');
+    },
+    gotIt: (rule) => {
+      markActed($);
+      snoozeRule($, rule, '--snooze-session');
+    },
     // A card placed in the transcript is pressable while the pane is closed:
     // then the press opens it on the agents view.
     agents: () => {
@@ -1705,6 +1731,16 @@ export const register: Register = (on) => {
     });
   }).catch(($, e, next) => {
     $.ui.log(`cctop: ui.close failed: ${next.error.message ?? next.error.kind}`);
+    return next(e);
+  });
+
+  // The band above the prompt (POC 4): while cctop is on and its Pane is not
+  // on screen, the slot's nudge until it is acted on; it yields to a survey.
+  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
+    const n = surfacesOn(model) && !e.props.hasSurvey ? bandNudge(coachOf(model.query.coach), model) : null;
+    return n === null ? next(e) : bandTree(n, e.props.bodyColumns, e.props.isWorking, $.ui.resolve(e), coachActions($));
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: band failed: ${next.error.message ?? next.error.kind}`);
     return next(e);
   });
 

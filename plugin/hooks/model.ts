@@ -141,6 +141,8 @@ export type Model = {
   coachNext: string | null;
   /** The text the coach last put in the prompt box (`$.prompt.fill` said it took): the card's "nothing has been sent" line. Cleared by the next turn. */
   coachFilled: string | null;
+  /** `nudgeKey` of the slot's nudge the person last pressed an action of (fill, copy, open, snooze, got it, act); the band stays down for it. */
+  coachActed: string | null;
   /** `id:fired_at_ms` of the nudge last toasted, and the turn it was toasted in (one toast per turn). */
   coachToasted: string | null;
   coachToastTurn: number | null;
@@ -200,6 +202,7 @@ export type Action =
   // An "Up next" row pressed: opens it, or closes it when it is the open one.
   | { type: 'coach.next'; id: string }
   | { type: 'coach.filled'; text: string | null }
+  | { type: 'coach.acted'; key: string }
   | { type: 'coach.toasted'; key: string; turn: number }
   | { type: 'act.open'; id: string | null }
   | { type: 'act.close' }
@@ -263,6 +266,7 @@ export function initialModel(): Model {
     coachLight: null,
     coachNext: null,
     coachFilled: null,
+    coachActed: null,
     coachToasted: null,
     coachToastTurn: null,
     actOpen: false,
@@ -387,6 +391,7 @@ export function reduce(model: Model, action: Action): Model {
         coachToastTurn: null,
         coachNext: null,
         coachFilled: null,
+        coachActed: null,
         actSel: null,
         actNote: null,
         readouts: {},
@@ -419,6 +424,8 @@ export function reduce(model: Model, action: Action): Model {
       return { ...model, coachNext: model.coachNext === action.id ? null : action.id };
     case 'coach.filled':
       return model.coachFilled === action.text ? model : { ...model, coachFilled: action.text };
+    case 'coach.acted':
+      return model.coachActed === action.key ? model : { ...model, coachActed: action.key };
     case 'act.open':
       return { ...model, actOpen: true, actSel: action.id ?? model.actSel, actNote: null };
     case 'act.close':
@@ -470,6 +477,11 @@ export function outcomeText(model: Model, viewLabel?: string): string {
     return `${subject} drawn above the prompt: the terminal is ${columns} columns wide, ${MIN_DOCK_COLUMNS} or more dock it beside the transcript.`;
   }
   return `${subject} drawn above the prompt: /tui fullscreen docks it beside the transcript.`;
+}
+
+/** One fire of a nudge: its rule id and fire time (`id:firedAt`, 0 without one). */
+export function nudgeKey(n: { id: string; firedAt: number | null }): string {
+  return `${n.id}:${n.firedAt ?? 0}`;
 }
 
 /** cctop is running: the Pane is open, or it is mini. */
