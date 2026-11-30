@@ -721,6 +721,18 @@ export function paneRender(
   };
 }
 
+// A `ui.render` event for this plugin's `BesidePrompt` cell, `maxColumns` across.
+export function besideRender(maxColumns: number, isWorking = false): RenderInput<'BesidePrompt', 'terminal'> {
+  return {
+    surface: 'terminal',
+    component: 'BesidePrompt',
+    requestId: 'beside-cctop',
+    plugin: 'cctop',
+    viewport: { columns: 160, rows: 40 },
+    props: { maxColumns, floatRows: 0, floatColumns: 0, isWorking, view: {} },
+  };
+}
+
 // A `ui.render` event for this plugin's `AbovePrompt` row, the band `bodyColumns` wide.
 export function aboveRender(bodyColumns: number, extra: { hasSurvey?: boolean; isWorking?: boolean } = {}): RenderInput<'AbovePrompt', 'terminal'> {
   return {

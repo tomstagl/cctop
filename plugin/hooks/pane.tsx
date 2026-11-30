@@ -33,6 +33,7 @@ import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { bandNudge, bandTree } from './views/band';
+import { besideRows, besideTree } from './views/beside';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows } from './views/agents';
 import { renderView } from './views/index';
@@ -1741,6 +1742,16 @@ export const register: Register = (on) => {
     return n === null ? next(e) : bandTree(n, e.props.bodyColumns, e.props.isWorking, $.ui.resolve(e), coachActions($));
   }).catch(($, e, next) => {
     $.ui.log(`cctop: band failed: ${next.error.message ?? next.error.kind}`);
+    return next(e);
+  });
+
+  // The gauges beside the prompt (POC 4), at one of three fixed widths;
+  // nothing where even the narrowest does not fit.
+  on('ui.render', { component: 'BesidePrompt' }, ($, e, next) => {
+    const rows = surfacesOn(model) ? besideRows(model.query.summary, model.query.overview, e.props.maxColumns) : null;
+    return rows === null ? next(e) : besideTree(rows, $.ui.resolve(e));
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: gauges failed: ${next.error.message ?? next.error.kind}`);
     return next(e);
   });
 
