@@ -142,13 +142,50 @@ test('the band yields to a survey', async () => {
 
 test('a press hides the band until a different nudge takes the slot', async () => {
   const { $, pane, band, set, poll } = await boot(nudge('NOW', 5));
+  // The snooze takes, and answers a coach still holding A47's fire: the band goes for having acted on it.
+  $.process.script[`cctop query coach --snooze A47 --session ${SESSION} --surface pane`] = ok(JSON.stringify(nudge('NOW', 5)));
   await pane('mini');
   const tree = await band();
   assert.ok(drawn(tree).includes('Rate limit'));
   $.ui.press('coach-band-5-snooze');
   await settle();
+  await settle();
   assert.equal(await band(), 'core', 'acted on');
   set(nudge('NOW', 6));
   await poll();
   assert.ok(drawn(await band()).includes('Rate limit'), 'a new fire shows again');
+});
+
+test('acting on the Up next item does not hide the band for the slot\'s nudge', async () => {
+  const { $, pane, band } = await boot(nudge('NOW', 5));
+  // The snooze answers the same coach: A47 still holds the slot.
+  $.process.script[`cctop query coach --snooze A17 --session ${SESSION} --surface pane`] = ok(JSON.stringify(nudge('NOW', 5)));
+  await pane('coach');
+  $.ui.press('coach-next-A17-0');
+  // The redraw is throttled: the trailing one lands a second later.
+  $.clock.tick(1000);
+  await settle();
+  await settle();
+  assert.ok($.ui.presses.has('coach-next-A17-snooze'), [...$.ui.presses.keys()].filter((k) => k.includes('next')).join(' '));
+  $.ui.press('coach-next-A17-snooze');
+  await settle();
+  await settle();
+  await pane('mini');
+  assert.ok(drawn(await band()).includes('Rate limit'), 'A47 was not acted on');
+});
+
+test('a fill the prompt box refused leaves the band up; one that took hides it', async () => {
+  const { $, pane, band } = await boot(nudge('NOW', 5));
+  await pane('mini');
+  await band();
+  $.prompt.draft = 'my own words';
+  $.ui.press('coach-band-5-0-fill');
+  await settle();
+  await settle();
+  assert.ok(drawn(await band()).includes('Rate limit'), 'the draft was kept: nothing was acted on');
+  $.prompt.draft = '';
+  $.ui.press('coach-band-5-0-fill');
+  await settle();
+  await settle();
+  assert.equal(await band(), 'core');
 });

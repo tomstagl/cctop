@@ -937,9 +937,10 @@ hooks are off or before its module is accepted.
     Keys: `/cctop-pane mini`, work a few turns, `/cctop-pane`, then
     `/cctop-pane mini` and `/cctop-pane close`.
     Expected: `mini` answers `cctop mini: the pane is off screen, …`, the
-    pane goes and the transcript takes its width; `cctop pane status`
-    shows the module running (the marker's `mini: true`, `open: false`,
-    a fresh heartbeat); `/cctop-pane` docks the pane again on the same
+    pane goes and the transcript takes its width; the marker file
+    `~/.cctop/pane/<session>.json` reads `mini: true`, `open: false` with a
+    heartbeat under 30 s old (`cctop pane status` says "pane closed": it
+    does not read `mini`); `/cctop-pane` docks the pane again on the same
     view; `close` from mini answers `cctop pane closed` and nothing of
     cctop stays around the prompt. Restart Claude Code while mini: it
     comes back mini, not docked.

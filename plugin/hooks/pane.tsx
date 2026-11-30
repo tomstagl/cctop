@@ -30,7 +30,7 @@ import { spoolText } from './breakdown';
 import { chartsDecision, drawPicture, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
-import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
+import { coachOf, copiedText, DRAFT_KEPT, fillTexts, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type Nudge, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { bandNudge, bandTree } from './views/band';
 import { besideRows, besideTree } from './views/beside';
@@ -119,8 +119,8 @@ let chartsQuery = false;
 // Probe blits sent this session that came back saying nothing of the terminal.
 let probeTries = 0;
 const PROBE_TRIES = 5;
-// The query poller, built at session.start and run while the pane is open
-// and the binary is present.
+// The query poller, built at session.start and run while cctop is on (the
+// pane open, or mini) and the binary is present.
 let poller: Poller | null = null;
 // The redraw throttle: when the last invalidate was, the timer holding the
 // trailing one back while changes come faster than RENDER_MIN_MS, and
@@ -712,12 +712,15 @@ function noteStop($: EngineInterface): void {
   poller?.pollNow();
 }
 
-// A press on the slot's nudge (in the band, the coach card, a placed card
-// or the act dialog): the band stays down for that fire (the person's
-// ruling, 2026-11-30: not visible once an action has been taken).
-function markActed($: EngineInterface): void {
+// An action on the slot's nudge that took (a fill in the box, a copy, the
+// settings file opened, a snooze), wherever it was pressed — the band, the
+// coach card, a placed card, the act dialog: the band stays down for that
+// fire (the person's ruling, 2026-11-30: not visible once an action has
+// been taken). `ofSlot` says whether what took belongs to the slot's nudge,
+// not the Up next item's; a refused or failed press marks nothing.
+function markActed($: EngineInterface, ofSlot: (n: Nudge) => boolean): void {
   const n = coachOf(model.query.coach)?.nudge ?? null;
-  if (n !== null) apply($, { type: 'coach.acted', key: nudgeKey(n) });
+  if (n !== null && ofSlot(n)) apply($, { type: 'coach.acted', key: nudgeKey(n) });
 }
 
 // What the coach view's Buttons do. None of it acts on the session: `fill`
@@ -729,26 +732,11 @@ function markActed($: EngineInterface): void {
 // answer; `agents`, `light` and `next` are view state.
 function coachActions($: EngineInterface): CoachActions {
   return {
-    fill: (text) => {
-      markActed($);
-      fillPrompt($, text);
-    },
-    copy: (text, kind) => {
-      markActed($);
-      copySetting($, text, kind);
-    },
-    openSettings: (kind) => {
-      markActed($);
-      openSettings($, kind);
-    },
-    snooze: (rule) => {
-      markActed($);
-      snoozeRule($, rule, '--snooze');
-    },
-    gotIt: (rule) => {
-      markActed($);
-      snoozeRule($, rule, '--snooze-session');
-    },
+    fill: (text) => fillPrompt($, text),
+    copy: (text, kind) => copySetting($, text, kind),
+    openSettings: (kind) => openSettings($, kind),
+    snooze: (rule) => snoozeRule($, rule, '--snooze'),
+    gotIt: (rule) => snoozeRule($, rule, '--snooze-session'),
     // A card placed in the transcript is pressable while the pane is closed:
     // then the press opens it on the agents view.
     agents: () => {
@@ -856,6 +844,7 @@ function fillPrompt($: EngineInterface, text: string): void {
     .then((box) => {
       if (box === text) {
         apply($, { type: 'coach.filled', text });
+        markActed($, (n) => fillTexts(n).includes(text));
         return;
       }
       if (box !== '') {
@@ -878,6 +867,7 @@ function fillPrompt($: EngineInterface, text: string): void {
             return;
           }
           apply($, { type: 'coach.filled', text });
+          markActed($, (n) => fillTexts(n).includes(text));
         });
     })
     .catch((err: unknown) => $.ui.log(`cctop: prompt.fill failed: ${String(err)}`));
@@ -928,6 +918,7 @@ function copySetting($: EngineInterface, text: string, kind: SettingsKind): void
         notice($, `cctop: nothing was copied (${copied.reason})`);
         return;
       }
+      markActed($, (n) => n.actions.some((x) => x.payload === text));
       const path = await settingsFile($, kind).catch(() => null);
       const byHand = settingsScope(kind) === 'project' ? PROJECT_SETTINGS : USER_SETTINGS;
       notice($, copiedText(text, kind, path ?? byHand));
@@ -951,6 +942,7 @@ function openSettings($: EngineInterface, kind: SettingsKind): void {
         return;
       }
       const result = await $.process.run([opener, path], { timeoutMs: 5000 });
+      if (result.exitCode === 0) markActed($, (n) => n.actions.some((x) => x.kind === kind));
       notice(
         $,
         result.exitCode === 0
@@ -971,6 +963,7 @@ function snoozeRule($: EngineInterface, rule: string, flag: '--snooze' | '--snoo
       // The session rotated (`/clear`) while the binary ran: the answer is
       // the old session's coach, not the new one's.
       if (model.sessionId !== id) return;
+      markActed($, (n) => n.id === rule);
       const answer = JSON.parse(result.stdout) as { snooze?: unknown };
       if (typeof answer.snooze === 'string') notice($, `cctop: ${answer.snooze}`);
       apply($, { type: 'query', verb: 'coach', data: answer });
@@ -1290,7 +1283,8 @@ function persistPane($: EngineInterface): void {
 
 // Opens the pane (an open id is merely retitled) on `view` when given. Never
 // asks for `focus`: the keyboard stays the person's. The timers and the
-// poller run only while the pane is open, so they start here. Resolves to
+// poller run only while cctop is on, so they start here unless mini already
+// runs them. Resolves to
 // the sentence for the person once the engine's first render (or its
 // absence, OPEN_SETTLE_MS later) says where the pane went.
 async function openPane($: EngineInterface, view?: View): Promise<string> {
@@ -1584,7 +1578,7 @@ export const register: Register = (on) => {
     await $.command.register({
       name: COMMAND,
       description: 'Open the cctop dashboard pane',
-      argumentHint: '[view|close]',
+      argumentHint: '[view|mini|close]',
       immediate: true,
     });
     const result = await next(e);
@@ -1599,8 +1593,8 @@ export const register: Register = (on) => {
     return next(e);
   });
 
-  // While the pane is closed the turn and tool hooks keep the books and
-  // follow the session id, nothing else: no timer, no poll, no usage read.
+  // While cctop is off (no pane, not mini) the turn and tool hooks keep the
+  // books and follow the session id, nothing else: no timer, no poll, no usage read.
   on('turn.start', async ($, e, next) => {
     apply($, { type: 'turn.start', at: await clockNow($) });
     void readAgents($);
@@ -1758,8 +1752,8 @@ export const register: Register = (on) => {
 
   // The status row (POC 4): appended under the person's own line, only
   // when the 5h window or the cache needs attention; their text is kept.
-  on('ui.render', { component: 'StatusLine' }, ($, e, next) => {
-    const row = surfacesOn(model) ? statusRow(model.query.summary) : null;
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    const row = surfacesOn(model) ? statusRow(model.query.summary, await clockNow($)) : null;
     const text = row === null ? null : withStatusRow(e.props.text, row, e.props.maxRows);
     return text === null ? next(e) : next({ ...e, props: { ...e.props, text } });
   }).catch(($, e, next) => {

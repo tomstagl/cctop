@@ -139,3 +139,9 @@ test('surfacesOn: only in mini or with the open Pane not drawn', () => {
   assert.equal(surfacesOn(m({ open: true, visibility: 'hidden' })), true, 'behind /diff');
   assert.equal(surfacesOn(m({ mini: true })), true, 'mini');
 });
+
+test('the command\'s hint names mini', async () => {
+  const { $, start } = await boot();
+  await start();
+  assert.equal($.command.registered[0]?.argumentHint, '[view|mini|close]');
+});

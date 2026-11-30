@@ -70,7 +70,7 @@ ctx ███████░░░░ 41 %
 cache 59m  $14.82 ▁▃▁▂▅▄
 ```
 
-- ctx = `context.ratio`; 5h = `limits.five_hour` (a `!` when `limits.exhaustion_ms` is non-null, i.e. it fills before reset); cache = `cache.warm` + `cache.expires_in` (`cold` when not warm); $ = `cost_combined`; sparkline from the per-turn costs the pane already has (last ≤ 8 turns). Tones from the theme keys the pane uses (CRIT ≥ 80 %, warning ≥ 50 %).
+- ctx = `context.ratio`; 5h = `limits.five_hour` (a `!` when the window fills before its reset: `limits.exhaustion_ms.value` < `limits.five_hour_resets_at_ms`); cache = `cache.warm` + `cache.expires_in` (`cold` when not warm); $ = `cost_combined`; sparkline from the per-turn costs the pane already has (last ≤ 8 turns). Tones from the theme keys the pane uses (CRIT ≥ 80 %, warning ≥ 50 %).
 - Width ladder, fixed per step so the cell does not jitter: full (≈ 26 cols) → no sparkline → bars shortened → ctx/5h numbers only → nothing (`next(e)`) when `maxColumns` is below the narrowest step. Missing values draw `–`.
 
 **Status row** — `views/statusline.ts`, `statusRow(summary): string | null`:
@@ -79,7 +79,7 @@ cache 59m  $14.82 ▁▃▁▂▅▄
 cctop  5h full in 1h50 · cache cold, next turn re-writes 158k
 ```
 
-- Parts, each only when it applies: `5h full in <dur>` when `limits.exhaustion_ms` is non-null (cctop sets it only when the window fills before its reset); `cache cold, next turn re-writes <tokens>` when `cache.warm` is false, or `cache <m>m left` when `cache.expires_in` < 5 min (`recache_tokens_if_cold` for the tokens). None apply → `null`, no row.
+- Parts, each only when it applies: `5h full in <dur>` when the window fills before its reset — `limits.exhaustion_ms` is a measured epoch-ms value that cctop sets even when the window would fill only after the reset, so the pane compares it with `limits.five_hour_resets_at_ms` and prints `exhaustion − now` (corrected in the final review); `cache cold, next turn re-writes <tokens>` when `cache.warm` is false, or `cache <m>m left` when `cache.expires_in` < 5 min (`recache_tokens_if_cold` for the tokens). None apply → `null`, no row.
 - The whole row dim, with SGR (`\x1b[2m…\x1b[22m`). Hook: when `maxRows` leaves room for one more row, `next({ ...e, props: { ...e.props, text: (text ?? '') === '' ? row : text + '\n' + row } })`; otherwise `next(e)`.
 
 **Pinned coach status removed** — `coachChanged` no longer calls `$.ui.status(statusLine(c, …))`; `Model.coachStatus`, the `coach.status` action, the clearing in `paneClosed`/`unpinStatus`, and `statusLine()` in `views/coach.tsx` go if nothing else uses them. The NOW toast and `notifyNudge` in `coachChanged` stay. `HIDDEN_STATUS` pinning stays.

@@ -9,14 +9,28 @@ import { at, formatAgo, formatTokensTui, measured } from './format';
 
 /** Below this much cache time left the row says so. */
 export const CACHE_WARN_MS = 300_000;
-const DIM = '\x1b[2m';
+// Any style the person's line left open is reset first, then the row is dim.
+const DIM = '\x1b[0m\x1b[2m';
 const UNDIM = '\x1b[22m';
 
-/** The row's text (no escapes), or null when nothing needs attention. */
-export function statusRow(summary: unknown): string | null {
+/**
+ * When the 5h window fills (epoch ms), only if that is before its reset:
+ * `limits.exhaustion_ms` is a measured epoch (src/query.rs) that cctop also
+ * sets when the window would fill only after the reset (src/coach.rs says
+ * "after the reset" then). Null when it does not fill first, or is unknown.
+ */
+export function exhaustionBeforeReset(summary: unknown): number | null {
+  const ex = measured(summary, 'limits', 'exhaustion_ms');
+  if (ex === null) return null;
+  const reset = at(summary, 'limits', 'five_hour_resets_at_ms');
+  return typeof reset === 'number' && ex.value >= reset ? null : ex.value;
+}
+
+/** The row's text (no escapes) as of `now`, or null when nothing needs attention. */
+export function statusRow(summary: unknown, now: number): string | null {
   const parts: string[] = [];
-  const exhaustion = at(summary, 'limits', 'exhaustion_ms');
-  if (typeof exhaustion === 'number' && Number.isFinite(exhaustion)) parts.push(`5h full in ${formatAgo(exhaustion)}`);
+  const full = exhaustionBeforeReset(summary);
+  if (full !== null) parts.push(`5h full in ${formatAgo(full - now)}`);
   if (at(summary, 'cache', 'warm', 'value') === false) {
     const tokens = measured(summary, 'cache', 'recache_tokens_if_cold');
     parts.push(tokens === null ? 'cache cold' : `cache cold, next turn re-writes ${formatTokensTui(tokens.value)}`);
@@ -33,8 +47,10 @@ export function statusRow(summary: unknown): string | null {
  * under the person's lines (then the line passes unchanged).
  */
 export function withStatusRow(text: string | null, row: string, maxRows: number): string | null {
-  const lines = text === null || text === '' ? 0 : text.split('\n').length;
+  // A command's output usually ends in a newline: that is not a blank line.
+  const mine = (text ?? '').replace(/\n+$/, '');
+  const lines = mine === '' ? 0 : mine.split('\n').length;
   if (maxRows <= lines) return null;
   const dimmed = `${DIM}${row}${UNDIM}`;
-  return lines === 0 ? dimmed : `${text}\n${dimmed}`;
+  return lines === 0 ? dimmed : `${mine}\n${dimmed}`;
 }

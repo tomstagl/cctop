@@ -12,6 +12,14 @@ import { register } from '../../plugin/hooks/pane';
 // fixed width (24, 18 or 10), so it never jitters as the numbers move.
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 type Summary = { limits?: unknown; cache: { warm: { value: unknown } } };
+// `limits` as `cctop query summary` writes it: `exhaustion_ms` an epoch-ms
+// measured value (src/query.rs), the reset a bare epoch.
+const NOW = Date.UTC(2026, 8, 12, 12, 0, 0);
+const limits = (exhaustionIn: number | null) => ({
+  five_hour: { value: 62, unit: '%', metric_id: 'limit_5h', approx: false },
+  five_hour_resets_at_ms: NOW + 3 * 3_600_000,
+  exhaustion_ms: exhaustionIn === null ? null : { value: NOW + exhaustionIn, unit: 'epoch_ms', metric_id: 'limit_exhaustion', approx: true },
+});
 const summary = (limits: unknown = { five_hour: { value: 62, unit: '%' }, exhaustion_ms: null }): Summary => {
   const s = clone(fixture<Summary>('summary'));
   s.limits = limits;
@@ -50,11 +58,12 @@ test('below the narrowest step nothing is drawn', () => {
 });
 
 test('the 5h flag shows when the window fills before reset', () => {
-  const flagged = besideRows(summary({ five_hour: { value: 62, unit: '%' }, exhaustion_ms: 6_600_000 }), undefined, 24)!;
+  const flagged = besideRows(summary(limits(6_600_000)), undefined, 24)!;
   assert.ok(text(flagged[1]!).trimEnd().endsWith('!'), text(flagged[1]!));
-  assert.equal(text(besideRows(summary({ five_hour: { value: 62, unit: '%' }, exhaustion_ms: 6_600_000 }), undefined, 10)![1]!), '5h    62%!');
-  const plain = besideRows(summary(), undefined, 24)!;
-  assert.ok(!text(plain[1]!).includes('!'));
+  assert.equal(text(besideRows(summary(limits(6_600_000)), undefined, 10)![1]!), '5h    62%!');
+  for (const quiet of [summary(), summary(limits(null)), summary(limits(4 * 3_600_000))]) {
+    assert.ok(!text(besideRows(quiet, undefined, 24)![1]!).includes('!'), 'no exhaustion, or only after the reset');
+  }
 });
 
 test('a cold cache and missing values', () => {

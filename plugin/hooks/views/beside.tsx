@@ -8,6 +8,7 @@ import type { RenderElement } from 'claude-code';
 import { at, DASH, formatAgo, formatUsd, measured } from './format';
 import { CRIT, OK, band, fit, gauge, pad, seg, sparkline, textRow, width, type Line } from './frame';
 import type { ViewElements } from './overview';
+import { exhaustionBeforeReset } from './statusline';
 
 /** The only widths the cell is drawn at, widest first. */
 export const BESIDE_STEPS = [24, 18, 10] as const;
@@ -59,10 +60,10 @@ export function besideRows(summary: unknown, overview: unknown, maxColumns: numb
   if (step === undefined) return null;
   const ctx = measured(summary, 'context', 'ratio');
   const five = measured(summary, 'limits', 'five_hour');
-  const exhaustion = at(summary, 'limits', 'exhaustion_ms');
+
   const rows: Line[] = [
     gaugeRow({ label: 'ctx', ratio: ctx === null ? null : ctx.value, flag: false }, step),
-    gaugeRow({ label: '5h', ratio: five === null ? null : five.value / 100, flag: typeof exhaustion === 'number' }, step),
+    gaugeRow({ label: '5h', ratio: five === null ? null : five.value / 100, flag: exhaustionBeforeReset(summary) !== null }, step),
   ];
   const cost = measured(summary, 'cost_combined');
   const third: Line = [seg(cacheText(summary))];

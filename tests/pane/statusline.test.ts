@@ -10,24 +10,37 @@ import { register } from '../../plugin/hooks/pane';
 // line, only when the 5h window fills before its reset or the cache has
 // gone cold or is about to. The person's line itself is never changed.
 type Summary = { limits?: unknown; cache: Record<string, { value: unknown }> };
+// The fake engine's clock, and `limits` as `cctop query summary` writes it:
+// `exhaustion_ms` an epoch-ms measured value (src/query.rs), the reset a bare epoch.
+const NOW = Date.UTC(2026, 8, 12, 12, 0, 0);
+const RESET = NOW + 3 * 3_600_000;
 const summary = (o: { exhaustion?: number | null; warm?: boolean; expires?: number; recache?: number } = {}): Summary => {
   const s = JSON.parse(JSON.stringify(fixture('summary'))) as Summary;
-  s.limits = { five_hour: { value: 62, unit: '%' }, exhaustion_ms: o.exhaustion ?? null };
+  s.limits = {
+    five_hour: { value: 62, unit: '%', metric_id: 'limit_5h', approx: false },
+    five_hour_resets_at_ms: RESET,
+    exhaustion_ms: o.exhaustion == null ? null : { value: NOW + o.exhaustion, unit: 'epoch_ms', metric_id: 'limit_exhaustion', approx: true },
+  };
   if (o.warm !== undefined) s.cache.warm!.value = o.warm;
   if (o.expires !== undefined) s.cache.expires_in!.value = o.expires;
   if (o.recache !== undefined) s.cache.recache_tokens_if_cold!.value = o.recache;
   return s;
 };
-const DIM = '\x1b[2m';
+// The row resets any style the person's line left open, then dims.
+const DIM = '\x1b[0m\x1b[2m';
 const UNDIM = '\x1b[22m';
 
 test('statusRow: only what needs attention', () => {
-  assert.equal(statusRow(summary({ exhaustion: 6_600_000, expires: 59 * 60_000 })), 'cctop  5h full in 1h50');
-  assert.equal(statusRow(summary({ warm: false, recache: 158_000 })), 'cctop  cache cold, next turn re-writes 158k');
-  assert.equal(statusRow(summary({ expires: 180_000 })), 'cctop  cache 3m left');
-  assert.equal(statusRow(summary({ exhaustion: 6_600_000, expires: 180_000 })), 'cctop  5h full in 1h50 · cache 3m left');
-  assert.equal(statusRow(fixture('summary')), null, 'warm, 50 min left, no exhaustion');
-  assert.equal(statusRow(undefined), null);
+  assert.equal(statusRow(summary({ exhaustion: 6_600_000, expires: 59 * 60_000 }), NOW), 'cctop  5h full in 1h50');
+  assert.equal(statusRow(summary({ warm: false, recache: 158_000 }), NOW), 'cctop  cache cold, next turn re-writes 158k');
+  assert.equal(statusRow(summary({ expires: 180_000 }), NOW), 'cctop  cache 3m left');
+  assert.equal(statusRow(summary({ exhaustion: 6_600_000, expires: 180_000 }), NOW), 'cctop  5h full in 1h50 · cache 3m left');
+  assert.equal(statusRow(fixture('summary'), NOW), null, 'warm, 50 min left, no exhaustion');
+  assert.equal(statusRow(undefined, NOW), null);
+});
+
+test('statusRow: a window that fills only after its reset says nothing', () => {
+  assert.equal(statusRow(summary({ exhaustion: 4 * 3_600_000 }), NOW), null);
 });
 
 test('withStatusRow: appended under the person\'s line, never pushing it out', () => {
@@ -37,6 +50,12 @@ test('withStatusRow: appended under the person\'s line, never pushing it out', (
   assert.equal(withStatusRow('a\nb', 'cctop  x', 2), null);
   assert.equal(withStatusRow('mine', 'cctop  x', 0), null);
   assert.equal(withStatusRow(null, 'cctop  x', 0), null);
+});
+
+test('withStatusRow: a trailing newline in the person\'s output is not a blank line', () => {
+  assert.equal(withStatusRow('mine\n', 'cctop  x', 5), `mine\n${DIM}cctop  x${UNDIM}`);
+  assert.equal(withStatusRow('a\nb\n', 'cctop  x', 3), `a\nb\n${DIM}cctop  x${UNDIM}`);
+  assert.equal(withStatusRow('a\nb\n', 'cctop  x', 2), null);
 });
 
 const ok = (stdout: string): ProcessRunResult => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false });
