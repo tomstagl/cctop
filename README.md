@@ -75,7 +75,7 @@ adjust-cell-height = 23%
 
 **Which terminals show pictures.** kitty, Ghostty and iTerm2 3.5+ show the pane's charts as images; inside tmux only with passthrough and focus events on (`set -g allow-passthrough on` and `set -g focus-events on`). Terminal.app and the VS Code terminal show the same charts as cells, character for character what the terminal view draws. A terminal cctop does not recognise tries pictures first and falls back to cells if it refuses the first one. `CCTOP_PANE_CHARTS=image|cells` forces one or the other, and `charts = "auto" | "image" | "cells"` under `[pane]` in `~/.cctop/config.toml` sets the default (the environment variable wins). No chart carries text inside the picture: labels are terminal text beside it.
 
-In the pane, `a` opens the act dialog (the items on the left, the selected one's detail on the right), notes and misses are placed in the transcript where they happened (display only and never written to the transcript, so they are gone after `--resume`), and a fix prompt only ever goes into an empty prompt box: it never replaces a draft and is never sent.
+In the pane, `a` opens the act dialog (the items on the left, the selected one's detail on the right), notes and misses are placed in the transcript where they happened (display only and never written to the transcript, so they are gone after `--resume`), and a fix prompt only ever goes into an empty prompt box: it never replaces a draft and is never sent. `/cctop-pane mini` takes the pane off screen and keeps cctop running: the nudge sits in a band above the prompt until you act on it, gauges sit beside it in fullscreen, and a short row under your status line says when the 5h window or the cache needs you.
 
 ## Two ways to see it
 

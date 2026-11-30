@@ -30,7 +30,7 @@ The person who asked put it this way across the review rounds:
 - G7. Everything PRDs 1–7 add is visible where it belongs (§7).
 
 **Non-goals (v1)**
-- The band above the prompt, the cell beside the prompt and the status-line hook (POC 4 extras the review did not keep).
+- ~~The band above the prompt, the cell beside the prompt and the status-line hook (POC 4 extras the review did not keep).~~ — built after all: see 2026-11-30-pane-prompt-surfaces-design.md
 - Pictures in the TUI: the TUI gets the cell version only.
 - Desktop-app `Svg`, and themes or backdrops.
 - Jumping the transcript to a specific tool call from an evidence row: the API has no such call. Evidence stays text with its turn and call number.
