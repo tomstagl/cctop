@@ -47,6 +47,9 @@ import { PALETTE, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './
 export { TESTED_WITH };
 
 const PANE_ID = 'cctop';
+// Painted under the pane's body: nothing, so the session's own background
+// shows through instead of the surface's grey.
+const PANE_BACKGROUND = 'transparent';
 // The native command is /cctop-pane, not /cctop: the engine reserves /cctop
 // for this plugin's own skill (listed as /cctop:cctop) and refuses a
 // $.command.register of that name (PRD open question 1, resolved 2026-09-12).
@@ -1288,7 +1291,7 @@ function persistPane($: EngineInterface): void {
 // the sentence for the person once the engine's first render (or its
 // absence, OPEN_SETTLE_MS later) says where the pane went.
 async function openPane($: EngineInterface, view?: View): Promise<string> {
-  await $.ui.open({ id: PANE_ID, title: 'cctop' });
+  await $.ui.open({ id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND });
   const opened = model.open;
   // From mini cctop already runs: only the Pane comes back.
   const running = cctopOn(model);

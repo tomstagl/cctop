@@ -31,7 +31,7 @@ test('/cctop-pane opens the pane', async () => {
   const { $, dispatch } = await boot();
   const result = await dispatch<CommandRunResult>('command.run', { command: 'cctop-pane', args: '', origin: 'person' });
   assert.match(result.text ?? "", /^cctop pane docked beside the transcript/);
-  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop' }]);
+  assert.deepEqual($.ui.opens, [{ id: 'cctop', title: 'cctop', backgroundColor: 'transparent' }]);
 });
 
 for (const columns of [50, 80]) {
