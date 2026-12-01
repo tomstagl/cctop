@@ -19,7 +19,13 @@ export type PollerEngine = {
   clock: Pick<EngineInterface['clock'], 'now' | 'every'>;
   process: Pick<EngineInterface['process'], 'run'>;
   session: Pick<EngineInterface['session'], 'id'>;
-  fs: Pick<EngineInterface['fs'], 'write'>;
+  /**
+   * The plain write the marker needs, not `Pick<…['fs'], 'write'>`: since
+   * Claude Code 2.1.333 `$.fs.write` is overloaded (a third `StoreCondition`
+   * argument answers `StoreSetResult`), and a forwarding arrow in pane.tsx
+   * cannot satisfy both overloads.
+   */
+  fs: { write(path: string, text: string): Promise<void> };
   ui: Pick<EngineInterface['ui'], 'log'>;
   /** `$.env.get("HOME")`: spelled in pane.tsx, the validator reads the name off its source. */
   home: () => Promise<string | undefined>;
