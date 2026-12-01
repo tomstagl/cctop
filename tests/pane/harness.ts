@@ -40,6 +40,9 @@ import type {
   SessionInfo,
   SessionUsage,
   SiteView,
+  StoreDeleteCall,
+  StoreGetCall,
+  StoreSetCall,
   Timer,
   UiBlitArgs,
   UiBlitResult,
@@ -389,7 +392,9 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
       },
       // Only the terminal's table exists here: the pane draws on no other
       // surface, and a test that asks for one should hear so.
-      resolve: <E extends ResolveInput>(e: E): Elements[E['surface']] => {
+      // 2.1.333 widened the input to a plugin's own site (`{ surface, plugin,
+      // component }`); the fake reads only `surface`.
+      resolve: <E extends { surface: ResolveInput['surface'] }>(e: E): Elements[E['surface']] => {
         if (e.surface !== 'terminal') throw new Error(`fakeEngine: no element table for ${e.surface}`);
         return elements as Elements[E['surface']];
       },
@@ -397,8 +402,9 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
         logs.push(text);
       },
       ask: () => Promise.reject(new Error('fakeEngine: ui.ask is not scripted')),
-      toast: (text: string) => {
-        toasts.push(text);
+      // `undefined` (2.1.333) removes a keyed bar line; the pane never sends it.
+      toast: (text: string | undefined) => {
+        if (text !== undefined) toasts.push(text);
       },
       status: (text: string | undefined) => {
         statuses.push(text);
@@ -452,9 +458,11 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
         if (text === undefined) throw new Error(`ENOENT: ${path}`);
         return options?.as === 'bytes' ? { base64: btoa(text) } : text;
       }) as FsReadCall,
-      write: async (path: string, text: string) => {
+      // Overloaded since 2.1.333: a third `StoreCondition` argument makes it
+      // conditional. The pane writes text unconditionally; the cast as for read.
+      write: (async (path: string, text: string) => {
         files.set(path, text);
-      },
+      }) as EngineInterface['fs']['write'],
       list: async (path = '') =>
         [...files.keys()].filter((p) => p.startsWith(path)).map((p) => ({ name: p, kind: 'file' }) as never),
       exists: async (path: string) => files.has(path),
@@ -467,13 +475,15 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
     },
     store: {
       map: storeMap,
-      get: async (key: string) => storeMap.get(key),
-      set: async (key: string, value: unknown) => {
+      // Overloaded since 2.1.333 (StoreCondition); the pane makes only the
+      // unconditional calls, so one arrow each, cast as fs.read's is.
+      get: (async (key: string) => storeMap.get(key)) as StoreGetCall,
+      set: (async (key: string, value: unknown) => {
         storeMap.set(key, JSON.parse(JSON.stringify(value)));
-      },
-      delete: async (key: string) => {
+      }) as StoreSetCall,
+      delete: (async (key: string) => {
         storeMap.delete(key);
-      },
+      }) as StoreDeleteCall,
       keys: async () => [...storeMap.keys()],
     },
     clock: {

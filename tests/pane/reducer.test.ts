@@ -411,10 +411,10 @@ test('a failed breakdown write logs once, still debounces, retries after 15 s; a
   const { $, dispatch, reads, start, turnStart, turnComplete, settle } = boot(usage);
   $.env.values.HOME = '/home/u';
   const write = $.fs.write;
-  $.fs.write = async (path: string, text: string) => {
+  $.fs.write = (async (path: string, text: string) => {
     if (path.includes('/.cctop/context/')) throw new Error('disk full');
     return write(path, text);
-  };
+  }) as typeof write;
   const failures = () => $.ui.logs.filter((l) => l.startsWith('cctop: context breakdown spool failed')).length;
   await start();
   await settle();
