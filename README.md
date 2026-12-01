@@ -397,6 +397,8 @@ Traces need two more lines in the block: `OTEL_TRACES_EXPORTER=otlp` and `CLAUDE
 
 **What it costs, and what cctop keeps.** Every exported span carries account identifiers (`user.email`, `user.id`, `organization.id`), and the interaction span carries the prompt unless `OTEL_LOG_USER_PROMPTS` is unset — keep it unset. cctop keeps none of that: its receiver stores an allowlist of timing and outcome attributes per span (never identifiers, prompts, content or tool inputs) and drops the rest even when present. It holds the last 2000 spans per session, refuses trace bodies over 4 MB (metrics and logs over 64 MB), and does not accept protobuf (`http/json` only). Spans whose names it does not know are counted, not stored.
 
+To host the receiver on every `cctop run`, including the dashboards `cctop split` and `/cctop` open, put `otlp = "127.0.0.1:4318"` in `~/.config/cctop/config.toml`; `--otlp` still wins for one run. A second dashboard finds the port taken, says `OTLP receiver off` and runs without it, where `--otlp` given on the command line stops instead.
+
 OTel data is live in `cctop run --otlp` only: `cctop query` and the pane run in other processes and do not see it. Without `--otlp`, or without traces, every surface is exactly what it was.
 
 ## Ask your session about it

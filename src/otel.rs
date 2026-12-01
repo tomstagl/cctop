@@ -734,6 +734,32 @@ pub fn serve(addr: &str, dump: Option<PathBuf>) -> std::io::Result<(Shared, std:
     Ok((store, local))
 }
 
+/// Where `cctop run` hosts the receiver, and whether failing to is fatal.
+#[derive(Debug, PartialEq)]
+pub struct Receiver {
+    pub addr: String,
+    /// `--otlp` asked for it: a bind failure stops cctop. From config.toml it
+    /// does not: a second dashboard finds the port taken and runs without.
+    pub required: bool,
+}
+
+/// `--otlp` wins; else `otlp` in config.toml; an empty value is off.
+pub fn receiver(flag: Option<String>, config: Option<&str>) -> Option<Receiver> {
+    match flag {
+        Some(addr) => Some(Receiver {
+            addr,
+            required: true,
+        }),
+        None => config
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(|a| Receiver {
+                addr: a.to_string(),
+                required: false,
+            }),
+    }
+}
+
 /// The `env` block a user adds to `~/.claude/settings.json` to export here.
 pub fn env_block(addr: &str) -> String {
     format!(
@@ -760,7 +786,8 @@ attributes before anything is stored. Keep OTEL_LOG_USER_PROMPTS unset.
 Traces add one more POST per batch to cctop and nothing else; spans beyond the
 last 2000 per session are dropped.
 
-Then run cctop with --otlp (default {DEFAULT_ADDR}).
+Then run cctop with --otlp (default {DEFAULT_ADDR}), or put
+otlp = "{DEFAULT_ADDR}" in ~/.config/cctop/config.toml to host it on every run.
 "#
     )
 }
@@ -1318,6 +1345,17 @@ mod tests {
         assert_eq!(s.durations_by_tool()["Bash"], vec![640]);
         assert!(serve("0.0.0.0:0", None).is_err(), "non-loopback refused");
         assert!(env_block(DEFAULT_ADDR).contains("http/json"));
+    }
+
+    #[test]
+    fn the_flag_wins_and_only_the_flag_is_required() {
+        let flag = receiver(Some("127.0.0.1:9".into()), Some(DEFAULT_ADDR)).unwrap();
+        assert_eq!((flag.addr.as_str(), flag.required), ("127.0.0.1:9", true));
+        let cfg = receiver(None, Some(DEFAULT_ADDR)).unwrap();
+        assert_eq!((cfg.addr.as_str(), cfg.required), (DEFAULT_ADDR, false));
+        assert_eq!(receiver(None, Some("  ")), None, "empty is off");
+        assert_eq!(receiver(None, None), None);
+        assert!(env_block(DEFAULT_ADDR).contains("config.toml"));
     }
 
     #[test]
