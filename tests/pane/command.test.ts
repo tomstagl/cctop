@@ -10,7 +10,7 @@ import { register } from '../../plugin/hooks/pane';
 // /cctop-pane and the view bar through the headless harness: the command's
 // arguments open, toggle, switch and close the pane, a Button press switches
 // the view, and the inline placement draws the short form without the bar.
-const USAGE = 'usage: /cctop-pane [coach|overview|tools|agents|files|events|advisor|mini|close]';
+const USAGE = 'usage: /cctop-pane [coach|overview|tools|agents|files|events|advisor|close]';
 // What an open answers on the test surface (160 columns, a 72-wide dock).
 const DOCKED = 'docked beside the transcript (72 columns): click a view in its bar to switch (or ctrl+x tab, then tab and enter), ctrl+x x closes it.';
 
