@@ -199,7 +199,8 @@ struct RunArgs {
     /// Render interval cap in milliseconds (100–2000).
     #[arg(long)]
     refresh_ms: Option<u64>,
-    /// Host an OTLP/HTTP receiver (loopback only) for Claude Code telemetry.
+    /// Host an OTLP/HTTP receiver (loopback only) for Claude Code telemetry;
+    /// `otlp = "ADDR"` in config.toml hosts it on every run.
     #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = cctop::otel::DEFAULT_ADDR)]
     otlp: Option<String>,
     /// With --otlp, write each OTLP/JSON request body to DIR as
@@ -607,6 +608,9 @@ fn run(args: RunArgs) {
         cctop::theme::Caps::detect(&|k| std::env::var(k).ok())
     };
     app.user_theme_dir = cctop::theme::config_dir().map(|d| d.join("themes"));
+    // Read before apply_config takes the config; the flag is never written
+    // back to config.toml.
+    let receiver = cctop::otel::receiver(otlp, config.otlp.as_deref());
     app.apply_config(config);
     if let Some(projects) = cctop::baseline::default_projects_dir() {
         app.state.baseline = Some(cctop::baseline::load_or_compute(
@@ -659,7 +663,7 @@ fn run(args: RunArgs) {
         .filter(|h| !h.is_empty())
         .and_then(|home| cctop::split::PidFile::write(&home, &session_info.session_id));
     cctop::attach::attach(&mut app, &transcript, session_info, true);
-    if let Some(addr) = otlp {
+    if let Some(cctop::otel::Receiver { addr, required }) = receiver {
         match cctop::otel::serve(&addr, dump_otel) {
             Ok((store, bound)) => {
                 app.state.set_toast(format!("OTLP receiver on {bound}"));
@@ -674,10 +678,13 @@ fn run(args: RunArgs) {
                     }
                 }));
             }
-            Err(e) => {
+            Err(e) if required => {
                 eprintln!("cctop: --otlp: {e}");
                 std::process::exit(1);
             }
+            Err(e) => app.state.set_toast(format!(
+                "OTLP receiver off: {addr}: {e} (otlp in config.toml)"
+            )),
         }
     }
     if let Err(e) = app::run_tui(app) {
