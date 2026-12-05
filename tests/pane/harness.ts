@@ -731,49 +731,6 @@ export function paneRender(
   };
 }
 
-// A `ui.render` event for the `StatusLine`, the person's command having printed `text`.
-export function statusRender(text: string | null, maxRows = 5): RenderInput<'StatusLine', 'terminal'> {
-  return {
-    surface: 'terminal',
-    component: 'StatusLine',
-    requestId: 'status-line',
-    viewport: { columns: 120, rows: 40 },
-    props: { text, isManaged: false, isWorking: false, maxRows, columns: 120 },
-  };
-}
-
-// A `ui.render` event for this plugin's `BesidePrompt` cell, `maxColumns` across.
-export function besideRender(maxColumns: number, isWorking = false): RenderInput<'BesidePrompt', 'terminal'> {
-  return {
-    surface: 'terminal',
-    component: 'BesidePrompt',
-    requestId: 'beside-cctop',
-    plugin: 'cctop',
-    viewport: { columns: 160, rows: 40 },
-    props: { maxColumns, floatRows: 0, floatColumns: 0, isWorking, view: {} },
-  };
-}
-
-// A `ui.render` event for this plugin's `AbovePrompt` row, the band `bodyColumns` wide.
-export function aboveRender(bodyColumns: number, extra: { hasSurvey?: boolean; isWorking?: boolean } = {}): RenderInput<'AbovePrompt', 'terminal'> {
-  return {
-    surface: 'terminal',
-    component: 'AbovePrompt',
-    requestId: 'above-cctop',
-    plugin: 'cctop',
-    viewport: { columns: bodyColumns + 5, rows: 40 },
-    props: {
-      hasSurvey: extra.hasSurvey ?? false,
-      isCollapsed: false,
-      isWorking: extra.isWorking ?? false,
-      maxRows: 10,
-      bodyColumns,
-      scroll: { offset: 0, bodyRows: 9 },
-      view: {},
-    },
-  };
-}
-
 // A `ui.render` event for a `Placed` row `id` of `plugin`, as the terminal sends it.
 export function placedRender(id: string, columns: number, plugin = 'cctop'): RenderInput<'Placed', 'terminal'> {
   return { surface: 'terminal', component: 'Placed', requestId: `placed-${id}`, viewport: { columns, rows: 40 }, props: { id, plugin } };

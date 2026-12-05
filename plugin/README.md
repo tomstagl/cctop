@@ -87,18 +87,9 @@ the project's `.claude/settings.local.json` opened in your editor, a setting
 copied and `~/.claude/settings.json` opened, neither ever written; a
 key-kind nudge (stop the turn) is a step you take with Esc.
 
-`/cctop-pane [view|mini|close]` opens the pane (optionally straight to a view — one
+`/cctop-pane [view|close]` opens the pane (optionally straight to a view — one
 of `coach`, `overview`, `tools`, `agents`, `files`, `events`, `advisor`), or
 closes it; with no argument it toggles.
-
-**Mini.** `/cctop-pane mini` takes the pane off screen and keeps cctop
-running. Then — and while the pane is open but hidden behind `/diff` — cctop
-shows around the prompt instead: the nudge in a band above it until you act
-on it (its two actions are `1` and `2` once the band has the keyboard,
-`ctrl+x tab`), ctx / 5h / cache / spend gauges beside it in `/tui
-fullscreen`, and one short dim row under your own status line when the 5h
-window fills before its reset or the cache has gone cold. `/cctop-pane`
-brings the pane back; `/cctop-pane close` turns all of it off.
 
 ### Best look
 
