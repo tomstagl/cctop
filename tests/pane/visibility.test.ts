@@ -86,6 +86,13 @@ test('an open the surface draws inline names the width or the renderer', async (
   assert.equal(wide.text, 'cctop pane on Tools drawn above the prompt: /tui fullscreen docks it beside the transcript.');
 });
 
+test('a full seat (2.1.337) is drawn and answered as docked, as the contract asks of an unknown seat', async () => {
+  const { run, marker } = await boot({ columns: 162, placement: 'full', bodyColumns: 160 });
+  const result = await run('');
+  assert.match(result.text ?? '', /^cctop pane docked beside the transcript \(160 columns\)/);
+  assert.equal(marker()?.placement, 'dock');
+});
+
 test('an open the surface never draws answers "not shown" after the settle window and pins the status', async () => {
   const { $, run, marker } = await boot({ columns: 162, hidden: true });
   const pending = run('');

@@ -517,7 +517,10 @@ pub struct AutocompactConfig {
     /// Claude Code reasons with instead of the model's.
     pub window_override: Option<u64>,
     /// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`: fire at this share of the window
-    /// (never above window − 13 000).
+    /// (never above window − 13 000). From 2.1.337, when the window itself
+    /// came from a Claude Code experiment, the share is taken of the model's
+    /// own effective window instead (`compactAtMost`); cctop cannot see that
+    /// source and reads the share of the window in force.
     pub pct_override: Option<f64>,
     /// Where the overrides came from: `env`, `settings`, or `default`.
     pub source: &'static str,

@@ -625,7 +625,7 @@ export type FakeSurface = {
   /** The whole screen's width (`e.viewport.columns`). */
   columns: number;
   rows?: number;
-  placement?: 'dock' | 'inline' | 'widget';
+  placement?: 'dock' | 'inline' | 'widget' | 'full';
   /** The pane body's width; defaults to `columns`. */
   bodyColumns?: number;
   hidden?: boolean;
@@ -704,7 +704,7 @@ export function paneRender(
   columns: number,
   extra: {
     rows?: number;
-    placement?: 'dock' | 'inline' | 'widget';
+    placement?: 'dock' | 'inline' | 'widget' | 'full';
     isFocused?: boolean;
     title?: string;
     /** Cells across the pane body; defaults to `columns` (the whole screen). */
