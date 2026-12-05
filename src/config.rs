@@ -25,6 +25,10 @@ pub struct Config {
     /// alternates by session (the control arm of its own measurement).
     #[serde(default = "default_coach")]
     pub coach: String,
+    /// `otlp = "127.0.0.1:4318"`: host the OTLP receiver on every `cctop run`,
+    /// as `--otlp` does for one (the flag wins). Absent or empty: off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub otlp: Option<String>,
     /// `[pane]`: what the docked pane draws, read through `cctop query config`.
     pub pane: PaneConfig,
 }
@@ -65,6 +69,7 @@ impl Default for Config {
             pricing: None,
             view: "dashboard".into(),
             coach: "on".into(),
+            otlp: None,
             pane: PaneConfig::default(),
         }
     }
@@ -122,6 +127,7 @@ mod tests {
             pricing: Some(PathBuf::from("/x/pricing.toml")),
             view: "coach".into(),
             coach: "auto".into(),
+            otlp: Some("127.0.0.1:4318".into()),
             pane: PaneConfig {
                 charts: "cells".into(),
             },
@@ -138,6 +144,11 @@ mod tests {
             "a file without `view` opens the dashboard"
         );
         assert_eq!(p.pane.charts, "auto");
+        assert_eq!(p.otlp, None, "a file without `otlp` hosts no receiver");
+        assert!(
+            !toml::to_string_pretty(&p).unwrap().contains("otlp"),
+            "an unset `otlp` is not written back"
+        );
         std::fs::write(&path, "[pane]\ncharts = \"image\"\n").unwrap();
         assert_eq!(Config::load_from(&path).pane.charts, "image");
     }
