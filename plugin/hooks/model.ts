@@ -8,6 +8,13 @@ import type { ChartsInfo, Probe } from './charts';
 export type TurnState = 'idle' | 'busy' | 'waiting';
 export type View = 'coach' | 'overview' | 'tools' | 'agents' | 'files' | 'events' | 'advisor';
 export type Placement = 'dock' | 'inline' | 'widget';
+
+/** The seat a render reports, as the views draw it: `inline` and `widget`
+ * as given, any other (`full`, since 2.1.337, or a seat added later) as
+ * `dock`, which is what the contract asks of an unknown value. */
+export function seatOf(placement: string): Placement {
+  return placement === 'inline' || placement === 'widget' ? placement : 'dock';
+}
 export type Binary = 'unknown' | 'present' | 'missing';
 /** Whether the engine is drawing the pane: `hidden` once an open pane got
  * no `ui.render` for a while (the /diff panel holds the dock), `unknown`
@@ -17,7 +24,7 @@ export type Visibility = 'unknown' | 'visible' | 'hidden';
 /** The Claude Code version this hooks module's `$` contract was checked
  * against (`plugin/.claude/types/claude-code.d.ts`'s own first line);
  * `scripts/check-plugin-types.sh` catches drift, the header badge shows it. */
-export const TESTED_WITH = '2.1.332';
+export const TESTED_WITH = '2.1.337';
 
 /** The narrowest terminal (whole screen, columns) at which the fullscreen
  * renderer docks a pane beside the transcript; below it the pane is drawn

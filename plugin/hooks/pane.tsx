@@ -13,6 +13,7 @@ import {
   outcomeText,
   overviewShown,
   reduce,
+  seatOf,
   unsupportedVerbs,
   UNSUPPORTED,
   TESTED_WITH,
@@ -206,7 +207,7 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   model = reduce(model, {
     type: 'render',
     at: now,
-    placement: e.props.placement,
+    placement: seatOf(e.props.placement),
     bodyColumns: e.props.bodyColumns,
     viewportColumns: e.viewport?.columns ?? null,
   });
@@ -1334,7 +1335,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   const el = $.ui.resolve(e);
   const { Box, Text } = el;
   const columns = e.props.bodyColumns;
-  if (e.props.placement !== 'dock') {
+  if (seatOf(e.props.placement) !== 'dock') {
     return (
       <Box flexDirection="column">
         {renderView(model, el, columns, 'inline', now)}

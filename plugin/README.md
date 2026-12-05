@@ -15,7 +15,7 @@ Two skills, plus a docked pane on builds with function hooks:
 The binary first:
 
 ```
-brew install tomstagl/tap/cctop     # currently v0.10.0; or: cargo install --git https://github.com/tomstagl/cctop cctop-tui
+brew install tomstagl/tap/cctop     # currently v0.11.0; or: cargo install --git https://github.com/tomstagl/cctop cctop-tui
 ```
 
 Then the plugin, from a local checkout or the marketplace entry:
@@ -44,6 +44,7 @@ between the last contract change and the next one:
 | 0.10.0 | 2.1.284 | 2.1.269 – 2.1.284 (`$.process.spawn`, truncation flags on `$.process.run`'s result, `startedAt` on `$.session.usage()`, and `$.ui.open` resolving whether the pane was placed — additive; the poller's engine facade now takes `run` alone from `$.process`, so the new `spawn` is not required of it); says so at session start (`cctop: plugin 0.10.0 (hooks contract 2.1.284) loaded; self-check ok`) |
 | 0.11.0 | 2.1.332 | 2.1.332 and later, as far as CI has seen (the validator type-checks with `noUncheckedIndexedAccess`, and `e.props.placement` gained `widget`, laid out as inline); says so at session start (`cctop: plugin 0.11.0 (hooks contract 2.1.332) loaded; self-check ok`) |
 | 0.12.0 | 2.1.332 | 2.1.332 and later, as far as CI has seen (additive: `$.wasm.compile` for the bundled `charts.wasm`, the `Image` and `Raster` elements for the charts, `$.ui.place` for rows placed in the transcript, the `$.ui.open` dialog for the act dialog, and `$.prompt.read` before every `$.prompt.fill`); says so at session start (`cctop: plugin 0.12.0 (hooks contract 2.1.332) loaded; self-check ok`) |
+| 0.13.0 | 2.1.337 | 2.1.332 and later, as far as CI has seen (`e.props.placement` gained `full`, a pane seated in the whole window, drawn as docked as the contract asks of an unknown seat; `overflowY` on `Box`, card buttons and `$.process.open` — additive, nothing else the pane calls moved; `/cctop-pane mini` and the prompt surfaces of 0.12.0 are gone); says so at session start (`cctop: plugin 0.13.0 (hooks contract 2.1.337) loaded; self-check ok`) |
 
 Function hooks are early access and change between Claude Code releases.
 CI checks the contract against the latest release daily
@@ -146,12 +147,12 @@ Date` at the start of every session, every light on `waiting for cctop`
 once the pane was open, and `cctop pane status` reporting the hooks module
 as not loaded (issue #3). Plugin 0.4.1 awaits every reading and runs on
 2.1.270 and 2.1.272 alike; the header's `hooks …` light names the Claude
-Code version the module's contract was generated from (`2.1.332` for plugin
-0.11.0; 2.1.273 added a `vscode` render surface, 2.1.274 `$.agent.register`
+Code version the module's contract was generated from (`2.1.337` for plugin
+0.13.0; 2.1.273 added a `vscode` render surface, 2.1.274 `$.agent.register`
 and absolute `Box` placement, 2.1.278 an `Image` element, `$.prompt.read()`
 and a bytes form of `$.fs.read`, 2.1.284 `$.process.spawn` and a placement
-result from `$.ui.open`, 2.1.332 a `widget` placement — none moved
-anything the pane calls). Update with `claude plugin marketplace update
+result from `$.ui.open`, 2.1.332 a `widget` placement, 2.1.337 a `full`
+one — none moved anything the pane calls). Update with `claude plugin marketplace update
 cctop && claude plugin update cctop@cctop`, then restart Claude Code.
 
 ### When the contract moves
@@ -163,7 +164,7 @@ without — the clock resolves a number, `HOME` is set, the session has an id
 `~/.claude/debug/latest`) before anything else:
 
 ```
-cctop: plugin 0.12.0 (hooks contract 2.1.332) loaded; self-check ok
+cctop: plugin 0.13.0 (hooks contract 2.1.337) loaded; self-check ok
 ```
 
 When a surface moved, the line reads `self-check failed: <what>` with the
@@ -212,8 +213,8 @@ what it was tested with is the module's `TESTED_WITH` (the header's `hooks
 …` light), read from the marker or from the install's `hooks/model.ts`:
 
 ```
-  ✓ cctop plugin 0.12.0 tested with Claude Code 2.1.332
-  ! Claude Code 2.1.340 is newer than cctop plugin 0.12.0 was tested with (2.1.332); function hooks are early access and change between releases → `claude plugin marketplace update cctop && claude plugin update cctop@cctop` when a newer plugin is out, then restart Claude Code; if a hook fails meanwhile, report it with both versions
+  ✓ cctop plugin 0.13.0 tested with Claude Code 2.1.337
+  ! Claude Code 2.1.340 is newer than cctop plugin 0.13.0 was tested with (2.1.337); function hooks are early access and change between releases → `claude plugin marketplace update cctop && claude plugin update cctop@cctop` when a newer plugin is out, then restart Claude Code; if a hook fails meanwhile, report it with both versions
   ✗ cctop plugin 0.4.0 does not work on Claude Code 2.1.272: 2.1.271 made `$.clock.now()` resolve a Promise and the module did arithmetic on it, so every hook failed (issue #3) → `claude plugin marketplace update cctop && claude plugin update cctop@cctop` (plugin 0.4.1 or newer), then restart Claude Code
 ```
 

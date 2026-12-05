@@ -230,8 +230,12 @@ def probe_autocompact(text: str, facts: str, r: Report) -> None:
         warn = m.group(1) if m else warn
     r.add("autocompact::WARN_TOKENS", num(want["WARN_TOKENS"]), num(warn) if warn else None, "warn at threshold − this")
     # The threshold itself: `{let r=e-13000,s=n.testPctOverride`, the 13000 a
-    # named constant from 2.1.332 (`let r=e-VUe,g=n.testPctOverride`).
-    m = re.search(rf"\{{let {ID}={ID}-(\d+|{ID}),{ID}={ID}\.testPctOverride", text)
+    # named constant from 2.1.332 (`let r=e-VUe,g=n.testPctOverride`), and from
+    # 2.1.337 capped by an optional `compactAtMost`
+    # (`let s=Math.min(e-aVe,o.compactAtMost??1/0),g=o.testPctOverride`).
+    m = re.search(rf"\{{let {ID}={ID}-(\d+|{ID}),{ID}={ID}\.testPctOverride", text) or re.search(
+        rf"\{{let {ID}=Math\.min\({ID}-(\d+|{ID}),{ID}\.compactAtMost\?\?1/0\),{ID}={ID}\.testPctOverride", text
+    )
     thr = None
     if m:
         thr = m.group(1) if m.group(1).isdigit() else const_value(text, m.group(1))

@@ -2,7 +2,7 @@
 # crates.io's `cctop` is another project's (flolep2607/cctop); this one is
 # published as `cctop-tui`. The library and the command keep the name cctop.
 name = "cctop-tui"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 rust-version = "1.85"
 description = "btop-style live dashboard for Claude Code internals, in a pane beside your session"
