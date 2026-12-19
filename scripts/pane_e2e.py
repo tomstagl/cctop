@@ -18,6 +18,7 @@ in docs/verification/pane.md, for a person.
 """
 import argparse
 import html
+import json
 import os
 import re
 import shutil
@@ -37,7 +38,7 @@ CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "goog
 class Pane:
     """One Claude Code with the pane docked. Use as a context manager."""
 
-    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None):
+    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None):
         self.tree, self.cols, self.rows = Path(tree), cols, rows
         self.dir = Path(tempfile.mkdtemp(prefix="cctop-e2e-"))
         self.socket = self.dir.name
@@ -48,18 +49,20 @@ class Pane:
         shutil.copy(source, self.session)
         if source.with_suffix("").is_dir():
             shutil.copytree(source.with_suffix(""), self.session.with_suffix(""))
-        self._write(Path(binary).resolve(), env or {})
+        self._write(Path(binary).resolve(), env or {}, dock)
 
-    def _write(self, binary, env):
+    def _write(self, binary, env, dock):
         for name in ("home", "config", "cctop", "work", "bin"):
             (self.dir / name).mkdir()
         # A copy: an interactive Claude Code writes its types into the plugin.
         shutil.copytree(self.tree / "plugin", self.dir / "plugin")
         work = self.dir.resolve() / "work"
         (self.dir / "config/settings.json").write_text('{"tui":"fullscreen"}')
-        (self.dir / "config/.claude.json").write_text(
-            '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"%s":{"hasTrustDialogAccepted":true}}}' % work
-        )
+        config = {"hasCompletedOnboarding": True, "theme": "dark", "projects": {str(work): {"hasTrustDialogAccepted": True}}}
+        if dock:
+            # The dock as a person drags it: without it the pane's body stops at 89 columns.
+            config["pluginPanes"] = {"dockColumns": dock}
+        (self.dir / "config/.claude.json").write_text(json.dumps(config))
         stand_in = self.dir / "bin/cctop"
         stand_in.write_text(
             "#!/bin/bash\nargs=()\n"
@@ -271,22 +274,35 @@ def to_html(ansi):
     return f"<meta charset=utf8><style>{css}</style>" + "".join(rows)
 
 
-# (terminal columns, charts, the session when the pane opens). `large` opens on
-# the whole recording: what the first pictures weigh decides whether Claude Code
-# takes the pane at all. `growing` opens at line 700 and gets the rest live.
+# (terminal columns, charts, the session when the pane opens, the dock's width
+# or None for Claude Code's own). `large` opens on the whole recording: what the
+# first pictures weigh decides whether Claude Code takes the pane at all.
+# `growing` opens at line 700 and gets the rest live. The 340-column ones give
+# the pane a body of 152 columns: the overview in two columns.
 LAYOUTS = [
-    (140, "cells", "growing"),
-    (140, "image", "growing"),
-    (140, "auto", "large"),
-    (180, "cells", "growing"),
-    (180, "image", "growing"),
-    (180, "image", "large"),
-    (180, "auto", "growing"),
-    (180, "auto", "large"),
+    (140, "cells", "growing", None),
+    (140, "image", "growing", None),
+    (140, "auto", "large", None),
+    (180, "cells", "growing", None),
+    (180, "image", "growing", None),
+    (180, "image", "large", None),
+    (180, "auto", "growing", None),
+    (180, "auto", "large", None),
+    (340, "image", "large", 270),
+    (340, "image", "growing", 270),
 ]
 
 
-def check_layout(tree, binary, cols, charts, session):
+def layout_name(cols, charts, session, dock):
+    return f"{cols} columns, charts {charts}, {session} session" + (f", dock {dock}" if dock else "")
+
+
+def two_columns(body):
+    """Whether the overview draws its charts in pairs: two of their titles on one row."""
+    return any(re.match(r"\s*Spend\b.*│\s*Cost per turn\b", line) for line in body.split("\n"))
+
+
+def check_layout(tree, binary, cols, charts, session, dock):
     """One layout: the pane shows data, reacts to a click, follows the session, and writes nothing broken to the log and nothing to the transcript."""
     problems = []
     source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
@@ -294,9 +310,11 @@ def check_layout(tree, binary, cols, charts, session):
         first.writelines(source[:700] if session == "growing" else source)
         first.flush()
         env = {} if charts == "auto" else {"CCTOP_PANE_CHARTS": charts}
-        with Pane(tree, binary, cols, 50, first.name, env) as pane:
+        with Pane(tree, binary, cols, 50, first.name, env, dock) as pane:
             if not pane.wait(lambda _: "Context" in pane.body(), 30):
                 problems.append("the pane is blank")
+            elif dock and not two_columns(pane.body()):
+                problems.append("the charts are not in two columns, so this layout proves nothing")
             elif not pane.click("Tools") or not pane.wait(lambda _: "Bash" in pane.body(), 30):
                 problems.append("a click on Tools does not open the Tools view")
             elif session == "growing":
@@ -343,8 +361,8 @@ def main():
     layouts = [l for l in LAYOUTS if a.only in " ".join(map(str, l))]
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda l: check_layout(a.tree, binary, *l), layouts))
-    for (cols, charts, session), problems in zip(layouts, results):
-        print(f"{'FAIL' if problems else 'ok  '} {cols} columns, charts {charts}, {session} session" + "".join(f"\n       {x}" for x in problems))
+    for layout, problems in zip(layouts, results):
+        print(f"{'FAIL' if problems else 'ok  '} {layout_name(*layout)}" + "".join(f"\n       {x}" for x in problems))
     sys.exit(1 if any(results) or not layouts else 0)
 
 
