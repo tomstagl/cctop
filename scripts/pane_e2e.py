@@ -68,6 +68,10 @@ class Pane:
             'echo "${args[*]}" >> "%s/calls.log"\nexec "%s" "${args[@]}"\n' % (self.session, self.dir, binary)
         )
         stand_in.chmod(0o755)
+        # Run once now: macOS scans a new program on its first start, which takes
+        # seconds on a busy machine, and the pane gives `--version` three.
+        subprocess.run([str(stand_in), "--version"], capture_output=True, timeout=60)
+        (self.dir / "calls.log").unlink()
         claude = shutil.which("claude")
         if not claude:
             raise SystemExit("pane_e2e: claude not on PATH")
