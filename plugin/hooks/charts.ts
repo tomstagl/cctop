@@ -234,6 +234,8 @@ export type PictureJob = {
   spec: { kind: string };
   cols: number;
   rows: number;
+  /** The widest this box gets at this pane width, when its own text changes its width; charged instead of `cols` (`imagePlan`). */
+  widest?: number;
   /** Cells only, whatever the mode (the sparkline form). */
   cells: boolean;
   /** The query's cells at the spec's default size: what is drawn when the wasm is not there. */
@@ -246,6 +248,48 @@ export const PNG_SCALE = 2;
 /** The widest and tallest an `Image` may be (the d.ts: columns and rows 1 to 255); a wider box is drawn as cells. */
 export const IMAGE_MAX_CELLS = 255;
 
+/** The most `Image` source Claude Code takes in one tree, in decoded bytes; a tree over it is refused whole. */
+export const IMAGE_SOURCE_LIMIT = 2 * 1024 * 1024;
+
+/** Kept free below the limit. */
+export const IMAGE_RESERVE = 64 * 1024;
+
+/** Everything a PNG carries beside its pixels: signature, IHDR, IDAT and IEND framing (57) and the zlib header and checksum (6). */
+const PNG_FRAMING = 63;
+
+/** The most bytes a PNG of `cols` × `rows` cells can take, whatever is drawn in it. */
+export function pngBound(cols: number, rows: number): number {
+  // encode_png (crates/cctop-charts) writes RGBA without filters, one byte
+  // before each line, and stores the data in blocks of 65535 (5 bytes each)
+  // when compressing does not make it smaller: no picture is larger than that.
+  const raw = rows * 16 * PNG_SCALE * (cols * 8 * PNG_SCALE * 4 + 1);
+  return raw + Math.ceil(raw / 65535) * 5 + PNG_FRAMING;
+}
+
+/** Whether a job's box is one an `Image` can take. */
+const fitsImage = (job: PictureJob): boolean => !job.cells && job.cols <= IMAGE_MAX_CELLS && job.rows <= IMAGE_MAX_CELLS;
+
+/**
+ * The keys of the jobs drawn as pictures; the rest are cells. Takes the jobs
+ * in their order, skipping one that does not fit what is left of the budget.
+ * Each is charged the most its box can take, not what its PNG takes now:
+ * that moves with every poll, so a chart near the edge would flip between
+ * picture and cells. This way the choice changes only when a box does.
+ */
+export function imagePlan(jobs: readonly PictureJob[], mode: ChartsMode): ReadonlySet<string> {
+  const plan = new Set<string>();
+  if (mode !== 'image') return plan;
+  let left = IMAGE_SOURCE_LIMIT - IMAGE_RESERVE;
+  for (const job of jobs) {
+    if (!fitsImage(job)) continue;
+    const bytes = pngBound(job.widest ?? job.cols, job.rows);
+    if (bytes > left) continue;
+    left -= bytes;
+    plan.add(job.key);
+  }
+  return plan;
+}
+
 /**
  * The picture for one job: a PNG in image mode (one wasm call) when the box
  * is one an `Image` can take, else cells at the job's size (one wasm call),
@@ -253,7 +297,7 @@ export const IMAGE_MAX_CELLS = 255;
  * form keeps its one row), cut to the box's width; null when there is none of these.
  */
 export function drawPicture(renderer: ChartRenderer | null, job: PictureJob, mode: ChartsMode): Picture | null {
-  if (mode === 'image' && !job.cells && renderer !== null && job.cols <= IMAGE_MAX_CELLS && job.rows <= IMAGE_MAX_CELLS) {
+  if (mode === 'image' && renderer !== null && fitsImage(job)) {
     const png = renderer.png(job.spec, job.cols, job.rows, PNG_SCALE);
     if (png !== null) return { kind: 'image', png, cols: job.cols, rows: job.rows };
   }

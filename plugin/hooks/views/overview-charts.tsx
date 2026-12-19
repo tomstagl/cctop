@@ -272,6 +272,19 @@ export function dims(c: Chart, w: number, sparkline = false): Dims {
 export const chartKey = (id: string): string => `chart-${id}`;
 export const barKey = (id: string): string => `chart-${id}-bar`;
 
+/**
+ * Which charts are pictures first when not all fit (`imagePlan`): the area
+ * charts, whose size does not grow with the turns, then the per-turn ones;
+ * the countdown comes and goes, so it is last.
+ */
+const PICTURE_ORDER = [chartKey('context'), chartKey('spend'), barKey('context'), chartKey('cache'), chartKey('tool_calls'), chartKey('cost_per_turn'), barKey('cache')];
+
+/** A key's place in PICTURE_ORDER, an unknown one after all of them. */
+function pictureRank(key: string): number {
+  const i = PICTURE_ORDER.indexOf(key);
+  return i < 0 ? PICTURE_ORDER.length : i;
+}
+
 /** `stays warm` and how long, apart: the countdown row's two styles. */
 function countdownParts(note: string): [string, string] {
   return note.startsWith('stays warm ') ? ['stays warm ', note.slice('stays warm '.length)] : ['', note];
@@ -283,7 +296,7 @@ function countdownWidth(note: string, w: number): number {
   return Math.min(COUNTDOWN, Math.max(1, w - width(`${lead}${rest}  `)));
 }
 
-/** Every picture the overview draws at `columns`, at the size it is drawn: what pane.tsx renders off the render hook. */
+/** Every picture the overview draws at `columns`, at the size it is drawn and in the order pictures are given out (PICTURE_ORDER): what pane.tsx renders off the render hook. */
 export function pictureJobs(o: Overview, columns: number): PictureJob[] {
   const l = layout(columns);
   const jobs: PictureJob[] = [];
@@ -295,10 +308,10 @@ export function pictureJobs(o: Overview, columns: number): PictureJob[] {
     if (c.id === 'context') {
       jobs.push({ key: barKey(c.id), spec: c.bar, cols: Math.min(MAX_COLS, Math.max(1, w)), rows: 1, cells: l.sparkline, ...(c.barFallback ? { fallback: c.barFallback } : {}) });
     } else if (c.id === 'cache' && c.note !== null) {
-      jobs.push({ key: barKey(c.id), spec: c.bar, cols: countdownWidth(c.note, w), rows: 1, cells: l.sparkline, ...(c.barFallback ? { fallback: c.barFallback } : {}) });
+      jobs.push({ key: barKey(c.id), spec: c.bar, cols: countdownWidth(c.note, w), widest: COUNTDOWN, rows: 1, cells: l.sparkline, ...(c.barFallback ? { fallback: c.barFallback } : {}) });
     }
   }
-  return jobs;
+  return jobs.sort((a, b) => pictureRank(a.key) - pictureRank(b.key));
 }
 
 // --------------------------------------------------------------------- draw
