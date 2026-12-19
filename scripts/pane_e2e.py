@@ -176,6 +176,10 @@ class Pane:
     def broken(self):
         return [line for line in self._log().split("\n") if BROKEN.search(line)]
 
+    def said(self):
+        """What the plugin wrote into the transcript, its one load line aside."""
+        return [line for line in self._log().split("\n") if "[cctop] $.ui.log: " in line and "; self-check ok" not in line]
+
     def click(self, label):
         """A left click on the first `label` right of the divider."""
         for y, line in enumerate(self.text().split("\n"), 1):
@@ -283,7 +287,7 @@ LAYOUTS = [
 
 
 def check_layout(tree, binary, cols, charts, session):
-    """One layout: the pane shows data, reacts to a click, follows the session, and logs nothing broken."""
+    """One layout: the pane shows data, reacts to a click, follows the session, and writes nothing broken to the log and nothing to the transcript."""
     problems = []
     source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
@@ -306,6 +310,9 @@ def check_layout(tree, binary, cols, charts, session):
             broken = pane.broken()
             if broken:
                 problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+            said = pane.said()
+            if said:
+                problems.append(f"{len(said)} lines written to the transcript, first: {said[0][25:260]}")
     return problems
 
 
