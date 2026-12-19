@@ -1,4 +1,4 @@
-.PHONY: wasm build demo site check check-types check-contract check-facts
+.PHONY: wasm build demo site check check-types check-contract check-facts check-pane
 build:
 	cargo build --release
 site:
@@ -21,6 +21,9 @@ check-contract:
 	./scripts/check-contract.sh
 check-facts:
 	python3 scripts/check-harness-facts.py
+# The docked pane in a real Claude Code, with a recorded session (needs claude and tmux, no login).
+check-pane: build
+	python3 scripts/pane_e2e.py check
 
 # plugin/hooks/charts.wasm, the one build output under plugin/. Uses the
 # isolated toolchain (rustup with wasm32-unknown-unknown, no PATH changes)

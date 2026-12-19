@@ -23,6 +23,7 @@ scripts/regen-dts.sh                                    # plugin/.claude/types/c
 python3 -I scripts/extract-dts.py "$(command -v claude)" out.d.ts   # the d.ts surface read from the binary, no credentials (what CI diffs)
 make wasm                        # plugin/hooks/charts.wasm from crates/cctop-charts (isolated toolchain at ~/.cctop-toolchain if present); tests/wasm_fresh.rs fails when the sources moved
 # the isolated toolchain: rustup-init with RUSTUP_HOME=~/.cctop-toolchain/rustup CARGO_HOME=~/.cctop-toolchain/cargo, --no-modify-path, then `rustup target add wasm32-unknown-unknown`; the Makefile finds it, PATH and shell config stay untouched
+make check-pane                  # the docked pane end to end: real claude in a private tmux, real plugin and binary, recorded session, no login, no model call; `scripts/pane_e2e.py shot <dir>` saves every view as text and picture
 make check-facts                 # src/harness_facts.rs constants re-read from the installed Claude Code bundle; then bump READ_FROM
 ```
 

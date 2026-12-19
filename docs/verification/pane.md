@@ -15,6 +15,11 @@ Two kinds of checks live here:
   (`make check-contract` here). The job writes §A's result line to its step
   summary; a person copies it into the `Last automated run:` line below when
   recording a run by hand.
+- **End to end** (`make check-pane`, local: it needs `claude` and `tmux`):
+  the docked pane in a real Claude Code, fed with a recorded session, at
+  several widths and chart modes. It shows that the pane draws, reacts to a
+  click and follows the session. It says nothing about how a real terminal
+  looks, so it replaces no live check.
 - **Live** checks need a person at a real terminal (a docked pane at a given
   width, hotkeys, `/reload-plugins`, CPU, latency, `cctop split` in tmux or
   Apple Terminal). An agent never marks these as passed.
