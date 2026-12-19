@@ -105,3 +105,23 @@ export default [
   { name: 'Ledger', idea: 'Every tool in one aligned table, with the largest results and the failures below.', good_for: 'People who want every number at once.', gives_up: 'A single message; you have to find it yourself.', empty: 'The table headings with one row: "no tool calls yet".', rows: ledger },
   { name: 'Timeline', idea: 'The tokens tools added in each turn, with lines down to the three results that stand out.', good_for: 'Finding the turn that filled the context, and what did it.', gives_up: 'The numbers for each tool; what went wrong when is in Events.', empty: 'The turn axis without columns and "No tool calls yet."', rows: timeline },
 ]
+
+// ---------------------------------------------------------------- version 5 plus what to do about each large result
+export const mix = { name: 'Timeline with advice', idea: 'Version 5, and for each large result one line that says what to do next time. The r button hands that advice to Claude.', good_for: 'Seeing what filled the context, and stopping it from happening again.', gives_up: 'The chart is two rows lower, and the numbers for each tool stay one key away.', empty: 'Without large results the advice is left out, and the chart stays.', rows: (() => {
+  const per = T.to_context_k_per_turn, one = t => BIG.find(b => b.turn === t)?.k ?? 0, unit = 2.5, byTurn = [...BIG].sort((a, b) => a.turn - b.turn)
+  const todo = { 'docs/metrics.md': 'search first, then read only that part', 'src/state.rs': 'read the lines you need, not the whole file', 'cargo test': 'show only the tests that failed' }
+  return [
+    [seg(`Three results brought in ${sum(BIG.map(b => b.k))}k of the ${CTX}k tokens`, 'ink b')],
+    [seg('Tokens the tools added in each turn. ', 'dim'), seg('██', 'r5'), seg(' one large result', 'dim')],
+    _,
+    ...bricks(per.map((k, i) => { const b = Math.round(one(i + 1) / unit); return stack([b, 'r5'], [Math.round(k / unit) - b, 'r2']) }), 6),
+    axis(byTurn.map(b => b.turn)),
+    ...leads(byTurn.map(b => ({ turn: b.turn, mark: ['●', 'dim'], title: b.what, sub: b.tool === 'Read' ? `${b.k}k in one read` : `${b.k}k of output` }))),
+    _,
+    [seg('What to do next time', 'accent b')],
+    ...byTurn.map(b => [seg(padR(b.what, 16), 'ink b'), seg(todo[b.what])]),
+    _,
+    keys(['r', 'Tell Claude to read less']),
+    _,
+    [seg(...MARK.bad), sp(1), seg('git push denied', 'ink b'), seg(`, in turn ${F2}`, 'dim'), sp(3), ...keys(['p', 'Push again'])],
+  ] })() }

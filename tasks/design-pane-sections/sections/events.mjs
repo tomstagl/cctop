@@ -107,3 +107,25 @@ export default [
   { name: 'Ledger', idea: 'The log, newest first, grouped by turn, with result, time and cost.', good_for: 'People who want to check every event of the last turns.', gives_up: 'It is the densest of the five.', empty: 'The column heads stay, with “no events yet” below them.', rows: ledger },
   { name: 'Timeline', idea: 'All turns side by side, with a line from each turn where something happened.', good_for: 'Seeing when the trouble began, and what is still open.', gives_up: 'Several events in one turn share one line.', empty: 'An empty axis that says “turn 1 has not started yet”.', rows: timeline },
 ]
+
+// ---------------------------------------------------------------- version 2 in a long session: 1240 calls, 50 of them failed (invented)
+export const mix = (() => {
+  const PER = 15, EACH = 20, CALLS = 1240, n = CALLS / EACH, failedIn = { 4: 2, 9: 1, 10: 3, 17: 4, 18: 6, 19: 5, 26: 1, 33: 3, 34: 7, 35: 4, 41: 1, 47: 2, 48: 4, 53: 1, 55: 2, 59: 3, 60: 1 }, open = [53, 55, 59, 60]
+  const causes = { open: [['git push', 'needs your approval', 4], ['npm install', 'no network', 3]], solved: [['cargo test', 'passed since', 28], ['Edit', 'worked on a later try', 11], ['3 more causes', '', 4]] }
+  const all = sum(Object.values(failedIn)), listed = sum([...causes.open, ...causes.solved].map(c => c[2])), openN = sum(causes.open.map(c => c[2]))
+  if (all !== 50 || listed !== 50 || sum(open.map(i => failedIn[i])) !== openN) throw new Error(`the failures do not add up: ${all}, ${listed}, ${openN}`)
+  const tile = i => failedIn[i] ? seg(` ${failedIn[i]} `, `oninv bg:${open.includes(i) ? 'act' : SOLVED} b`) : seg('▆▆▆', 'r1')
+  const head = sheet(5); head.big(0, 0, String(causes.open.length)); head.put(3, 9, 'things wait for you', 'ink b'); head.put(4, 9, `50 failures in ${CALLS} calls, ${50 - openN} of them solved`, 'dim')
+  const wall = Array.from({ length: Math.ceil(n / PER) }, (__, r) => Array.from({ length: Math.min(PER, n - r * PER) }, (__, c) => [...(c ? [sp(1)] : []), tile(r * PER + c)]).flat())
+  wall.at(-1).push(seg(' now', 'dim'))
+  const row = (m, [what, why, k]) => [seg(...m), sp(1), seg(padR(what, 15), m === MARK.bad ? 'ink b' : 'ink'), seg(padR(why, 24), 'dim'), seg(padL(`${k} times`, 10))]
+  return { name: 'Warm hero with 50 issues', idea: 'Version 2 in a long session. The wall keeps its size: one tile now stands for 20 calls and shows how many of them failed. Below it, the same failure is listed once, with a count.', good_for: 'Fifty failures read as five lines, and the big number still says only what needs you.', gives_up: 'The single failures; the a button shows all of them.', empty: 'A big 0, and no tiles yet; the wall grows with the first tool call.', rows: [
+    ...head.rows(), _, ...wall, _,
+    [seg(`One tile is ${EACH} calls; the number says how many failed.`, 'dim')],
+    [seg('   ', `oninv bg:${SOLVED} b`), seg(' all solved   ', 'dim'), seg('   ', 'oninv bg:act b'), seg(' something is still open', 'dim')],
+    _,
+    [seg('Waiting for you', 'ink b')], ...causes.open.map(c => row(MARK.bad, c)),
+    _,
+    [seg('Solved', 'dim')], ...causes.solved.map(c => row(MARK.ok, c)),
+    _,
+    keys(P, ['a', 'All 50 failures']) ] } })()

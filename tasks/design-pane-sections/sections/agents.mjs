@@ -109,3 +109,23 @@ export default [
   { name: 'Ledger', idea: 'Every number in one table, with a solid bar for the cost.', good_for: 'Comparing time, cost and calls across helpers.', gives_up: 'It does not show when each helper ran.', empty: 'The table head stays, with one line below it: “no helpers yet”.', rows: led },
   { name: 'Timeline', idea: 'The 14 turns side by side, with each helper hanging from the turn that started it.', good_for: 'Seeing when a helper ran and how much of that turn it cost.', gives_up: 'Model names are left out, and many helpers in one turn must share a label.', empty: 'The turn chart stays in grey, with “no helpers in these turns” below it.', rows: timeline },
 ]
+
+// ---------------------------------------------------------------- version 5 plus the team, a workflow run and background tasks
+// invented like the sample; cctop reads all of it already (query agents: teammates, team, workflow rows, tasks)
+const TEAM = [['●', 'accent', 'parser', 'Sonnet 5.5', 'working', '212k', 1.85], ['●', 'accent', 'tests', 'Haiku 5.5', 'working', '88k', .22], ['✓', 'good b', 'review', 'Opus 5.5', 'finished', '64k', .93]]
+export const mix = { name: 'Timeline with team', idea: 'Version 5 for the helpers, and below it everyone else who works for you: the agent team, a workflow run and background tasks.', good_for: 'One place that shows who is working, on what, and for how much.', gives_up: 'The chart is two rows lower. A team of more than five shows the five that cost most, then "and 3 more".', empty: 'A group without entries is left out; without a team the page looks like version 5.', rows: [
+  ...prose(`*One helper failed in turn ${failed.turn}; the tests passed in turn ${passTurn}*`),
+  [seg('What each turn cost. ', 'dim'), seg('██', 'r3'), seg(' a helper ', 'dim'), seg('██', 'act'), seg(' a helper that failed', 'dim')],
+  _,
+  ...bricks(costs.map((c, i) => { const u = Math.max(...costs) / 12, a = A.rows.find(r => r.turn === i + 1), n = Math.round(c / u), k = a ? Math.max(1, Math.round(a.usd / u)) : 0; return stack([k, a === failed ? 'act' : 'r3'], [n - k, 'track']) }), 6),
+  axis(A.rows.map(r => r.turn)),
+  ...leads([done, failed, running].map(r => ({ turn: r.turn, mark: M[r.state], title: r.name + (r === running ? ', still running' : r === failed ? ' failed' : ''), sub: `${r.time}, ${usd(r.usd)}${r === running ? ' so far' : ''}` }))),
+  _,
+  lr([seg('Team', 'ink b'), seg('  3 teammates, 2 working', 'dim')], [seg(usd(sum(TEAM.map(t => t[6]))), 'ink b')]),
+  ...TEAM.map(([g, st, n, model, state, ctx, c]) => [seg(g + ' ', st), seg(padR(n, 10)), seg(padR(model, 12), 'dim'), seg(padR(state, 11)), seg(padL(ctx, 5)), seg(' in context', 'dim'), seg(padL(usd(c), 9))]),
+  _,
+  lr([seg('Workflow', 'ink b'), seg('  build ticket, step 2 of 4', 'dim')], [seg('$1.20', 'ink b')]),
+  lr([seg('Background', 'ink b'), seg('  npm run dev', 'dim')], [seg('41 minutes', 'dim')]),
+  _,
+  [...need, sp(3), ...keys(['m', 'Put /mcp in the box'])],
+] }
