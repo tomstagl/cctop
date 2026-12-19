@@ -591,6 +591,17 @@ function matchOne(m: unknown, v: unknown): boolean {
   return m === v;
 }
 
+/** The most `Image` source Claude Code takes in one tree, decoded (the d.ts `ImageSource`); spelled out here, so a wrong constant in the plugin is caught. */
+const IMAGE_SOURCE_LIMIT = 2097152;
+
+/** The decoded bytes of every `Image` PNG in a tree. */
+export function imageBytes(node: RenderNode | undefined): number {
+  if (node === undefined || typeof node === 'string' || node.type === 'engine') return 0;
+  const { type, props, children } = node as { type: string; props?: Props; children?: RenderNode[] };
+  const png = type === 'Image' ? (props?.source as { png?: string } | undefined)?.png : undefined;
+  return (children ?? []).reduce((sum, c) => sum + imageBytes(c), png === undefined ? 0 : Buffer.from(png, 'base64').length);
+}
+
 function matches(matcher: Record<string, unknown> | undefined, e: unknown): boolean {
   if (matcher === undefined) return true;
   if (e === null || typeof e !== 'object') return false;
@@ -678,7 +689,12 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
         return settled;
       };
       try {
-        return await reg.handler($, input, makeNext(inner));
+        const out = await reg.handler($, input, makeNext(inner));
+        // Claude Code refuses the whole tree; the hook's `.catch` answers, as for a throw.
+        if (event === 'ui.render' && imageBytes(out as RenderNode | undefined) > IMAGE_SOURCE_LIMIT) {
+          throw new Error(`returned a tree Pane refuses: more than ${IMAGE_SOURCE_LIMIT} bytes of Image source in one tree`);
+        }
+        return out;
       } catch (err) {
         if (!reg.catchHandler) throw err;
         const error: HookFailure = {

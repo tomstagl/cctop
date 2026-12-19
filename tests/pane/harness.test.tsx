@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { EngineInterface, On } from 'claude-code';
-import { fakeEngine, fakeOn, textOf } from './harness';
+import type { EngineInterface, On, RenderNode } from 'claude-code';
+import { fakeEngine, fakeOn, imageBytes, paneRender, textOf } from './harness';
+import { toBase64 } from '../../plugin/hooks/charts';
 
 test('clock: every/after fire on tick in due order and cancel; now resolves the time of the call', async () => {
   const $ = fakeEngine({ now: 1000 });
@@ -52,6 +53,33 @@ test('store, fs, env, session and ui capture', async () => {
   $.ui.log('hello');
   assert.equal($.ui.invalidates['ui.render'], 2);
   assert.deepEqual($.ui.logs, ['hello']);
+});
+
+test('ui.render: a tree with more Image bytes than Claude Code takes is refused whole, and the catch answers', async () => {
+  const LIMIT = 2097152;
+  const $ = fakeEngine();
+  const { Image } = $.ui.resolve({ surface: 'terminal', component: 'Pane' });
+  const { on, dispatch } = fakeOn($);
+  let half = LIMIT / 2;
+  let caught = '';
+  on('ui.render', async () => {
+    const png = toBase64(new Uint8Array(half));
+    return (
+      <>
+        <Image source={{ png }} columns={1} rows={1} alt="one" />
+        <Image source={{ png }} columns={1} rows={1} alt="two" />
+      </>
+    );
+  }).catch(async (_$, _e, next) => {
+    caught = next.error.message ?? '';
+    return undefined;
+  });
+  const render = () => dispatch<RenderNode | undefined>('ui.render', paneRender('cctop', 80));
+  assert.equal(imageBytes(await render()), LIMIT, 'exactly the limit is taken');
+  assert.equal(caught, '');
+  half += 1;
+  assert.equal(await render(), undefined);
+  assert.ok(caught.includes('more than 2097152 bytes of Image source in one tree'), caught);
 });
 
 test('elements are tagged factories usable through h', () => {

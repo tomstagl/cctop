@@ -10,10 +10,12 @@
 //
 // Every chart is a picture placed on whole cells: an `Image` (a PNG from
 // charts.wasm) or a `Raster` (cells), as the session's picture-or-cells
-// decision says. The view draws no picture itself: pane.tsx renders them off
-// the render hook, keyed as `pictureJobs` names them, and hands them in
-// (`Pictures`); one not drawn yet is a blank box of its size. Labels, axis
-// values and verdicts are text beside the pictures, never inside them.
+// decision says; on a picture terminal a chart that does not fit Claude
+// Code's budget for pictures (`imagePlan`) is cells too. The view draws no
+// picture itself: pane.tsx renders them off the render hook, keyed as
+// `pictureJobs` names them, and hands them in (`Pictures`); one not drawn yet
+// is a blank box of its size. Labels, axis values and verdicts are text beside
+// the pictures, never inside them.
 //
 // Below SPARKLINE columns every chart is a Raster one row high. Under each
 // per-turn chart the turn-numbers row is one keyed Box per turn column, in

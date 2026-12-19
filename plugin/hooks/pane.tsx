@@ -25,7 +25,7 @@ import {
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
-import { chartsDecision, drawPicture, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
+import { chartsDecision, drawPicture, imagePlan, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
@@ -389,7 +389,9 @@ function scheduleCharts($: EngineInterface): void {
 // picture whose spec, size or mode moved since it was last drawn; a picture
 // mounted at the same kind and size is swapped in place with `$.ui.blit`,
 // anything else (a first draw, a new size, a refused blit) asks for one
-// redraw. Pictures no longer drawn are dropped.
+// redraw. Pictures no longer drawn are dropped. `imagePlan` keeps the tree
+// under what Claude Code takes: the charts past it are cells. Every picture is
+// set before the first `await`, so a render never mixes two plans.
 async function refreshCharts($: EngineInterface): Promise<void> {
   if (chartsBusy) {
     chartsAgain = true;
@@ -400,8 +402,8 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     const o = overviewOf(model.query.overview);
     const columns = model.bodyColumns;
     if (!overviewShown(model) || o === null || columns === null) return;
-    const mode = modeOf(model);
     const jobs = pictureJobs(o, columns);
+    const plan = imagePlan(jobs, modeOf(model));
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
     let redraw = false;
@@ -409,6 +411,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     // The query's cells are drawn only until the wasm is there: its arrival is a change too.
     const source = chartRenderer === null ? 'query' : 'wasm';
     for (const job of jobs) {
+      const mode: ChartsMode = plan.has(job.key) ? 'image' : 'cells';
       const hash = `${pictureHash(job, mode)}:${source}`;
       if (pictures.get(job.key)?.hash === hash) continue;
       const picture = drawPicture(chartRenderer, job, mode);
