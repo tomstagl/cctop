@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""The pane end to end: the real Claude Code, the real plugin and the real
+`cctop` binary, fed with a recorded session.
+
+    scripts/pane_e2e.py check                       # every layout; exit 1 when one fails
+    scripts/pane_e2e.py check --only 180            # the layouts whose name contains "180"
+    scripts/pane_e2e.py shot out/ --cols 140        # one screen: out/pane.txt, .ansi, .html (and .png with Chrome)
+    options: --tree DIR (another checkout), --bin FILE (another binary)
+
+It needs `claude`, `tmux` and a release build (`cargo build --release`). It
+needs no login and makes no model call: Claude Code runs in a private tmux
+server with an empty HOME and CLAUDE_CONFIG_DIR, so nothing on this machine is
+read or written. A stand-in named `cctop`, first on PATH, replaces the session
+id the pane asks for with the fixture's path and runs the real binary.
+
+What it cannot show: how a real terminal draws the result. Those checks stay
+in docs/verification/pane.md, for a person.
+"""
+import argparse
+import html
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+VIEWS = ["Coach", "Overview", "Tools", "Agents", "Files", "Events", "Advisor"]
+# Lines of the debug log that mean the pane is broken, whatever it shows.
+BROKEN = re.compile(r"render failed|a tree \w+ refuses|hook failed|cctop: .*failed: ")
+CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium"]
+
+
+class Pane:
+    """One Claude Code with the pane docked. Use as a context manager."""
+
+    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None):
+        self.tree, self.cols, self.rows = Path(tree), cols, rows
+        self.dir = Path(tempfile.mkdtemp(prefix="cctop-e2e-"))
+        self.socket = self.dir.name
+        self.log = self.dir / "debug.log"
+        # A copy, so a check can append to it while the pane is open.
+        self.session = self.dir / "session.jsonl"
+        source = Path(session or self.tree / "fixtures/session-b.jsonl")
+        shutil.copy(source, self.session)
+        if source.with_suffix("").is_dir():
+            shutil.copytree(source.with_suffix(""), self.session.with_suffix(""))
+        self._write(Path(binary).resolve(), env or {})
+
+    def _write(self, binary, env):
+        for name in ("home", "config", "cctop", "work", "bin"):
+            (self.dir / name).mkdir()
+        # A copy: an interactive Claude Code writes its types into the plugin.
+        shutil.copytree(self.tree / "plugin", self.dir / "plugin")
+        work = self.dir.resolve() / "work"
+        (self.dir / "config/settings.json").write_text('{"tui":"fullscreen"}')
+        (self.dir / "config/.claude.json").write_text(
+            '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"%s":{"hasTrustDialogAccepted":true}}}' % work
+        )
+        stand_in = self.dir / "bin/cctop"
+        stand_in.write_text(
+            "#!/bin/bash\nargs=()\n"
+            'while [ $# -gt 0 ]; do if [ "$1" = --session ]; then args+=(--session "%s"); shift 2; '
+            'else args+=("$1"); shift; fi; done\n'
+            'echo "${args[*]}" >> "%s/calls.log"\nexec "%s" "${args[@]}"\n' % (self.session, self.dir, binary)
+        )
+        stand_in.chmod(0o755)
+        claude = shutil.which("claude")
+        if not claude:
+            raise SystemExit("pane_e2e: claude not on PATH")
+        values = {
+            "PATH": f"{self.dir}/bin:{Path(claude).parent}:/usr/local/bin:/usr/bin:/bin",
+            "TERM": "tmux-256color",
+            "COLORTERM": "truecolor",
+            "LANG": "en_US.UTF-8",
+            "HOME": self.dir / "home",
+            "CLAUDE_CONFIG_DIR": self.dir / "config",
+            "CCTOP_HOME": self.dir / "cctop",
+            "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1",
+            "DISABLE_AUTOUPDATER": "1",
+            **env,
+        }
+        # env -i: no credentials, provider switches or terminal names leak in.
+        # TMUX is kept, as any program started inside tmux sees it.
+        words = " ".join(f"'{k}={v}'" for k, v in values.items())
+        run = self.dir / "run.sh"
+        run.write_text(
+            f"#!/bin/bash\ncd '{work}'\nexec env -i {words} \"TMUX=$TMUX\" \"TMUX_PANE=$TMUX_PANE\" '{claude}'"
+            f" --debug-file '{self.log}' --strict-mcp-config --mcp-config '{{\"mcpServers\":{{}}}}'"
+            f" --plugin-dir '{self.dir}/plugin'\n"
+        )
+        run.chmod(0o755)
+
+    def _tmux(self, *args):
+        return subprocess.run(["tmux", "-L", self.socket, *args], capture_output=True, text=True, timeout=20).stdout
+
+    def __enter__(self):
+        self._tmux("-f", "/dev/null", "new-session", "-d", "-x", str(self.cols), "-y", str(self.rows), str(self.dir / "run.sh"))
+        # Every step waits for what it needs to see, so a busy machine makes the
+        # check slower, not red. A step that never comes is this script's
+        # failure (an exception), not the pane's.
+        self._need("Claude Code's prompt", lambda s: "❯" in s)
+        self._need("the plugin", lambda _: "self-check" in self._log())
+        self._need("the typed command", self._typed("/cctop-pane"))
+        self._tmux("send-keys", "Enter")
+        self._need("the docked pane", lambda s: "│" in s)
+        # `query events` is the last call of a round: after it every view has data.
+        self._need("a full round of queries", lambda _: "query events" in self.calls())
+        self._settle()
+        return self
+
+    def _need(self, what, test):
+        if not self.wait(test, 60):
+            text = self.text()
+            self.__exit__()
+            raise RuntimeError(f"pane_e2e: {what} did not come within 60 s; the screen:\n{text}")
+
+    def _typed(self, text):
+        """Types `text` until the prompt shows it: keys sent too early are lost."""
+
+        def shown(screen):
+            if text in screen:
+                return True
+            self._tmux("send-keys", "-l", text)
+            time.sleep(1)
+            return text in self.text()
+
+        return shown
+
+    def _settle(self, seconds=15):
+        """Returns once the screen has been still for a second."""
+        last, since, end = self.text(), time.time(), time.time() + seconds
+        while time.time() < end and time.time() - since < 1:
+            time.sleep(0.2)
+            now = self.text()
+            if now != last:
+                last, since = now, time.time()
+
+    def _log(self):
+        return self.log.read_text(errors="replace") if self.log.exists() else ""
+
+    def __exit__(self, *_):
+        self._tmux("kill-server")
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def wait(self, test, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if test(self.text()):
+                return True
+            time.sleep(0.25)
+        return False
+
+    def text(self):
+        return self._tmux("capture-pane", "-p")
+
+    def ansi(self):
+        return self._tmux("capture-pane", "-pe")
+
+    def calls(self):
+        log = self.dir / "calls.log"
+        return log.read_text() if log.exists() else ""
+
+    def body(self):
+        """The pane's own rows: right of the divider, without it."""
+        lines = [line.split("│", 1)[1] for line in self.text().split("\n") if "│" in line]
+        return "\n".join(line.rstrip() for line in lines)
+
+    def broken(self):
+        return [line for line in self._log().split("\n") if BROKEN.search(line)]
+
+    def click(self, label):
+        """A left click on the first `label` right of the divider."""
+        for y, line in enumerate(self.text().split("\n"), 1):
+            x = line.find(label, line.find("│") + 1)
+            if x >= 0 and "│" in line:
+                self._tmux("send-keys", "-l", f"\x1b[<0;{x + 2};{y}M")
+                self._tmux("send-keys", "-l", f"\x1b[<0;{x + 2};{y}m")
+                return True
+        return False
+
+    def shot(self, out):
+        """Save the screen as text, ANSI, HTML and, with Chrome, as a picture."""
+        out = Path(out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ansi = self.ansi()
+        out.with_suffix(".txt").write_text(self.text())
+        out.with_suffix(".ansi").write_text(ansi)
+        page = out.with_suffix(".html")
+        page.write_text(to_html(ansi))
+        chrome = next((c for c in CHROMES if shutil.which(c)), None)
+        if chrome:
+            subprocess.run(
+                [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={self.dir}/chrome",
+                 f"--screenshot={out.with_suffix('.png')}", f"--window-size={self.cols * 9},{self.rows * 18}", page.resolve().as_uri()],
+                capture_output=True, timeout=60,
+            )  # fmt: skip
+
+
+BASIC = "000000 cd3131 0dbc79 e5e510 2472c8 bc3fbc 11a8cd e5e5e5 666666 f14c4c 23d18b f5f543 3b8eea d670d6 29b8db ffffff".split()
+
+
+def xterm(n):
+    if n < 16:
+        return "#" + BASIC[n]
+    if n > 231:
+        return "#" + f"{8 + 10 * (n - 232):02x}" * 3
+    n -= 16
+    return "#" + "".join(f"{0 if v == 0 else 55 + 40 * v:02x}" for v in (n // 36, n // 6 % 6, n % 6))
+
+
+def to_html(ansi):
+    """Captured ANSI as a page with one fixed-size box per cell, so block characters tile as in a terminal."""
+    fg = bg = None
+    bold = dim = inverse = False
+    rows = []
+    for line in ansi.split("\n"):
+        row = []
+        for m in re.finditer(r"\x1b\[([0-9;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|([^\x1b])", line):
+            if m.group(2):
+                ink, ground = (bg or "#17191c", fg or "#d6d9de") if inverse else (fg or "#d6d9de", bg)
+                style = f"color:{ink}" + (f";background:{ground}" if ground else "")
+                style += (";font-weight:700" if bold else "") + (";opacity:.6" if dim else "")
+                row.append(f'<i style="{style}">{html.escape(m.group(2))}</i>')
+                continue
+            if m.group(1) is None:
+                continue
+            codes = [int(v or 0) for v in re.split("[;:]", m.group(1))]
+            while codes:
+                c = codes.pop(0)
+                if c == 0:
+                    fg = bg = None
+                    bold = dim = inverse = False
+                elif c in (38, 48) and codes:
+                    if codes.pop(0) == 2:
+                        colour, codes = "#" + "".join(f"{v:02x}" for v in codes[:3]), codes[3:]
+                    else:
+                        colour = xterm(codes.pop(0))
+                    if c == 38:
+                        fg = colour
+                    else:
+                        bg = colour
+                elif c in (1, 2, 22):
+                    bold, dim = (c == 1 or (bold and c == 2)), (c == 2 or (dim and c == 1))
+                elif c in (7, 27):
+                    inverse = c == 7
+                elif c == 39:
+                    fg = None
+                elif c == 49:
+                    bg = None
+                elif 30 <= c <= 37 or 90 <= c <= 97:
+                    fg = xterm(c - 30 if c < 40 else c - 82)
+                elif 40 <= c <= 47 or 100 <= c <= 107:
+                    bg = xterm(c - 40 if c < 50 else c - 92)
+        rows.append("<div>" + "".join(row) + "</div>")
+    css = (
+        "body{margin:0;background:#17191c;font:15px/18px Menlo,monospace}div{height:18px;white-space:pre;display:flex}"
+        "i{font-style:normal;flex:none;width:9px;height:18px;overflow:hidden}"
+    )
+    return f"<meta charset=utf8><style>{css}</style>" + "".join(rows)
+
+
+# (terminal columns, charts, the session when the pane opens). `large` opens on
+# the whole recording: what the first pictures weigh decides whether Claude Code
+# takes the pane at all. `growing` opens at line 700 and gets the rest live.
+LAYOUTS = [
+    (140, "cells", "growing"),
+    (140, "image", "growing"),
+    (140, "auto", "large"),
+    (180, "cells", "growing"),
+    (180, "image", "growing"),
+    (180, "image", "large"),
+    (180, "auto", "growing"),
+    (180, "auto", "large"),
+]
+
+
+def check_layout(tree, binary, cols, charts, session):
+    """One layout: the pane shows data, reacts to a click, follows the session, and logs nothing broken."""
+    problems = []
+    source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
+        first.writelines(source[:700] if session == "growing" else source)
+        first.flush()
+        env = {} if charts == "auto" else {"CCTOP_PANE_CHARTS": charts}
+        with Pane(tree, binary, cols, 50, first.name, env) as pane:
+            if not pane.wait(lambda _: "Context" in pane.body(), 30):
+                problems.append("the pane is blank")
+            elif not pane.click("Tools") or not pane.wait(lambda _: "Bash" in pane.body(), 30):
+                problems.append("a click on Tools does not open the Tools view")
+            elif session == "growing":
+                pane.click("Overview")
+                pane.wait(lambda _: "Context" in pane.body(), 30)
+                before = pane.body()
+                with pane.session.open("a") as f:
+                    f.writelines(source[700:])
+                if not pane.wait(lambda _: "142k" in pane.body() and pane.body() != before, 60):
+                    problems.append("data appended to the session does not reach the pane")
+            broken = pane.broken()
+            if broken:
+                problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    return problems
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("what", choices=["check", "shot"])
+    p.add_argument("out", nargs="?", default="pane-e2e")
+    p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
+    p.add_argument("--bin")
+    p.add_argument("--only", default="")
+    p.add_argument("--cols", type=int, default=140)
+    p.add_argument("--rows", type=int, default=50)
+    p.add_argument("--session")
+    p.add_argument("--charts", choices=["auto", "cells", "image"], default="cells")
+    a = p.parse_args()
+    binary = a.bin or Path(a.tree) / "target/release/cctop"
+    if not os.access(binary, os.X_OK):
+        sys.exit(f"pane_e2e: no binary at {binary}: cargo build --release")
+    if a.what == "shot":
+        env = {} if a.charts == "auto" else {"CCTOP_PANE_CHARTS": a.charts}
+        with Pane(a.tree, binary, a.cols, a.rows, a.session, env) as pane:
+            for view in VIEWS:
+                if pane.click(view):
+                    pane._settle()
+                    pane.shot(Path(a.out) / view.lower())
+        print(a.out)
+        return
+    layouts = [l for l in LAYOUTS if a.only in " ".join(map(str, l))]
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda l: check_layout(a.tree, binary, *l), layouts))
+    for (cols, charts, session), problems in zip(layouts, results):
+        print(f"{'FAIL' if problems else 'ok  '} {cols} columns, charts {charts}, {session} session" + "".join(f"\n       {x}" for x in problems))
+    sys.exit(1 if any(results) or not layouts else 0)
+
+
+if __name__ == "__main__":
+    main()
