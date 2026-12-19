@@ -770,8 +770,10 @@ hooks are off or before its module is accepted.
     `adjust-cell-height = 23%`; Claude Code in `/tui fullscreen`, the pane
     docked 100 or more columns wide on the Overview; press cell 1 (or `1`).
     Expected: the context chart across the width, then spend beside cost
-    per turn and the cache beside the tool calls, each chart smooth (a
-    picture, not half blocks) and sitting on whole cells: the axis labels,
+    per turn and the cache beside the tool calls. The charts that fit Claude
+    Code's 2 MiB for pictures are smooth (a picture, not half blocks), the
+    context chart among them up to about 130 body columns; the rest are half
+    blocks (#87). All sit on whole cells: the axis labels,
     titles and verdicts line up with the picture's edges and no letter is
     inside a picture. `cctop pane status` prints `charts drawn as
     pictures (this terminal)`. While a turn runs, a chart that changes swaps in place
@@ -949,6 +951,27 @@ hooks are off or before its module is accepted.
     beside it (the pane opens with `backgroundColor: "transparent"`), in
     the dark and the light theme; the coloured cells and gauges keep their
     own colours.
+    Claude Code version:
+    Result: pending
+
+58. **A wide pane in iTerm2 keeps its charts** (#87).
+    Setup: iTerm2 3.5 or later, not in tmux, a window of 180 or more
+    columns, `/tui fullscreen`, a session with a context of 100k or more and
+    several turns; `CCTOP_PANE_CHARTS=image`. Open `/cctop-pane` on the
+    Overview, work for a few turns, then make the pane wider until the
+    charts under the context chart stand side by side.
+    Expected: the pane is never empty. Some charts are smooth pictures and
+    the others half blocks, and none changes between the two while nothing
+    but values changes (a new turn or a new width may change one). Labels
+    and values keep updating. No `cctop: render failed` line appears in the
+    transcript.
+    Claude Code version:
+    Result: pending
+
+59. **The same in Ghostty** (#87).
+    Setup: Ghostty with item 47's settings, not in tmux, default charts
+    (`CCTOP_PANE_CHARTS` unset); the rest as item 58.
+    Expected: as item 58.
     Claude Code version:
     Result: pending
 
