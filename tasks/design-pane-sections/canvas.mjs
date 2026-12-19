@@ -19,7 +19,7 @@ const line=(r,T)=>`<div style="display:flex;height:${RH}px">`+r.flatMap(([t,s])=
 const tabs=id=>{const r=[];ALL.forEach(s=>r.push(s===id?[` ${NAME(s)} `,'oninv bg:ink b']:[` ${NAME(s)} `,'dim']));return r}
 const W=60*CW+2*PAD, out='canvas/project'; fs.rmSync('canvas',{recursive:true,force:true}); fs.mkdirSync(out,{recursive:true})
 const boards={},order=[],notes={},pages=[]
-for(const id of ids){ const {default:ds}=await import(`./sections/${id}.mjs?${process.pid}`); const bad=ds.flatMap(check); if(bad.length) throw new Error(id+': '+bad.join('; '))
+for(const id of ids){ const {default:ds,mix}=await import(`./sections/${id}.mjs?${process.pid}`); const bad=[...ds,...(mix?[mix]:[])].flatMap(check); if(bad.length) throw new Error(id+': '+bad.join('; '))
   pages.push({id,name:NAME(id)}); const H=(Math.max(...ds.map(d=>d.rows.length))+2)*RH+2*PAD
   notes[`t-${id}`]={x:0,y:-260,text:`${NAME(id)}: five versions`,kind:'title1',maxW:5*W+4*80,page:id}
   const page=(title,w,h,body,bg)=>`<!doctype html>
@@ -47,11 +47,14 @@ renderVals() { return {}; }
 </body>
 </html>
 `
-  const pane=(d,T)=>`<div style="flex:none;width:${W}px;height:${H}px;box-sizing:border-box;padding:${PAD}px;background:${T.surface};color:${T.ink}">${line(tabs(id),T)}<div style="height:${RH}px"></div>${d.rows.map(r=>line(r,T)).join('')}</div>`
+  const pane=(d,T,h=H)=>`<div style="flex:none;width:${W}px;height:${h}px;box-sizing:border-box;padding:${PAD}px;background:${T.surface};color:${T.ink}">${line(tabs(id),T)}<div style="height:${RH}px"></div>${d.rows.map(r=>line(r,T)).join('')}</div>`
   ds.forEach((d,i)=>{ const f=order.length?`${id}-${i+1}.dc.html`:'Main.dc.html', x=i*(W+80), title=`${NAME(id)} ${i+1} · ${d.name}`
     fs.writeFileSync(`${out}/${f}`,page(title,W,H,pane(d,TOKENS.dark),TOKENS.dark.surface)); boards[f]={x,y:0,w:W,h:H,title,page:id}; order.push(f)
     notes[`n-${id}-${i+1}`]={x,y:H+30,w:W,text:`${d.idea}\n\nGood for: ${d.good_for}\n\nGives up: ${d.gives_up}\n\nWhen empty: ${d.empty}`,size:'s',fill:'gray',page:id} })
   const f=`${id}-light.dc.html`, w=5*W+320; fs.writeFileSync(`${out}/${f}`,page(`${NAME(id)}, light theme`,w,H,ds.map(d=>pane(d,TOKENS.light)).join(''),'#e9e5db'))
-  boards[f]={x:0,y:H+520,w,h:H,title:`${NAME(id)} 1 to 5 in the light theme`,page:id}; order.push(f) }
+  boards[f]={x:0,y:H+520,w,h:H,title:`${NAME(id)} 1 to 5 in the light theme`,page:id}; order.push(f)
+  if(mix){ const h=(mix.rows.length+2)*RH+2*PAD, x=5*(W+80), title=`${NAME(id)} 6 · ${mix.name}`
+    for(const [m,g,y,t] of [['dark',`${id}-6.dc.html`,0,title],['light',`${id}-6-light.dc.html`,H+520,title+' · light']]){ fs.writeFileSync(`${out}/${g}`,page(t,W,h,pane(mix,TOKENS[m],h),TOKENS[m].surface)); boards[g]={x,y,w:W,h,title:t,page:id}; order.push(g) }
+    notes[`n-${id}-6`]={x,y:h+30,w:W,text:`${mix.idea}\n\nGood for: ${mix.good_for}\n\nGives up: ${mix.gives_up}\n\nWhen empty: ${mix.empty}`,size:'s',fill:'green',page:id} } }
 fs.writeFileSync(`${out}/canvas.json`,JSON.stringify({v:3,createdOnFiles:{v:1,at:new Date().toISOString().slice(0,19)+'Z'},title:'cctop pane: five designs per section',launch:{view:'canvas',page:ids[0]},pages,boards,order,notes,designSystems:[]}))
 console.log(order.length,'boards; tabs row',tabs('coach').reduce((n,[t])=>n+t.length,0),'columns;',(fs.readdirSync(out).reduce((n,f)=>n+fs.statSync(`${out}/${f}`).size,0)/1e6).toFixed(1),'MB')

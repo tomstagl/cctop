@@ -1,4 +1,4 @@
-import { S, _, seg, sp, lr, padL, padR, len, usd, columns, ramp, prose, indent, next, keys, P, ACT, card, MARK, calmRow, calmHead, RULE, ledHead, ledRow, sheet, TURNS, X, axis } from '../kit.mjs'
+import { btn, S, _, seg, sp, lr, padL, padR, len, usd, columns, ramp, prose, indent, next, keys, P, ACT, card, MARK, calmRow, calmHead, RULE, ledHead, ledRow, sheet, TURNS, X, axis } from '../kit.mjs'
 const { nudge: N, context: C, cache: K, limits: L, rework: R, queue: Q } = S
 const cost = S.turn_cost_usd, ctx = S.context_k_per_turn
 const first = cost[0], last = cost.at(-1), times = Math.round(last / first)
@@ -45,7 +45,9 @@ const hero = (() => {
   s.put(H - 5, 46, 'per turn', 'dim')
   s.put(H, 0, usd(first)); s.right(H, TURNS * W, usd(last), 'ink b'); s.put(H, x2, '≈' + usd(fresh), 'ink b')
   s.put(H + 1, 0, 'turn 1', 'dim'); s.right(H + 1, TURNS * W, `turn ${TURNS}`, 'dim'); s.put(H + 1, 46, 'after /clear', 'dim')
-  return [[seg(N.title, 'ink b')], _, ...s.rows(), _, ...card(), _, ACT]
+  // The tip sits on the prompt it belongs to, as a filled band two rows high: the one thing to act on.
+  const band = [[seg('▄'.repeat(60), 'watch')], [seg(padR(`  ${N.title}`, 60), 'oninv bg:watch b')], [seg('▀'.repeat(60), 'watch')]]
+  return [...s.rows(), _, ...band, ...card(), _, ACT]
 })()
 
 // ---------------------------------------------------------------- 3 Plain words
@@ -130,3 +132,27 @@ export default [
   { name: 'Ledger', idea: 'All tips and all checks in two aligned tables, with solid bars inside the cells.', good_for: 'People who want every number the coach looks at in one place.', gives_up: 'It explains the least of the five.', empty: 'The tips table says "No tips" and the checks table stays.', rows: ledger },
   { name: 'Timeline', idea: 'The context grows turn by turn, and two lanes mark when the cache and the tests changed.', good_for: 'Understanding when the session got heavy, and why the tip comes now.', gives_up: 'Long sessions need old turns folded together, and limits get only a few words.', empty: 'The axis and lanes are drawn with no marks, and the last line says "Nothing to do right now".', rows: timeline },
 ]
+
+// ---------------------------------------------------------------- the mix from the canvas comments:
+// chart and band of 2, the sentences of 3, the Cache and Tests rows of 5, and an action on the untested edits
+const mixed = (() => {
+  const H = 9, W = 3, s = sheet(H + 2), x2 = 51, at = t => W * (t - 1) + 1
+  s.paste(0, 0, columns(cost, H, W, 0, i => ramp((cost[i] - first * .6) / (last - first * .6)), last))
+  s.paste(0, x2, columns([fresh], H, 6, 0, () => 'accent', last))
+  s.big(0, 0, times + '×')
+  s.put(2, 17, 'the cost'); s.put(3, 17, 'of turn 1')
+  s.put(H - 6, 46, 'about', 'dim'); s.put(H - 5, 46, `${usd(save)} less`, 'ink b'); s.put(H - 4, 46, 'per turn', 'dim')
+  s.put(H, 0, usd(first)); s.right(H, TURNS * W, usd(last), 'ink b'); s.put(H, x2, '≈' + usd(fresh), 'ink b')
+  s.put(H + 1, 0, 'turn 1', 'dim'); s.right(H + 1, TURNS * W, `turn ${TURNS}`, 'dim'); s.put(H + 1, 46, 'after /clear', 'dim')
+  const band = [[seg('▄'.repeat(60), 'watch')], [seg(padR(`  ${N.title}`, 60), 'oninv bg:watch b')], [seg('▀'.repeat(60), 'watch')]]
+  const lane = (label, ...items) => { const l = sheet(1, 60); l.put(0, 0, label, 'dim'); let x0 = len(label) + 1
+    for (const [x, t, st] of items) { if (x - 1 > x0) l.put(0, x0, '┈'.repeat(x - 1 - x0), 'rule'); l.put(0, x, t, st); x0 = x + len(t) + 1 } return l }
+  const tests = lane('Tests', [at(11) - 7, 'failed'], [at(11), '✗', 'dim b'], [at(12), '✓', 'good b'], [at(12) + 2, `${R.edits_since_check} edits since`])
+  tests.paste(0, 51, [btn('r', 'Test')])
+  return [...s.rows(), _, ...band,
+    ...prose(`Claude re-reads *${C.used_k}k tokens* on every call. Your last turn cost *${usd(last)}*, the first one ${usd(first)}. A fresh start would save *about ${usd(save)} per turn*.`),
+    _, ...card(), _, ACT, _,
+    lane('Cache', [at(rebuilt.turn), '◆', 'ink'], [at(rebuilt.turn) + 2, `rebuilt after a model switch, ${usd(rebuilt.usd)}`]).rows()[0],
+    tests.rows()[0]]
+})()
+export const mix = { name: 'Your mix', idea: 'From your comments: the chart and band of version 2, the sentences of version 3, the Cache and Tests rows of version 5, and a button for untested edits.', good_for: 'Seeing why, reading why, and acting, in that order.', gives_up: 'It is the fullest of the six; limits and later tips are left out.', empty: 'The chart stays, the band says "Nothing to do right now", and the Cache and Tests rows stay.', rows: mixed }
