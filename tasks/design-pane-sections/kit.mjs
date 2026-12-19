@@ -28,7 +28,7 @@ export const spark = (values, styleOf=()=> 'r3', max=Math.max(...values)) => val
 export const ramp = f => 'r'+Math.min(8,Math.max(1,Math.ceil(f*8)))
 /** a pressable thing */
 export const btn = (key,label) => [[` ${key} `,'oninv bg:dim b'],[` ${label} `,'ink bg:track']]
-const OK = /^[\u0020-\u007e\u00a0-\u00ff…–—‘’“”•·←↑→↓↳▸▾▴◂✓✗●○◐◆◇■□─━│┃┄┈╌┌┐└┘├┤┬┴┼╭╮╰╯╴╶╷╵╸╺▀▁▂▃▄▅▆▇█▉▊▋▌▍▎▏▐▔▕▖▗▘▙▚▛▜▝▞▟≈×−≥≤]*$/u
+const OK = /^[\u0020-\u007e\u00a0-\u00ff…–—‘’“”•·›←↑→↓↳▸▾▴◂✓✗●○◐◆◇■□─━│┃┄┈╌┌┐└┘├┤┬┴┼╭╮╰╯╴╶╷╵╸╺▀▁▂▃▄▅▆▇█▉▊▋▌▍▎▏▐▔▕▖▗▘▙▚▛▜▝▞▟≈×−≥≤]*$/u
 export function check(d, i) { const e=[]; for (const k of ['name','idea','good_for','gives_up','empty','rows']) if(!d[k]) e.push('missing '+k)
   if ((d.rows||[]).length>28) e.push(`${d.rows.length} rows, at most 28`)
   ;(d.rows||[]).forEach((r,n)=>{ const w=rowLen(r); if(w>60) e.push(`row ${n+1}: ${w} columns, at most 60`)

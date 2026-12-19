@@ -1,4 +1,4 @@
-import { btn, S, _, seg, sp, lr, padL, padR, len, usd, columns, ramp, prose, indent, next, keys, P, ACT, card, MARK, calmRow, calmHead, RULE, ledHead, ledRow, sheet, TURNS, X, axis } from '../kit.mjs'
+import { S, _, seg, sp, lr, padL, padR, len, usd, columns, ramp, prose, indent, next, keys, P, ACT, card, MARK, calmRow, calmHead, RULE, ledHead, ledRow, sheet, TURNS, X, axis } from '../kit.mjs'
 const { nudge: N, context: C, cache: K, limits: L, rework: R, queue: Q } = S
 const cost = S.turn_cost_usd, ctx = S.context_k_per_turn
 const first = cost[0], last = cost.at(-1), times = Math.round(last / first)
@@ -147,12 +147,11 @@ const mixed = (() => {
   const band = [[seg('▄'.repeat(60), 'watch')], [seg(padR(`  ${N.title}`, 60), 'oninv bg:watch b')], [seg('▀'.repeat(60), 'watch')]]
   const lane = (label, ...items) => { const l = sheet(1, 60); l.put(0, 0, label, 'dim'); let x0 = len(label) + 1
     for (const [x, t, st] of items) { if (x - 1 > x0) l.put(0, x0, '┈'.repeat(x - 1 - x0), 'rule'); l.put(0, x, t, st); x0 = x + len(t) + 1 } return l }
-  const tests = lane('Tests', [at(11) - 7, 'failed'], [at(11), '✗', 'dim b'], [at(12), '✓', 'good b'], [at(12) + 2, `${R.edits_since_check} edits since`])
-  tests.paste(0, 51, [btn('r', 'Test')])
+  const tests = lane('Tests', [at(11) - 7, 'failed'], [at(11), '✗', 'dim b'], [at(12), '✓', 'good b'], [at(12) + 2, `${ago} ago,`, 'dim'], [at(12) + 3 + len(`${ago} ago,`), `${R.edits_since_check} edits since`], [59, '›', 'accent b'])   // the whole row is pressable
   return [...s.rows(), _, ...band,
     ...prose(`Claude re-reads *${C.used_k}k tokens* on every call. Your last turn cost *${usd(last)}*, the first one ${usd(first)}. A fresh start would save *about ${usd(save)} per turn*.`),
     _, ...card(), _, ACT, _,
     lane('Cache', [at(rebuilt.turn), '◆', 'ink'], [at(rebuilt.turn) + 2, `rebuilt after a model switch, ${usd(rebuilt.usd)}`]).rows()[0],
     tests.rows()[0]]
 })()
-export const mix = { name: 'Your mix', idea: 'From your comments: the chart and band of version 2, the sentences of version 3, the Cache and Tests rows of version 5, and a button for untested edits.', good_for: 'Seeing why, reading why, and acting, in that order.', gives_up: 'It is the fullest of the six; limits and later tips are left out.', empty: 'The chart stays, the band says "Nothing to do right now", and the Cache and Tests rows stay.', rows: mixed }
+export const mix = { name: 'Your mix', idea: 'From your comments: the chart and band of version 2, the sentences of version 3, the Cache and Tests rows of version 5, and a Tests row you can press while edits are untested.', good_for: 'Seeing why, reading why, and acting, in that order.', gives_up: 'It is the fullest of the six; limits and later tips are left out.', empty: 'The chart stays, the band says "Nothing to do right now", and the Cache and Tests rows stay.', rows: mixed }
