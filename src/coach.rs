@@ -777,7 +777,7 @@ pub fn cache_light(state: &State) -> Light {
             .cost
             .pricing()
             .price(state.model().unwrap_or(""))
-            .map(|p| p.at(rewrite))
+            .map(|p| p.at(state.context().size.max(rewrite)))
             .map(|p| format!(" ≈{}", usd_short(rewrite as f64 * p.cache_write_5m() / 1e6)))
             .unwrap_or_default()
     ));
@@ -1582,6 +1582,16 @@ mod tests {
         };
         assert_eq!(rewrite(100_000), "re-write if cold 100k ≈$.01");
         assert_eq!(rewrite(100_001), "re-write if cold 100k ≈$.06");
+        // The status line can count fewer tokens to re-write than the prompt
+        // has: the request still pays for the prompt's length.
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        s.apply(&crate::transcript::Line::parse(
+            r#"{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{"id":"m","model":"claude-haiku-5-5","content":[],"usage":{"input_tokens":3000,"cache_read_input_tokens":99000,"output_tokens":1}}}"#
+        ).unwrap());
+        s.cache.from_shim = true;
+        s.cache.recache_tokens_if_cold = 99_000;
+        let line = cache_light(&s).lines.last().unwrap().clone();
+        assert_eq!(line, "re-write if cold 99k ≈$.06");
     }
 
     #[test]
