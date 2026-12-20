@@ -7,7 +7,9 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
+
+use crate::ui::fmt::clip;
 
 pub const EVENTS: &[&str] = &[
     "SessionStart",
@@ -59,7 +61,7 @@ pub const NEVER: &[&str] = &[
     "FileChanged",
 ];
 
-/// Bound on the command text kept from a `tool_input` or a background task.
+/// Bound on a command's text, where one is kept.
 const COMMAND_CHARS: usize = 200;
 
 pub const HOOK_COMMAND: &str = "cctop hook";
@@ -85,133 +87,286 @@ pub struct HookEvent {
     pub tool_use_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
-    /// The hook's stdin, minus the bulky fields.
+    /// What [`facts`] keeps of the hook's stdin.
     #[serde(default)]
     pub payload: Value,
 }
 
 impl HookEvent {
     /// Build from the JSON Claude Code pipes to a hook.
-    pub fn from_stdin(at: i64, mut v: Value) -> Option<HookEvent> {
-        let event = v.get("hook_event_name")?.as_str()?.to_string();
-        let session_id = v
-            .get("session_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let tool_use_id = v
-            .get("tool_use_id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let tool_name = v
-            .get("tool_name")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        if let Some(o) = v.as_object_mut() {
-            // Keep the spool small and free of text: results and inputs
-            // live in the transcript; prompts are measured, never kept.
-            let is_agent = tool_name.as_deref() == Some("Agent");
-            if let Some(resp) = o.remove("tool_response") {
-                if is_agent {
-                    o.insert("tool_response".into(), agent_response_facts(&resp));
-                }
-            }
-            if let Some(input) = o.remove("tool_input") {
-                if event == "PreSkillShellCommand" {
-                    // Only the bounded command survives; the rest of the input is text.
-                    if let Some(cmd) = input.get("command").and_then(Value::as_str) {
-                        o.insert(
-                            "tool_input".into(),
-                            serde_json::json!({ "command": bounded(cmd, COMMAND_CHARS) }),
-                        );
-                    }
-                } else if let Some(cmd) = input.get("command").and_then(Value::as_str) {
-                    o.insert("command".into(), Value::String(bounded(cmd, COMMAND_CHARS)));
-                }
-            }
-            o.remove("transcript_path");
-            // MCP prompts: measured, never kept. Other events' `message`
-            // (a Notification's own text) is not the person's and stays.
-            if event == "Elicitation" {
-                if let Some(Value::String(text)) = o.remove("message") {
-                    o.insert("message_chars".into(), Value::from(text.chars().count()));
-                }
-                if let Some(schema) = o.remove("requested_schema") {
-                    let n = schema
-                        .get("properties")
-                        .and_then(Value::as_object)
-                        .map_or(0, |p| p.len());
-                    o.insert("schema_fields".into(), Value::from(n));
-                }
-                // A URL-mode prompt's link can carry a token: only its presence stays.
-                if let Some(url) = o.remove("url") {
-                    o.insert("has_url".into(), Value::Bool(!url.is_null()));
-                }
-            }
-            if event == "ElicitationResult" {
-                let n = o
-                    .remove("content")
-                    .and_then(|c| c.as_object().map(|m| m.len()))
-                    .unwrap_or(0);
-                o.insert("content_fields".into(), Value::from(n));
-            }
-            for key in ["prompt", "last_assistant_message"] {
-                if let Some(Value::String(text)) = o.remove(key) {
-                    o.insert(format!("{key}_chars"), Value::from(text.chars().count()));
-                    o.insert(
-                        format!("{key}_ends_with_question"),
-                        Value::Bool(text.trim_end().ends_with('?')),
-                    );
-                }
-            }
-            if let Some(Value::Array(tasks)) = o.get_mut("background_tasks") {
-                for t in tasks.iter_mut() {
-                    if let Some(cmd) = t.get("command").and_then(Value::as_str) {
-                        let short = bounded(cmd, COMMAND_CHARS);
-                        t["command"] = Value::String(short);
-                    }
-                }
-            }
-        }
+    pub fn from_stdin(at: i64, v: Value) -> Option<HookEvent> {
+        let text = |key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
+        let event = text("hook_event_name")?;
+        let payload = Value::Object(facts(&event, text("tool_name").as_deref(), v.as_object()?));
         Some(HookEvent {
             at,
+            session_id: text("session_id").unwrap_or_default(),
+            tool_use_id: text("tool_use_id"),
+            tool_name: text("tool_name"),
             event,
-            session_id,
-            tool_use_id,
-            tool_name,
-            payload: v,
+            payload,
         })
+    }
+
+    /// The same event with its payload reduced to what is kept today: an
+    /// older cctop stored more.
+    pub fn cleaned(&self) -> HookEvent {
+        let none = Map::new();
+        let payload = self.payload.as_object().unwrap_or(&none);
+        HookEvent {
+            payload: Value::Object(facts(&self.event, self.tool_name.as_deref(), payload)),
+            ..self.clone()
+        }
     }
 }
 
-/// Clip to `max` characters, marking the cut.
-fn bounded(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max - 1).collect::<String>())
+/// Kept of every event, beside `effort.level`.
+const COMMON: &[&str] = &["permission_mode", "prompt_id", "agent_id", "agent_type"];
+
+/// The fields of `event` copied as they are, when they are scalars.
+fn kept(event: &str) -> &'static [&'static str] {
+    match event {
+        "SessionStart" => &[
+            "source",
+            "model",
+            "seconds_since_last_response",
+            "context_tokens",
+            "prompt_cache_likely_expired",
+            "estimated_cache_write_usd",
+        ],
+        "UserPromptSubmit" => &["source"],
+        "UserPromptExpansion" => &["expansion_type", "command_name", "command_source"],
+        "PostToolUse" => &["duration_ms"],
+        "PostToolUseFailure" => &["duration_ms", "is_interrupt"],
+        "Notification" => &["notification_type"],
+        "Stop" | "SubagentStop" => &["stop_hook_active"],
+        "SessionEnd" => &["reason"],
+        "PreCompact" | "PostCompact" => &["trigger"],
+        "PreModelSwitch" | "PostModelSwitch" => &[
+            "from_model",
+            "to_model",
+            "requested_model",
+            "source",
+            "context_tokens",
+            "prompt_cache_warm",
+            "cache_ttl",
+            "estimated_cache_write_usd",
+            "pricing",
+        ],
+        "InstructionsLoaded" => &["memory_type", "load_reason", "file_path"],
+        "TaskCreated" | "TaskCompleted" => &["task_id", "teammate_name", "team_name"],
+        "Elicitation" => &["mcp_server_name", "mode", "elicitation_id"],
+        "ElicitationResult" => &["mcp_server_name", "mode", "elicitation_id", "action"],
+        "ConfigChange" => &["source", "file_path"],
+        "CwdChanged" => &["old_cwd", "new_cwd"],
+        "DirectoryAdded" => &["directory", "source"],
+        "TeammateIdle" => &["teammate_name", "team_name"],
+        "PreSkillShellCommand" => &["command_name", "command_source", "invoked_by"],
+        _ => &[],
     }
+}
+
+/// The free text the row of `event` shows, and how much of it.
+fn clipped(event: &str) -> &'static [(&'static str, usize)] {
+    match event {
+        "PostToolUseFailure" | "StopFailure" => &[("error", 60)],
+        "PermissionDenied" => &[("reason", 60)],
+        "Notification" => &[("message", 80)],
+        _ => &[],
+    }
+}
+
+/// What cctop keeps of a hook's payload. Built from what is known, never by
+/// removing: an event or a field added later is dropped until it is listed
+/// here. `facts(facts(x)) == facts(x)`, because the sweep runs it over stored
+/// payloads: every derived value also accepts its own result.
+fn facts(event: &str, tool_name: Option<&str>, raw: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    copy_scalars(raw, COMMON, &mut out);
+    copy_scalars(raw, kept(event), &mut out);
+    if let Some(level) = raw.get("effort").and_then(|e| scalar(e.get("level")?)) {
+        out.insert("effort".into(), json!({ "level": level }));
+    }
+    for (key, max) in clipped(event) {
+        if let Some(text) = raw.get(*key).and_then(Value::as_str) {
+            out.insert((*key).into(), clip(text, *max).into());
+        }
+    }
+    let command = || raw.get("tool_input")?.get("command")?.as_str();
+    match event {
+        // Prompts and answers are measured, never kept.
+        "UserPromptSubmit" | "UserPromptExpansion" => measure("prompt", raw, &mut out),
+        "Stop" => {
+            measure("last_assistant_message", raw, &mut out);
+            if let Some(tasks) = raw.get("background_tasks").and_then(Value::as_array) {
+                let tasks = tasks.iter().map(background_task).collect();
+                out.insert("background_tasks".into(), Value::Array(tasks));
+            }
+            if let Some(crons) = raw.get("session_crons").and_then(Value::as_array) {
+                let crons = crons.iter().map(|c| scalars(c, &["id", "recurring"]));
+                out.insert("session_crons".into(), crons.map(Value::Object).collect());
+            }
+        }
+        "SubagentStop" | "StopFailure" => measure("last_assistant_message", raw, &mut out),
+        "PostToolBatch" => {
+            let calls = raw.get("tool_calls").and_then(Value::as_array);
+            count(calls.map(Vec::len), "tool_calls", raw, &mut out);
+        }
+        "PostToolUse" if tool_name == Some("Agent") => {
+            if let Some(resp) = raw.get("tool_response") {
+                out.insert("tool_response".into(), agent_response_facts(resp));
+            }
+        }
+        "PermissionRequest" => {
+            if let Some(cmd) = command().or_else(|| raw.get("command")?.as_str()) {
+                out.insert("command".into(), clip(cmd, COMMAND_CHARS).into());
+            }
+            let suggested = raw.get("permission_suggestions").and_then(Value::as_array);
+            if let Some(suggested) = suggested {
+                let rules = suggested.iter().filter_map(added_rules).collect();
+                out.insert("permission_suggestions".into(), Value::Array(rules));
+            }
+        }
+        "PreSkillShellCommand" => {
+            if let Some(cmd) = command() {
+                let cmd = clip(cmd, COMMAND_CHARS);
+                out.insert("tool_input".into(), json!({ "command": cmd }));
+            }
+        }
+        "Notification" => {
+            if raw.get("plugin_notification").is_some_and(|v| !v.is_null()) {
+                out.insert("plugin_notification".into(), true.into());
+            }
+        }
+        // MCP prompts and answers: measured, never kept.
+        "Elicitation" => {
+            let message = raw.get("message").and_then(Value::as_str);
+            let chars = message.map(|m| m.chars().count());
+            count(chars, "message_chars", raw, &mut out);
+            let fields = raw.get("requested_schema").map(|s| {
+                let fields = s.get("properties").and_then(Value::as_object);
+                fields.map_or(0, Map::len)
+            });
+            count(fields, "schema_fields", raw, &mut out);
+            // A URL-mode prompt's link can carry a token: only its presence stays.
+            let has_url = raw.get("url").map(|u| !u.is_null());
+            if let Some(b) = has_url.or_else(|| raw.get("has_url")?.as_bool()) {
+                out.insert("has_url".into(), b.into());
+            }
+        }
+        "ElicitationResult" => {
+            let fields = raw.get("content").and_then(Value::as_object);
+            count(fields.map(Map::len), "content_fields", raw, &mut out);
+            out.entry("content_fields").or_insert(0.into());
+        }
+        _ => {}
+    }
+    out
+}
+
+/// A string, number or bool; never anything nested.
+fn scalar(v: &Value) -> Option<Value> {
+    (v.is_string() || v.is_number() || v.is_boolean()).then(|| v.clone())
+}
+
+fn copy_scalars(from: &Map<String, Value>, keys: &[&str], out: &mut Map<String, Value>) {
+    for key in keys {
+        if let Some(v) = from.get(*key).and_then(scalar) {
+            out.insert((*key).into(), v);
+        }
+    }
+}
+
+/// The scalars of `v` under `keys`; empty when `v` is no object.
+fn scalars(v: &Value, keys: &[&str]) -> Map<String, Value> {
+    let mut out = Map::new();
+    if let Some(from) = v.as_object() {
+        copy_scalars(from, keys, &mut out);
+    }
+    out
+}
+
+/// `n` under `key`, else the number a stored payload has there.
+fn count(n: Option<usize>, key: &str, raw: &Map<String, Value>, out: &mut Map<String, Value>) {
+    let stored = || raw.get(key).filter(|v| v.is_number()).cloned();
+    if let Some(n) = n.map(Value::from).or_else(stored) {
+        out.insert(key.into(), n);
+    }
+}
+
+/// The length of the text under `key` and whether it ends with a question.
+fn measure(key: &str, raw: &Map<String, Value>, out: &mut Map<String, Value>) {
+    let text = raw.get(key).and_then(Value::as_str);
+    let chars = text.map(|t| t.chars().count());
+    count(chars, &format!("{key}_chars"), raw, out);
+    let asks = format!("{key}_ends_with_question");
+    let ends = text.map(|t| t.trim_end().ends_with('?'));
+    if let Some(b) = ends.or_else(|| raw.get(&asks)?.as_bool()) {
+        out.insert(asks, b.into());
+    }
+}
+
+/// A background task, its texts cut to what the task list shows. The command
+/// stands in when there is no description.
+fn background_task(task: &Value) -> Value {
+    let mut out = scalars(task, &["id", "type", "status"]);
+    if let Some(d) = task.get("description") {
+        let d = clip(d.as_str().unwrap_or_default(), 60);
+        out.insert("description".into(), d.into());
+    }
+    if let Some(cmd) = task.get("command").and_then(Value::as_str) {
+        out.insert("command".into(), clip(cmd, COMMAND_CHARS).into());
+    }
+    Value::Object(out)
+}
+
+/// The rules an `addRules` suggestion would add, whole: the coach offers them
+/// as they are. `None` for every other suggestion.
+fn added_rules(suggestion: &Value) -> Option<Value> {
+    let rules = suggestion.get("rules")?.as_array()?;
+    if suggestion.get("type")?.as_str()? != "addRules" {
+        return None;
+    }
+    let rule = |r: &Value| {
+        let mut out = Map::new();
+        for key in ["toolName", "ruleContent"] {
+            if let Some(v) = r.get(key).filter(|v| v.is_string()) {
+                out.insert(key.into(), v.clone());
+            }
+        }
+        Value::Object(out)
+    };
+    let rules: Vec<Value> = rules.iter().map(rule).collect();
+    Some(json!({ "type": "addRules", "rules": rules }))
 }
 
 /// What a finished `Agent` reports, without its text: the model it ran on,
 /// its usage and how many tools it called.
 fn agent_response_facts(resp: &Value) -> Value {
-    let mut out = serde_json::Map::new();
-    for k in [
-        "resolvedModel",
-        "totalToolUseCount",
-        "usage",
-        "status",
-        "agentId",
-    ] {
-        if let Some(v) = resp.get(k) {
-            out.insert(k.into(), v.clone());
+    let mut out = scalars(
+        resp,
+        &["resolvedModel", "totalToolUseCount", "status", "agentId"],
+    );
+    for key in ["usage", "toolStats"] {
+        if let Some(n) = resp.get(key).and_then(numbers) {
+            out.insert(key.into(), n);
         }
     }
-    if let Some(stats) = resp.get("toolStats") {
-        out.insert("toolStats".into(), stats.clone());
-    }
     Value::Object(out)
+}
+
+/// `v` with nothing but its numbers, at any depth.
+fn numbers(v: &Value) -> Option<Value> {
+    match v {
+        Value::Number(_) => Some(v.clone()),
+        Value::Array(a) => Some(a.iter().filter_map(numbers).collect()),
+        Value::Object(o) => Some(Value::Object(
+            o.iter()
+                .filter_map(|(k, v)| Some((k.clone(), numbers(v)?)))
+                .collect(),
+        )),
+        _ => None,
+    }
 }
 
 /// Append `payload` (the hook's stdin) to the spool. Never errors.
@@ -749,6 +904,254 @@ mod tests {
             "gh api:*"
         );
         assert_eq!(EVENTS.len(), 29);
+    }
+
+    /// Text in every field the contract has text in, and in some it does not have.
+    fn noisy(event: &str) -> Value {
+        let s = "SECRET text";
+        let mut v = serde_json::json!({
+            "session_id": "s1", "hook_event_name": event, "tool_name": "Bash", "tool_use_id": "t1",
+            "transcript_path": s, "session_title": s, "title": s,
+            "tool_input": {"content": s, "deep": [{"x": s}]},
+            "tool_response": {"content": s, "stdout": s, "usage": {"input_tokens": 1, "note": s}, "toolStats": {"Read": 4, "x": s}},
+            "tool_calls": [
+                {"tool_name": "Bash", "tool_use_id": "a", "tool_input": {"command": s}, "tool_response": s},
+                {"tool_name": "Read", "tool_use_id": "b", "tool_input": {"file_path": s}, "tool_response": [{"text": s}]},
+            ],
+            "prompt": s, "last_assistant_message": s, "command_args": s, "error_details": s,
+            "task_subject": s, "task_description": s, "custom_instructions": s, "compact_summary": s,
+            "requested_schema": {"properties": {"a": {"description": s}}}, "content": {"a": s}, "url": s,
+            "attachments": [{"name": s}], "session_crons": [{"id": "c1", "prompt": s}],
+            "plugin_notification": {"plugin": s},
+            "something_new": {"nested": [{"text": s}]}, "another": s,
+        });
+        let wrong_shape = serde_json::json!({
+            "prompt_id": {"x": s}, "agent_type": [s], "effort": {"level": {"x": s}}, "source": {"x": s}, "duration_ms": [s],
+            "error": {"x": s}, "reason": [s], "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": {"x": s}}], "note": s}, {"type": "setMode", "mode": s}],
+            "prompt_chars": s, "message_chars": s, "has_url": s, "background_tasks": [s, {"id": {"x": s}, "type": "shell", "note": s}],
+        });
+        let wrong_shape = wrong_shape.as_object().unwrap().clone();
+        v.as_object_mut().unwrap().extend(wrong_shape);
+        v
+    }
+
+    #[test]
+    fn a_tool_batch_leaves_only_its_number_of_calls() {
+        let (home, path, mut w) = spool("batch");
+        record(
+            &home,
+            1,
+            &serde_json::to_vec(&noisy("PostToolBatch")).unwrap(),
+        )
+        .unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("SECRET"));
+        assert_eq!(w.poll()[0].payload, serde_json::json!({"tool_calls": 2}));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_unknown_event_keeps_its_name_and_none_of_its_text() {
+        let (home, path, mut w) = spool("unknown");
+        let mut v = noisy("SomethingNew");
+        v["permission_mode"] = "plan".into();
+        record(&home, 1, &serde_json::to_vec(&v).unwrap()).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("SECRET"));
+        let ev = &w.poll()[0];
+        assert_eq!(ev.event, "SomethingNew");
+        assert_eq!(ev.payload, serde_json::json!({"permission_mode": "plan"}));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn no_event_spools_text_and_cleaning_twice_changes_nothing() {
+        for event in EVENTS.iter().chain(&["SomethingNew"]) {
+            for tool in ["Bash", "Agent"] {
+                let mut v = noisy(event);
+                v["tool_name"] = tool.into();
+                let ev = HookEvent::from_stdin(1, v).unwrap();
+                assert!(
+                    !serde_json::to_string(&ev).unwrap().contains("SECRET"),
+                    "{event}: {ev:?}"
+                );
+                assert_eq!(ev.cleaned(), ev, "{event}");
+                // A stored payload with text where a derived value belongs.
+                let mut v = noisy(event);
+                for key in [
+                    "prompt",
+                    "last_assistant_message",
+                    "requested_schema",
+                    "content",
+                    "url",
+                ] {
+                    v.as_object_mut().unwrap().remove(key);
+                }
+                v["tool_calls"] = "SECRET text".into();
+                let ev = HookEvent::from_stdin(1, v).unwrap();
+                assert!(
+                    !serde_json::to_string(&ev).unwrap().contains("SECRET"),
+                    "{event}: {ev:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_shown_text_is_kept_as_long_as_its_row() {
+        for (event, key, max) in [
+            ("PostToolUseFailure", "error", 60),
+            ("StopFailure", "error", 60),
+            ("PermissionDenied", "reason", 60),
+            ("Notification", "message", 80),
+        ] {
+            let long = "é".repeat(500);
+            let mut v = serde_json::json!({"session_id": "s", "hook_event_name": event});
+            v[key] = long.clone().into();
+            let ev = HookEvent::from_stdin(1, v).unwrap();
+            assert_eq!(
+                ev.payload[key],
+                crate::ui::fmt::clip(&long, max).as_str(),
+                "{event}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_is_kept_only_where_it_is_read() {
+        let has = |event: &str| {
+            let v = serde_json::json!({
+                "session_id": "s", "hook_event_name": event, "tool_name": "Bash",
+                "tool_input": {"command": "ls"}
+            });
+            let ev = HookEvent::from_stdin(1, v).unwrap();
+            ev.payload.get("command").is_some()
+        };
+        assert!(has("PermissionRequest"));
+        for event in [
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "PermissionDenied",
+            "SomethingNew",
+        ] {
+            assert!(!has(event), "{event}");
+        }
+    }
+
+    /// One event of every kind as v0.11.0 wrote it, from `t0` on: the payload
+    /// with everything its list of known fields let through.
+    fn old_events(t0: i64) -> Vec<HookEvent> {
+        let long = "prose ".repeat(50);
+        let events = serde_json::json!([
+            ["SessionStart", null, null, {"source": "resume", "model": "claude-opus-5", "context_tokens": 223927, "seconds_since_last_response": 7200, "prompt_cache_likely_expired": true, "estimated_cache_write_usd": 2.2393, "session_title": long}],
+            ["UserPromptSubmit", null, null, {"prompt_chars": 12, "prompt_ends_with_question": true, "source": "user", "prompt_id": "p1", "effort": {"level": "high"}}],
+            ["PreToolUse", "Bash", "t1", {"command": "ls -la"}],
+            ["PostToolUse", "Bash", "t1", {"command": "ls -la", "duration_ms": 909}],
+            ["PostToolUse", "Agent", "t2", {"duration_ms": 9000, "tool_response": {"resolvedModel": "claude-haiku-4-5-20251001", "totalToolUseCount": 9, "usage": {"input_tokens": 1, "service_tier": "standard", "server_tool_use": {"web_search_requests": 0}}, "status": "completed", "agentId": "a7", "toolStats": {"readCount": 4}}}],
+            ["PermissionRequest", "Bash", "t3", {"command": "gh api repos/x", "permission_suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}, {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "gh api:*"}], "behavior": "allow", "destination": "localSettings"}]}],
+            ["PostToolUse", "Bash", "t3", {"command": "gh api repos/x", "duration_ms": 500}],
+            ["PostToolUseFailure", "Bash", "t4", {"command": "make", "duration_ms": 65, "is_interrupt": false, "error": long}],
+            ["PermissionDenied", "Bash", "t5", {"command": "rm -r x", "reason": long}],
+            ["StopFailure", null, null, {"error": "rate_limit", "error_details": long, "last_assistant_message_chars": 3, "last_assistant_message_ends_with_question": false}],
+            ["PostToolBatch", null, null, {"tool_calls": [{"tool_name": "Bash", "tool_use_id": "t6", "tool_input": {"command": long}, "tool_response": long}, {"tool_name": "Read", "tool_use_id": "t7", "tool_input": {"file_path": "/x"}, "tool_response": [{"text": long}]}]}],
+            ["Notification", null, null, {"notification_type": "permission_prompt", "message": long, "title": "Claude Code"}],
+            ["Notification", null, null, {"notification_type": "other", "message": "from a plugin", "plugin_notification": {"plugin": "x"}}],
+            ["Elicitation", null, null, {"mcp_server_name": "github", "mode": "form", "elicitation_id": "e1", "message_chars": 17, "schema_fields": 2}],
+            ["ElicitationResult", null, null, {"mcp_server_name": "github", "mode": "form", "elicitation_id": "e1", "action": "accept", "content_fields": 2}],
+            ["ConfigChange", null, null, {"source": "project_settings", "file_path": "/p/.claude/settings.json"}],
+            ["CwdChanged", null, null, {"old_cwd": "/work/proj", "new_cwd": "/elsewhere/lib"}],
+            ["DirectoryAdded", null, null, {"directory": "/x/y", "source": "slash_command"}],
+            ["TeammateIdle", null, null, {"teammate_name": "t", "team_name": "x"}],
+            ["PreSkillShellCommand", "Bash", "t8", {"command_name": "review", "command_source": "project", "invoked_by": "user", "tool_input": {"command": "git diff --stat ".repeat(10)}}],
+            ["UserPromptExpansion", null, null, {"expansion_type": "slash_command", "command_name": "review", "command_args": long, "prompt_chars": 300, "prompt_ends_with_question": false}],
+            ["InstructionsLoaded", null, null, {"file_path": "/p/CLAUDE.md", "memory_type": "Project", "load_reason": "session_start", "globs": ["*.rs"]}],
+            ["TaskCreated", null, null, {"task_id": "1", "task_subject": long, "task_description": long}],
+            ["TaskCompleted", null, null, {"task_id": "1", "task_subject": long}],
+            ["PreCompact", null, null, {"trigger": "manual", "custom_instructions": long}],
+            ["PostCompact", null, null, {"trigger": "manual", "compact_summary": long}],
+            ["PreModelSwitch", null, null, {"from_model": "claude-opus-5", "to_model": "claude-sonnet-5", "requested_model": null, "source": "command", "context_tokens": 150000, "prompt_cache_warm": true, "cache_ttl": "1h", "estimated_cache_write_usd": 0.8, "pricing": "catalog"}],
+            ["PostModelSwitch", null, null, {"from_model": "claude-opus-5", "to_model": "claude-sonnet-5", "requested_model": null, "source": "command", "context_tokens": 150000, "prompt_cache_warm": true, "cache_ttl": "1h", "estimated_cache_write_usd": 0.8, "pricing": "catalog"}],
+            ["SubagentStart", null, null, {"agent_id": "a1", "agent_type": "Explore"}],
+            ["PreToolUse", "Bash", "t9", {"agent_id": "a1", "agent_type": "Explore", "command": "ls"}],
+            ["PostToolUse", "Bash", "t9", {"agent_id": "a1", "agent_type": "Explore", "command": "ls", "duration_ms": 120}],
+            ["PostToolUseFailure", "Bash", "t9", {"agent_id": "a1", "agent_type": "Explore", "command": "ls", "duration_ms": 30, "error": long}],
+            ["SubagentStop", null, null, {"agent_id": "a1", "agent_type": "Explore", "stop_hook_active": false, "agent_transcript_path": "/p/a1.jsonl", "last_assistant_message_chars": 40, "last_assistant_message_ends_with_question": false}],
+            ["Stop", null, null, {"stop_hook_active": false, "last_assistant_message_chars": 40, "last_assistant_message_ends_with_question": true, "background_tasks": [{"id": "b1", "type": "shell", "status": "running", "command": long}, {"id": "b2", "type": "shell", "status": "running", "command": "cargo build", "description": long}, {"id": "b3", "type": "shell", "status": "running", "command": "cargo run", "description": null}], "session_crons": [{"id": "c1", "schedule": "* * * * *", "recurring": true, "prompt": long}, {"id": "c2", "recurring": false, "prompt": long}]}],
+            ["SessionEnd", null, null, {"reason": "prompt_input_exit"}],
+        ]);
+        let text = |v: &Value| v.as_str().map(str::to_string);
+        let mut out = Vec::new();
+        for (i, row) in events.as_array().unwrap().iter().enumerate() {
+            let mut payload = row[3].clone();
+            payload["hook_event_name"] = row[0].clone();
+            payload["session_id"] = "s1".into();
+            payload["cwd"] = "/work/proj".into();
+            payload["permission_mode"] = "acceptEdits".into();
+            for (key, v) in [("tool_name", &row[1]), ("tool_use_id", &row[2])] {
+                if !v.is_null() {
+                    payload[key] = v.clone();
+                }
+            }
+            out.push(HookEvent {
+                at: t0 + 1_000 * i as i64,
+                event: text(&row[0]).unwrap(),
+                session_id: "s1".into(),
+                tool_use_id: text(&row[2]),
+                tool_name: text(&row[1]),
+                payload,
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn the_old_events_cover_every_event() {
+        let old = old_events(0);
+        for event in EVENTS {
+            assert!(old.iter().any(|e| e.event == *event), "{event}");
+        }
+        for ev in old {
+            let clean = ev.cleaned();
+            assert_eq!(clean.cleaned(), clean, "{}", ev.event);
+            let line = serde_json::to_string(&clean).unwrap();
+            let beyond_any_cut = "prose ".repeat(COMMAND_CHARS / 6 + 1);
+            assert!(!line.contains(&beyond_any_cut), "{}: {line}", ev.event);
+        }
+    }
+
+    #[test]
+    fn every_fixture_answers_the_same_from_a_cleaned_spool() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        let mut n = 0;
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = e.path();
+            if path.extension().is_none_or(|x| x != "jsonl") {
+                continue;
+            }
+            n += 1;
+            let lines = crate::transcript::parse_file(&path).unwrap();
+            let answer = |clean: bool| {
+                let mut s = crate::ui::State::new(crate::metrics::Pricing::bundled());
+                for l in &lines {
+                    s.apply(l);
+                }
+                let t0 = s.last_line_at_ms.unwrap();
+                for ev in old_events(t0) {
+                    s.apply_hook(&if clean { ev.cleaned() } else { ev });
+                }
+                s.now_ms = t0 + 60_000;
+                s.refresh_tasks(Vec::new());
+                [
+                    crate::query::dashboard(&s),
+                    crate::query::summary(&s),
+                    crate::query::tools(&s),
+                    crate::query::coach(&s, None),
+                    crate::query::events(&s, None),
+                    Value::String(format!("{:?} {:?}", s.session, s.tasks)),
+                ]
+            };
+            assert_eq!(answer(true), answer(false), "{}", path.display());
+        }
+        assert!(n >= 10, "{n}");
     }
 
     #[test]
