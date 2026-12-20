@@ -485,7 +485,7 @@ pub struct ToolStats {
 }
 
 /// All calls of a session, in issue order.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Stats {
     pub calls: Vec<Call>,
     index: HashMap<String, usize>,

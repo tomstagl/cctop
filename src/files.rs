@@ -96,13 +96,14 @@ impl FileStats {
 }
 
 /// A `Read` issued and not yet answered.
+#[derive(Clone)]
 struct PendingRead {
     path: String,
     /// `offset` / `limit` in the input: a slice, not the file.
     ranged: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Files {
     pub files: BTreeMap<String, FileStats>,
     seen_tool_uses: std::collections::HashSet<String>,

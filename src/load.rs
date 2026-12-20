@@ -2,6 +2,7 @@
 //! TUI start-up, `cctop query` and `cctop advise`, so every number comes from
 //! the same collectors.
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use crate::discover::{self, DiscoverError, Query};
@@ -162,93 +163,158 @@ pub fn state_from(transcript: &Path, info: SessionInfo) -> State {
 /// `CCTOP_FAKE_NOW` (epoch ms) moves the clock of a dead session past its
 /// last line, for renders of an idle moment.
 pub fn state_from_prefix(transcript: &Path, info: SessionInfo, n: usize) -> State {
-    let mut state = State::new(crate::metrics::Pricing::load());
-    state.session = info;
-    state.now_ms = crate::app::now_ms();
-    state.clock_override = std::env::var_os("CCTOP_FAKE_NOW").is_some();
-    state.transcript = Some(transcript.to_path_buf());
-    #[cfg(test)]
-    tests::LOADS.with(|n| n.borrow_mut().push(transcript.to_path_buf()));
-    for line in crate::transcript::parse_file(transcript)
-        .unwrap_or_default()
-        .into_iter()
-        .take(n)
-    {
-        state.apply(&line);
+    Session::open(transcript, info, n).into_state()
+}
+
+/// One session, read so far: what was read is kept, so the next state costs
+/// only what is new. Every state is put together in one order (the
+/// transcript, the agents, the team, the spools), so it equals a fresh load
+/// of the same files.
+pub struct Session {
+    transcript: PathBuf,
+    /// The lines asked for: all, or a point in time.
+    n: usize,
+    /// What the transcript's lines say, and nothing else.
+    told: State,
+    lines: crate::tail::Reader,
+    agents: crate::agents::Collector,
+    team: crate::team::Collector,
+    hooks: crate::hooks::Watcher,
+    hook_events: Vec<crate::hooks::HookEvent>,
+    /// `~/.claude/history.jsonl` and what it said so far; live sessions only.
+    history: Option<(crate::history::Tailer, crate::history::History)>,
+    /// Read again only when their files change.
+    insights: (Option<crate::insights::Insights>, Option<i64>),
+    workflow_records: Vec<crate::workflow_runs::WorkflowRecord>,
+}
+
+impl Session {
+    /// Reads the transcript's first `n` lines.
+    pub fn open(transcript: &Path, info: SessionInfo, n: usize) -> Session {
+        #[cfg(test)]
+        tests::LOADS.with(|l| l.borrow_mut().push(transcript.to_path_buf()));
+        let mut told = State::new(crate::metrics::Pricing::load());
+        told.session = info.clone();
+        told.transcript = Some(transcript.to_path_buf());
+        let mut session = Session {
+            transcript: transcript.to_path_buf(),
+            n,
+            told,
+            lines: crate::tail::Reader::new(transcript),
+            agents: Default::default(),
+            team: Default::default(),
+            hooks: crate::hooks::Watcher::new(&crate::status::cctop_dir(), &info.session_id),
+            hook_events: Vec::new(),
+            history: crate::history::default_path()
+                .filter(|_| info.pid.is_some())
+                .map(|p| (crate::history::Tailer::new(&p), Default::default())),
+            insights: Default::default(),
+            workflow_records: Vec::new(),
+        };
+        let _ = session.read_lines();
+        session
     }
-    state.merge_agents(&crate::agents::load(&transcript.with_extension("")));
-    state.workflow_journals =
-        crate::agents::workflow_journals(&transcript.with_extension("").join("subagents"));
-    state.workflow_records = crate::workflow_runs::read_records(
-        &transcript.with_extension(""),
-        &state.workflow_journals,
-        &[],
-    );
-    if let Some(teams) = crate::agents::teams_dir() {
-        state.teammates = crate::agents::teammates(&teams, &state.session.session_id);
+
+    fn read_lines(&mut self) -> Result<(), crate::tail::Rewound> {
+        let (told, n) = (&mut self.told, self.n);
+        if told.lines_seen >= n {
+            return Ok(());
+        }
+        self.lines.read(|line| {
+            told.apply(&line);
+            if told.lines_seen < n {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        })
     }
-    if !state.session.alive {
-        state.session.ended_at_ms = state.last_line_at_ms;
+
+    pub fn into_state(mut self) -> State {
+        let told = std::mem::take(&mut self.told);
+        self.complete(told)
     }
-    state.team = load_team(transcript, &state);
-    if let Some(t) = state.team.as_mut() {
-        t.note_idle_from_spools(
-            &crate::hooks::spool_dir(&crate::status::cctop_dir()),
-            &mut std::collections::HashMap::new(),
+
+    /// What stands beside the transcript: subagents, prefix files, the
+    /// status-line sample, the spools and the account's files.
+    fn complete(&mut self, mut state: State) -> State {
+        let transcript = self.transcript.clone();
+        let session_dir = transcript.with_extension("");
+        state.now_ms = crate::app::now_ms();
+        state.clock_override = std::env::var_os("CCTOP_FAKE_NOW").is_some();
+        state.merge_agents(&self.agents.read(&session_dir));
+        state.workflow_journals = crate::agents::workflow_journals(&session_dir.join("subagents"));
+        self.workflow_records = crate::workflow_runs::read_records(
+            &session_dir,
+            &state.workflow_journals,
+            &self.workflow_records,
         );
-    }
-    state.sync_teammate_idle();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let cwd = state.session.cwd.clone();
-    state.prefix.scan(&cwd, home.as_deref());
-    let status = crate::status::Watcher::new(&state.session.session_id);
-    if let Some(s) = status.latest.as_ref() {
-        state.apply_status(s, &status.series_5h);
-    }
-    // The pane's spool describes the window now: never for a point in time
-    // (`--lines`) or a fixture file (no session id).
-    if n == usize::MAX && !state.session.session_id.is_empty() {
-        if let Some(s) = crate::context_spool::read(&state.session.session_id) {
-            state.apply_context_spool(s);
+        state.workflow_records = self.workflow_records.clone();
+        if let Some(teams) = crate::agents::teams_dir() {
+            state.teammates = crate::agents::teammates(&teams, &state.session.session_id);
         }
-    }
-    // Account facts only for a session of this machine, never for a fixture
-    // file (the pane fixtures are generated from one).
-    if state.session.pid.is_some() {
-        if let Some(v) = crate::claude_home::read() {
-            state.apply_claude_home(&v);
+        if !state.session.alive {
+            state.session.ended_at_ms = state.last_line_at_ms;
         }
-        state.load_autocompact();
-        state.load_hooks_missing();
-        if let Some(dir) = crate::insights::default_dir() {
-            state.refresh_insights(&dir);
+        state.team = read_team(&mut self.team, &transcript, &state);
+        if let Some(t) = state.team.as_mut() {
+            t.note_idle_from_spools(
+                &crate::hooks::spool_dir(&crate::status::cctop_dir()),
+                &mut std::collections::HashMap::new(),
+            );
         }
-    }
-    state.load_pane_facts();
-    let mut hooks =
-        crate::hooks::Watcher::new(&crate::status::cctop_dir(), &state.session.session_id);
-    for ev in hooks.poll() {
-        state.apply_hook(&ev);
-    }
-    // The person's slash commands and paste sizes for a live session.
-    if state.session.pid.is_some() {
-        if let Some(path) = crate::history::default_path() {
-            let rows = crate::history::Tailer::new(&path).poll();
-            let (id, cwd) = (state.session.session_id.clone(), state.session.cwd.clone());
-            state.history.absorb(&rows, &id, &cwd);
+        state.sync_teammate_idle();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let cwd = state.session.cwd.clone();
+        state.prefix.scan(&cwd, home.as_deref());
+        let status = crate::status::Watcher::new(&state.session.session_id);
+        if let Some(s) = status.latest.as_ref() {
+            state.apply_status(s, &status.series_5h);
         }
+        // The pane's spool describes the window now: never for a point in time
+        // (`--lines`) or a fixture file (no session id).
+        if self.n == usize::MAX && !state.session.session_id.is_empty() {
+            if let Some(s) = crate::context_spool::read(&state.session.session_id) {
+                state.apply_context_spool(s);
+            }
+        }
+        // Account facts only for a session of this machine, never for a fixture
+        // file (the pane fixtures are generated from one).
+        if state.session.pid.is_some() {
+            if let Some(v) = crate::claude_home::read() {
+                state.apply_claude_home(&v);
+            }
+            state.load_autocompact();
+            state.load_hooks_missing();
+            if let Some(dir) = crate::insights::default_dir() {
+                (state.insights, state.insights_mtime) = self.insights.clone();
+                state.refresh_insights(&dir);
+                self.insights = (state.insights.clone(), state.insights_mtime);
+            }
+        }
+        state.load_pane_facts();
+        self.hook_events.extend(self.hooks.poll());
+        for ev in &self.hook_events {
+            state.apply_hook(ev);
+        }
+        // The person's slash commands and paste sizes for a live session.
+        if let Some((rows, history)) = &mut self.history {
+            let (id, cwd) = (&state.session.session_id, &state.session.cwd);
+            history.absorb(&rows.poll(), id, cwd);
+            state.history = history.clone();
+        }
+        // Your last-7-days medians are an account fact too: never beside a
+        // fixture file, so its query output is the same on every machine. Read
+        // from the cache as it is; a stale one is recomputed behind us, since a
+        // compute inline outlasts the pane's timeout (issue #15).
+        if state.session.pid.is_some() {
+            state.baseline =
+                crate::baseline::load_or_refresh(&crate::status::cctop_dir(), state.now_ms, || {
+                    spawn_detached("baseline-refresh")
+                });
+        }
+        state
     }
-    // Your last-7-days medians are an account fact too: never beside a
-    // fixture file, so its query output is the same on every machine. Read
-    // from the cache as it is; a stale one is recomputed behind us, since a
-    // compute inline outlasts the pane's 5 s timeout (issue #15).
-    if state.session.pid.is_some() {
-        state.baseline =
-            crate::baseline::load_or_refresh(&crate::status::cctop_dir(), state.now_ms, || {
-                spawn_detached("baseline-refresh")
-            });
-    }
-    state
 }
 
 /// The running binary, when it is `cctop` itself: a test binary is not.
@@ -299,12 +365,20 @@ pub fn team_lead(transcript: &Path, state: &State) -> crate::team::Lead {
 /// and `<stem>.team.json` beside a fixture, the team directory and the
 /// project directories for a live or archived session.
 pub fn load_team(transcript: &Path, state: &State) -> Option<crate::team::Team> {
+    read_team(&mut Default::default(), transcript, state)
+}
+
+fn read_team(
+    team: &mut crate::team::Collector,
+    transcript: &Path,
+    state: &State,
+) -> Option<crate::team::Team> {
     let lead = team_lead(transcript, state);
     let name = crate::team::team_name(&lead.session_id)?;
     let teams = crate::agents::teams_dir();
     let layout = crate::team::Layout::for_transcript(transcript, Some(&name), teams.as_deref());
     let projects = crate::baseline::default_projects_dir();
-    crate::team::load(
+    team.read(
         &lead,
         &layout,
         &state.tools.agent_spawns,

@@ -40,7 +40,7 @@ pub struct Row {
     pub exact: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Prefix {
     /// From transcript attachments; refreshed as deltas arrive.
     tool_lines: std::collections::BTreeMap<String, u64>, // tool name → bytes

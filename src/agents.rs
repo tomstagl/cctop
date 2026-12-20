@@ -2,7 +2,9 @@
 //! `<projects>/<slug>/<sessionId>/subagents/agent-<id>.jsonl` with an
 //! `agent-<id>.meta.json` describing type, model and description.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc as std_mpsc;
 
@@ -11,7 +13,7 @@ use serde::Deserialize;
 
 use crate::metrics::cost::parse_ts_ms;
 use crate::metrics::Usage;
-use crate::tail::{parse_file, Tailer};
+use crate::tail::Tailer;
 use crate::transcript::{AssistantBlock, Line, TaskNotification};
 
 /// After this long with no new lines, an agent whose last event was a
@@ -660,26 +662,82 @@ pub fn id_from_path(p: &Path) -> Option<String> {
     (p.extension().is_some_and(|e| e == "jsonl")).then(|| id.to_string())
 }
 
+fn meta_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("agent-{id}.meta.json"))
+}
+
 fn read_meta(dir: &Path, id: &str) -> Meta {
-    std::fs::read_to_string(dir.join(format!("agent-{id}.meta.json")))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+    parse_meta(std::fs::read_to_string(meta_path(dir, id)).ok().as_deref())
+}
+
+fn parse_meta(text: Option<&str>) -> Meta {
+    text.and_then(|t| serde_json::from_str(t).ok())
         .unwrap_or_default()
 }
 
 /// Read all agents under `session_dir/subagents` once (no following),
 /// workflow agents included.
 pub fn load(session_dir: &Path) -> BTreeMap<String, Agent> {
-    let dir = session_dir.join("subagents");
-    let mut out = BTreeMap::new();
-    for (p, id, run) in agent_files(&dir) {
-        let lines = parse_file(&p).unwrap_or_default();
-        let meta_dir = p.parent().unwrap_or(&dir);
-        let mut a = Agent::from_lines(&id, read_meta(meta_dir, &id), &lines);
-        a.workflow = run;
-        out.insert(id, a);
+    Collector::default().read(session_dir)
+}
+
+/// Reads the agents of one session again and again: of a transcript it has
+/// read before, only what is new.
+#[derive(Debug, Default)]
+pub struct Collector {
+    files: HashMap<PathBuf, Followed>,
+}
+
+#[derive(Debug)]
+struct Followed {
+    lines: crate::tail::Reader,
+    /// The meta file the agent was made with: it can land after the transcript.
+    meta: Option<String>,
+    agent: Agent,
+}
+
+impl Followed {
+    fn new(path: &Path, id: &str, meta: Option<String>) -> Followed {
+        Followed {
+            lines: crate::tail::Reader::new(path),
+            agent: Agent::new(id, parse_meta(meta.as_deref())),
+            meta,
+        }
     }
-    out
+
+    fn read(&mut self) -> Result<(), crate::tail::Rewound> {
+        let agent = &mut self.agent;
+        self.lines.read(|line| {
+            agent.push(&line);
+            ControlFlow::Continue(())
+        })
+    }
+}
+
+impl Collector {
+    pub fn read(&mut self, session_dir: &Path) -> BTreeMap<String, Agent> {
+        let dir = session_dir.join("subagents");
+        let mut out = BTreeMap::new();
+        for (path, id, run) in agent_files(&dir) {
+            let meta = std::fs::read_to_string(meta_path(path.parent().unwrap_or(&dir), &id)).ok();
+            let file = match self.files.entry(path.clone()) {
+                Entry::Occupied(e) if e.get().meta == meta && !e.get().lines.is_replaced() => {
+                    e.into_mut()
+                }
+                e => e
+                    .insert_entry(Followed::new(&path, &id, meta.clone()))
+                    .into_mut(),
+            };
+            if file.read().is_err() {
+                *file = Followed::new(&path, &id, meta);
+                let _ = file.read();
+            }
+            let mut a = file.agent.clone();
+            a.workflow = run;
+            out.insert(id, a);
+        }
+        out
+    }
 }
 
 /// Live view of `session_dir/subagents`: discovers new agent transcripts and

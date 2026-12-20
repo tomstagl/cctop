@@ -26,7 +26,7 @@ pub enum SessionStatus {
 
 /// Identity and liveness of the attached session, from the registry (live)
 /// or the transcript (fixture).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionInfo {
     pub name: String,
     pub session_id: String,
@@ -438,7 +438,7 @@ pub enum CaptureSource {
     Spool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct State {
     // -- collectors
     pub session: SessionInfo,

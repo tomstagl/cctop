@@ -28,7 +28,7 @@ use crate::agents::{FAILED_AFTER_MS, IDLE_MS};
 use crate::harness_facts::teams as facts;
 use crate::metrics::cost::{parse_ts_ms, Cost, CostTracker, Pricing};
 use crate::metrics::Aggregate;
-use crate::tail::{parse_file, Tailer};
+use crate::tail::Tailer;
 use crate::tools::AgentSpawn;
 use crate::transcript::{AssistantBlock, Line};
 
@@ -223,6 +223,22 @@ impl Teammate {
             Line::System(_) => self.ended_by_ledger = false,
             _ => {}
         }
+        if let Some(m) = &self.agg.model {
+            self.model = m.clone();
+        }
+    }
+
+    /// Everything [`Teammate::push`] takes from lines, from a member that was
+    /// told only the lines.
+    fn take_lines(&mut self, told: Teammate) {
+        self.agg = told.agg;
+        self.cost = told.cost;
+        self.first_line_at = told.first_line_at;
+        self.last_line_at = told.last_line_at;
+        self.known_at = self.known_at.into_iter().chain(told.known_at).min();
+        self.ended_by_ledger = told.ended_by_ledger;
+        self.pending_tool_uses = told.pending_tool_uses;
+        self.last_api_error_at = told.last_api_error_at;
         if let Some(m) = &self.agg.model {
             self.model = m.clone();
         }
@@ -756,45 +772,140 @@ pub fn load(
     pricing: &Pricing,
     now_ms: i64,
 ) -> Option<Team> {
-    let name = team_name(&lead.session_id)?;
-    let mut team = Team {
-        name: name.clone(),
-        source: Source::Transcripts,
-        members: BTreeMap::new(),
-        looked_in: Vec::new(),
-        dir_seen: false,
-    };
-    let cfg = layout.config.as_deref().and_then(Config::read);
-    if let Some(cfg) = &cfg {
-        if cfg.name == name || cfg.lead_session_id == lead.session_id || cfg.name.is_empty() {
-            team.apply_config(cfg, pricing, now_ms);
-        }
+    Collector::default().read(lead, layout, spawns, projects, pricing, now_ms)
+}
+
+/// Builds the team again and again: of a transcript it has read before, only
+/// what is new. The members' other facts (config, spawns) are taken afresh.
+#[derive(Debug, Default)]
+pub struct Collector {
+    /// Transcripts whose head settles whose they are; a shorter one without
+    /// a team key is looked at again.
+    heads: HashMap<PathBuf, Option<Head>>,
+    /// What a member's transcripts say, by member name.
+    members: HashMap<String, Followed>,
+}
+
+/// One member's transcripts, in the order they were read, and a member that
+/// was told nothing but their lines.
+#[derive(Debug)]
+struct Followed {
+    files: Vec<(PathBuf, crate::tail::Reader)>,
+    told: Teammate,
+}
+
+impl Followed {
+    /// Whether `paths` can be read on from here with every line in order:
+    /// only the last file grew, or files came after it.
+    fn continues(&self, paths: &[PathBuf]) -> bool {
+        self.files.len() <= paths.len()
+            && self.files.iter().zip(paths).all(|((p, _), q)| p == q)
+            && self.files.iter().all(|(_, r)| !r.is_replaced())
+            && self
+                .files
+                .iter()
+                .take(paths.len() - 1)
+                .all(|(_, r)| !r.is_behind())
     }
-    team.apply_spawns(spawns, pricing, now_ms);
-    // The one-shot read always scans (FR-7: a finished session's team is
-    // in the transcripts alone); the files older than the lead's first
-    // line are skipped by `candidates`, and the heads are ten lines each.
-    for dir in layout.scan_dirs_with(cfg.as_ref(), projects) {
-        if !dir.is_dir() {
-            continue;
+
+    /// Reads what is new; false when a file shrank under the reader.
+    fn read(&mut self, paths: &[PathBuf]) -> bool {
+        for path in &paths[self.files.len()..] {
+            self.files
+                .push((path.clone(), crate::tail::Reader::new(path)));
         }
-        team.looked_in.push(dir.clone());
-        for (path, _) in candidates(&dir, lead) {
-            let Ok(head) = read_head(&path) else {
-                continue;
-            };
-            if head.team != name {
+        let told = &mut self.told;
+        self.files.iter_mut().all(|(_, r)| {
+            r.read(|line| {
+                told.push(&line);
+                std::ops::ControlFlow::Continue(())
+            })
+            .is_ok()
+        })
+    }
+}
+
+impl Collector {
+    fn head(&mut self, path: &Path) -> Option<Head> {
+        if let Some(head) = self.heads.get(path) {
+            return head.clone();
+        }
+        let head = read_head(path);
+        if !matches!(head, Err(lines) if lines < facts::HEAD_SCAN_LINES) {
+            self.heads.insert(path.to_path_buf(), head.clone().ok());
+        }
+        head.ok()
+    }
+
+    /// What the transcripts of `name` say, read on from the last time.
+    fn told(&mut self, name: &str, paths: &[PathBuf], pricing: &Pricing) -> Teammate {
+        let fresh = || Followed {
+            files: Vec::new(),
+            told: Teammate::new(name, pricing.clone()),
+        };
+        let mut f = match self.members.remove(name) {
+            Some(f) if f.continues(paths) => f,
+            _ => fresh(),
+        };
+        if !f.read(paths) {
+            f = fresh();
+            f.read(paths);
+        }
+        let told = f.told.clone();
+        self.members.insert(name.to_string(), f);
+        told
+    }
+
+    pub fn read(
+        &mut self,
+        lead: &Lead,
+        layout: &Layout,
+        spawns: &[AgentSpawn],
+        projects: Option<&Path>,
+        pricing: &Pricing,
+        now_ms: i64,
+    ) -> Option<Team> {
+        let name = team_name(&lead.session_id)?;
+        let mut team = Team {
+            name: name.clone(),
+            source: Source::Transcripts,
+            members: BTreeMap::new(),
+            looked_in: Vec::new(),
+            dir_seen: false,
+        };
+        let cfg = layout.config.as_deref().and_then(Config::read);
+        if let Some(cfg) = &cfg {
+            if cfg.name == name || cfg.lead_session_id == lead.session_id || cfg.name.is_empty() {
+                team.apply_config(cfg, pricing, now_ms);
+            }
+        }
+        team.apply_spawns(spawns, pricing, now_ms);
+        // Each member's transcripts, in the order they are found.
+        let mut transcripts: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        // The one-shot read always scans (FR-7: a finished session's team is
+        // in the transcripts alone); the files older than the lead's first
+        // line are skipped by `candidates`, and the heads are ten lines each.
+        for dir in layout.scan_dirs_with(cfg.as_ref(), projects) {
+            if !dir.is_dir() {
                 continue;
             }
-            let t = team.member(&head.agent, pricing);
-            t.session_id = head.session_id.clone();
-            t.path = Some(path.clone());
-            for line in parse_file(&path).unwrap_or_default() {
-                t.push(&line);
+            team.looked_in.push(dir.clone());
+            for (path, _) in candidates(&dir, lead) {
+                let Some(head) = self.head(&path).filter(|h| h.team == name) else {
+                    continue;
+                };
+                let t = team.member(&head.agent, pricing);
+                t.session_id = head.session_id;
+                t.path = Some(path.clone());
+                transcripts.entry(head.agent).or_default().push(path);
             }
         }
+        for (member, paths) in transcripts {
+            let told = self.told(&member, &paths, pricing);
+            team.member(&member, pricing).take_lines(told);
+        }
+        (!team.members.is_empty()).then_some(team)
     }
-    (!team.members.is_empty()).then_some(team)
 }
 
 /// Live view of a team: a notify watch on the team directory (membership,
@@ -1072,6 +1183,7 @@ impl TeamWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tail::parse_file;
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("fixtures/{name}.jsonl"))

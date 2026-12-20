@@ -64,7 +64,7 @@ fn ttl_label(ttl: crate::transcript::CacheTtl) -> &'static str {
 }
 
 /// Bounded, time-ordered event log.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Log {
     events: VecDeque<Event>,
     /// Ids of tool_use blocks already announced (dedupe across repeated lines).
