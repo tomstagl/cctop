@@ -318,6 +318,8 @@ def check_layout(tree, binary, cols, charts, session, dock):
             elif not pane.click("Tools") or not pane.wait(lambda _: "Bash" in pane.body(), 30):
                 problems.append("a click on Tools does not open the Tools view")
             elif session == "growing":
+                # Claude Code 2.1.332 drops a click that comes right after another.
+                time.sleep(2)
                 pane.click("Overview")
                 pane.wait(lambda _: "Context" in pane.body(), 30)
                 before = pane.body()
