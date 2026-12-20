@@ -1521,7 +1521,13 @@ export const register: Register = (on) => {
 
   // While the pane is closed the turn and tool hooks keep the books and
   // follow the session id, nothing else: no timer, no poll, no usage read.
+  // turn.start and turn.complete are raised for subagents and teammates too
+  // (`e.agentId`): those move the agent list alone, never the main turn's books.
   on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      void readAgents($);
+      return next(e);
+    }
     apply($, { type: 'turn.start', at: await clockNow($) });
     void readAgents($);
     if (model.open) startUsageTimer($);
@@ -1534,6 +1540,11 @@ export const register: Register = (on) => {
   });
 
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      const answer = await next(e);
+      void readAgents($);
+      return answer;
+    }
     apply($, { type: 'turn.complete', at: await clockNow($), durationMs: e.durationMs, reason: e.reason });
     placeNotes($, false, false);
     stopUsageTimer();
