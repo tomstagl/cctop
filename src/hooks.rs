@@ -65,7 +65,8 @@ pub const NEVER: &[&str] = &[
 const COMMAND_CHARS: usize = 200;
 
 pub const HOOK_COMMAND: &str = "cctop hook";
-/// Spool files older than this are pruned on start.
+/// Spool files untouched for longer than this are deleted by the daily
+/// [`crate::spool_sweep`].
 pub const PRUNE_AFTER_MS: i64 = 7 * 24 * 3600 * 1000;
 
 pub fn spool_dir(home: &Path) -> PathBuf {
@@ -369,8 +370,9 @@ fn numbers(v: &Value) -> Option<Value> {
     }
 }
 
-/// Append `payload` (the hook's stdin) to the spool. Never errors.
-pub fn record(home: &Path, at: i64, payload: &[u8]) -> Option<PathBuf> {
+/// Append `payload` (the hook's stdin) to the spool, and return the event
+/// when it is there. Never errors.
+pub fn record(home: &Path, at: i64, payload: &[u8]) -> Option<HookEvent> {
     let v: Value = serde_json::from_slice(payload).ok()?;
     let ev = HookEvent::from_stdin(at, v)?;
     if !crate::status::is_safe_session_id(&ev.session_id) {
@@ -387,40 +389,32 @@ pub fn record(home: &Path, at: i64, payload: &[u8]) -> Option<PathBuf> {
     let mut line = serde_json::to_string(&ev).ok()?;
     line.push('\n');
     f.write_all(line.as_bytes()).ok()?;
-    Some(path)
+    Some(ev)
 }
 
 /// `cctop hook`: the hook entry point. Always exits 0. On `SessionEnd` it
-/// also kicks off `cctop report` for the session, detached, so the hook
-/// itself stays instant.
+/// also kicks off `cctop report` for the session, and once a day the sweep
+/// over the spools, both detached, so the hook itself stays instant.
 pub fn run_hook() -> i32 {
     let mut payload = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut payload);
-    let _ = record(&crate::status::cctop_dir(), crate::app::now_ms(), &payload);
-    if let Ok(v) = serde_json::from_slice::<Value>(&payload) {
-        if v.get("hook_event_name").and_then(Value::as_str) == Some("SessionEnd") {
-            if let Some(id) = v.get("session_id").and_then(Value::as_str) {
-                if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe)
-                        .args(["report", "--session", id])
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn();
-                }
-            }
+    let home = crate::status::cctop_dir();
+    let recorded = record(&home, crate::app::now_ms(), &payload);
+    if let Some(ev) = recorded.filter(|ev| ev.event == "SessionEnd") {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe)
+                .args(["report", "--session", &ev.session_id])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
         }
     }
+    crate::spool_sweep::start_daily(&home);
     0
 }
 
-/// Delete spool files untouched for longer than [`PRUNE_AFTER_MS`].
-pub fn prune(home: &Path, now_ms: i64) -> usize {
-    prune_dir(&spool_dir(home), now_ms)
-}
-
-/// Delete the files in `dir` untouched for longer than [`PRUNE_AFTER_MS`]
-/// (the hook spools, and the pane's context spools).
+/// Delete the files in `dir` untouched for longer than [`PRUNE_AFTER_MS`].
 pub fn prune_dir(dir: &Path, now_ms: i64) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
@@ -1230,16 +1224,6 @@ mod tests {
             assert_eq!(answer(true), answer(false), "{}", path.display());
         }
         assert!(n >= 10, "{n}");
-    }
-
-    #[test]
-    fn prune_removes_old_spools() {
-        let home = std::env::temp_dir().join(format!("cctop-prune-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        record(&home, 1, &stdin("Stop", None)).unwrap();
-        let now = crate::app::now_ms();
-        assert_eq!(prune(&home, now), 0);
-        assert_eq!(prune(&home, now + PRUNE_AFTER_MS + 60_000), 1);
     }
 
     #[test]

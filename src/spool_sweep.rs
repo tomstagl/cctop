@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::hooks::{age_ms, parse_line, spool_dir, PRUNE_AFTER_MS};
 
@@ -16,10 +16,50 @@ use crate::hooks::{age_ms, parse_line, spool_dir, PRUNE_AFTER_MS};
 /// event. It protects a running session that no registry cctop knows names.
 const QUIET_MS: i64 = 10 * 60 * 1000;
 
+/// How often a sweep starts.
+pub const EVERY: Duration = Duration::from_secs(24 * 3600);
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Swept {
     pub pruned: usize,
     pub cleaned: usize,
+}
+
+/// `cctop spool-sweep`: one sweep, by the real clock. A fixed clock could
+/// take every spool for an old one.
+pub fn run() {
+    if fixed_clock() {
+        return;
+    }
+    let home = crate::status::cctop_dir();
+    sweep(&home, crate::app::now_ms(), &crate::registry::live_ids());
+}
+
+/// Starts `cctop spool-sweep` detached when it is due. Never waits for it.
+pub fn start_daily(home: &Path) {
+    if fixed_clock() || crate::load::own_exe().is_none() {
+        return;
+    }
+    if if_due(home, SystemTime::now()) {
+        crate::load::spawn_detached("spool-sweep");
+    }
+}
+
+fn fixed_clock() -> bool {
+    std::env::var_os("CCTOP_FAKE_NOW").is_some()
+}
+
+/// True at most once per [`EVERY`]: `<home>/spool-sweep` carries the time of
+/// the last start. Costs one `stat` when not due. False when the stamp cannot
+/// be written, or every hook would start a sweep.
+pub fn if_due(home: &Path, now: SystemTime) -> bool {
+    let stamp = home.join("spool-sweep");
+    let last = std::fs::metadata(&stamp).and_then(|m| m.modified());
+    if last.is_ok_and(|last| now < last + EVERY && last < now + EVERY) {
+        return false;
+    }
+    let written = std::fs::File::create(&stamp).and_then(|f| f.set_modified(now));
+    written.is_ok()
 }
 
 /// Delete what is older than [`PRUNE_AFTER_MS`], clean the spools of ended
@@ -119,7 +159,6 @@ mod tests {
     use crate::hooks::{record, spool_path, HookEvent, Watcher};
     use serde_json::json;
     use std::path::PathBuf;
-    use std::time::Duration;
 
     const MINUTE: Duration = Duration::from_secs(60);
     const DAY: Duration = Duration::from_secs(24 * 3600);
@@ -177,6 +216,20 @@ mod tests {
         pruned: 0,
         cleaned: 1,
     };
+
+    #[test]
+    fn a_sweep_is_due_once_a_day() {
+        let home = tmp("due");
+        let now = SystemTime::now();
+        assert!(if_due(&home, now), "never swept");
+        assert!(!if_due(&home, now + EVERY / 2));
+        assert!(if_due(&home, now + EVERY));
+        assert!(!if_due(&home, now + EVERY));
+        // A stamp from a clock that was far ahead does not block it for good.
+        assert!(if_due(&home, now - EVERY * 2));
+        assert!(!if_due(&home.join("missing"), now), "no stamp, no sweep");
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn an_ended_session_is_cleaned_at_once() {

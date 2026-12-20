@@ -243,26 +243,26 @@ pub fn state_from_prefix(transcript: &Path, info: SessionInfo, n: usize) -> Stat
     // from the cache as it is; a stale one is recomputed behind us, since a
     // compute inline outlasts the pane's 5 s timeout (issue #15).
     if state.session.pid.is_some() {
-        state.baseline = crate::baseline::load_or_refresh(
-            &crate::status::cctop_dir(),
-            state.now_ms,
-            spawn_baseline_refresh,
-        );
+        state.baseline =
+            crate::baseline::load_or_refresh(&crate::status::cctop_dir(), state.now_ms, || {
+                spawn_detached("baseline-refresh")
+            });
     }
     state
 }
 
-/// `cctop baseline-refresh`, detached in its own process group so a caller
-/// killed at its timeout does not take the refresh with it. Only from the
-/// `cctop` binary itself: a test binary is no `cctop`.
-fn spawn_baseline_refresh() -> Option<u32> {
-    use std::os::unix::process::CommandExt;
+/// The running binary, when it is `cctop` itself: a test binary is not.
+pub(crate) fn own_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    if exe.file_stem().is_none_or(|s| s != "cctop") {
-        return None;
-    }
-    std::process::Command::new(exe)
-        .arg("baseline-refresh")
+    exe.file_stem().is_some_and(|s| s == "cctop").then_some(exe)
+}
+
+/// `cctop <command>`, detached in its own process group so a caller killed at
+/// its timeout does not take the work with it. Only from `cctop` itself.
+pub(crate) fn spawn_detached(command: &str) -> Option<u32> {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(own_exe()?)
+        .arg(command)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

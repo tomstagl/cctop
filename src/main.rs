@@ -43,6 +43,10 @@ enum Command {
     /// reader that found it stale.
     #[command(hide = true)]
     BaselineRefresh,
+    /// Delete old hook spools and clean those of ended sessions; started
+    /// detached once a day by `hook` and `run`.
+    #[command(hide = true)]
+    SpoolSweep,
     /// Status-line entry point: tee the status JSON, then run the original command.
     StatuslineShim {
         /// The original status-line command and its arguments (after `--`).
@@ -419,6 +423,7 @@ fn main() {
                 );
             }
         }
+        Command::SpoolSweep => cctop::spool_sweep::run(),
         Command::StatuslineShim { original } => {
             let original: Vec<String> = original.into_iter().skip_while(|a| a == "--").collect();
             std::process::exit(cctop::status::run_shim(&original));
@@ -619,8 +624,6 @@ fn run(args: RunArgs) {
             app.state.now_ms,
         ));
     }
-    cctop::hooks::prune(&cctop::status::cctop_dir(), app.state.now_ms);
-    cctop::context_spool::prune(&cctop::status::cctop_dir(), app.state.now_ms);
 
     if headless.once {
         match headless.lines {
@@ -655,6 +658,7 @@ fn run(args: RunArgs) {
     }
 
     app.persist_config = true;
+    cctop::spool_sweep::start_daily(&cctop::status::cctop_dir());
     // `~/.cctop/run/<session>.pid` for the TUI's lifetime, so `cctop split`
     // can refuse to open a second dashboard for the same session; the
     // guard removes it on return.
