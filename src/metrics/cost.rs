@@ -94,11 +94,11 @@ impl Pricing {
         format!("{h:016x}")
     }
 
-    /// Longest model-id prefix match, so dated ids resolve to their family.
+    /// The row of `model`: the longest id that [`covers`] it.
     pub fn price(&self, model: &str) -> Option<&Price> {
         self.models
             .iter()
-            .filter(|(k, _)| model.starts_with(k.as_str()))
+            .filter(|(k, _)| covers(k, model))
             .max_by_key(|(k, _)| k.len())
             .map(|(_, p)| p)
     }
@@ -107,6 +107,27 @@ impl Pricing {
     pub fn estimate(&self, u: &Usage, model: &str) -> Option<f64> {
         self.price(model).map(|p| p.cost(u))
     }
+}
+
+/// Whether the row `id` is for `model`: the same id, or that id with a date
+/// or a word after it (`-20251001`, `[1m]`). Another version number is
+/// another model, whose price nobody knows yet: `claude-fable-5` is not for
+/// `claude-fable-5-2`. An id that ends in no number (`my-proxy`) names no
+/// version and is for everything that starts with it.
+fn covers(id: &str, model: &str) -> bool {
+    let Some(rest) = model.strip_prefix(id) else {
+        return false;
+    };
+    if !id.ends_with(|c: char| c.is_ascii_digit()) {
+        return true;
+    }
+    let after = rest.strip_prefix(['-', '.']);
+    let digits = after
+        .unwrap_or(rest)
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    digits == 0 || (after.is_some() && digits >= 4)
 }
 
 /// Where a dollar figure comes from. The mark of a sum is the worst of its
@@ -850,9 +871,48 @@ mod tests {
     }
 
     #[test]
+    fn a_new_version_has_no_price_until_it_has_a_row_and_a_dated_id_has_one() {
+        let p = Pricing::bundled();
+        for id in [
+            "claude-fable-5-3",
+            "claude-fable-5-3-20270101",
+            "claude-opus-5-6",
+            "claude-opus-50",
+            "claude-opus-5.6",
+            "claude-sonnet-4-7",
+            "claude-haiku-5-5-1",
+            "claude-haiku-6",
+            "claude-mystery-9",
+        ] {
+            assert!(p.price(id).is_none(), "{id}");
+        }
+        for (id, input) in [
+            ("claude-haiku-4-5-20251001", 1.0),
+            ("claude-haiku-4-5@20251001", 1.0),
+            ("claude-opus-4-1-20250805", 15.0),
+            ("claude-opus-4-20250514", 15.0),
+            ("claude-opus-5[1m]", 5.0),
+            ("claude-fable-5-2-20261101", 8.0),
+            ("claude-fable-5-20260601", 10.0),
+        ] {
+            let price = p.price(id).unwrap_or_else(|| panic!("{id} has no price"));
+            assert_eq!(price.input, input, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_users_row_can_name_a_family() {
+        let mut p = Pricing::bundled();
+        p.merge_toml("[models.\"my-proxy\"]\ninput = 1\noutput = 2\n");
+        // No version number in the key: every id that starts with it.
+        assert_eq!(p.price("my-proxy-2").unwrap().input, 1.0);
+        assert_eq!(p.price("my-proxy").unwrap().input, 1.0);
+    }
+
+    #[test]
     fn a_point_five_model_has_its_own_row_not_its_prefix() {
-        // "claude-opus-5-5" starts with "claude-opus-5": the longest prefix
-        // wins, so the 5.5 rows must exist or they price as 5.0.
+        // "claude-opus-5-5" starts with "claude-opus-5", which is another
+        // model at another price.
         let p = Pricing::bundled();
         let opus = p.price("claude-opus-5-5").unwrap();
         assert_eq!(

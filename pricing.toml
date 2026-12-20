@@ -3,7 +3,9 @@
 # cache_write_5m / cache_write_1h / cache_read default to 1.25× / 2× / 0.1× input
 # when omitted. Override per model in ~/.config/cctop/pricing.toml.
 #
-# Model ids match by prefix, so "claude-haiku-4-5-20251001" uses "claude-haiku-4-5".
+# A row is for one version of a model and its dated ids: "claude-haiku-4-5" also
+# prices "claude-haiku-4-5-20251001", but "claude-fable-5" does not price
+# "claude-fable-5-2". A version without a row has no price.
 
 [models."claude-fable-5-2"]
 input = 8.0
