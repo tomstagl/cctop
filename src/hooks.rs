@@ -2,6 +2,10 @@
 //! the hook appends one JSON line per event to `~/.cctop/events/<session>.jsonl`
 //! and cctop tails that spool for exact timings, permission waits and
 //! compactions.
+//!
+//! The spool holds only what `facts` lists for each event. A field that
+//! cctop starts to read must be added there first. [`crate::spool_sweep`]
+//! deletes spools 7 days after the last event.
 
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -88,7 +92,7 @@ pub struct HookEvent {
     pub tool_use_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
-    /// What [`facts`] keeps of the hook's stdin.
+    /// What `facts` keeps of the hook's stdin.
     #[serde(default)]
     pub payload: Value,
 }

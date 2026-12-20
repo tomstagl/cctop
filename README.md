@@ -183,7 +183,7 @@ Read-only. No changes to Claude Code. Data comes from what Claude Code already w
 - `…/<session>/subagents/` — subagent transcripts: each agent's own calls (a message's last streamed line, a fork's replayed parent message skipped), priced into the headline cost beside the main transcript's — the `cost-state` already holds the agents' earlier calls, so only the calls after it are added — and, with the `<task-notification>` that returned each agent's result, what came back and what was wasted (`cost_combined`, `agents_waste` in the reference below; `cctop query summary` keeps `cost` main-only for one release)
 - `~/.claude/teams/<team>/config.json` and the teammates' own transcripts (`…/<cwd>/<session>.jsonl`, matched by the `teamName` on their lines) — when the session leads an agent team: each teammate's context, tokens, turns and its own `cost-state`, exact once it ended and priced while it runs, folded into the headline cost as `team ≈$X (N of M read)` and listed as a second group in the agents view; the team directory goes when the team ends and the transcripts stay, so a finished session still shows its team (`team_cost`, `teammate_cost` below)
 - the status-line JSON (via an optional shim) — context size and rate limits
-- hooks (optional) — exact tool timings, permission prompts, compactions
+- hooks (optional) — exact tool timings, permission prompts, compactions; kept as facts without prompts or tool results (of an error, only its first 60 characters) in `~/.cctop/events`, deleted 7 days after the session's last event
 - the process tree — running commands, MCP servers, memory
 
 `/clear` starts a new transcript under a new session id in the same Claude
