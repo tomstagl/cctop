@@ -17,6 +17,14 @@ Prints one line per fact (`ok`, `DIFF`, `missing`) and the model catalog,
 and exits 1 when anything differs or a probe finds nothing — the person
 then re-reads that constant by hand and bumps READ_FROM. Nothing in here
 writes.
+
+From 2.1.339 the published builds carry bytecode and no JavaScript, so the
+literals are not in the file at all. Their probes then say `unread`, and the
+run still exits 1: unverified is not verified, and READ_FROM stays where it
+is. What can still be checked is:
+the user-facing sentences, which the bytecode keeps as strings, and the
+autocompact margin, which the installed `claude` prints itself (`/context`,
+run logged out in a temporary home: no model call).
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -101,6 +110,15 @@ def bundle_text(path: Path) -> str:
     return "\n".join(r.decode("ascii", errors="replace") for r in runs)
 
 
+def has_source(text: str) -> bool:
+    """Whether the bundle carries its JavaScript. Every build that does has the
+    `VERSION:"…"` literal and object literals of the model catalog; a
+    bytecode-only one keeps names and strings, run together, and neither of
+    these. Either one is enough, so a single reworded literal still reads as a
+    `missing` probe and not as a build without source."""
+    return bundle_version(text) is not None or re.search(r'\{id:"claude-[^"]+",family:"', text) is not None
+
+
 # ------------------------------------------------------------- the Rust side
 def rust_consts(text: str, module: str) -> dict[str, str]:
     """`pub const NAME: T = VALUE;` inside `pub mod <module> { … }`."""
@@ -150,9 +168,16 @@ class Report:
     def __init__(self) -> None:
         self.rows: list[tuple[str, str, str, str]] = []
         self.failed = False
+        # Set for a bundle without JavaScript: a literal that is not found was
+        # not there to find, which says nothing about its value.
+        self.unreadable = False
+        self.unread = 0
 
     def add(self, fact: str, expected: object, found: object | None, note: str = "") -> None:
-        if found is None:
+        if found is None and self.unreadable:
+            status = "unread"
+            self.unread += 1
+        elif found is None:
             status = "missing"
             self.failed = True
         elif str(expected) == str(found) or (
@@ -381,9 +406,11 @@ def probe_teams(facts: str, r: Report) -> None:
 
 
 # -------------------------------------------------------------------- main
-def probe_compaction(text: str, facts: str, r: Report) -> None:
+def probe_compaction(data: bytes, facts: str, r: Report) -> None:
     """The compaction summary's first sentence (and the handover's): user-facing
-    strings, each its own anchor — the bundle either still says it or not."""
+    strings, each its own anchor — the bundle either still says it or not.
+    Looked up in the raw file: a bytecode build keeps short strings too, which
+    `bundle_text`'s 200-byte runs drop."""
     have = rust_str_consts(facts, "compaction")
     for name in ("SUMMARY_PREAMBLE", "HANDOVER_PREAMBLE"):
         want = have.get(name)
@@ -391,7 +418,35 @@ def probe_compaction(text: str, facts: str, r: Report) -> None:
             r.add(f"compaction::{name}", "(declared)", None, "not found in harness_facts.rs")
             continue
         shown = want[:48] + "…"
-        r.add(f"compaction::{name}", shown, shown if want in text else None, "a user-facing string")
+        r.add(f"compaction::{name}", shown, shown if want.encode() in data else None, "a user-facing string")
+
+
+def probe_context_command(facts: str, r: Report) -> None:
+    """The margin Claude Code keeps free on a 1M window, as `/context` prints it
+    (`| Autocompact buffer | 33k | 3.3% |`): the output reserve and the buffer
+    together. A local command, run without credentials in a temporary home."""
+    want = rust_consts(facts, "autocompact")
+    margin = num(want["OUTPUT_RESERVE_TOKENS"]) + num(want["BUFFER_TOKENS"])
+    claude = shutil.which("claude")
+    found = None
+    if claude is not None:
+        drop = ("ANTHROPIC_", "CLAUDE_CODE_OAUTH", "CLAUDE_CODE_USE_", "CLAUDE_AUTOCOMPACT", "DISABLE_")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(drop) and "AUTO_COMPACT" not in k}
+        with tempfile.TemporaryDirectory() as home:
+            env.update(HOME=home, CLAUDE_CONFIG_DIR=home + "/config")
+            try:
+                out = subprocess.run(
+                    [claude, "-p", "--model", "claude-opus-5-5", "/context"],
+                    capture_output=True, text=True, check=False, cwd=home, env=env, stdin=subprocess.DEVNULL, timeout=60,
+                ).stdout
+            except subprocess.TimeoutExpired:
+                out = ""
+        m = re.search(r"\| Autocompact buffer \| ([0-9.]+)k \|", out)
+        found = float(m.group(1)) * 1000 if m else None
+    # Never `unread`: the running Claude Code either prints it or something moved.
+    was, r.unreadable = r.unreadable, False
+    r.add("/context: OUTPUT_RESERVE + BUFFER on 1M", margin, found, "what the installed claude prints, not a literal")
+    r.unreadable = was
 
 
 def main() -> int:
@@ -424,11 +479,16 @@ def main() -> int:
         return 1
 
     r = Report()
+    r.unreadable = not has_source(text)
+    if r.unreadable:
+        print("check-harness-facts: this build carries bytecode only, no JavaScript: its number literals cannot be read")
     probe_autocompact(text, facts, r)
     probe_usage_weight(text, facts, r)
     probe_context_suggestions(text, facts, r)
-    probe_compaction(text, facts, r)
+    probe_compaction(bundle.read_bytes(), facts, r)
     rows = probe_catalog(text, facts, r)
+    if args.bundle is None:
+        probe_context_command(facts, r)
     probe_teams(facts, r)
     r.print()
 
@@ -444,6 +504,12 @@ def main() -> int:
     facts_not_here = "first_seen, cost_state and task_notification are corpus facts: re-read them against transcripts (scripts/anonymise-transcript.py, scripts/ledger-vs-agents.py)"
     if r.failed:
         print(f"\ncheck-harness-facts: something differs or was not found — re-read it by hand, fix src/harness_facts.rs, then bump READ_FROM. {facts_not_here}.")
+        return 1
+    if r.unread:
+        print(
+            f"\ncheck-harness-facts: what can be checked here matches, but {r.unread} constants are UNVERIFIED on {installed or says or 'this build'}: "
+            f"no JavaScript to read them from. Leave READ_FROM at {read_from.group(1) if read_from else '?'}. {facts_not_here}."
+        )
         return 1
     print(f"\ncheck-harness-facts: every probed constant matches; bump READ_FROM to {installed or says or 'this version'} if it is behind. {facts_not_here}.")
     return 0

@@ -51,7 +51,7 @@ make site                                         # site/ from README marked blo
 Release checklist (issue #4 — the contract moves between Claude Code releases; every step is a command above):
 
 1. `claude update`, then `scripts/regen-dts.sh` (the full d.ts, one model call, logged in) — regenerate the d.ts against the latest `claude`; `npm run typecheck` names every call site a changed surface touches.
-2. `make check-contract` — the §A headless load check (no model call), the surface diff, the validator, the pins; then `make check-facts` and bump `READ_FROM` in `src/harness_facts.rs` (`make check-types` fails past 5 releases behind).
+2. `make check-contract` — the §A headless load check (no model call), the surface diff, the validator, the pins; then `make check-facts` and bump `READ_FROM` in `src/harness_facts.rs` (`make check-types` fails past 5 releases behind). From 2.1.339 the published builds hold bytecode only: the checker then reports the constants as `unread` and exits 1, and `READ_FROM` stays at 2.1.337.
 3. `TESTED_WITH` in `plugin/hooks/model.ts` to the version of step 1; the plugin manifest version; the "Claude Code versions" table in `plugin/README.md` (the range the release runs on, and a new row when a contract change forced it); `KNOWN_INCOMPATIBLE` in `src/pane.rs` when a pair is known to fail.
 4. `make wasm` when `crates/cctop-charts` or `Cargo.lock` moved (tests/wasm_fresh.rs says so), then `make check && npm test`, the install lines and `make site`, then the release commit and the tag on `main`'s tip after the merge.
 
