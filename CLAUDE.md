@@ -45,6 +45,7 @@ scripts/pane-fixtures.sh                          # tests/pane/fixtures/<verb>.j
 scripts/pane-fixtures.sh fixtures/session-b.jsonl b   # the -b and coach-<moment> fixtures — rerun after any change to the coach or dashboard objects
 scripts/pane-fixtures.sh fixtures/session-d.jsonl d   # the -d fixtures (fixture D's coach and advice carry nudges) — rerun with -b
 INSTA_UPDATE=always cargo test                    # accept insta snapshots (src/snapshots, src/ui/snapshots); then strip `assertion_line:` and delete *.snap.new
+CCTOP_PINS_UPDATE=1 cargo test --test query_compat   # tests/query_compat.pins: every verb's JSON as installed plugins read it; only when a verb changes on purpose (it breaks those plugins)
 make site                                         # site/ from README marked blocks + docs/metrics.md + themes
 ```
 
