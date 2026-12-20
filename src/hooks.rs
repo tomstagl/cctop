@@ -441,11 +441,18 @@ pub fn prune_dir(dir: &Path, now_ms: i64) -> usize {
     n
 }
 
-/// Tails a session's spool by byte offset (the file is append-only).
+/// Tails a session's spool by byte offset. Hooks only append to it; the
+/// daily sweep puts a cleaned copy in its place, line for line.
 #[derive(Debug)]
 pub struct Watcher {
     path: PathBuf,
+    /// Device and inode of the file the offset belongs to.
+    file: Option<(u64, u64)>,
     offset: u64,
+    /// Complete lines read of that file, blank and unreadable ones too.
+    lines: usize,
+    /// Lines of a rewritten file that were read before the rewrite.
+    skip: usize,
     /// The last line, when its newline is not there yet. Bytes, because a
     /// read can end inside a character.
     partial: Vec<u8>,
@@ -455,26 +462,51 @@ impl Watcher {
     pub fn new(home: &Path, session_id: &str) -> Watcher {
         Watcher {
             path: spool_path(home, session_id),
+            file: None,
             offset: 0,
+            lines: 0,
+            skip: 0,
             partial: Vec::new(),
         }
     }
 
+    /// Back to the start of the file, past the first `skip` lines.
+    fn rewind(&mut self, skip: usize) {
+        self.offset = 0;
+        self.lines = 0;
+        self.skip = skip;
+        self.partial.clear();
+    }
+
     /// New events since the last poll.
     pub fn poll(&mut self) -> Vec<HookEvent> {
-        let Ok(mut f) = std::fs::File::open(&self.path) else {
+        use std::os::unix::fs::MetadataExt;
+        let mut f = match std::fs::File::open(&self.path) {
+            Ok(f) => f,
+            Err(e) => {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    self.file = None;
+                    self.rewind(0);
+                }
+                return Vec::new();
+            }
+        };
+        let Ok(meta) = f.metadata() else {
             return Vec::new();
         };
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        self.read_new(&mut f, len)
+        let file = (meta.dev(), meta.ino());
+        if self.file.replace(file).is_some_and(|old| old != file) {
+            // Lines of the last file still to skip count as read.
+            self.rewind(self.lines + self.skip);
+        }
+        self.read_new(&mut f, meta.len())
     }
 
     /// Everything after `offset`. `len` is the file's length before the
     /// read; hooks may append more until the read ends.
     fn read_new(&mut self, f: &mut (impl Read + Seek), len: u64) -> Vec<HookEvent> {
         if len < self.offset {
-            self.offset = 0;
-            self.partial.clear();
+            self.rewind(0);
         }
         if len == self.offset {
             return Vec::new();
@@ -490,13 +522,20 @@ impl Watcher {
         self.partial.extend_from_slice(&buf);
         let mut out = Vec::new();
         take_lines(&mut self.partial, |line| {
-            let line = String::from_utf8_lossy(line);
-            if let Ok(ev) = serde_json::from_str::<HookEvent>(line.trim()) {
-                out.push(ev);
+            self.lines += 1;
+            if self.skip > 0 {
+                self.skip -= 1;
+            } else {
+                out.extend(parse_line(line));
             }
         });
         out
     }
+}
+
+/// The event on one line of a spool, unless it is blank or unreadable.
+pub(crate) fn parse_line(line: &[u8]) -> Option<HookEvent> {
+    serde_json::from_str(String::from_utf8_lossy(line).trim()).ok()
 }
 
 /// Calls `each` for every complete line, without its newline, and leaves
@@ -718,6 +757,42 @@ mod tests {
         let pending = ev_line(2, "b");
         std::fs::write(&path, ev_line(1, "a") + &pending[..20]).unwrap();
         assert_eq!(ats(&w.poll()), [1]);
+        std::fs::write(&path, ev_line(3, "c")).unwrap();
+        assert_eq!(ats(&w.poll()), [3]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// As the sweep does it: a new file renamed over the old one.
+    fn replace(path: &Path, text: &str) {
+        let tmp = path.with_extension("tmp0");
+        std::fs::write(&tmp, text).unwrap();
+        std::fs::rename(&tmp, path).unwrap();
+    }
+
+    #[test]
+    fn a_rewritten_spool_is_not_read_twice() {
+        let (home, path, mut w) = spool("rewritten");
+        let half = ev_line(3, "c");
+        let dirty = ev_line(1, &"a".repeat(500)) + "broken\n" + &ev_line(2, "b") + &half[..9];
+        std::fs::write(&path, dirty).unwrap();
+        assert_eq!(ats(&w.poll()), [1, 2]);
+        // Shorter, the broken line now blank, the half line gone.
+        let clean = ev_line(1, "a") + "\n" + &ev_line(2, "b");
+        replace(&path, &clean);
+        assert!(w.poll().is_empty());
+        // And longer than before the rewrite at the next poll.
+        replace(&path, &(clean + &ev_line(4, &"d".repeat(900))));
+        assert_eq!(ats(&w.poll()), [4]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_spool_deleted_and_started_again_is_read_from_the_start() {
+        let (home, path, mut w) = spool("again");
+        std::fs::write(&path, ev_line(1, "a") + &ev_line(2, "b")).unwrap();
+        assert_eq!(w.poll().len(), 2);
+        std::fs::remove_file(&path).unwrap();
+        assert!(w.poll().is_empty());
         std::fs::write(&path, ev_line(3, "c")).unwrap();
         assert_eq!(ats(&w.poll()), [3]);
         let _ = std::fs::remove_dir_all(&home);
