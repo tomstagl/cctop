@@ -5,7 +5,8 @@
 //! older transcripts instead of misreading them.
 //!
 //! `scripts/check-plugin-types.sh` warns when the installed `claude` is newer
-//! than [`READ_FROM`] and fails past `FACTS_MAX_LAG` releases: the numbers
+//! than [`READ_FROM`] and fails past `FACTS_MAX_LAG` releases, or keeps
+//! warning when that build has no JavaScript to re-read: the numbers
 //! below are then unverified, not wrong. `scripts/check-harness-facts.py`
 //! re-reads the binary's constants from the installed bundle (each by a
 //! stable anchor, never a minified name) and the team facts from the newest

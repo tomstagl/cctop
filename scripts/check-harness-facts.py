@@ -12,6 +12,7 @@ directory on this machine, when there is one.
 
     scripts/check-harness-facts.py            # the installed `claude`
     scripts/check-harness-facts.py --bundle ~/.local/share/claude/versions/2.1.270
+    scripts/check-harness-facts.py --readable # only: can this build be read at all?
 
 Prints one line per fact (`ok`, `DIFF`, `missing`) and the model catalog,
 and exits 1 when anything differs or a probe finds nothing — the person
@@ -25,6 +26,10 @@ is. What can still be checked is:
 the user-facing sentences, which the bytecode keeps as strings, and the
 autocompact margin, which the installed `claude` prints itself (`/context`,
 run logged out in a temporary home: no model call).
+
+`--readable` answers only that question, for scripts/check-plugin-types.sh:
+exit 0 when the build carries its JavaScript, 3 when it is the running Claude
+Code and does not, 1 when that cannot be told.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FACTS = ROOT / "src" / "harness_facts.rs"
+BYTECODE_ONLY = 3  # the exit of --readable for a build without JavaScript
 
 
 # ----------------------------------------------------------------- the bundle
@@ -117,6 +123,21 @@ def has_source(text: str) -> bool:
     these. Either one is enough, so a single reworded literal still reads as a
     `missing` probe and not as a build without source."""
     return bundle_version(text) is not None or re.search(r'\{id:"claude-[^"]+",family:"', text) is not None
+
+
+def readable(bundle: Path, text: str, installed: str | None) -> int:
+    """The exit code of `--readable`. A wrapper script, or a file that does not
+    name the installed version, is not the runtime: its lack of JavaScript
+    proves nothing."""
+    if has_source(text):
+        print(f"check-harness-facts: {bundle} carries its JavaScript")
+        return 0
+    data = bundle.read_bytes()
+    if len(data) < 1 << 20 or (installed and installed.encode() not in data):
+        print(f"check-harness-facts: {bundle} does not look like the Claude Code {installed or ''} that runs", file=sys.stderr)
+        return 1
+    print(f"check-harness-facts: {bundle} carries bytecode only, no JavaScript")
+    return BYTECODE_ONLY
 
 
 # ------------------------------------------------------------- the Rust side
@@ -452,6 +473,7 @@ def probe_context_command(facts: str, r: Report) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--bundle", help="the Claude Code bundle to read (default: the installed claude)")
+    ap.add_argument("--readable", action="store_true", help=f"only say whether the build can be read: exit 0 yes, {BYTECODE_ONLY} bytecode only, 1 cannot tell")
     ap.add_argument("--facts", default=str(FACTS), help="src/harness_facts.rs")
     args = ap.parse_args()
 
@@ -477,6 +499,8 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if args.readable:
+        return readable(bundle, text, installed)
 
     r = Report()
     r.unreadable = not has_source(text)
