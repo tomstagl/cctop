@@ -776,6 +776,79 @@ mod tests {
         assert_eq!(p.price("claude-opus-5").unwrap().output, 25.0);
     }
 
+    const MILLION: u64 = 1_000_000;
+
+    /// `[input, 5-minute write, 1-hour write, cache read, output]` per
+    /// million tokens, as the price list names its columns.
+    fn row(p: &Pricing, model: &str) -> Option<[f64; 5]> {
+        let p = p.price(model)?;
+        let one = |u: Usage| p.cost(&u);
+        Some([
+            one(Usage {
+                input: MILLION,
+                ..Default::default()
+            }),
+            one(Usage {
+                cache_write_5m: MILLION,
+                ..Default::default()
+            }),
+            one(Usage {
+                cache_write_1h: MILLION,
+                ..Default::default()
+            }),
+            one(Usage {
+                cache_read: MILLION,
+                ..Default::default()
+            }),
+            one(Usage {
+                output: MILLION,
+                ..Default::default()
+            }),
+        ])
+    }
+
+    /// https://platform.claude.com/docs/en/about-claude/pricing, read on
+    /// 2026-12-20: every row of "Model pricing", in its order.
+    #[test]
+    fn every_model_has_the_price_lists_prices() {
+        #[rustfmt::skip]
+        let list: &[(&str, [f64; 5])] = &[
+            ("claude-fable-5-2",  [8.0, 10.0, 16.0, 0.20, 40.0]),
+            ("claude-mythos-5-2", [8.0, 10.0, 16.0, 0.20, 40.0]),
+            ("claude-fable-5-1",  [10.0, 12.50, 20.0, 0.25, 50.0]),
+            ("claude-mythos-5-1", [10.0, 12.50, 20.0, 0.25, 50.0]),
+            ("claude-fable-5",    [10.0, 12.50, 20.0, 1.0, 50.0]),
+            ("claude-mythos-5",   [10.0, 12.50, 20.0, 1.0, 50.0]),
+            ("claude-opus-5-5",   [4.0, 5.0, 8.0, 0.20, 20.0]),
+            ("claude-opus-5",     [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-8",   [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-7",   [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-6",   [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-5",   [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-1",   [15.0, 18.75, 30.0, 1.50, 75.0]),
+            ("claude-opus-4",     [15.0, 18.75, 30.0, 1.50, 75.0]),
+            ("claude-sonnet-5-5", [2.0, 2.50, 4.0, 0.10, 10.0]),
+            ("claude-sonnet-5",   [2.0, 2.50, 4.0, 0.20, 10.0]),
+            ("claude-sonnet-4-6", [3.0, 3.75, 6.0, 0.30, 15.0]),
+            ("claude-sonnet-4-5", [3.0, 3.75, 6.0, 0.30, 15.0]),
+            ("claude-sonnet-4",   [3.0, 3.75, 6.0, 0.30, 15.0]),
+            ("claude-haiku-4-5",  [1.0, 1.25, 2.0, 0.10, 5.0]),
+        ];
+        let p = Pricing::bundled();
+        for (model, want) in list {
+            let got = row(&p, model).unwrap_or_else(|| panic!("{model} has no price"));
+            for (g, w) in got.iter().zip(want) {
+                assert!(
+                    (g - w).abs() < 1e-9,
+                    "{model}: {got:?}, the list has {want:?}"
+                );
+            }
+        }
+        // The table holds nothing the list does not.
+        let listed: std::collections::BTreeSet<&str> = list.iter().map(|r| r.0).collect();
+        assert!(p.models.keys().map(String::as_str).eq(listed));
+    }
+
     #[test]
     fn a_point_five_model_has_its_own_row_not_its_prefix() {
         // "claude-opus-5-5" starts with "claude-opus-5": the longest prefix
@@ -789,7 +862,7 @@ mod tests {
         let sonnet = p.price("claude-sonnet-5-5").unwrap();
         assert_eq!(
             (sonnet.input, sonnet.output, sonnet.cache_read()),
-            (2.0, 10.0, 0.20)
+            (2.0, 10.0, 0.10)
         );
         assert_eq!(p.price("claude-opus-5").unwrap().input, 5.0);
         assert_eq!(p.price("claude-mythos-5-1").unwrap().cache_read(), 0.25);
