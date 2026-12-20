@@ -1,5 +1,5 @@
-# SHA-256 of `cctop query` answers per fixture and verb, as cctop 0.11.0 (plugin 0.13.0)
-# printed them (tests/query_compat.rs). Installed plugins read these; never hand-edit:
+# SHA-256 of `cctop query` answers per fixture and verb, as the last binary
+# without `query round` printed them (tests/query_compat.rs). Installed plugins read these; never hand-edit:
 # CCTOP_PINS_UPDATE=1 cargo test --test query_compat rewrites them when a verb changes on purpose.
 session-a.jsonl advice 93bad0742ebef7ae26fdaa0acbb7efe7cef518de3d87d6763dbadf65baffa616
 session-a.jsonl agents 80efbd7fdf7ee32a6dab6e11b5c5b9460ab0c1ad6cdff3339ebaf2e485b6bdb0

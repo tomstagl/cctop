@@ -7,8 +7,9 @@
 //! --surface pane`, the overview with `--max-turns`; the skills call their
 //! verbs plainly), and the JSON that verb prints. The first is checked against the
 //! verbs plugin 0.13.0 polls, the last against `tests/query_compat.pins`: the
-//! SHA-256 of every verb's answer for every fixture, as cctop 0.11.0 (the
-//! binary plugin 0.13.0 shipped with) printed it. A verb whose JSON changes on purpose breaks an
+//! SHA-256 of every verb's answer for every fixture, as the last binary
+//! without `query round` printed it (0.11.0 with the price changes of #94,
+//! the build plugin 0.13.0 polls verb by verb). A verb whose JSON changes on purpose breaks an
 //! installed plugin that reads it, so the pins move only with that decision:
 //! `CCTOP_PINS_UPDATE=1 cargo test --test query_compat` rewrites them.
 
@@ -163,8 +164,8 @@ fn answers() -> BTreeMap<String, String> {
 }
 
 const PINS: &str = "tests/query_compat.pins";
-const PINS_HEAD: &str = "# SHA-256 of `cctop query` answers per fixture and verb, as cctop 0.11.0 (plugin 0.13.0)\n\
-# printed them (tests/query_compat.rs). Installed plugins read these; never hand-edit:\n\
+const PINS_HEAD: &str = "# SHA-256 of `cctop query` answers per fixture and verb, as the last binary\n\
+# without `query round` printed them (tests/query_compat.rs). Installed plugins read these; never hand-edit:\n\
 # CCTOP_PINS_UPDATE=1 cargo test --test query_compat rewrites them when a verb changes on purpose.\n";
 
 #[test]
