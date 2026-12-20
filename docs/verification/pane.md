@@ -974,6 +974,22 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+60. **Subagents do not change the pane's state** (#69).
+    Setup: a logged-in session on a Claude Code that has `session.state`
+    (2.1.353 does), a terminal narrower than 110 columns, so that the pane
+    is drawn above the prompt and its first row shows the state. Open
+    `/cctop-pane`. Ask for two small subagents one after the other in one
+    turn, then for one in the background that outlives its turn.
+    Expected: the row reads `● BUSY · turn N` from the prompt to the end of
+    the turn. N does not move and the clock does not restart when a
+    subagent starts or ends. A permission prompt shows `◆ WAITING`. While
+    the background agent works on after the turn, the row stays `● BUSY`
+    with `—` for the clock, then reads `○ IDLE`. Run `/reload-plugins` in
+    the middle of a turn after a change to a plugin file: the row reads
+    `● BUSY` again, with `—` for the clock.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
