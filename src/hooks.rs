@@ -3,7 +3,7 @@
 //! and cctop tails that spool for exact timings, permission waits and
 //! compactions.
 
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -309,8 +309,13 @@ impl Watcher {
         let Ok(mut f) = std::fs::File::open(&self.path) else {
             return Vec::new();
         };
-        use std::io::Seek;
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        self.read_new(&mut f, len)
+    }
+
+    /// Everything after `offset`. `len` is the file's length before the
+    /// read; hooks may append more until the read ends.
+    fn read_new(&mut self, f: &mut (impl Read + Seek), len: u64) -> Vec<HookEvent> {
         if len < self.offset {
             self.offset = 0;
             self.partial.clear();
@@ -325,7 +330,7 @@ impl Watcher {
         if f.read_to_end(&mut buf).is_err() {
             return Vec::new();
         }
-        self.offset = len;
+        self.offset += buf.len() as u64;
         self.partial.extend_from_slice(&buf);
         let mut out = Vec::new();
         while let Some(nl) = self.partial.iter().position(|&b| b == b'\n') {
@@ -509,6 +514,29 @@ mod tests {
         let evs = w.poll();
         assert_eq!(ats(&evs), [1]);
         assert_eq!(evs[0].payload["note"], "grün");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_append_during_the_read_is_not_read_twice() {
+        let (home, path, mut w) = spool("race");
+        let first = ev_line(1, "a");
+        std::fs::write(&path, first.clone() + &ev_line(2, "b")).unwrap();
+        // The length was taken before the second line landed.
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(ats(&w.read_new(&mut f, first.len() as u64)), [1, 2]);
+        assert!(w.poll().is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_truncated_spool_starts_over_without_the_pending_half_line() {
+        let (home, path, mut w) = spool("cut");
+        let pending = ev_line(2, "b");
+        std::fs::write(&path, ev_line(1, "a") + &pending[..20]).unwrap();
+        assert_eq!(ats(&w.poll()), [1]);
+        std::fs::write(&path, ev_line(3, "c")).unwrap();
+        assert_eq!(ats(&w.poll()), [3]);
         let _ = std::fs::remove_dir_all(&home);
     }
 
