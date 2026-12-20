@@ -142,6 +142,16 @@ enum QueryWhat {
               value_parser = clap::value_parser!(u64).range(1..))]
         max_turns: u64,
     },
+    /// Several verbs over one load, in one object: `answers` and `errors`.
+    Round {
+        /// The verbs, comma separated (those that need no argument).
+        #[arg(long, value_delimiter = ',', required = true)]
+        verbs: Vec<String>,
+        /// The overview's per-turn charts keep this many of the latest turns.
+        #[arg(long, default_value_t = cctop::overview::DEFAULT_MAX_TURNS as u64,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        max_turns: u64,
+    },
     /// The coach object: state line, four lights, the nudge, next, snoozed.
     Coach {
         /// Print the one-line status form instead of JSON.
@@ -742,10 +752,19 @@ fn query(q: QueryArgs) {
         }
         what => {
             let mut state = load_state_lines(&q.attach, q.lines);
-            let engine = cctop::advisor::Engine::for_state(&state);
-            state.advice = engine.current.clone();
-            state.advice_view.has_occupant = engine.occupant.is_some();
+            qy::take_advice(&mut state);
             match what {
+                QueryWhat::Round { verbs, max_turns } => {
+                    let round = qy::round(verbs, |verb| {
+                        if verb == "overview" {
+                            state.refresh_lineage();
+                        }
+                        qy::answer(&state, verb, *max_turns as usize)
+                    });
+                    // Not indented: the pane takes at most 4 MiB from a process.
+                    emit(&format!("{round}\n"));
+                    return;
+                }
                 QueryWhat::Summary => qy::summary(&state),
                 QueryWhat::Ledger { last } => qy::ledger_json(&state, *last),
                 QueryWhat::Tools => qy::tools(&state),

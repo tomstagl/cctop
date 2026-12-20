@@ -57,9 +57,7 @@ fn target_of(args: &Value) -> Target {
 
 fn state_for(args: &Value) -> Result<crate::ui::State, String> {
     let mut state = crate::load::state(&target_of(args)).map_err(|e| e.to_string())?;
-    let engine = crate::advisor::Engine::for_state(&state);
-    state.advice = engine.current.clone();
-    state.advice_view.has_occupant = engine.occupant.is_some();
+    query::take_advice(&mut state);
     Ok(state)
 }
 

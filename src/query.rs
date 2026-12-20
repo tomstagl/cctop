@@ -791,6 +791,50 @@ pub fn overview(state: &State, max_turns: usize) -> Value {
     serde_json::to_value(o).unwrap_or(Value::Null)
 }
 
+/// The engine's word on the state, as `summary` counts it.
+pub fn take_advice(state: &mut State) {
+    let engine = advisor::Engine::for_state(state);
+    state.advice = engine.current.clone();
+    state.advice_view.has_occupant = engine.occupant.is_some();
+}
+
+/// What a verb without arguments answers. The overview shows the chain's cost
+/// only when its ancestors were read ([`State::refresh_lineage`]).
+pub fn answer(state: &State, verb: &str, max_turns: usize) -> Result<Value, String> {
+    Ok(match verb {
+        "summary" => summary(state),
+        "ledger" => ledger_json(state, None),
+        "tools" => tools(state),
+        "files" => files(state),
+        "agents" => agents(state),
+        "advice" => advice(state),
+        "dashboard" => dashboard(state),
+        "overview" => overview(state, max_turns),
+        "coach" => coach(state, None),
+        "prefix" => prefix(state),
+        "sources" => sources(state),
+        "lineage" => lineage(state),
+        "events" => events(state, None),
+        "baseline" => baseline(state.baseline.as_ref()),
+        _ => return Err(format!("{verb}: no such verb in this cctop version")),
+    })
+}
+
+/// `cctop query round`: several verbs over one load. `answers` holds what each
+/// verb prints on its own, `errors` why one did not answer.
+pub fn round(verbs: &[String], mut answer: impl FnMut(&str) -> Result<Value, String>) -> Value {
+    let (mut answers, mut errors) = (serde_json::Map::new(), serde_json::Map::new());
+    for verb in verbs {
+        // A verb that panics costs only itself, as when it ran on its own.
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(verb))) {
+            Ok(Ok(v)) => answers.insert(verb.clone(), v),
+            Ok(Err(e)) => errors.insert(verb.clone(), json!(e)),
+            Err(_) => errors.insert(verb.clone(), json!("panicked")),
+        };
+    }
+    json!({"schema": 1, "answers": answers, "errors": errors})
+}
+
 /// The `--max-budget-usd` budget with its ratio and halt ETA (`null` without one).
 fn budget_value(state: &State) -> Value {
     let (Some((used, total, remaining)), Some((text, ratio, eta))) =
@@ -986,6 +1030,26 @@ mod tests {
                 .as_path(),
         );
         s
+    }
+
+    #[test]
+    fn a_verb_that_panics_or_fails_costs_only_itself() {
+        let verbs = ["tools", "files", "agents"].map(String::from);
+        let mut asked = Vec::new();
+        let r = round(&verbs, |verb| {
+            asked.push(verb.to_string());
+            match verb {
+                "tools" => panic!("a bug in one verb"),
+                "files" => Err("no files".into()),
+                _ => Ok(json!({"n": 1})),
+            }
+        });
+        assert_eq!(asked, verbs);
+        assert_eq!(
+            r,
+            json!({"schema": 1, "answers": {"agents": {"n": 1}},
+                "errors": {"tools": "panicked", "files": "no files"}})
+        );
     }
 
     /// The no-prose rule (mod-pane US-001): a session whose prompt and tool
