@@ -143,16 +143,9 @@ pub const HOOK_ROW_MS: u64 = 500;
 /// Order the groups are shown in.
 pub const DECIDER_GROUPS: [&str; 5] = ["you", "rule", "classifier", "hook", "other"];
 
-/// The rule-shaped key of a permission prompt: `Bash(<argv0> <sub>)` for
-/// Bash (the subcommand only when it is a word, not a flag or a path),
-/// else the tool name.
-pub fn permission_key(tool: &str, command: Option<&str>) -> String {
-    if tool != "Bash" {
-        return tool.to_string();
-    }
-    let Some(cmd) = command else {
-        return "Bash".to_string();
-    };
+/// `<argv0> <sub>` of a command; the subcommand only when it is a word, not a
+/// flag or a path. The shape of a shape is the shape itself.
+pub fn command_shape(cmd: &str) -> String {
     let mut words = cmd.split_whitespace();
     let argv0 = words.next().unwrap_or("");
     let sub = words
@@ -160,10 +153,23 @@ pub fn permission_key(tool: &str, command: Option<&str>) -> String {
         .filter(|w| !w.starts_with('-') && !w.contains('/') && !w.contains('=') && w.len() <= 20)
         .map(|w| format!(" {w}"))
         .unwrap_or_default();
-    if argv0.is_empty() {
+    format!("{argv0}{sub}")
+}
+
+/// The rule-shaped key of a permission prompt: `Bash(<command shape>)` for
+/// Bash, else the tool name.
+pub fn permission_key(tool: &str, command: Option<&str>) -> String {
+    if tool != "Bash" {
+        return tool.to_string();
+    }
+    let Some(cmd) = command else {
+        return "Bash".to_string();
+    };
+    let shape = command_shape(cmd);
+    if shape.is_empty() {
         "Bash".to_string()
     } else {
-        format!("Bash({argv0}{sub})")
+        format!("Bash({shape})")
     }
 }
 

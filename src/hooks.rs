@@ -65,8 +65,11 @@ pub const NEVER: &[&str] = &[
     "FileChanged",
 ];
 
-/// Bound on a command's text, where one is kept.
-const COMMAND_CHARS: usize = 200;
+/// How much of a command its row shows.
+const COMMAND_CHARS: usize = 60;
+/// A suggested permission rule longer than this is a whole command, not a
+/// shape worth allowing; the coach then builds the rule from the prefix.
+const RULE_CHARS: usize = 60;
 
 pub const HOOK_COMMAND: &str = "cctop hook";
 /// Spool files untouched for longer than this are deleted by the daily
@@ -223,8 +226,11 @@ fn facts(event: &str, tool_name: Option<&str>, raw: &Map<String, Value>) -> Map<
             }
         }
         "PermissionRequest" => {
-            if let Some(cmd) = command().or_else(|| raw.get("command")?.as_str()) {
-                out.insert("command".into(), clip(cmd, COMMAND_CHARS).into());
+            // Only the shape of a Bash command names the prompt.
+            let cmd = command().or_else(|| raw.get("command")?.as_str());
+            if let Some(cmd) = cmd.filter(|_| tool_name == Some("Bash")) {
+                let shape = crate::ui::state::command_shape(cmd);
+                out.insert("command".into(), shape.into());
             }
             let suggested = raw.get("permission_suggestions").and_then(Value::as_array);
             if let Some(suggested) = suggested {
@@ -318,15 +324,16 @@ fn background_task(task: &Value) -> Value {
     if let Some(d) = task.get("description") {
         let d = clip(d.as_str().unwrap_or_default(), 60);
         out.insert("description".into(), d.into());
-    }
-    if let Some(cmd) = task.get("command").and_then(Value::as_str) {
+    } else if let Some(cmd) = task.get("command").and_then(Value::as_str) {
         out.insert("command".into(), clip(cmd, COMMAND_CHARS).into());
     }
     Value::Object(out)
 }
 
-/// The rules an `addRules` suggestion would add, whole: the coach offers them
-/// as they are. `None` for every other suggestion.
+/// The rules an `addRules` suggestion would add: the coach offers them as they
+/// are, so each stays whole or, when it is too long, goes as a whole. Without
+/// its content it would allow the tool for everything. `None` for every other
+/// suggestion.
 fn added_rules(suggestion: &Value) -> Option<Value> {
     let rules = suggestion.get("rules")?.as_array()?;
     if suggestion.get("type")?.as_str()? != "addRules" {
@@ -341,7 +348,11 @@ fn added_rules(suggestion: &Value) -> Option<Value> {
         }
         Value::Object(out)
     };
-    let rules: Vec<Value> = rules.iter().map(rule).collect();
+    let short = |r: &&Value| {
+        let content = r.get("ruleContent").and_then(Value::as_str);
+        content.is_none_or(|c| c.chars().count() <= RULE_CHARS)
+    };
+    let rules: Vec<Value> = rules.iter().filter(short).map(rule).collect();
     Some(json!({ "type": "addRules", "rules": rules }))
 }
 
@@ -885,7 +896,7 @@ mod tests {
                 .unwrap()
                 .chars()
                 .count(),
-            200
+            60
         );
         assert_eq!(ev.payload["tool_input"].as_object().unwrap().len(), 1);
         assert_eq!(ev.payload["command_name"], "review");
@@ -953,14 +964,9 @@ mod tests {
             ev.payload["last_assistant_message_ends_with_question"],
             false
         );
-        assert_eq!(
-            ev.payload["background_tasks"][0]["command"]
-                .as_str()
-                .unwrap()
-                .chars()
-                .count(),
-            200
-        );
+        let task = &ev.payload["background_tasks"][0];
+        assert_eq!(task["description"], "builds");
+        assert!(task.get("command").is_none());
         let ev = HookEvent::from_stdin(1, serde_json::json!({
             "session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Agent","tool_use_id":"t","tool_input":{"prompt":"go","subagent_type":"Explore"},"tool_response":{"content":"long text","resolvedModel":"claude-haiku-4-5-20251001","totalToolUseCount":9,"usage":{"input_tokens":1},"toolStats":{"Read":4}}
         })).unwrap();
@@ -974,7 +980,7 @@ mod tests {
         let ev = HookEvent::from_stdin(1, serde_json::json!({
             "session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"gh api repos/x"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"gh api:*"}]}]
         })).unwrap();
-        assert_eq!(ev.payload["command"], "gh api repos/x");
+        assert_eq!(ev.payload["command"], "gh api");
         assert_eq!(
             ev.payload["permission_suggestions"][0]["rules"][0]["ruleContent"],
             "gh api:*"
@@ -1113,6 +1119,72 @@ mod tests {
         }
     }
 
+    fn payload(v: Value) -> Value {
+        let ev = HookEvent::from_stdin(1, v).unwrap();
+        assert_eq!(ev.cleaned(), ev);
+        ev.payload
+    }
+
+    #[test]
+    fn a_permission_prompt_keeps_the_shape_of_its_command() {
+        for (tool, command, kept) in [
+            ("Bash", "gh api repos/x -f body=SECRET", Some("gh api")),
+            ("Bash", "curl --token=SECRET https://x", Some("curl")),
+            ("Bash", "", Some("")),
+            ("PowerShell", "Get-Item SECRET", None),
+        ] {
+            let p = payload(serde_json::json!({
+                "session_id": "s", "hook_event_name": "PermissionRequest",
+                "tool_name": tool, "tool_input": {"command": command}
+            }));
+            let stored = p.get("command").and_then(Value::as_str);
+            assert_eq!(stored, kept, "{command}");
+            assert_eq!(
+                crate::ui::state::permission_key(tool, stored),
+                crate::ui::state::permission_key(tool, Some(command)),
+            );
+        }
+    }
+
+    #[test]
+    fn a_shown_command_is_kept_as_long_as_its_row() {
+        let long = "é".repeat(500);
+        let row = clip(&long, 60);
+        let p = payload(serde_json::json!({
+            "session_id": "s", "hook_event_name": "PreSkillShellCommand",
+            "tool_input": {"command": long}
+        }));
+        assert_eq!(p["tool_input"]["command"], row.as_str());
+        let p = payload(serde_json::json!({
+            "session_id": "s", "hook_event_name": "Stop",
+            "background_tasks": [
+                {"id": "a", "command": long},
+                {"id": "b", "command": long, "description": "build"}
+            ]
+        }));
+        assert_eq!(p["background_tasks"][0]["command"], row.as_str());
+        // The description is shown, so nothing reads this command.
+        assert!(p["background_tasks"][1].get("command").is_none());
+    }
+
+    #[test]
+    fn a_suggested_rule_is_kept_whole_or_not_at_all() {
+        let rule = |content: &str| {
+            let p = payload(serde_json::json!({
+                "session_id": "s", "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                "permission_suggestions": [{"type": "addRules", "rules": [
+                    {"toolName": "Bash", "ruleContent": content}, {"toolName": "Read"}
+                ]}]
+            }));
+            p["permission_suggestions"][0]["rules"].clone()
+        };
+        let short = "x".repeat(RULE_CHARS);
+        assert_eq!(rule(&short)[0]["ruleContent"], short.as_str());
+        // Without its content it would read as a bare `Bash`, which allows all.
+        let long = "x".repeat(RULE_CHARS + 1);
+        assert_eq!(rule(&long), serde_json::json!([{"toolName": "Read"}]));
+    }
+
     /// One event of every kind as v0.11.0 wrote it, from `t0` on: the payload
     /// with everything its list of known fields let through.
     fn old_events(t0: i64) -> Vec<HookEvent> {
@@ -1189,7 +1261,7 @@ mod tests {
             let clean = ev.cleaned();
             assert_eq!(clean.cleaned(), clean, "{}", ev.event);
             let line = serde_json::to_string(&clean).unwrap();
-            let beyond_any_cut = "prose ".repeat(COMMAND_CHARS / 6 + 1);
+            let beyond_any_cut = "prose ".repeat(80 / 6 + 1);
             assert!(!line.contains(&beyond_any_cut), "{}: {line}", ev.event);
         }
     }
@@ -1222,6 +1294,13 @@ mod tests {
                     crate::query::tools(&s),
                     crate::query::coach(&s, None),
                     crate::query::events(&s, None),
+                    crate::query::advice(&s),
+                    crate::query::overview(&s, 60),
+                    crate::query::ledger_json(&s, None),
+                    crate::query::files(&s),
+                    crate::query::agents(&s),
+                    crate::query::prefix(&s),
+                    crate::query::sources(&s),
                     Value::String(format!("{:?} {:?}", s.session, s.tasks)),
                 ]
             };
