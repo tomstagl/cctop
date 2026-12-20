@@ -4,7 +4,7 @@
 // the engine's stats when the query does not list it yet), then the five
 // calls that put the most into the context (`top_ctx`).
 import type { RenderElement } from 'claude-code';
-import { formatTokens, percentile, type Model } from '../model';
+import { failedBeforeAnswer, formatTokens, percentile, type Model } from '../model';
 import { DASH, at, formatDuration, formatShortMs, mark, measured, stringAt, tokensOf, type Measured } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { MAX_ROWS, bodyWidth, line, panel, row, type Cell, type FrameRow } from './table';
@@ -142,7 +142,10 @@ export function renderTools(model: Model, el: ViewElements, columns: number, now
   const tools = toolRows(model, now).slice(0, MAX_ROWS - 2 - TOP_CTX);
   const top = topCtx(model);
   const rows: FrameRow[] = [row(HEADER, inner)];
-  if (tools.length === 0) rows.push(line('no tool calls yet'));
+  // The running tool is the engine's, not the query's: a failed query still says so.
+  const failed = failedBeforeAnswer(model, 'tools');
+  if (failed !== null) rows.push(line(failed));
+  else if (tools.length === 0) rows.push(line('no tool calls yet'));
   for (const r of tools) rows.push(row(toolCells(r), inner, 'tool_calls'));
   for (const s of skillShellRows(model)) rows.push(line(s));
   if (top.length > 0) rows.push(line('top ctx'));

@@ -115,8 +115,11 @@ export type Model = {
   // `query.summary`; every other figure (tokens & cost breakdown, burn rate,
   // tools, files, agents, advice, events) comes from the query JSON alone.
   query: QueryData;
-  /** When the last tick in which every called verb parsed ended; null before one. */
+  /** When the last tick in which a verb answered ended; null before one. */
   queryAt: number | null;
+  /** Why each verb's last query failed, until it answers again: the footer
+   * names it, and its view says so instead of drawing an empty answer. */
+  queryErrors: Partial<Record<QueryVerb, string>>;
   /** The verbs `cctop query --help` lists; null until the poller has read it. */
   verbs: readonly QueryVerb[] | null;
   /** Whether the binary answers several verbs over one load (`cctop query round`). */
@@ -203,8 +206,10 @@ export type Action =
   | { type: 'charts.probe'; probe: Probe; fix?: string }
   | { type: 'verbs'; verbs: readonly QueryVerb[]; isRoundSupported: boolean }
   | { type: 'query'; verb: QueryVerb; data: unknown }
+  // A verb's query failed (a non-zero exit, unparsable JSON, its entry in a round's `errors`).
+  | { type: 'query.failed'; verb: QueryVerb; error: string }
   | { type: 'round'; answers: QueryData }
-  // One poller tick ended; `ok` when every verb it called parsed.
+  // One poller tick ended; `ok` when a verb it called answered.
   | { type: 'tick'; at: number; ok: boolean }
   | { type: 'stale'; stale: boolean }
   // The engine asked for the pane's tree: it is being drawn, here and this wide.
@@ -260,6 +265,7 @@ export function initialModel(): Model {
     agentLimits: null,
     query: {},
     queryAt: null,
+    queryErrors: {},
     verbs: null,
     isRoundSupported: false,
     view: 'overview',
@@ -414,6 +420,7 @@ export function reduce(model: Model, action: Action): Model {
         compactions: 0,
         query: {},
         queryAt: null,
+        queryErrors: {},
         stale: false,
         contextHistory: [],
         coachToasted: null,
@@ -430,9 +437,11 @@ export function reduce(model: Model, action: Action): Model {
     case 'verbs':
       return { ...model, verbs: action.verbs, isRoundSupported: action.isRoundSupported };
     case 'query':
-      return { ...model, query: { ...model.query, [action.verb]: action.data } };
+      return { ...model, query: { ...model.query, [action.verb]: action.data }, queryErrors: without(model.queryErrors, [action.verb]) };
     case 'round':
-      return { ...model, query: { ...model.query, ...action.answers } };
+      return { ...model, query: { ...model.query, ...action.answers }, queryErrors: without(model.queryErrors, Object.keys(action.answers) as QueryVerb[]) };
+    case 'query.failed':
+      return model.queryErrors[action.verb] === action.error ? model : { ...model, queryErrors: { ...model.queryErrors, [action.verb]: action.error } };
     case 'tick':
       return action.ok ? { ...model, queryAt: action.at } : model;
     case 'stale':
@@ -522,6 +531,30 @@ export function overviewShown(model: Model): boolean {
 /** Whether `verb` may be polled: unknown until `--help` is read, then as listed. */
 export function isSupported(model: Model, verb: QueryVerb): boolean {
   return model.verbs === null || model.verbs.includes(verb);
+}
+
+// `errors` without `verbs`: the same object when none of them is in it.
+function without(errors: Partial<Record<QueryVerb, string>>, verbs: readonly QueryVerb[]): Partial<Record<QueryVerb, string>> {
+  if (!verbs.some((verb) => verb in errors)) return errors;
+  const out = { ...errors };
+  for (const verb of verbs) delete out[verb];
+  return out;
+}
+
+/** The verbs whose last query failed, in poll order, each with the first line of its error. */
+export function failedVerbs(model: Model): { verb: QueryVerb; error: string }[] {
+  return QUERY_VERBS.flatMap((verb) => {
+    const error = model.queryErrors[verb];
+    return error === undefined ? [] : [{ verb, error: error.split('\n')[0] ?? '' }];
+  });
+}
+
+/**
+ * What a view draws in place of `verb`'s answer when its query failed before
+ * it ever answered (an earlier answer is kept and drawn); null otherwise.
+ */
+export function failedBeforeAnswer(model: Model, verb: QueryVerb): string | null {
+  return model.query[verb] === undefined && model.queryErrors[verb] !== undefined ? `cctop query ${verb} failed` : null;
 }
 
 /** The verbs this binary lacks, for the sections that read `UNSUPPORTED`. */

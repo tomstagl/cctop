@@ -13,7 +13,7 @@
 // needs (FR-16). Inline placement (the classic renderer's few rows above the
 // prompt) is the strip: the status line, the coach's L1 line, the act line.
 import type { ElementTable, RenderElement } from 'claude-code';
-import { TESTED_WITH, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
+import { TESTED_WITH, failedBeforeAnswer, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
 import { DASH, at, formatDuration, isMissing, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
 import { PALETTE, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
@@ -514,7 +514,7 @@ function overviewBody(model: Model, el: ViewElements, columns: number, buttons: 
   if (o === null) {
     // Drawn only when the binary has the verb (an older one draws the
     // dashboard's context rows instead): until it answers, a wait.
-    const text = 'waiting for cctop query overview…';
+    const text = failedBeforeAnswer(model, 'overview') ?? 'waiting for cctop query overview…';
     return (
       <Box flexDirection="column">
         {textRow([dim(` ${text}`)], el, 'body_context')}
@@ -605,7 +605,7 @@ export function renderOverview(
     const usage = engineUsageLine(model, now);
     if (usage !== null) body.push(textRow(fit(usage, columns), el, 'context_size'));
     const schema = schemaOf(model.query.dashboard);
-    const text = schema !== null && schema !== SCHEMA ? schemaMismatch(schema) : model.binary === 'missing' ? NEEDS_BINARY : 'waiting for cctop query dashboard…';
+    const text = schema !== null && schema !== SCHEMA ? schemaMismatch(schema) : model.binary === 'missing' ? NEEDS_BINARY : (failedBeforeAnswer(model, 'dashboard') ?? 'waiting for cctop query dashboard…');
     body.push(textRow([dim(` ${text}`)], el, 'advice_saving'));
     return <Box flexDirection="column">{body}</Box>;
   }

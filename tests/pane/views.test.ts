@@ -454,6 +454,28 @@ test('files: lines ± when git knows them and the re-read marker', () => {
   assert.deepEqual(rows('files', build({ query: { files: [] } }), 50).slice(1), ['no files touched yet']);
 });
 
+test('a verb that failed before its first answer: its view says so, not that there is nothing', () => {
+  const failed = (verb: QueryVerb, view: View, query: Partial<Record<QueryVerb, unknown>> = {}) => {
+    const model = reduce({ ...build({ query }), view }, { type: 'query.failed', verb, error: 'exit 1: boom' });
+    return { ...model, query: Object.fromEntries(Object.entries(model.query).filter(([v]) => v !== verb)) };
+  };
+  const text = (verb: QueryVerb) => `cctop query ${verb} failed`;
+  const files = rawRows('files', failed('files', 'files'), 60);
+  has(files, text('files'));
+  assert.ok(!files.some((r) => r.includes('no files touched yet') || r.includes('0 touched')), JSON.stringify(files));
+  const events = rawRows('events', failed('events', 'events'), 60);
+  has(events, text('events'));
+  assert.ok(!events.some((r) => r.includes('no events yet')), JSON.stringify(events));
+  const tools = rows('tools', failed('tools', 'tools'), 60);
+  has(tools, text('tools'));
+  assert.ok(!tools.some((r) => r.includes('no tool calls yet')), JSON.stringify(tools));
+  has(rows('agents', failed('agents', 'agents'), 60), text('agents'));
+  has(rows('advisor', failed('advice', 'advisor'), 60), text('advice'));
+  // With an earlier answer the view keeps it; the footer names the failure.
+  const kept = reduce(build(), { type: 'query.failed', verb: 'files', error: 'exit 1: boom' });
+  has(rows('files', kept, 80), /fc57f7\.rs\s+R×1/);
+});
+
 test('events: kinds carry the TUI colours', () => {
   const data = [
     { at_ms: T0, kind: 'tool', text: 'Read x ▶' },

@@ -3,7 +3,7 @@
 // cut), touches as `R×n E×n W×n`, lines added and removed when git knows
 // them, and a `re-read ⚠` marker on a file read again without a change.
 import type { RenderElement } from 'claude-code';
-import type { Model } from '../model';
+import { failedBeforeAnswer, type Model } from '../model';
 import { DASH, at, measured, stringAt } from './format';
 import { NEEDS_BINARY, type ViewElements } from './overview';
 import { MAX_ROWS, bodyWidth, line, panel, row, type Cell, type FrameRow } from './table';
@@ -53,8 +53,10 @@ const HEADER: Cell[] = [
 
 export function renderFiles(model: Model, el: ViewElements, columns: number): RenderElement {
   const all = Array.isArray(model.query.files) ? model.query.files : [];
-  const p = { hotkey: '7', title: 'Files', summary: model.binary === 'missing' ? undefined : `${all.length} touched` };
+  const failed = failedBeforeAnswer(model, 'files');
+  const p = { hotkey: '7', title: 'Files', summary: model.binary === 'missing' || failed !== null ? undefined : `${all.length} touched` };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY, { key: 'file_touches' })], columns, el);
+  if (failed !== null) return panel(p, [line(failed, { key: 'file_touches' })], columns, el);
   const inner = bodyWidth(columns);
   const files = all.slice(0, MAX_ROWS - 1);
   const rows: FrameRow[] = [row(HEADER, inner)];

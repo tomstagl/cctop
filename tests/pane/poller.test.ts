@@ -218,8 +218,14 @@ test('one failing verb keeps its previous data; the others of the round are appl
   await poller.tick();
   assert.equal(model().query.tools, tools, 'the same object: not replaced');
   assert.notEqual(model().query.files, files, 'a new answer');
-  assert.equal(model().queryAt, T0, 'a round with a failure is not a successful one');
+  assert.deepEqual(model().queryErrors, { tools: 'panicked' }, 'the failed verb is named in the model');
+  assert.equal(model().queryAt, T0 + 5000, 'the others answered: the round counts for them');
   assert.deepEqual($.ui.logs.filter((l) => l.includes('failed')), ['cctop: query tools failed: panicked'], 'logged once');
+  await advance(40000);
+  assert.equal(model().stale, false, 'eight verbs answering are not stale');
+  $.process.script[roundKey(POLLED)] = roundAnswer(POLLED);
+  await poller.tick();
+  assert.deepEqual(model().queryErrors, {}, 'an answer clears the failure');
 });
 
 test('a round that fails as a whole keeps every figure, is logged once and is not asked verb by verb', async () => {
@@ -298,18 +304,28 @@ test('a failed or non-JSON call keeps the previous data; stale after 30 s of fai
   await advance(10000);
   assert.deepEqual(model().query.summary, summary, 'non-JSON keeps the previous summary');
   assert.deepEqual(model().query.tools, tools, 'a non-zero exit keeps the previous tools');
-  assert.equal(model().queryAt, T0, 'a tick with a failure is not a successful one');
-  assert.equal(model().stale, false, 'not stale yet');
+  assert.deepEqual(Object.keys(model().queryErrors).sort(), ['files', 'summary', 'tools'], 'each failed verb is named');
+  assert.equal(model().queryErrors.tools, 'exit 2: no such session');
+  assert.equal(model().queryErrors.files, 'spawn failed');
+  assert.equal(model().queryAt, T0 + 10000, 'the other verbs answered');
+  await advance(30000);
+  assert.equal(model().stale, false, 'not stale while other verbs answer');
+  assert.equal($.ui.logs.filter((l) => l.includes('query summary failed')).length, 1, 'each failure logged once');
+
+  // Every verb fails: stale 30 s after the last answer.
+  for (const verb of QUERY_FIXTURES) scripts[`cctop query ${verb} --session ${SESSION} --surface pane`] = new Error('spawn failed');
+  await advance(10000);
+  assert.equal(model().queryAt, T0 + 40000, 'the last tick in which a verb answered');
   await advance(20000);
   assert.equal(model().stale, false, 'exactly 30 s is not older than 30 s');
   await advance(10000);
-  assert.equal(model().stale, true, 'stale once the last success is older than 30 s');
-  assert.equal($.ui.logs.filter((l) => l.includes('query summary failed')).length, 1, 'each failure logged once');
+  assert.equal(model().stale, true, 'stale once the last answer is older than 30 s');
 
   Object.assign(scripts, binaryScripts());
   await advance(10000);
-  assert.equal(model().stale, false, 'a full success clears stale');
-  assert.equal(model().queryAt, T0 + 50000);
+  assert.equal(model().stale, false, 'a success clears stale');
+  assert.equal(model().queryAt, T0 + 90000);
+  assert.deepEqual(model().queryErrors, {}, 'and the failures');
 });
 
 test('an unsupported verb is never called', async () => {
@@ -438,6 +454,22 @@ test('the pane names each unsupported verb', async () => {
   const rows = await render(80);
   assert.ok(rows.some((r) => r === 'advice: unsupported by this cctop version'), JSON.stringify(rows));
   assert.ok(!rows.some((r) => r.startsWith('events:')));
+});
+
+test('a failed verb is named under the view, and a pane whose other verbs answer is not stale', async () => {
+  const scripts = binaryScripts();
+  scripts[`cctop query files --session ${SESSION} --surface pane`] = { exitCode: 1, stdout: '', stderr: 'cctop: injected\nsecond line', isStdoutTruncated: false, isStderrTruncated: false };
+  const { $, start, open, render } = bootHooks(scripts);
+  await start();
+  await settle();
+  await open();
+  await settle();
+  $.clock.tick(40000);
+  await settle();
+  const rows = await render(80);
+  assert.ok(rows.some((r) => r === 'files: query failed · exit 1: cctop: injected'), JSON.stringify(rows));
+  assert.ok(!rows.some((r) => r.includes('stale')), JSON.stringify(rows));
+  assert.ok(!rows.some((r) => r.startsWith('summary:')));
 });
 
 // Issue #2: `/clear` gives the session a new id under the running pane, the

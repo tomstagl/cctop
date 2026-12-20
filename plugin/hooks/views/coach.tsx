@@ -19,7 +19,7 @@
 // settings file is only opened, and "press Esc to stop the turn" is a step
 // the person takes.
 import type { ElementTable, RenderElement } from 'claude-code';
-import type { Model } from '../model';
+import { failedBeforeAnswer, type Model } from '../model';
 import { at, formatAgo, formatTokensTui, stringAt } from './format';
 import { ACCENT, BUTTON_GAP, CRIT, OK, WARN, buttonWidth, clip, dim, lineWidth, pad, seg, textRow, width, type FrameButton, type Line, type Seg } from './frame';
 import { NEEDS_BINARY, dashboardOf, type ViewElements } from './overview';
@@ -701,7 +701,7 @@ export function renderCoach(model: Model, el: CoachElements, columns: number, ac
   const c = coachOf(model.query.coach);
   const p = { title: 'coach', summary: c === null ? undefined : `${c.model.replace(/^claude-/, '')} · turn ${c.turn}` };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY, { key: 'advice_saving' })], columns, el);
-  if (c === null) return panel(p, [line('waiting for cctop query coach…', { key: 'advice_saving' })], columns, el);
+  if (c === null) return panel(p, [line(failedBeforeAnswer(model, 'coach') ?? 'waiting for cctop query coach…', { key: 'advice_saving' })], columns, el);
   const counter: Counter = { n: 1, hotkeys: true, said: { filled: false } };
   const footer = c.footer === '' ? [] : wrapWords(c.footer, columns).map((t) => textRow([dim(t)], el));
   return (

@@ -3,8 +3,9 @@
 // the session a tick (a binary without `round` is asked one verb after
 // another), every 2 s while busy and every 10 s otherwise. A verb the binary
 // lacks (per `cctop query --help`, read once) is never called; a failed or
-// unparsable answer keeps the verb's previous JSON, and the model
-// turns `stale` once no tick has fully succeeded for 30 s. It also follows
+// unparsable answer keeps the verb's previous JSON and is named in the model
+// (`queryErrors`) until the verb answers again, and the model turns `stale`
+// once no verb has answered for 30 s. It also follows
 // the session id (`sync`): `/clear` rotates it under the running pane.
 //
 // The poller never sees `$` itself: `claude plugin validate` follows `$` only
@@ -208,11 +209,14 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   // exactly which transcript to read, the id is looked up in the registry.
   const queryKey = (sessionId: string): string => getModel().sessionFacts?.transcriptPath || sessionId;
 
-  // Logs a failure once until `name` succeeds again.
-  const failed = (name: string, err: unknown): void => {
+  // Logs a failure once until `name` succeeds again; a verb's is also
+  // named in the model, which its view and the footer draw.
+  const failed = (name: QueryVerb | 'round', err: unknown): void => {
+    const error = err instanceof Error ? err.message : String(err);
+    if (name !== 'round') dispatch({ type: 'query.failed', verb: name, error });
     if (failing.has(name)) return;
     failing.add(name);
-    $.ui.log(`cctop: query ${name} failed: ${err instanceof Error ? err.message : String(err)}`);
+    $.ui.log(`cctop: query ${name} failed: ${error}`);
   };
 
   // `gen`: the generation the round began in (a round's later queries are
@@ -240,14 +244,16 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       failing.delete(verb);
       return true;
     } catch (err) {
-      failed(verb, err);
+      // A spawn that failed for a session, a start or an answer since
+      // replaced says nothing of the verb now.
+      if (getModel().sessionId === sessionId && generation === gen && seq >= (applied.get(verb) ?? 0)) failed(verb, err);
       return false;
     }
   };
 
   // Every verb of a round from one process, so the binary loads the session
   // once; the answers land together. A verb that failed keeps its previous
-  // JSON and leaves the others standing.
+  // JSON and leaves the others standing. Resolves to whether a verb answered.
   const queryRound = async (verbs: readonly QueryVerb[], sessionId: string): Promise<boolean> => {
     asked += 1;
     const seq = asked;
@@ -266,13 +272,14 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}: ${result.stderr.trim()}`);
       const round = JSON.parse(result.stdout) as { answers: QueryData; errors: Partial<Record<QueryVerb, string>> };
       const answers: QueryData = {};
-      let ok = true;
+      let ok = false;
       for (const verb of verbs) {
         if (!(verb in round.answers)) {
-          ok = false;
-          failed(verb, round.errors[verb] ?? 'no answer');
+          // Not when a newer answer (a `queryNow`) landed meanwhile.
+          if (seq >= (applied.get(verb) ?? 0)) failed(verb, round.errors[verb] ?? 'no answer');
           continue;
         }
+        ok = true;
         failing.delete(verb);
         if (seq < (applied.get(verb) ?? 0)) continue;
         applied.set(verb, seq);
@@ -333,12 +340,14 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         // The overview's charts are read only while body 1 shows them.
         (!SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model)),
     );
-    let ok = wanted.length > 0;
-    if (ok && model.isRoundSupported) ok = await queryRound(wanted, sessionId);
+    // A tick counts when a verb answered: a verb that failed is named on
+    // its own, and the pane is stale only once none answers.
+    let ok = false;
+    if (wanted.length > 0 && model.isRoundSupported) ok = await queryRound(wanted, sessionId);
     else {
       for (const verb of wanted) {
         if (generation !== gen) return;
-        if (!(await query(verb, sessionId, gen))) ok = false;
+        if (await query(verb, sessionId, gen)) ok = true;
       }
     }
     if (generation !== gen) return;

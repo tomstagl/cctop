@@ -10,7 +10,7 @@
 // `detail` (or `detail_narrow` below 116 body columns), verbatim, under a
 // `back` Button (workflows PRD §4.4).
 import type { ElementTable, RenderElement } from 'claude-code';
-import type { Model } from '../model';
+import { failedBeforeAnswer, type Model } from '../model';
 import { DASH, at, formatBytes, formatDuration, formatUsd, isMissing, measured, stringAt, tokensOf } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { mapAgents, type AgentRow } from '../agentmap';
@@ -235,6 +235,8 @@ export function renderAgents(model: Model, el: ViewElements, columns: number, no
   const data = model.query.agents;
   const p = { hotkey: '6', title: 'Agents & MCP', summary: model.binary === 'missing' ? undefined : agentsSummary(data, bodyWidth(columns)) };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY, { key: 'agent_state' })], columns, el);
+  const failed = failedBeforeAnswer(model, 'agents');
+  if (failed !== null) return panel({ ...p, summary: undefined }, [line(failed, { key: 'agent_state' })], columns, el);
   const inner = bodyWidth(columns);
   const fel = actions?.el ?? el;
   // The runs the query drew a row for; an older binary's entry without one

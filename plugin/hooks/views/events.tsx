@@ -2,7 +2,7 @@
 // text`, oldest first so the newest is at the bottom, the kind coloured as
 // the TUI does (tool ok, hook/agent accent, api crit, the rest warn).
 import type { RenderElement } from 'claude-code';
-import type { Model } from '../model';
+import { failedBeforeAnswer, type Model } from '../model';
 import { at, stringAt } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { bodyWidth, line, panel, row, type Cell, type FrameRow } from './table';
@@ -40,8 +40,10 @@ function eventCells(e: unknown): Cell[] {
 
 export function renderEvents(model: Model, el: ViewElements, columns: number): RenderElement {
   const all = Array.isArray(model.query.events) ? model.query.events : [];
-  const p = { hotkey: '8', title: 'Events', summary: model.binary === 'missing' ? undefined : String(all.length) };
+  const failed = failedBeforeAnswer(model, 'events');
+  const p = { hotkey: '8', title: 'Events', summary: model.binary === 'missing' || failed !== null ? undefined : String(all.length) };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY)], columns, el);
+  if (failed !== null) return panel(p, [line(failed)], columns, el);
   const inner = bodyWidth(columns);
   const events = all.slice(-EVENT_ROWS);
   const rows: FrameRow[] = events.length === 0 ? [line('no events yet')] : events.map((e) => row(eventCells(e), inner));

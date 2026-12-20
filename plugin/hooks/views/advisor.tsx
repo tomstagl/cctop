@@ -5,7 +5,7 @@
 // explanation, each wrapped by word into one truncating Text per line.
 // Snoozed rules and the engine's session mode close the frame.
 import type { RenderElement } from 'claude-code';
-import type { Model } from '../model';
+import { failedBeforeAnswer, type Model } from '../model';
 import { DASH, at, stringAt } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { bodyWidth, line, panel, row, wrapWords, type Cell, type FrameRow } from './table';
@@ -97,7 +97,7 @@ export function renderAdvisor(model: Model, el: ViewElements, columns: number): 
     summary: model.binary === 'missing' ? undefined : items.length === 0 ? (snoozedTail === '' ? undefined : snoozedTail.slice(3)) : `1 of ${items.length}${snoozedTail}`,
   };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY, { key: 'advice_saving' })], columns, el);
-  if (items.length === 0) return panel(p, [line(EMPTY, { key: 'advice_saving' })], columns, el);
+  if (items.length === 0) return panel(p, [line(failedBeforeAnswer(model, 'advice') ?? EMPTY, { key: 'advice_saving' })], columns, el);
   const inner = bodyWidth(columns);
   const rows: FrameRow[] = [];
   items.forEach((a, i) => {

@@ -17,6 +17,7 @@ import {
   turnRunning,
   unsupportedVerbs,
   UNSUPPORTED,
+  failedVerbs,
   TESTED_WITH,
   type Action,
   type Binary,
@@ -1373,6 +1374,11 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
       {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), ...(charts ? { charts } : {}) })}
       {model.binary === 'missing' && <Text wrap="truncate">{INSTALL_HINT}</Text>}
       {model.stale && <Text wrap="truncate">cctop query stale</Text>}
+      {failedVerbs(model).map(({ verb, error }) => (
+        <Text key={`failed-${verb}`} wrap="truncate">
+          {verb}: query failed · {error}
+        </Text>
+      ))}
       {unsupportedVerbs(model).map((verb) => (
         <Text key={verb} wrap="truncate">
           {verb}: {UNSUPPORTED}
