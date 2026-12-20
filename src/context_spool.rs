@@ -129,7 +129,7 @@ pub fn path_in(home: &std::path::Path, session_id: &str) -> PathBuf {
 
 /// Delete context spools untouched for longer than the hook spools'
 /// [`crate::hooks::PRUNE_AFTER_MS`]: one file per session, never read again
-/// once its session is over.
+/// once its session is over. Called by the daily [`crate::spool_sweep`].
 pub fn prune(home: &std::path::Path, now_ms: i64) -> usize {
     crate::hooks::prune_dir(&home.join("context"), now_ms)
 }

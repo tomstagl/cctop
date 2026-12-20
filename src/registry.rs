@@ -1,6 +1,7 @@
 //! Session registry: `~/.claude/sessions/<pid>.json`, one file per running
 //! Claude Code process. Read-only.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -104,6 +105,29 @@ pub fn list(dir: &Path) -> Vec<Session> {
     sessions
 }
 
+/// The ids of the sessions a running process holds, over several registries.
+/// A missing folder holds none.
+pub fn live_ids_in(dirs: &[PathBuf]) -> HashSet<String> {
+    dirs.iter()
+        .flat_map(|d| list(d))
+        .filter(Session::is_alive)
+        .map(|s| s.session_id)
+        .collect()
+}
+
+/// [`live_ids_in`] the default registry and the one under `CLAUDE_CONFIG_DIR`,
+/// which a hook inherits from its session.
+pub fn live_ids() -> HashSet<String> {
+    let configured =
+        std::env::var_os("CLAUDE_CONFIG_DIR").map(|d| PathBuf::from(d).join("sessions"));
+    live_ids_in(
+        &default_dir()
+            .into_iter()
+            .chain(configured)
+            .collect::<Vec<_>>(),
+    )
+}
+
 fn read_one(path: &Path) -> anyhow::Result<Session> {
     let text = std::fs::read_to_string(path)?;
     let mut s: Session = serde_json::from_str(&text)?;
@@ -170,5 +194,19 @@ mod tests {
     #[test]
     fn missing_dir_is_empty() {
         assert!(list(Path::new("/nonexistent/cctop-sessions")).is_empty());
+    }
+
+    #[test]
+    fn live_ids_reads_every_folder_and_skips_the_dead() {
+        let dir = std::env::temp_dir().join(format!("cctop-live-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = serde_json::json!({"pid": std::process::id(), "sessionId": "mine", "cwd": "/x"});
+        std::fs::write(dir.join("1.json"), own.to_string()).unwrap();
+        let dead = list(&fixtures()).into_iter().find(|s| s.name == "old-1");
+        let ids = live_ids_in(&[fixtures(), dir.clone(), dir.join("missing")]);
+        assert!(ids.contains("mine"));
+        assert!(!ids.contains(&dead.unwrap().session_id));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

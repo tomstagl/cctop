@@ -1,0 +1,299 @@
+//! The daily sweep over `~/.cctop/events`. An older cctop stored tool inputs
+//! and results there; spools of ended sessions are rewritten without them.
+//! Old spools are deleted.
+//!
+//! A spool of a running session stays as it is, whatever its age: its hooks
+//! append to it. It is cleaned by the first sweep after the session's end.
+
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::Path;
+use std::time::SystemTime;
+
+use crate::hooks::{age_ms, parse_line, spool_dir, PRUNE_AFTER_MS};
+
+/// A spool without a `SessionEnd` counts as ended after this long without an
+/// event. It protects a running session that no registry cctop knows names.
+const QUIET_MS: i64 = 10 * 60 * 1000;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Swept {
+    pub pruned: usize,
+    pub cleaned: usize,
+}
+
+/// Delete what is older than [`PRUNE_AFTER_MS`], clean the spools of ended
+/// sessions, leave those in `live` alone. Also prunes the pane's context
+/// spools.
+pub fn sweep(home: &Path, now_ms: i64, live: &HashSet<String>) -> Swept {
+    let mut swept = Swept {
+        pruned: crate::context_spool::prune(home, now_ms),
+        cleaned: 0,
+    };
+    let entries = std::fs::read_dir(spool_dir(home)).into_iter().flatten();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let stem = path.file_stem().and_then(|s| s.to_str());
+        if stem.is_some_and(|id| live.contains(id)) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let age = age_ms(&meta, now_ms);
+        if age > PRUNE_AFTER_MS {
+            swept.pruned += usize::from(std::fs::remove_file(&path).is_ok());
+            continue;
+        }
+        if path.extension().is_none_or(|x| x != "jsonl") {
+            continue;
+        }
+        let Ok(spool) = std::fs::read(&path) else {
+            continue;
+        };
+        if age < QUIET_MS && !ends_with_session_end(&spool) {
+            continue;
+        }
+        if let (Some(new), Ok(modified)) = (cleaned(&spool), meta.modified()) {
+            let done = replace_spool(&path, spool.len() as u64, modified, &new);
+            swept.cleaned += usize::from(done);
+        }
+    }
+    swept
+}
+
+fn ends_with_session_end(spool: &[u8]) -> bool {
+    let last = spool.rsplit(|&b| b == b'\n').find_map(parse_line);
+    last.is_some_and(|ev| ev.event == "SessionEnd")
+}
+
+/// The spool with every event through `HookEvent::cleaned`, line for line;
+/// `None` when nothing changes. An unreadable line becomes a blank one, so
+/// that an open reader can skip the lines it has read. The unfinished rest
+/// goes: no event will complete it.
+fn cleaned(spool: &[u8]) -> Option<Vec<u8>> {
+    let mut lines: Vec<&[u8]> = spool.split(|&b| b == b'\n').collect();
+    let rest = lines.pop().unwrap_or_default();
+    let mut changed = !rest.is_empty();
+    let mut out = Vec::with_capacity(spool.len());
+    for line in lines {
+        match parse_line(line).map(|ev| (ev.cleaned(), ev)) {
+            // Compared as events: the same number can print differently.
+            Some((clean, ev)) if clean == ev => out.extend_from_slice(line),
+            Some((clean, _)) => {
+                serde_json::to_writer(&mut out, &clean).ok()?;
+                changed = true;
+            }
+            None => changed |= !line.is_empty(),
+        }
+        out.push(b'\n');
+    }
+    changed.then_some(out)
+}
+
+/// Put `new` in the place of the spool, with its old age and permissions.
+/// False, and nothing changed, when an event arrived since `read_len` bytes
+/// were read.
+fn replace_spool(path: &Path, read_len: u64, modified: SystemTime, new: &[u8]) -> bool {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let replace = || -> std::io::Result<bool> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(new)?;
+        f.set_modified(modified)?;
+        let meta = std::fs::metadata(path)?;
+        f.set_permissions(meta.permissions())?;
+        if meta.len() != read_len {
+            return Ok(false);
+        }
+        std::fs::rename(&tmp, path)?;
+        Ok(true)
+    };
+    let done = replace().unwrap_or(false);
+    if !done {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::{record, spool_path, HookEvent, Watcher};
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    const MINUTE: Duration = Duration::from_secs(60);
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+
+    fn tmp(name: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("cctop-sweep-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(spool_dir(&home)).unwrap();
+        home
+    }
+
+    /// Two events as v0.11.0 wrote them: a tool batch in full, then `event`.
+    fn dirty(event: &str) -> String {
+        let batch = json!({"hook_event_name": "PostToolBatch", "session_id": "s1", "cwd": "/x", "tool_calls": [
+            {"tool_name": "Bash", "tool_use_id": "a", "tool_input": {"command": "SECRET"}, "tool_response": "SECRET"},
+        ]});
+        let last = json!({"hook_event_name": event, "session_id": "s1", "cwd": "/x"});
+        [("PostToolBatch", batch), (event, last)]
+            .map(|(event, payload)| {
+                json!({"at": 1, "event": event, "session_id": "s1", "payload": payload}).to_string()
+                    + "\n"
+            })
+            .concat()
+    }
+
+    /// Set the file's modification time back by `by`.
+    fn age(path: &Path, by: Duration) {
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(SystemTime::now() - by).unwrap();
+    }
+
+    fn modified(path: &Path) -> SystemTime {
+        std::fs::metadata(path).unwrap().modified().unwrap()
+    }
+
+    fn inode(path: &Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).unwrap().ino()
+    }
+
+    fn now() -> i64 {
+        let d = SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        d.unwrap().as_millis() as i64
+    }
+
+    fn live(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    const NOTHING: Swept = Swept {
+        pruned: 0,
+        cleaned: 0,
+    };
+    const ONE_CLEANED: Swept = Swept {
+        pruned: 0,
+        cleaned: 1,
+    };
+
+    #[test]
+    fn an_ended_session_is_cleaned_at_once() {
+        let home = tmp("ended");
+        let path = spool_path(&home, "s1");
+        std::fs::write(&path, dirty("SessionEnd")).unwrap();
+        let old = Watcher::new(&home, "s1").poll();
+        assert_eq!(old.len(), 2);
+        assert_eq!(sweep(&home, now(), &live(&["other"])), ONE_CLEANED);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("SECRET"));
+        let expected: Vec<HookEvent> = old.iter().map(HookEvent::cleaned).collect();
+        assert_eq!(Watcher::new(&home, "s1").poll(), expected);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_running_session_is_left_alone_until_it_ends() {
+        let home = tmp("running");
+        let path = spool_path(&home, "s1");
+        for event in ["Stop", "SessionEnd"] {
+            std::fs::write(&path, dirty(event)).unwrap();
+            for by in [Duration::ZERO, 11 * MINUTE, 8 * DAY] {
+                age(&path, by);
+                assert_eq!(sweep(&home, now(), &live(&["s1"])), NOTHING);
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), dirty(event));
+            }
+        }
+        age(&path, Duration::ZERO);
+        assert_eq!(sweep(&home, now(), &live(&[])), ONE_CLEANED);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("SECRET"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_session_without_an_end_waits_until_it_is_quiet() {
+        let home = tmp("quiet");
+        let path = spool_path(&home, "s1");
+        std::fs::write(&path, dirty("Stop")).unwrap();
+        assert_eq!(sweep(&home, now(), &live(&[])), NOTHING);
+        // A clock that was ahead says nothing about how long it is quiet.
+        let f = std::fs::File::options().write(true).open(&path).unwrap();
+        f.set_modified(SystemTime::now() + DAY).unwrap();
+        assert_eq!(sweep(&home, now(), &live(&[])), NOTHING);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), dirty("Stop"));
+        age(&path, 11 * MINUTE);
+        assert_eq!(sweep(&home, now(), &live(&[])), ONE_CLEANED);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn old_spools_are_pruned() {
+        let home = tmp("old");
+        std::fs::create_dir_all(home.join("context")).unwrap();
+        let file = |name: &str, days: u32| {
+            let path = home.join(name);
+            std::fs::write(&path, "").unwrap();
+            age(&path, days * DAY);
+            path
+        };
+        let old = ["events/s1.jsonl", "events/s1.tmp7", "context/s1.json"].map(|n| file(n, 8));
+        let young = ["events/s2.jsonl", "events/s2.tmp7", "context/s2.json"].map(|n| file(n, 6));
+        let pruned = Swept {
+            pruned: 3,
+            cleaned: 0,
+        };
+        assert_eq!(sweep(&home, now(), &live(&[])), pruned);
+        assert!(old.iter().all(|p| !p.exists()));
+        assert!(young.iter().all(|p| p.exists()));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_clean_spool_is_not_rewritten() {
+        let home = tmp("clean");
+        for event in ["PreToolUse", "SessionEnd"] {
+            let payload = json!({"session_id": "s1", "hook_event_name": event, "tool_name": "Bash",
+                "effort": {"level": "high"}, "tool_input": {"command": "ls"}});
+            record(&home, 1, payload.to_string().as_bytes()).unwrap();
+        }
+        std::fs::write(spool_path(&home, "s2"), dirty("SessionEnd")).unwrap();
+        let before = inode(&spool_path(&home, "s1"));
+        assert_eq!(sweep(&home, now(), &live(&[])), ONE_CLEANED, "only s2");
+        assert_eq!(inode(&spool_path(&home, "s1")), before);
+        assert_eq!(sweep(&home, now(), &live(&[])), NOTHING);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn cleaning_keeps_the_age_and_the_number_of_lines() {
+        let home = tmp("lines");
+        let path = spool_path(&home, "s1");
+        let text = "\nSECRET, unreadable\n".to_string() + &dirty("Stop") + "{\"at\":2,\"SECRET";
+        std::fs::write(&path, text).unwrap();
+        age(&path, 6 * DAY);
+        let before = modified(&path);
+        assert_eq!(sweep(&home, now(), &live(&[])), ONE_CLEANED);
+        assert_eq!(modified(&path), before);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("SECRET"));
+        assert!(text.starts_with("\n\n{") && text.ends_with("}\n"), "{text}");
+        assert_eq!(text.lines().count(), 4);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_spool_that_grows_during_the_sweep_is_left_alone() {
+        let home = tmp("grows");
+        let path = spool_path(&home, "s1");
+        let text = dirty("SessionEnd");
+        std::fs::write(&path, &text).unwrap();
+        let read = text.len() as u64 - 1;
+        assert!(!replace_spool(&path, read, SystemTime::now(), b"new\n"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        let files = std::fs::read_dir(spool_dir(&home)).unwrap().count();
+        assert_eq!(files, 1, "no temporary file left");
+        assert!(replace_spool(&path, read + 1, SystemTime::now(), b"new\n"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\n");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

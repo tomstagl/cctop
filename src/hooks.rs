@@ -428,17 +428,20 @@ pub fn prune_dir(dir: &Path, now_ms: i64) -> usize {
     let mut n = 0;
     for e in entries.flatten() {
         let Ok(meta) = e.metadata() else { continue };
-        let age = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| now_ms - d.as_millis() as i64)
-            .unwrap_or(0);
-        if age > PRUNE_AFTER_MS && std::fs::remove_file(e.path()).is_ok() {
+        if age_ms(&meta, now_ms) > PRUNE_AFTER_MS && std::fs::remove_file(e.path()).is_ok() {
             n += 1;
         }
     }
     n
+}
+
+/// How long ago a file was written; 0 when that is unknown.
+pub(crate) fn age_ms(meta: &std::fs::Metadata, now_ms: i64) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| now_ms - d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// Tails a session's spool by byte offset. Hooks only append to it; the
