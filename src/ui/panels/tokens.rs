@@ -341,8 +341,7 @@ impl Panel for Tokens {
                 dim,
             ));
         }
-        // The status line says the window passed 200 k: Claude Code prices
-        // the session at its long-context rates from there.
+        // The status line says the context passed 200 k tokens.
         if state.status_facts.exceeds_200k_tokens {
             l10.push(Span::styled("  >200k", state.theme.warn()));
         }
