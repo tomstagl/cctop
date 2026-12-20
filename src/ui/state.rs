@@ -2794,7 +2794,7 @@ impl State {
         let mut usd = 0.0;
         let mut any = false;
         for a in self.agents.values() {
-            if let Some(c) = pricing.estimate(&a.usage, &a.model) {
+            if let Some(c) = pricing.estimate_all(a.usages(), &a.model) {
                 usd += c;
                 any = true;
             }
@@ -3062,6 +3062,42 @@ mod tests {
             r#"{{"type":"assistant","timestamp":"{at}","message":{{"id":"m-{at}","model":"claude-opus-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":2,"cache_read_input_tokens":100000,"cache_creation_input_tokens":{cache_write_1h},"cache_creation":{{"ephemeral_1h_input_tokens":{cache_write_1h},"ephemeral_5m_input_tokens":0}}}}}}}}"#
         ))
         .unwrap()
+    }
+
+    /// Fixture `name` as if every response came from Haiku 5.5, and Claude
+    /// Code had written no ledger.
+    fn on_haiku(name: &str) -> State {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        let text = std::fs::read_to_string(path.join(format!("{name}.jsonl"))).unwrap();
+        let mut s = State::new(Pricing::bundled());
+        for l in text.lines().filter(|l| !l.contains("\"cost-state\"")) {
+            let l = l.replace("claude-opus-5", "claude-haiku-5-5");
+            let l = l.replace("claude-sonnet-5", "claude-haiku-5-5");
+            s.apply(&crate::transcript::Line::parse(&l).unwrap());
+        }
+        s
+    }
+
+    #[test]
+    fn every_figure_of_a_haiku_session_prices_each_request_by_its_own_prompt() {
+        let s = on_haiku("session-b");
+        let row = s.cost.pricing().price("claude-haiku-5-5").unwrap();
+        let long = s.agg.calls.iter().filter(|c| c.context() > 100_000).count();
+        assert!(long > 0 && long < s.agg.calls.len(), "both sides: {long}");
+        let want: f64 = s
+            .agg
+            .calls
+            .iter()
+            .map(|c| row.at(c.context()).cost(&c.usage))
+            .sum();
+        assert!((s.cost.current().unwrap().usd - want).abs() < 1e-9);
+        let turns: f64 = crate::verdict::turn_costs(&s).iter().map(|t| t.1).sum();
+        assert!((turns - want).abs() < 1e-9, "{turns} {want}");
+        let rows: f64 = crate::ledger::rows(&s)
+            .iter()
+            .filter_map(|r| r.cost_usd)
+            .sum();
+        assert!((rows - want).abs() < 1e-9, "{rows} {want}");
     }
 
     /// A result read again by a prompt of 100 000 tokens and one of 100 001.

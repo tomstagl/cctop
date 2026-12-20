@@ -319,7 +319,7 @@ pub fn row(state: &State, a: &Agent) -> AgentRow {
 fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
     let now = state.clock_ms();
     let pricing = state.cost.pricing();
-    let cost = match pricing.estimate(&a.usage, &a.model) {
+    let cost = match pricing.estimate_all(a.usages(), &a.model) {
         Some(usd) => Cost::priced(usd),
         None => Cost {
             usd: 0.0,
@@ -1055,6 +1055,24 @@ mod tests {
         assert_eq!(r.state, AgentState::Done);
         assert_eq!(r.waste, None);
         assert_eq!(r.returned_tokens, None);
+    }
+
+    /// Two requests of 60 000 tokens: an agent's cost is not its sum's.
+    #[test]
+    fn an_agents_cost_is_the_sum_of_its_requests() {
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        let call = |id: &str| {
+            crate::transcript::Line::parse(&format!(
+            r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":60000,"output_tokens":1000}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let a = Agent::from_lines("x", crate::agents::Meta::default(), &[call("1"), call("2")]);
+        s.agents.insert("x".into(), a);
+        let want = 2.0 * (60_000.0 * 0.01 + 1_000.0 * 0.50) / 1e6;
+        let got = row(&s, &s.agents["x"]).cost.usd;
+        assert!((got - want).abs() < 1e-12, "{got}");
+        assert!((s.agents_cost().unwrap().0 - want).abs() < 1e-12);
     }
 
     /// The whole first prompt sets the price of a cold start, not the part

@@ -214,7 +214,10 @@ impl Panel for Tokens {
             let priced: Vec<f64> = t
                 .models
                 .iter()
-                .filter_map(|m| state.cost.pricing().estimate(&t.usage, m))
+                .filter_map(|m| {
+                    let calls = state.agg.usages_of(t.number);
+                    state.cost.pricing().estimate_all(calls, m)
+                })
                 .collect();
             if let Some(c) = priced.first() {
                 s.push_str(&format!(" · {}", fmt::usd(*c)));
@@ -389,6 +392,23 @@ mod tests {
             .find(|l| l.contains("weight"))
             .expect("weight row");
         assert!(row.contains(">200k"), "{out}");
+    }
+
+    /// Two requests of 60 000 tokens are two short prompts on Haiku 5.5.
+    #[test]
+    fn the_last_turn_costs_the_sum_of_its_requests() {
+        let mut app = fixture_app();
+        app.state = State::new(Pricing::bundled());
+        for id in ["m1", "m2"] {
+            app.feed(crate::transcript::Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":60000,"output_tokens":50000}}}}}}"#
+            )).unwrap());
+        }
+        app.state.open = Some(2);
+        let out = render_to_string(&app, 100, 51);
+        // 120 000 read at $0.01 and 100 000 written at $0.50; as one long
+        // prompt it was $0.26.
+        assert!(out.contains("last turn 220k · $0.05"), "{out}");
     }
 
     #[test]

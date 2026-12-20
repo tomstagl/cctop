@@ -1368,7 +1368,7 @@ pub fn agent_costs(state: &State) -> std::collections::BTreeMap<usize, f64> {
     for a in state.agents.values() {
         let (Some(turn), Some(usd)) = (
             a.launched_turn,
-            state.cost.pricing().estimate(&a.usage, &a.model),
+            state.cost.pricing().estimate_all(a.usages(), &a.model),
         ) else {
             continue;
         };
@@ -1401,7 +1401,11 @@ pub fn turn_costs(state: &State) -> Vec<(usize, f64)> {
         .iter()
         .filter(|t| t.api_calls > 0)
         .filter_map(|t| {
-            let own = state.cost.pricing().estimate(&t.usage, t.models.first()?)?;
+            let calls = state.agg.usages_of(t.number);
+            let own = state
+                .cost
+                .pricing()
+                .estimate_all(calls, t.models.first()?)?;
             Some((
                 t.number,
                 own + agents.get(&t.number).copied().unwrap_or(0.0),

@@ -1148,9 +1148,9 @@ impl Rule for SubagentModel {
             .filter(|a| a.model.contains("opus") && a.edits() == 0 && a.search_calls() >= 5)
             .max_by_key(|a| a.usage.total())?;
         let pricing = state.cost.pricing();
-        let opus = pricing.estimate(&ag.usage, &ag.model).unwrap_or(0.0);
+        let opus = pricing.estimate_all(ag.usages(), &ag.model).unwrap_or(0.0);
         let sonnet = pricing
-            .estimate(&ag.usage, "claude-sonnet-5")
+            .estimate_all(ag.usages(), "claude-sonnet-5")
             .unwrap_or(0.0);
         // At $5/MTok input-equivalent.
         let saved_tokens = ((opus - sonnet).max(0.0) / 5.0 * 1e6) as u64;
@@ -2525,8 +2525,7 @@ mod tests {
         let mut cheap = State::new(Pricing::bundled());
         for id in ["0000000000000000a", "0000000000000000b"] {
             let mut a = mk(id);
-            a.usage.cache_read = 40_000;
-            a.usage.output = 500;
+            crate::advisor::rules::witness::spent(&mut a, 40_000, 500);
             cheap.agents.insert(id.into(), a);
         }
         notify(&mut cheap, "0000000000000000a", "failed", "");

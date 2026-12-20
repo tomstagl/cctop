@@ -287,7 +287,10 @@ impl Teammate {
             .first()
             .map(String::as_str)
             .unwrap_or(self.model.as_str());
-        self.cost.pricing().estimate(&t.usage, model).unwrap_or(0.0)
+        self.cost
+            .pricing()
+            .estimate_all(self.agg.usages_of(t.number), model)
+            .unwrap_or(0.0)
     }
 
     /// §4.4: `idle` (alive, silent for `IDLE_MS`, nothing in flight) or
@@ -1386,6 +1389,19 @@ mod tests {
             Err(facts::HEAD_SCAN_LINES)
         );
         assert_eq!(read_head(Path::new("/nonexistent.jsonl")), Err(0));
+    }
+
+    /// Two requests of 60 000 tokens are two short prompts on Haiku 5.5.
+    #[test]
+    fn a_teammates_turn_costs_the_sum_of_its_requests() {
+        let mut m = Teammate::new("t", Pricing::bundled());
+        for id in ["m1", "m2"] {
+            m.push(&Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":60000,"output_tokens":1000}}}}}}"#
+            )).unwrap());
+        }
+        let usd = m.current_turn_usd();
+        assert!((usd - 2.0 * 0.0011).abs() < 1e-12, "{usd}");
     }
 
     #[test]

@@ -165,10 +165,10 @@ pub fn rows(state: &State) -> Vec<Row> {
                 .map(|(n, c)| format!("{n}×{c}"))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let cost_usd = t
-                .models
-                .first()
-                .and_then(|m| state.cost.pricing().estimate(&t.usage, m));
+            let cost_usd = t.models.first().and_then(|m| {
+                let calls = state.agg.usages_of(t.number);
+                state.cost.pricing().estimate_all(calls, m)
+            });
             Row {
                 turn: t.number,
                 started_at_ms: t

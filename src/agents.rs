@@ -231,6 +231,11 @@ impl Agent {
         a
     }
 
+    /// The usage of each of its own calls, in order.
+    pub fn usages(&self) -> impl Iterator<Item = &Usage> {
+        self.calls.iter().map(|c| &c.usage)
+    }
+
     pub fn push(&mut self, line: &Line) {
         let at = match line {
             Line::User(u) => u.timestamp.as_deref(),

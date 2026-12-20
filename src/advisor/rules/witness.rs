@@ -269,8 +269,7 @@ fn agent(id: &str, kind: &str) -> crate::agents::Agent {
 /// An Opus agent that made `tools` calls (by tool name): 400k cache read, 5k output.
 pub(crate) fn search_agent(id: &str, kind: &str, tools: &[(&str, usize)]) -> crate::agents::Agent {
     let mut a = agent(id, kind);
-    a.usage.cache_read = 400_000;
-    a.usage.output = 5_000;
+    spent(&mut a, 400_000, 5_000);
     for (t, n) in tools {
         a.tools_by_name.insert((*t).into(), *n);
     }
@@ -301,9 +300,22 @@ pub(crate) fn notify(s: &mut State, id: &str, status: &str, result: &str) {
 /// An opus agent at about $1.25 (1.5M cache read, 20k output).
 pub(crate) fn costly_agent(id: &str) -> crate::agents::Agent {
     let mut a = agent(id, "Explore");
-    a.usage.cache_read = 1_500_000;
-    a.usage.output = 20_000;
+    spent(&mut a, 1_500_000, 20_000);
     a
+}
+
+/// `a` made one call that read and wrote this much.
+pub(crate) fn spent(a: &mut crate::agents::Agent, cache_read: u64, output: u64) {
+    a.usage = crate::metrics::Usage {
+        cache_read,
+        output,
+        ..Default::default()
+    };
+    a.calls = vec![crate::agents::AgentCall {
+        at_ms: None,
+        model: a.model.clone(),
+        usage: a.usage,
+    }];
 }
 
 /// Four costly agents that all returned: nothing wasted yet.
