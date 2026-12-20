@@ -234,7 +234,7 @@ export type PictureJob = {
   spec: { kind: string };
   cols: number;
   rows: number;
-  /** The widest this box gets at this pane width, when its own text changes its width; charged instead of `cols` (`imagePlan`). */
+  /** The widest this box gets at this pane width, when text beside it changes its width; what `imagePlan` goes by instead of `cols`. */
   widest?: number;
   /** Cells only, whatever the mode (the sparkline form). */
   cells: boolean;
@@ -266,8 +266,11 @@ export function pngBound(cols: number, rows: number): number {
   return raw + Math.ceil(raw / 65535) * 5 + PNG_FRAMING;
 }
 
-/** Whether a job's box is one an `Image` can take. */
-const fitsImage = (job: PictureJob): boolean => !job.cells && job.cols <= IMAGE_MAX_CELLS && job.rows <= IMAGE_MAX_CELLS;
+/** A job's box at its widest. */
+const widestOf = (job: PictureJob): number => Math.max(job.cols, job.widest ?? 0);
+
+/** Whether a job's box is one an `Image` can take, at its widest. */
+const fitsImage = (job: PictureJob): boolean => !job.cells && widestOf(job) <= IMAGE_MAX_CELLS && job.rows <= IMAGE_MAX_CELLS;
 
 /**
  * The keys of the jobs drawn as pictures; the rest are cells. Takes the jobs
@@ -282,7 +285,7 @@ export function imagePlan(jobs: readonly PictureJob[], mode: ChartsMode): Readon
   let left = IMAGE_SOURCE_LIMIT - IMAGE_RESERVE;
   for (const job of jobs) {
     if (!fitsImage(job)) continue;
-    const bytes = pngBound(job.widest ?? job.cols, job.rows);
+    const bytes = pngBound(widestOf(job), job.rows);
     if (bytes > left) continue;
     left -= bytes;
     plan.add(job.key);

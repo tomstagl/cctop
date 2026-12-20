@@ -270,6 +270,17 @@ export function dims(c: Chart, w: number, sparkline = false): Dims {
   return { gutter, cols, rows: sparkline ? 1 : rows };
 }
 
+/**
+ * The most cells `c` gets in a section `w` wide, whatever its y axis says:
+ * a wider label (`$2.50` after `$3`) takes a cell from the chart, and the
+ * axis moves with the values and the clock. The cache has no label column,
+ * and the heat map's names change only with its tools.
+ */
+function widestCols(c: Chart, w: number, d: Dims): number {
+  if (c.id === 'cache' || c.id === 'tool_calls') return d.cols;
+  return chartSize(c.spec, Math.max(0, w - GUTTER))[0];
+}
+
 /** The picture keys of a chart and of its bar. */
 export const chartKey = (id: string): string => `chart-${id}`;
 export const barKey = (id: string): string => `chart-${id}-bar`;
@@ -305,7 +316,7 @@ export function pictureJobs(o: Overview, columns: number): PictureJob[] {
   for (const c of o.charts) {
     const w = sectionWidth(l, c.id);
     const d = dims(c, w, l.sparkline);
-    jobs.push({ key: chartKey(c.id), spec: c.spec, cols: d.cols, rows: d.rows, cells: l.sparkline, ...(c.fallback ? { fallback: c.fallback } : {}) });
+    jobs.push({ key: chartKey(c.id), spec: c.spec, cols: d.cols, widest: widestCols(c, w, d), rows: d.rows, cells: l.sparkline, ...(c.fallback ? { fallback: c.fallback } : {}) });
     if (c.bar === null) continue;
     if (c.id === 'context') {
       jobs.push({ key: barKey(c.id), spec: c.bar, cols: Math.min(MAX_COLS, Math.max(1, w)), rows: 1, cells: l.sparkline, ...(c.barFallback ? { fallback: c.barFallback } : {}) });

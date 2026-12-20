@@ -140,6 +140,25 @@ test('the countdown running down never changes the choice', () => {
   }
 });
 
+test('the labels of a dollar or token axis never change the choice', () => {
+  // The spend forecast moves with the clock alone, and $5 has a wider middle
+  // label ($2.50) than $4 or $6: one cell less for the chart beside it.
+  const tops: Record<string, number[]> = { spend: [3, 4, 5, 6, 15, 20, 25, 100, 2500], cost_per_turn: [0.5, 2, 12.5, 100], context: [200_000, 1_000_000] };
+  for (const name of OVERVIEWS) {
+    for (const [id, values] of Object.entries(tops)) {
+      const moved = values.map((to) => {
+        const o = load(name);
+        o.charts.find((c) => c.id === id)!.spec.y.to = to;
+        return o;
+      });
+      for (let columns = 60; columns <= 520; columns++) {
+        const [first, ...rest] = moved.map((o) => planAt(o, columns));
+        for (const [i, plan] of rest.entries()) assert.deepEqual(plan, first, `${name} ${columns}: ${id} up to ${values[0]} and ${values[i + 1]}`);
+      }
+    }
+  }
+});
+
 test('the same overview gives the same plan', () => {
   const first = WIDTHS.map((columns) => planAt(load('overview-b'), columns));
   for (const name of OVERVIEWS) for (const columns of [...WIDTHS].reverse()) planAt(load(name), columns);
