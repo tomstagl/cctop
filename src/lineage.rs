@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ui::state::State;
+use crate::ui::state::{State, LINEAGE_RECHECK_MS};
 
 /// The walk stops after this many hops in either direction.
 pub const MAX_DEPTH: usize = 10;
@@ -94,14 +94,20 @@ fn scan(path: &Path) -> Scan {
 struct Entry {
     size: u64,
     mtime_ns: u64,
+    /// When the read began, epoch ms (0 in a file written before 0.12.0).
+    #[serde(default)]
+    read_at_ms: i64,
     scan: Scan,
 }
 
 /// What each relative said, by transcript path, at the size and mtime it
-/// was read at. A changed file is read again.
+/// was read at. A changed file is read again once the last read is
+/// [`LINEAGE_RECHECK_MS`] old: a parent that is still being written would
+/// otherwise be loaded for every question.
 #[derive(Debug, Default)]
 pub struct Cache {
     file: Option<PathBuf>,
+    now_ms: i64,
     entries: BTreeMap<String, Entry>,
     /// The prices the entries' costs were read at.
     prices: String,
@@ -145,11 +151,11 @@ impl Cache {
     /// The cache kept in `file` (empty when it is missing, unreadable, or
     /// was read at other prices).
     pub fn open(file: PathBuf) -> Cache {
-        Cache::open_at(file, prices_now())
+        Cache::open_at(file, prices_now(), crate::app::now_ms())
     }
 
-    /// [`Cache::open`] with the prices fingerprint given.
-    fn open_at(file: PathBuf, prices: String) -> Cache {
+    /// [`Cache::open`] with the prices fingerprint and the clock given.
+    fn open_at(file: PathBuf, prices: String, now_ms: i64) -> Cache {
         let entries = std::fs::read(&file)
             .ok()
             .and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok())
@@ -158,6 +164,7 @@ impl Cache {
             .unwrap_or_default();
         Cache {
             file: Some(file),
+            now_ms,
             entries,
             prices,
             dirty: false,
@@ -174,11 +181,10 @@ impl Cache {
         let Some((size, mtime_ns)) = stamp(path) else {
             return scan(path);
         };
-        if let Some(e) = self
-            .entries
-            .get(&key)
-            .filter(|e| e.size == size && e.mtime_ns == mtime_ns)
-        {
+        if let Some(e) = self.entries.get(&key).filter(|e| {
+            (e.size == size && e.mtime_ns == mtime_ns)
+                || (0..LINEAGE_RECHECK_MS).contains(&(self.now_ms - e.read_at_ms))
+        }) {
             return e.scan.clone();
         }
         let s = scan(path);
@@ -187,6 +193,7 @@ impl Cache {
             Entry {
                 size,
                 mtime_ns,
+                read_at_ms: self.now_ms,
                 scan: s.clone(),
             },
         );
@@ -618,16 +625,16 @@ mod tests {
         assert_eq!(ask.parent.as_deref(), Some("bbb"));
         let _ = loads();
         // Miss: each ancestor loaded once, the session itself never.
-        let usd = ancestors_usd(&ask, &root, &mut Cache::open(file.clone())).unwrap();
+        let cache = |now_ms| Cache::open_at(file.clone(), "p".into(), now_ms);
+        let usd = ancestors_usd(&ask, &root, &mut cache(1_000)).unwrap();
         assert_eq!(loads(), [p.join("bbb.jsonl"), p.join("aaa.jsonl")]);
         assert!(file.is_file(), "the cache is written under the cctop dir");
         let each = state.cost_combined().unwrap().usd;
         assert!((usd - 2.0 * each).abs() < 1e-9);
         // Hit: a new process (a fresh `Cache::open`) loads nothing.
-        let again = ancestors_usd(&ask, &root, &mut Cache::open(file.clone()));
-        assert!(loads().is_empty());
+        let again = ancestors_usd(&ask, &root, &mut cache(1_000 + 10 * LINEAGE_RECHECK_MS));
+        assert!(loads().is_empty(), "an unchanged file stays read");
         assert_eq!(again, Some(usd));
-        // A changed file is a miss for that file only.
         let mut f = std::fs::OpenOptions::new()
             .append(true)
             .open(p.join("aaa.jsonl"))
@@ -638,11 +645,16 @@ mod tests {
         )
         .unwrap();
         drop(f);
-        let grown = ancestors_usd(&ask, &root, &mut Cache::open(file.clone())).unwrap();
+        // Grown: not read again within a minute of the last read, then that file only.
+        let young = ancestors_usd(&ask, &root, &mut cache(1_000 + LINEAGE_RECHECK_MS - 1));
+        assert!(loads().is_empty());
+        assert_eq!(young, Some(usd));
+        let due = 1_000 + LINEAGE_RECHECK_MS;
+        let grown = ancestors_usd(&ask, &root, &mut cache(due)).unwrap();
         assert_eq!(loads(), [p.join("aaa.jsonl")]);
         assert!((grown - 3.0 * each).abs() < 1e-9);
         // The lineage verb's chain reads the session from the state too.
-        let l = chain(&state, &root, &mut Cache::open(file));
+        let l = chain(&state, &root, &mut cache(due));
         assert!(loads().is_empty());
         assert_eq!(l.ancestors.len(), 2);
         assert!((l.chain_cost_usd - 4.0 * each).abs() < 1e-9);
@@ -678,11 +690,19 @@ mod tests {
         let ask = Ask::of(&state);
         let file = root.join("home/lineage-cache.json");
         let _ = loads();
-        ancestors_usd(&ask, &root, &mut Cache::open_at(file.clone(), "p1".into()));
+        ancestors_usd(
+            &ask,
+            &root,
+            &mut Cache::open_at(file.clone(), "p1".into(), 0),
+        );
         assert_eq!(loads(), [p.join("aaa.jsonl")]);
-        ancestors_usd(&ask, &root, &mut Cache::open_at(file.clone(), "p1".into()));
+        ancestors_usd(
+            &ask,
+            &root,
+            &mut Cache::open_at(file.clone(), "p1".into(), 0),
+        );
         assert!(loads().is_empty(), "same prices: a hit");
-        ancestors_usd(&ask, &root, &mut Cache::open_at(file, "p2".into()));
+        ancestors_usd(&ask, &root, &mut Cache::open_at(file, "p2".into(), 0));
         assert_eq!(loads(), [p.join("aaa.jsonl")], "new prices: read again");
         let _ = std::fs::remove_dir_all(&root);
     }
