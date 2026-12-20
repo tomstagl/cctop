@@ -6,7 +6,7 @@ import { fakeElements, fakeEngine, fakeOn, paneRender, type FakeEngine } from '.
 const SURFACE = { columns: 160, bodyColumns: 72 };
 import { renderToText } from './render';
 import { fixture } from './fixture';
-import { BREAKDOWN_DEBOUNCE_MS, breakdownDue, HISTORY_TURNS, initialModel, outcomeText, percentile, reduce, usageRows, type Action, type Model } from '../../plugin/hooks/model';
+import { BREAKDOWN_DEBOUNCE_MS, breakdownDue, HISTORY_TURNS, initialModel, outcomeText, percentile, reduce, turnRunning, usageRows, type Action, type Model } from '../../plugin/hooks/model';
 import { renderOverview } from '../../plugin/hooks/views/overview';
 import { register } from '../../plugin/hooks/pane';
 
@@ -497,9 +497,23 @@ test('/clear while only a background agent runs: the new session starts at turn 
     { type: 'turn.complete', at: T0 + 1000, durationMs: 1000, reason: 'answer' },
   ]);
   assert.equal(ended.turn.state, 'busy');
-  assert.equal(reduce(ended, { type: 'session.id', id: 's2' }).turn.number, 0);
+  const cleared = reduce(ended, { type: 'session.id', id: 's2' });
+  assert.equal(cleared.turn.number, 0);
+  assert.equal(turnRunning(cleared), false, 'the agent is no turn');
   const inTurn = reduce(ended, { type: 'turn.start', at: T0 + 2000 });
   assert.equal(reduce(inTurn, { type: 'session.id', id: 's2' }).turn.number, 1);
+});
+
+test('a turn this load did not see start: running from the first state heard until its end, never again after that', () => {
+  const busy = { type: 'session.state', status: 'busy' } as const;
+  const idle = { type: 'session.state', status: 'idle' } as const;
+  const joined = run([busy]);
+  assert.equal(turnRunning(joined), true);
+  assert.equal(turnRunning(run([{ type: 'session.state', status: 'waiting' }, busy])), true, 'a prompt is part of it');
+  for (const end of [idle, { type: 'turn.stop', at: T0 }, { type: 'turn.complete', at: T0, durationMs: 1, reason: 'answer' }] as const)
+    assert.equal(turnRunning(run([end], joined)), false, end.type);
+  assert.equal(turnRunning(run([idle, busy], joined)), false, 'a command or a background agent');
+  assert.equal(turnRunning(run([idle, busy, { type: 'turn.start', at: T0 }], joined)), true);
 });
 
 test('session.state idle before or after turn.complete: idle, the last duration kept, and no new model for a state heard twice', () => {

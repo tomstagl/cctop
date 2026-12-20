@@ -187,3 +187,22 @@ test('a Stop ends the turn and its clock; the session stays busy until session.s
   assert.match(await p.line(), /^○ IDLE · turn 1 · —/);
   assert.equal(await p.rounds(), 1);
 });
+
+test('opening the pane between turns reads every verb at once, though the command itself makes the session busy for a moment', async () => {
+  const p = boot();
+  await p.start();
+  await settle();
+  await p.state('busy');
+  await p.open();
+  await p.state('idle');
+  await p.open(); // closes it
+  await p.advance(1000);
+  const before = p.polls('advice');
+  const rounds = p.polls();
+  await p.state('busy');
+  await p.open();
+  await p.state('idle');
+  await settle();
+  assert.equal(p.polls(), rounds + 1, 'one round at once');
+  assert.equal(p.polls('advice'), before + 1, 'with the advice');
+});

@@ -60,6 +60,8 @@ export type Turn = {
   state: TurnState;
   /** A `session.state` was heard: it alone sets `state` from then on. */
   isStateReported: boolean;
+  /** The session was not idle when this load first heard of it: a turn it did not see start, until that ends. */
+  isJoined: boolean;
   /** When the main loop's current turn started; null between turns, and in a turn this load did not see start. */
   startedAt: number | null;
   /** `durationMs` and `reason` of the last `turn.complete`. */
@@ -240,6 +242,7 @@ export function initialModel(): Model {
       number: 0,
       state: 'idle',
       isStateReported: false,
+      isJoined: false,
       startedAt: null,
       lastDurationMs: null,
       lastReason: null,
@@ -301,7 +304,17 @@ export function reduce(model: Model, action: Action): Model {
       };
     case 'session.state':
       if (model.turn.isStateReported && model.turn.state === action.status) return model;
-      return { ...model, turn: { ...model.turn, state: action.status, isStateReported: true } };
+      return {
+        ...model,
+        turn: {
+          ...model.turn,
+          state: action.status,
+          isStateReported: true,
+          // Only the first state heard can be a turn already under way. Busy with
+          // no turn.start later on is a command or a background agent.
+          isJoined: action.status !== 'idle' && (model.turn.isStateReported ? model.turn.isJoined : model.turn.startedAt === null),
+        },
+      };
     case 'turn.start':
       return {
         ...model,
@@ -309,7 +322,7 @@ export function reduce(model: Model, action: Action): Model {
         readouts: {},
         // The draft the coach filled was sent or replaced: its line goes.
         coachFilled: null,
-        turn: { ...model.turn, number: model.turn.number + 1, state: model.turn.isStateReported ? model.turn.state : 'busy', startedAt: action.at, toolMs: 0 },
+        turn: { ...model.turn, number: model.turn.number + 1, state: model.turn.isStateReported ? model.turn.state : 'busy', isJoined: false, startedAt: action.at, toolMs: 0 },
       };
     case 'turn.complete': {
       // The turn's closing context size, from the engine's last usage read.
@@ -322,6 +335,7 @@ export function reduce(model: Model, action: Action): Model {
           ...model.turn,
           // A background agent can outlive the turn: the session is busy until it says so itself.
           state: model.turn.isStateReported ? model.turn.state : 'idle',
+          isJoined: false,
           startedAt: null,
           lastDurationMs: action.durationMs,
           lastReason: action.reason,
@@ -332,7 +346,7 @@ export function reduce(model: Model, action: Action): Model {
     case 'turn.stop':
       // No turn under way: nothing to end (and no duration to compute).
       if (model.turn.state === 'idle') return model;
-      return { ...model, turn: { ...model.turn, state: model.turn.isStateReported ? model.turn.state : 'idle', startedAt: null, runningTool: null } };
+      return { ...model, turn: { ...model.turn, state: model.turn.isStateReported ? model.turn.state : 'idle', isJoined: false, startedAt: null, runningTool: null } };
     case 'tool.start':
       return { ...model, turn: { ...model.turn, runningTool: { name: action.name, startedAt: action.at } } };
     case 'tool.end': {
@@ -462,10 +476,10 @@ export function reduce(model: Model, action: Action): Model {
   }
 }
 
-/** Whether a turn of the main loop is under way: one this load saw start, or whatever the session was doing when it loaded, until it is idle. */
+/** Whether a turn of the main loop is under way: one this load saw start, or one it joined in the middle. */
 export function turnRunning(model: Model): boolean {
-  const { state, startedAt, number } = model.turn;
-  return state !== 'idle' && (startedAt !== null || number === 0);
+  const { state, startedAt, isJoined } = model.turn;
+  return state !== 'idle' && (startedAt !== null || isJoined);
 }
 
 /** The status line pinned under the prompt while an open pane is not drawn. */
