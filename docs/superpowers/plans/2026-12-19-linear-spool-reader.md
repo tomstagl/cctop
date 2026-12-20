@@ -137,27 +137,33 @@ fn a_bad_line_costs_only_itself() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// 8x the lines is 8x the work when linear and 64x when quadratic. The
-/// ratio is compared, never a time, and the limit sits well between.
+/// The same 8,000 lines, once in one buffer and once in 80 small ones.
+/// When the work is linear both take as long; removing every line from
+/// the front made the one buffer about 30 times slower. Both sides run
+/// about equally long, so a busy machine slows both.
 #[test]
 fn splitting_lines_scales_with_the_size() {
-    let fastest = |lines: usize| {
-        let data = [vec![b'x'; 1023], vec![b'\n']].concat().repeat(lines);
-        (0..3)
-            .map(|_| {
-                let mut buf = data.clone();
-                let mut n = 0;
-                let start = std::time::Instant::now();
-                take_lines(&mut buf, |_| n += 1);
-                let took = start.elapsed();
-                assert_eq!((n, buf.len()), (lines, 0));
-                took
-            })
-            .min()
-            .unwrap()
+    let line = [vec![b'x'; 1023], vec![b'\n']].concat();
+    let time = |lines: usize, buffers: usize| {
+        let mut bufs = vec![line.repeat(lines); buffers];
+        let mut n = 0;
+        let start = std::time::Instant::now();
+        for buf in &mut bufs {
+            take_lines(buf, |_| n += 1);
+        }
+        let took = start.elapsed();
+        assert_eq!(n, lines * buffers);
+        took
     };
-    let (small, large) = (fastest(1000), fastest(8000));
-    assert!(large < small * 24, "{small:?} for 1,000 lines, {large:?} for 8,000");
+    let (mut small, mut large) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        small = small.min(time(100, 80));
+        large = large.min(time(8000, 1));
+    }
+    assert!(
+        large < small * 6,
+        "{small:?} in small buffers, {large:?} in one"
+    );
 }
 ```
 

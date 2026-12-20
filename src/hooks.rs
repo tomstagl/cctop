@@ -333,15 +333,26 @@ impl Watcher {
         self.offset += buf.len() as u64;
         self.partial.extend_from_slice(&buf);
         let mut out = Vec::new();
-        while let Some(nl) = self.partial.iter().position(|&b| b == b'\n') {
-            let line = String::from_utf8_lossy(&self.partial[..nl]);
+        take_lines(&mut self.partial, |line| {
+            let line = String::from_utf8_lossy(line);
             if let Ok(ev) = serde_json::from_str::<HookEvent>(line.trim()) {
                 out.push(ev);
             }
-            self.partial.drain(..=nl);
-        }
+        });
         out
     }
+}
+
+/// Calls `each` for every complete line, without its newline, and leaves
+/// the unfinished rest in `buf`. The consumed part is removed once, at the
+/// end: removing it line by line moves the whole rest for every line.
+fn take_lines(buf: &mut Vec<u8>, mut each: impl FnMut(&[u8])) {
+    let mut start = 0;
+    while let Some(nl) = buf[start..].iter().position(|&b| b == b'\n') {
+        each(&buf[start..start + nl]);
+        start += nl + 1;
+    }
+    buf.drain(..start);
 }
 
 /// Merge the `cctop hook` command into a settings `hooks` object.
@@ -538,6 +549,49 @@ mod tests {
         std::fs::write(&path, ev_line(3, "c")).unwrap();
         assert_eq!(ats(&w.poll()), [3]);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_large_spool_reads_like_line_by_line() {
+        let (home, path, mut w) = spool("large");
+        let text: String = (0..8000).map(|i| ev_line(i, "x")).collect();
+        std::fs::write(&path, &text).unwrap();
+        let expected: Vec<HookEvent> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(w.poll(), expected);
+        assert!(w.poll().is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The same 8,000 lines, once in one buffer and once in 80 small ones.
+    /// When the work is linear both take as long; removing every line from
+    /// the front made the one buffer about 30 times slower. Both sides run
+    /// about equally long, so a busy machine slows both.
+    #[test]
+    fn splitting_lines_scales_with_the_size() {
+        let line = [vec![b'x'; 1023], vec![b'\n']].concat();
+        let time = |lines: usize, buffers: usize| {
+            let mut bufs = vec![line.repeat(lines); buffers];
+            let mut n = 0;
+            let start = std::time::Instant::now();
+            for buf in &mut bufs {
+                take_lines(buf, |_| n += 1);
+            }
+            let took = start.elapsed();
+            assert_eq!(n, lines * buffers);
+            took
+        };
+        let (mut small, mut large) = (std::time::Duration::MAX, std::time::Duration::MAX);
+        for _ in 0..3 {
+            small = small.min(time(100, 80));
+            large = large.min(time(8000, 1));
+        }
+        assert!(
+            large < small * 6,
+            "{small:?} in small buffers, {large:?} in one"
+        );
     }
 
     #[test]
