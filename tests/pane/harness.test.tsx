@@ -141,3 +141,15 @@ test('fakeOn runs the .catch handler when a hook throws', async () => {
   assert.deepEqual(result, { cwd: '/x' });
   assert.deepEqual($.ui.logs, ['caught kaput']);
 });
+
+test('fakeOn: a glob hook reads next.event, and a hook on an event name this Claude Code lacks is refused', async () => {
+  const { on, dispatch } = fakeOn(fakeEngine(), { unknown: ['session.state'] });
+  const heard: string[] = [];
+  on('session.*', ($, e, next) => {
+    heard.push(next.event);
+    return next(e);
+  });
+  await dispatch('session.compact', {});
+  assert.deepEqual(heard, ['session.compact']);
+  assert.throws(() => on('session.state', ($, e, next) => next(e)));
+});

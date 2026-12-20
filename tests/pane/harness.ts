@@ -616,8 +616,9 @@ function unsupported(name: string): () => never {
 }
 
 // The `next` a dispatched hook receives; `inner` runs the rest of the chain.
-function makeNext(inner: (e: unknown) => Promise<unknown>, caught?: { error: HookFailure; called: boolean }) {
+function makeNext(event: string, inner: (e: unknown) => Promise<unknown>, caught?: { error: HookFailure; called: boolean }) {
   return Object.assign(inner, {
+    event,
     to: unsupported('to'),
     signal: new AbortController().signal,
     is: (pattern: string, e: unknown) => {
@@ -642,7 +643,7 @@ export type FakeSurface = {
   hidden?: boolean;
 };
 
-export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurface } = {}) {
+export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurface; unknown?: string[] } = {}) {
   const registrations: Registration[] = [];
   const surface = opts.surface;
   if (surface !== undefined) {
@@ -657,6 +658,8 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
     });
   }
   const on = ((event: string, a: unknown, b?: unknown) => {
+    // A name this Claude Code does not know refuses the whole module.
+    if (opts.unknown?.includes(event)) throw new Error(`fakeOn: no event named ${event}`);
     const reg: Registration =
       typeof a === 'function'
         ? { event, matcher: undefined, handler: a as AnyHandler }
@@ -689,7 +692,7 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
         return settled;
       };
       try {
-        const out = await reg.handler($, input, makeNext(inner));
+        const out = await reg.handler($, input, makeNext(event, inner));
         // Claude Code refuses the whole tree; the hook's `.catch` answers, as for a throw.
         if (event === 'ui.render' && imageBytes(out as RenderNode | undefined) > IMAGE_SOURCE_LIMIT) {
           throw new Error(`returned a tree Pane refuses: more than ${IMAGE_SOURCE_LIMIT} bytes of Image source in one tree`);
@@ -704,7 +707,7 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
         };
         // Replay-safe: a `next(e)` the hook already made is answered again.
         const replay = (e2: unknown) => settled ?? inner(e2);
-        return await reg.catchHandler($, input, makeNext(replay, { error, called }));
+        return await reg.catchHandler($, input, makeNext(event, replay, { error, called }));
       }
     };
     return (await run(0, e)) as R;
