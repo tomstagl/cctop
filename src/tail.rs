@@ -5,7 +5,8 @@
 //! do not deliver events. Truncation or rotation restarts from byte 0.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc as std_mpsc, Arc};
@@ -84,10 +85,92 @@ impl Drop for Tailer {
     }
 }
 
-enum ReadStop {
-    /// File shrank: offset reset to 0, caller should re-read immediately.
-    Rewound,
-    ReceiverGone,
+/// The file shrank: the [`Reader`] is back at byte 0 and gave out nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Rewound;
+
+/// Reads a JSONL file from where the last read ended, one parsed line at a
+/// time: only the line being parsed is held in memory.
+#[derive(Debug)]
+pub struct Reader {
+    path: PathBuf,
+    offset: u64,
+    /// The last line, while its newline is not there yet.
+    partial: Vec<u8>,
+    /// Device and inode of the file first read.
+    file: Option<(u64, u64)>,
+}
+
+impl Reader {
+    pub fn new(path: impl AsRef<Path>) -> Reader {
+        Reader {
+            path: path.as_ref().to_path_buf(),
+            offset: 0,
+            partial: Vec::new(),
+            file: None,
+        }
+    }
+
+    /// Whether another file took the place of the one being read.
+    pub fn is_replaced(&self) -> bool {
+        self.file.is_some() && file_id(std::fs::metadata(&self.path)) != self.file
+    }
+
+    /// Whether the file has something this reader did not read yet.
+    pub fn is_behind(&self) -> bool {
+        std::fs::metadata(&self.path).is_ok_and(|m| m.len() != self.offset)
+    }
+
+    /// Calls `each` for every line since the last read, blank and unreadable
+    /// ones left out, until it breaks. A last line without its newline counts
+    /// once it is whole JSON. A missing file has no lines.
+    pub fn read(&mut self, each: impl FnMut(Line) -> ControlFlow<()>) -> Result<(), Rewound> {
+        let Ok(mut file) = File::open(&self.path) else {
+            return Ok(());
+        };
+        let meta = file.metadata();
+        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        self.file = self.file.or(file_id(meta));
+        if len < self.offset {
+            self.offset = 0;
+            self.partial.clear();
+            return Err(Rewound);
+        }
+        if len == self.offset || file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return Ok(());
+        }
+        self.offset += read_lines(&mut BufReader::new(file), &mut self.partial, each);
+        Ok(())
+    }
+}
+
+fn file_id(meta: std::io::Result<std::fs::Metadata>) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    meta.ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// The lines of `input`, the first one continuing `partial`; what follows the
+/// last newline stays there. Returns the bytes read.
+fn read_lines(
+    input: &mut impl BufRead,
+    partial: &mut Vec<u8>,
+    mut each: impl FnMut(Line) -> ControlFlow<()>,
+) -> u64 {
+    let mut read = 0;
+    loop {
+        let before = partial.len();
+        // An error ends the read like the end of the file does.
+        let _ = input.read_until(b'\n', partial);
+        read += (partial.len() - before) as u64;
+        let is_whole = partial.last() == Some(&b'\n');
+        let line = Line::parse(String::from_utf8_lossy(partial).trim());
+        if is_whole || line.is_ok() {
+            partial.clear();
+        }
+        if line.is_ok_and(|l| each(l).is_break()) || !is_whole {
+            return read;
+        }
+    }
 }
 
 struct Worker {
@@ -113,8 +196,7 @@ impl Worker {
         // as soon as the file exists (and again after it is replaced).
         let mut file_watched = false;
 
-        let mut offset: u64 = 0;
-        let mut partial = Vec::new();
+        let mut reader = Reader::new(&self.path);
         loop {
             if self.stop.load(Ordering::Relaxed) {
                 return;
@@ -124,9 +206,18 @@ impl Worker {
                     file_watched = w.watch(&self.path, RecursiveMode::NonRecursive).is_ok();
                 }
             }
-            match self.read_new(&mut offset, &mut partial) {
+            let mut is_receiver_gone = false;
+            let read = reader.read(|line| match self.tx.send(line) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(_) => {
+                    is_receiver_gone = true;
+                    ControlFlow::Break(())
+                }
+            });
+            match read {
+                Ok(()) if is_receiver_gone => return,
                 Ok(()) => {}
-                Err(ReadStop::Rewound) => {
+                Err(Rewound) => {
                     // The inode may have changed; re-arm the file watch and
                     // read the new content right away.
                     if let Some(w) = watcher.as_mut() {
@@ -135,67 +226,27 @@ impl Worker {
                     file_watched = false;
                     continue;
                 }
-                Err(ReadStop::ReceiverGone) => return,
             }
             // Block until an event or the poll interval; drain bursts.
             let _ = ev_rx.recv_timeout(POLL_INTERVAL);
             while ev_rx.try_recv().is_ok() {}
         }
     }
-
-    /// Read everything after `offset`, emit complete lines, keep the tail.
-    fn read_new(&self, offset: &mut u64, partial: &mut Vec<u8>) -> Result<(), ReadStop> {
-        let Ok(mut file) = File::open(&self.path) else {
-            return Ok(());
-        };
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        if len < *offset {
-            // Truncated or rotated: start over.
-            *offset = 0;
-            partial.clear();
-            return Err(ReadStop::Rewound);
-        }
-        if len == *offset {
-            return Ok(());
-        }
-        if file.seek(SeekFrom::Start(*offset)).is_err() {
-            return Ok(());
-        }
-        let mut buf = Vec::with_capacity((len - *offset) as usize);
-        if file.read_to_end(&mut buf).is_err() {
-            return Ok(());
-        }
-        *offset += buf.len() as u64;
-        partial.extend_from_slice(&buf);
-
-        let mut start = 0;
-        while let Some(nl) = partial[start..].iter().position(|&b| b == b'\n') {
-            let end = start + nl;
-            let text = String::from_utf8_lossy(&partial[start..end]);
-            let text = text.trim();
-            if !text.is_empty() {
-                if let Ok(line) = Line::parse(text) {
-                    if self.tx.send(line).is_err() {
-                        return Err(ReadStop::ReceiverGone);
-                    }
-                }
-            }
-            start = end + 1;
-        }
-        partial.drain(..start);
-        Ok(())
-    }
 }
 
-/// Parse a whole file synchronously (used by `query` and benchmarks).
+/// Parse a whole file synchronously (benchmarks, and callers that need the
+/// lines more than once).
 pub fn parse_file(path: impl AsRef<Path>) -> std::io::Result<Vec<Line>> {
-    let text = std::fs::read_to_string(path)?;
-    Ok(text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .filter_map(|l| Line::parse(l).ok())
-        .collect())
+    let mut out = Vec::new();
+    read_lines(
+        &mut BufReader::new(File::open(path)?),
+        &mut Vec::new(),
+        |line| {
+            out.push(line);
+            ControlFlow::Continue(())
+        },
+    );
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -220,6 +271,95 @@ mod tests {
             .await
             .expect("line within 500 ms")
             .expect("tailer alive")
+    }
+
+    /// Hands out `data` and counts the bytes taken.
+    struct Counted<'a>(&'a [u8], &'a std::cell::Cell<usize>);
+
+    impl std::io::Read for Counted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = std::io::Read::read(&mut self.0, buf)?;
+            self.1.set(self.1.get() + n);
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_line_is_given_out_before_the_rest_of_the_file_is_read() {
+        let text = (0..20_000).map(|n| line(n) + "\n").collect::<String>();
+        let taken = std::cell::Cell::new(0);
+        let mut lines = 0;
+        let mut input = BufReader::new(Counted(text.as_bytes(), &taken));
+        let read = read_lines(&mut input, &mut Vec::new(), |_| {
+            lines += 1;
+            assert!(taken.get() <= lines * line(19_999).len() + 64 * 1024);
+            ControlFlow::Continue(())
+        });
+        assert_eq!((lines, read), (20_000, text.len() as u64));
+    }
+
+    /// What one read gives out, by timestamp.
+    fn read(r: &mut Reader) -> Result<Vec<String>, Rewound> {
+        let mut out = Vec::new();
+        r.read(|l| {
+            if let Line::QueueOperation(q) = l {
+                out.push(q.timestamp.unwrap());
+            }
+            ControlFlow::Continue(())
+        })?;
+        Ok(out)
+    }
+
+    #[test]
+    fn a_reader_goes_on_where_it_ended() {
+        let path = temp("reader");
+        let _ = std::fs::remove_file(&path);
+        let mut r = Reader::new(&path);
+        assert_eq!(read(&mut r).unwrap(), [""; 0], "no file yet");
+        // Line 1 whole, line 2 cut in the middle of a character.
+        let two = line(2).replace('2', "é2");
+        let cut = two.find('é').unwrap() + 1;
+        let mut f = File::create(&path).unwrap();
+        f.write_all(format!("{}\nnot json\n\n", line(1)).as_bytes())
+            .unwrap();
+        f.write_all(&two.as_bytes()[..cut]).unwrap();
+        assert_eq!(read(&mut r).unwrap(), ["1"]);
+        assert_eq!(read(&mut r).unwrap(), [""; 0], "nothing new");
+        // The rest of it, without its newline: whole JSON counts, once.
+        f.write_all(&two.as_bytes()[cut..]).unwrap();
+        assert_eq!(read(&mut r).unwrap(), ["é2"]);
+        f.write_all(format!("\n{}\n", line(3)).as_bytes()).unwrap();
+        assert_eq!(read(&mut r).unwrap(), ["3"]);
+        assert!(!r.is_behind() && !r.is_replaced());
+        // Shorter: said once, then from the start.
+        std::fs::write(&path, line(4)).unwrap();
+        assert!(r.is_behind());
+        assert_eq!(read(&mut r), Err(Rewound));
+        assert_eq!(read(&mut r).unwrap(), ["4"]);
+        std::fs::write(path.with_extension("new"), line(5)).unwrap();
+        std::fs::rename(path.with_extension("new"), &path).unwrap();
+        assert!(r.is_replaced());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_reader_that_is_stopped_reads_on_from_the_next_line() {
+        let path = temp("reader-stop");
+        std::fs::write(&path, format!("{}\n{}\n{}\n", line(1), line(2), line(3))).unwrap();
+        let mut r = Reader::new(&path);
+        let mut seen = 0;
+        r.read(|_| {
+            seen += 1;
+            if seen == 2 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+        assert_eq!(seen, 2);
+        assert_eq!(read(&mut r).unwrap(), ["3"]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[tokio::test]
