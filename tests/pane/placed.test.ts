@@ -223,3 +223,28 @@ test('display only: nothing in the plugin writes to the transcript', () => {
     assert.ok(!/session\.append/.test(text), f);
   }
 });
+
+test('with session.state: a note lands at the main turn\'s end though a background agent keeps the session busy', async () => {
+  const { $, dispatch, set, poll } = await boot({ ...idle, nudge: null }, summaryWith([]));
+  await dispatch('session.state', { status: 'busy' }, () => ({ status: 'busy' }));
+  await dispatch('turn.start', { text: 'hi', turnId: 't1' }, () => ({ turnId: 't1' }));
+  set('summary', summaryWith([miss(7)]));
+  await poll();
+  await dispatch('session.state', { status: 'waiting', waitingFor: 'permission prompt' }, () => ({ status: 'waiting' }));
+  await poll();
+  assert.deepEqual($.ui.places, [], 'not during the turn, nor while it waits on the person');
+  await dispatch('turn.complete', { answer: 'ok', durationMs: 1, isAborted: false, turnId: 'a1', reason: 'answer', agentId: 'agent-1' }, () => ({ text: 'ok' }));
+  assert.deepEqual($.ui.places, [], 'a subagent\'s end is not the turn\'s');
+  await dispatch('turn.complete', { answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' }, () => ({ text: 'ok' }));
+  assert.deepEqual($.ui.places, ['miss-7']);
+});
+
+test('a note that arrives in a turn this load did not see start waits until the session is idle', async () => {
+  const { $, dispatch, set, poll } = await boot({ ...idle, nudge: null }, summaryWith([]));
+  await dispatch('session.state', { status: 'busy' }, () => ({ status: 'busy' }));
+  set('summary', summaryWith([miss(7)]));
+  await poll();
+  assert.deepEqual($.ui.places, []);
+  await dispatch('session.state', { status: 'idle' }, () => ({ status: 'idle' }));
+  assert.deepEqual($.ui.places, ['miss-7']);
+});

@@ -488,3 +488,27 @@ test('the coach view opens lights and "Up next" rows in place and remembers a fi
   assert.equal(rotated.coachNext, null);
   assert.equal(rotated.coachFilled, null);
 });
+
+test('/clear while only a background agent runs: the new session starts at turn 0; in a turn, at 1', () => {
+  const ended = run([
+    { type: 'session.id', id: 's1' },
+    { type: 'session.state', status: 'busy' },
+    { type: 'turn.start', at: T0 },
+    { type: 'turn.complete', at: T0 + 1000, durationMs: 1000, reason: 'answer' },
+  ]);
+  assert.equal(ended.turn.state, 'busy');
+  assert.equal(reduce(ended, { type: 'session.id', id: 's2' }).turn.number, 0);
+  const inTurn = reduce(ended, { type: 'turn.start', at: T0 + 2000 });
+  assert.equal(reduce(inTurn, { type: 'session.id', id: 's2' }).turn.number, 1);
+});
+
+test('session.state idle before or after turn.complete: idle, the last duration kept, and no new model for a state heard twice', () => {
+  const busy = run([{ type: 'session.state', status: 'busy' }, { type: 'turn.start', at: T0 }]);
+  const complete = { type: 'turn.complete', at: T0 + 1000, durationMs: 1000, reason: 'answer' } as const;
+  const idle = { type: 'session.state', status: 'idle' } as const;
+  const after = run([complete, idle], busy);
+  assert.deepEqual(run([idle, complete], busy).turn, after.turn);
+  assert.equal(after.turn.state, 'idle');
+  assert.equal(after.turn.lastDurationMs, 1000);
+  assert.equal(reduce(after, idle), after);
+});

@@ -33,7 +33,7 @@ export const MIN_DOCK_COLUMNS = 110;
 
 /** The `cctop query` verbs the pane polls, in the order one tick runs them. */
 export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'] as const;
-/** Verbs a busy tick (every 2 s) skips: they change at turn boundaries, the idle tick reads them. */
+/** Verbs a tick skips while a turn runs: they change at turn boundaries, the ticks between turns read them. */
 export const IDLE_ONLY_VERBS: readonly QueryVerb[] = ['advice'];
 /** Verbs read only while the pane shows them: the overview's charts are drawn for body 1 of the Overview alone. */
 export const SHOWN_ONLY_VERBS: readonly QueryVerb[] = ['overview'];
@@ -56,8 +56,11 @@ export type ToolStats = {
 export type Turn = {
   /** Turns started this session (0 before the first `turn.start`). */
   number: number;
+  /** What the session is doing: `session.state` where Claude Code has it, else read off the main loop's turns. */
   state: TurnState;
-  /** When the current turn started; null while idle. */
+  /** A `session.state` was heard: it alone sets `state` from then on. */
+  isStateReported: boolean;
+  /** When the main loop's current turn started; null between turns, and in a turn this load did not see start. */
   startedAt: number | null;
   /** `durationMs` and `reason` of the last `turn.complete`. */
   lastDurationMs: number | null;
@@ -177,6 +180,8 @@ export type Action =
   | { type: 'turn.complete'; at: number; durationMs: number; reason: string }
   /** `session.stop`: the person's Stop; ends a running turn like turn.complete, with no duration. */
   | { type: 'turn.stop'; at: number }
+  /** `session.state`: what the session is doing, raised on a change and again after a reload. */
+  | { type: 'session.state'; status: TurnState }
   | { type: 'tool.start'; name: string; at: number }
   // `startedAt` is the matching `tool.start`'s `at`: the hook keeps it in its
   // closure, so concurrent calls of the same tool time themselves apart.
@@ -234,6 +239,7 @@ export function initialModel(): Model {
     turn: {
       number: 0,
       state: 'idle',
+      isStateReported: false,
       startedAt: null,
       lastDurationMs: null,
       lastReason: null,
@@ -289,8 +295,13 @@ export function reduce(model: Model, action: Action): Model {
         ...model,
         loadedAt: action.at,
         selfCheck: action.selfCheck ?? null,
-        turn: { ...model.turn, state: 'idle', startedAt: null, runningTool: null },
+        // After a reload in the middle of a turn, `session.state` arrives while
+        // session.start is still checking the surfaces: what it said stands.
+        turn: model.turn.isStateReported ? model.turn : { ...model.turn, state: 'idle', startedAt: null, runningTool: null },
       };
+    case 'session.state':
+      if (model.turn.isStateReported && model.turn.state === action.status) return model;
+      return { ...model, turn: { ...model.turn, state: action.status, isStateReported: true } };
     case 'turn.start':
       return {
         ...model,
@@ -298,7 +309,7 @@ export function reduce(model: Model, action: Action): Model {
         readouts: {},
         // The draft the coach filled was sent or replaced: its line goes.
         coachFilled: null,
-        turn: { ...model.turn, number: model.turn.number + 1, state: 'busy', startedAt: action.at, toolMs: 0 },
+        turn: { ...model.turn, number: model.turn.number + 1, state: model.turn.isStateReported ? model.turn.state : 'busy', startedAt: action.at, toolMs: 0 },
       };
     case 'turn.complete': {
       // The turn's closing context size, from the engine's last usage read.
@@ -309,7 +320,8 @@ export function reduce(model: Model, action: Action): Model {
         contextHistory,
         turn: {
           ...model.turn,
-          state: 'idle',
+          // A background agent can outlive the turn: the session is busy until it says so itself.
+          state: model.turn.isStateReported ? model.turn.state : 'idle',
           startedAt: null,
           lastDurationMs: action.durationMs,
           lastReason: action.reason,
@@ -319,8 +331,8 @@ export function reduce(model: Model, action: Action): Model {
     }
     case 'turn.stop':
       // No turn under way: nothing to end (and no duration to compute).
-      if (model.turn.state !== 'busy') return model;
-      return { ...model, turn: { ...model.turn, state: 'idle', startedAt: null, runningTool: null } };
+      if (model.turn.state === 'idle') return model;
+      return { ...model, turn: { ...model.turn, state: model.turn.isStateReported ? model.turn.state : 'idle', startedAt: null, runningTool: null } };
     case 'tool.start':
       return { ...model, turn: { ...model.turn, runningTool: { name: action.name, startedAt: action.at } } };
     case 'tool.end': {
@@ -379,7 +391,7 @@ export function reduce(model: Model, action: Action): Model {
         usage: null,
         usageAt: null,
         lastBreakdownAt: null,
-        turn: { ...model.turn, number: model.turn.state === 'idle' ? 0 : 1, lastDurationMs: null, lastReason: null },
+        turn: { ...model.turn, number: model.turn.startedAt === null ? 0 : 1, lastDurationMs: null, lastReason: null },
         tools: {},
         compactions: 0,
         query: {},
@@ -448,6 +460,12 @@ export function reduce(model: Model, action: Action): Model {
     case 'agents.viewed':
       return model.viewedAgent === action.id ? model : { ...model, viewedAgent: action.id };
   }
+}
+
+/** Whether a turn of the main loop is under way: one this load saw start, or whatever the session was doing when it loaded, until it is idle. */
+export function turnRunning(model: Model): boolean {
+  const { state, startedAt, number } = model.turn;
+  return state !== 'idle' && (startedAt !== null || number === 0);
 }
 
 /** The status line pinned under the prompt while an open pane is not drawn. */

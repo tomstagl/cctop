@@ -58,7 +58,7 @@ function boot(opts: { store?: Record<string, unknown>; unknown?: string[] } = {}
   return { $, dispatch, registrations, start, open, turnStart, turnComplete, state, advance, line, polls, rounds, lists: () => lists, usage: () => usage };
 }
 
-for (const reported of [false]) {
+for (const reported of [false, true]) {
   test(`a subagent's start and end in the middle of a turn move nothing but the agent list (${reported ? 'with' : 'without'} session.state)`, async () => {
     const p = boot();
     await p.start();
@@ -87,3 +87,103 @@ for (const reported of [false]) {
     assert.equal(await p.rounds(), 1, 'a round every 10 s');
   });
 }
+
+test('a reload in the middle of a turn: the pane is busy, though session.state arrives while session.start still runs', async () => {
+  const p = boot({ store: { pane: { open: true, view: 'overview' } } });
+  const starting = p.start();
+  await p.state('busy');
+  await starting;
+  await settle();
+  await settle();
+  assert.match(await p.line(), /^● BUSY · turn 0 · —/, 'when the turn began is not known, so no clock');
+  assert.equal(await p.rounds(), 5);
+  await p.turnComplete();
+  await p.state('idle');
+  assert.match(await p.line(), /^○ IDLE/);
+});
+
+test('a reload while a prompt waits on the person: the pane is waiting', async () => {
+  const p = boot({ store: { pane: { open: true, view: 'overview' } } });
+  const starting = p.start();
+  await p.state('waiting', 'permission prompt');
+  await starting;
+  await settle();
+  await settle();
+  assert.match(await p.line(), /^◆ WAITING/);
+});
+
+test('a permission prompt in a turn: waiting, read at once, then at the idle cadence; the turn clock runs on', async () => {
+  const p = boot();
+  await p.start();
+  await settle();
+  await p.open();
+  await p.state('busy');
+  await p.turnStart();
+  await p.advance(1000);
+  const before = p.polls();
+  await p.state('waiting', 'permission prompt');
+  await settle();
+  assert.equal(p.polls(), before + 1, 'one round at once');
+  const usage = p.usage();
+  assert.equal(await p.rounds(), 1);
+  assert.equal(p.usage(), usage, 'no usage read while nothing runs');
+  assert.match(await p.line(), /^◆ WAITING · turn 1 · 0:11/);
+  await p.state('busy');
+  assert.match(await p.line(), /^● BUSY · turn 1 · 0:11/);
+  assert.equal(await p.rounds(), 5);
+});
+
+test('a background agent that outlives the turn keeps the session busy, with no turn clock and every verb read', async () => {
+  const p = boot();
+  await p.start();
+  await settle();
+  await p.open();
+  await p.state('busy');
+  await p.turnStart();
+  await p.advance(2000);
+  const during = p.polls('advice');
+  await p.advance(2000);
+  assert.equal(p.polls('advice'), during, 'advice waits for the end of the turn');
+  await p.turnComplete();
+  assert.match(await p.line(), /^● BUSY · turn 1 · —/);
+  assert.equal(await p.rounds(), 5);
+  assert.ok(p.polls('advice') > during);
+  await p.turnComplete(AGENT);
+  await p.state('idle');
+  assert.match(await p.line(), /^○ IDLE · turn 1/);
+});
+
+test('a Claude Code without session.state: the plugin loads and follows the main turn', async () => {
+  const p = boot({ unknown: ['session.state'] });
+  await p.start();
+  await settle();
+  await p.open();
+  assert.match(await p.line(), /^○ IDLE · turn 0/);
+  await p.turnStart();
+  await p.advance(1000);
+  assert.match(await p.line(), /^● BUSY · turn 1 · 0:01/);
+  assert.equal(await p.rounds(), 5);
+  await p.turnComplete();
+  assert.match(await p.line(), /^○ IDLE · turn 1/);
+  assert.equal(await p.rounds(), 1);
+});
+
+test('the glob hears session.state alone: no other session event is sent to the plugin', () => {
+  const globs = boot().registrations.filter((r) => r.event.includes('*'));
+  assert.deepEqual(globs.map((r) => [r.event, r.matcher]), [['session.*', { status: ['busy', 'waiting', 'idle'] }]]);
+});
+
+test('a Stop ends the turn and its clock; the session stays busy until session.state says otherwise', async () => {
+  const p = boot();
+  await p.start();
+  await settle();
+  await p.open();
+  await p.state('busy');
+  await p.turnStart();
+  await p.advance(1000);
+  await p.dispatch('session.stop', { isTurnRunning: true }, () => ({ isTurnRunning: true }));
+  assert.match(await p.line(), /^● BUSY · turn 1 · —/);
+  await p.state('idle');
+  assert.match(await p.line(), /^○ IDLE · turn 1 · —/);
+  assert.equal(await p.rounds(), 1);
+});

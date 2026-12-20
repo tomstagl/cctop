@@ -54,7 +54,7 @@ const STATUS_MARK: Record<TurnState, string> = { busy: '●', idle: '○', waiti
 const STATUS_PILL: Record<TurnState, string> = { busy: 'BUSY', idle: 'IDLE', waiting: 'WAITING' };
 
 function turnElapsedMs(model: Model, now: number): number | null {
-  return model.turn.startedAt === null ? null : Math.max(0, now - model.turn.startedAt);
+  return model.turn.startedAt === null || model.turn.state === 'idle' ? null : Math.max(0, now - model.turn.startedAt);
 }
 
 /** The engine's own header: what the pane knows before the binary answers. */

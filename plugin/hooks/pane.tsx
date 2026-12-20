@@ -14,6 +14,7 @@ import {
   overviewShown,
   reduce,
   seatOf,
+  turnRunning,
   unsupportedVerbs,
   UNSUPPORTED,
   TESTED_WITH,
@@ -21,6 +22,7 @@ import {
   type Binary,
   type Model,
   type SessionFacts,
+  type TurnState,
   type View,
 } from './model';
 import { mapAgents } from './agentmap';
@@ -701,9 +703,26 @@ function clearResetTimers(): void {
 // and a round runs at once (turn.complete may not follow an interrupt).
 function noteStop($: EngineInterface): void {
   apply($, { type: 'turn.stop', at: Date.now() });
-  stopUsageTimer();
-  poller?.reschedule();
+  followState($);
   poller?.pollNow();
+}
+
+// `session.state`: the one source for busy, waiting and idle where Claude
+// Code has it. A prompt that waits on the person is read at once, since the
+// cadence drops to the idle one; at idle, a note held back by a turn this
+// load did not see start is placed.
+function noteState($: EngineInterface, status: TurnState): void {
+  apply($, { type: 'session.state', status });
+  followState($);
+  if (status === 'waiting') poller?.pollNow();
+  if (status === 'idle') placeNotes($, false, false);
+}
+
+// The usage timer and the poll cadence, as the turn state now asks.
+function followState($: EngineInterface): void {
+  if (model.open && model.turn.state === 'busy') startUsageTimer($);
+  else stopUsageTimer();
+  poller?.reschedule();
 }
 
 // What the coach view's Buttons do. None of it acts on the session: `fill`
@@ -750,7 +769,7 @@ function placeNotes($: EngineInterface, coachMoved: boolean, summaryMoved: boole
     standingTaken.summary = true;
     for (const m of misses) standing.add(m.id);
   }
-  if (model.turn.state !== 'busy') {
+  if (!turnRunning(model)) {
     for (const { id, row } of [...(nudge === null ? [] : [nudge]), ...misses]) {
       if (placedRows.has(id) || standing.has(id)) continue;
       placedRows.set(id, row);
@@ -1530,8 +1549,7 @@ export const register: Register = (on) => {
     }
     apply($, { type: 'turn.start', at: await clockNow($) });
     void readAgents($);
-    if (model.open) startUsageTimer($);
-    poller?.reschedule();
+    followState($);
     followSession($);
     return next(e);
   }).catch(($, e, next) => {
@@ -1547,8 +1565,7 @@ export const register: Register = (on) => {
     }
     apply($, { type: 'turn.complete', at: await clockNow($), durationMs: e.durationMs, reason: e.reason });
     placeNotes($, false, false);
-    stopUsageTimer();
-    poller?.reschedule();
+    followState($);
     const result = await next(e);
     if (model.open) readUsage($);
     void writeBreakdown($);
@@ -1564,6 +1581,19 @@ export const register: Register = (on) => {
   // before the abort and nothing waits on it), and `next(e)` is returned as is.
   on('session.stop', ($, e, next) => {
     noteStop($);
+    return next(e);
+  });
+
+  // Busy, waiting or idle from the engine. 2.1.332 has no `session.state`, and
+  // a hook that names an unknown event stops the whole module from loading: so
+  // the glob. The matcher keeps every other `session.*` event (each transcript
+  // row, each `$.session` read of any plugin) from being sent here; the cast is
+  // for the 2.1.332 types, which know no `status`.
+  on('session.*', { status: ['busy', 'waiting', 'idle'] } as never, ($, e, next) => {
+    if ((next.event as string) === 'session.state') noteState($, (e as { status: TurnState }).status);
+    return next(e);
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: session.state failed: ${next.error.message ?? next.error.kind}`);
     return next(e);
   });
 

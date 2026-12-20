@@ -1,6 +1,6 @@
 // The query poller: pulls the deep metrics from the `cctop` binary with
 // `cctop query <verb> --session <id>`, one verb after another through a single
-// in-flight promise, every 2 s while a turn runs and every 10 s idle. A verb
+// in-flight promise, every 2 s while busy and every 10 s otherwise. A verb
 // the binary lacks (per `cctop query --help`, read once) is never called; a
 // failed or unparsable call keeps the verb's previous JSON, and the model
 // turns `stale` once no tick has fully succeeded for 30 s. It also follows
@@ -11,7 +11,7 @@
 // slice of `$` it uses, built there by a top-level function.
 import type { EngineInterface, Timer } from 'claude-code';
 import { chartsMarker } from './charts';
-import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, type Action, type Model, type QueryVerb } from './model';
+import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, turnRunning, type Action, type Model, type QueryVerb } from './model';
 import { maxTurnsFor } from './views/overview-charts';
 
 export type PollerEngine = {
@@ -67,7 +67,7 @@ export const IDLE_POLL_MS = 10000;
 export const STALE_AFTER_MS = 30000;
 export const QUERY_TIMEOUT_MS = 5000;
 
-/** How often to poll: every 2 s while a turn runs, every 10 s otherwise. */
+/** How often to poll: every 2 s while the session is busy, every 10 s idle or waiting on the person. */
 export function pollInterval(model: Model): number {
   return model.turn.state === 'busy' ? BUSY_POLL_MS : IDLE_POLL_MS;
 }
@@ -266,12 +266,12 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     const gen = generation;
     let ok = true;
     let called = 0;
-    const busy = getModel().turn.state === 'busy';
+    const running = turnRunning(getModel());
     for (const verb of QUERY_VERBS) {
       if (generation !== gen) return;
       if (!isSupported(getModel(), verb)) continue;
-      // The busy tick is the coach's: the slow verbs wait for the idle one.
-      if (busy && IDLE_ONLY_VERBS.includes(verb)) continue;
+      // A tick during a turn is the coach's: the slow verbs wait for its end.
+      if (running && IDLE_ONLY_VERBS.includes(verb)) continue;
       // The overview's charts are read only while body 1 shows them.
       if (SHOWN_ONLY_VERBS.includes(verb) && !overviewShown(getModel())) continue;
       called += 1;
