@@ -114,8 +114,8 @@ class Pane:
         self._need("the typed command", self._typed("/cctop-pane"))
         self._tmux("send-keys", "Enter")
         self._need("the docked pane", lambda s: "│" in s)
-        # `query events` is the last call of a round: after it every view has data.
-        self._need("a full round of queries", lambda _: "query events" in self.calls())
+        # `query round` is a whole round; `query events` ends one of a binary or plugin without it.
+        self._need("a full round of queries", lambda _: re.search(r"^query (round|events)", self.calls(), re.M))
         self._settle()
         return self
 
