@@ -21,6 +21,9 @@ All session tools take an optional `session` argument (id, name, pid or a
 fixture path); without it the server attaches to the `claude` process that
 spawned it (its parent pid), falling back to the same discovery the TUI uses.
 
+The server keeps the session last asked for, so the next call reads only what
+was written since. It reads nothing between two calls.
+
 ## Cost of registering it
 
 Measured after `cctop_agents` was added (0.4.0+; the team in 0.5.0; lineage and events since): the ten tool schemas serialise to **3 503 bytes ≈ 875

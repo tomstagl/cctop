@@ -55,127 +55,138 @@ fn target_of(args: &Value) -> Target {
     }
 }
 
-fn state_for(args: &Value) -> Result<crate::ui::State, String> {
-    let mut state = crate::load::state(&target_of(args)).map_err(|e| e.to_string())?;
-    query::take_advice(&mut state);
-    Ok(state)
+/// The server: it keeps the session last asked for, so the next tool call
+/// reads only what is new.
+#[derive(Default)]
+pub struct Server {
+    kept: crate::load::Kept,
 }
 
-/// Run one tool. Errors become MCP `isError` results, not protocol errors.
-pub fn call(name: &str, args: &Value) -> Result<Value, String> {
-    match name {
-        "cctop_explain_metric" => {
-            let id = args
-                .get("metric_id")
-                .and_then(Value::as_str)
-                .ok_or("metric_id is required")?;
-            let v = query::explain(id);
-            match v.get("error").and_then(Value::as_str) {
-                Some(e) => Err(format!("{e}; known: {}", v["known"])),
-                None => Ok(v),
-            }
-        }
-        "cctop_summary" => Ok(query::summary(&state_for(args)?)),
-        "cctop_ledger" => {
-            let last = args.get("last").and_then(Value::as_u64).map(|n| n as usize);
-            Ok(query::ledger_json(&state_for(args)?, last))
-        }
-        "cctop_tools" => Ok(query::tools(&state_for(args)?)),
-        "cctop_agents" => Ok(query::agents(&state_for(args)?)),
-        "cctop_advice" => Ok(query::advice(&state_for(args)?)),
-        "cctop_coach" => Ok(query::coach(&state_for(args)?, None)),
-        "cctop_overview" => {
-            let max_turns = match args.get("max_turns") {
-                None => crate::overview::DEFAULT_MAX_TURNS,
-                Some(v) => v
-                    .as_u64()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| format!("max_turns {v}: expected a positive integer"))?
-                    as usize,
-            };
-            let mut state = state_for(args)?;
-            state.refresh_lineage();
-            Ok(query::overview(&state, max_turns))
-        }
-        "cctop_prefix" => {
-            let state = state_for(args)?;
-            let mut v = query::prefix(&state);
-            v["sources"] = query::sources(&state);
-            Ok(v)
-        }
-        "cctop_lineage" => Ok(query::lineage(&state_for(args)?)),
-        "cctop_events" => {
-            let since = match args.get("since").and_then(Value::as_str) {
-                Some(s) => Some(
-                    query::parse_since(s)
-                        .ok_or_else(|| format!("since {s:?}: expected e.g. 10m, 2h, 90s"))?,
-                ),
-                None => None,
-            };
-            Ok(query::events(&state_for(args)?, since))
-        }
-        other => Err(format!("unknown tool {other}")),
+impl Server {
+    fn state_for(&mut self, args: &Value) -> Result<crate::ui::State, String> {
+        let mut state = self
+            .kept
+            .state(&target_of(args))
+            .map_err(|e| e.to_string())?;
+        query::take_advice(&mut state);
+        Ok(state)
     }
-}
 
-/// Handle one JSON-RPC request; `None` for notifications.
-pub fn handle(req: &Value) -> Option<Value> {
-    let id = req.get("id").cloned();
-    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
-    let params = req.get("params").cloned().unwrap_or(json!({}));
-    let result = match method {
-        "initialize" => json!({
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": "cctop", "version": env!("CARGO_PKG_VERSION")},
-        }),
-        "notifications/initialized" | "notifications/cancelled" => return None,
-        "ping" => json!({}),
-        "tools/list" => json!({"tools": tools()}),
-        "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match call(name, &args) {
-                Ok(v) => {
-                    json!({"content":[{"type":"text","text":serde_json::to_string_pretty(&v).unwrap_or_default()}],"isError":false})
+    /// Run one tool. Errors become MCP `isError` results, not protocol errors.
+    pub fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        match name {
+            "cctop_explain_metric" => {
+                let id = args
+                    .get("metric_id")
+                    .and_then(Value::as_str)
+                    .ok_or("metric_id is required")?;
+                let v = query::explain(id);
+                match v.get("error").and_then(Value::as_str) {
+                    Some(e) => Err(format!("{e}; known: {}", v["known"])),
+                    None => Ok(v),
                 }
-                Err(e) => json!({"content":[{"type":"text","text":e}],"isError":true}),
             }
-        }
-        _ => {
-            return id.map(|id| json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("method not found: {method}")}}));
-        }
-    };
-    id.map(|id| json!({"jsonrpc":"2.0","id":id,"result":result}))
-}
-
-/// Serve newline-delimited JSON-RPC on the given reader/writer until EOF.
-pub fn serve<R: BufRead, W: Write>(input: R, mut output: W) -> std::io::Result<()> {
-    for line in input.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Ok(req) = serde_json::from_str::<Value>(&line) else {
-            let err =
-                json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}});
-            writeln!(output, "{err}")?;
-            output.flush()?;
-            continue;
-        };
-        if let Some(resp) = handle(&req) {
-            writeln!(output, "{resp}")?;
-            output.flush()?;
+            "cctop_summary" => Ok(query::summary(&self.state_for(args)?)),
+            "cctop_ledger" => {
+                let last = args.get("last").and_then(Value::as_u64).map(|n| n as usize);
+                Ok(query::ledger_json(&self.state_for(args)?, last))
+            }
+            "cctop_tools" => Ok(query::tools(&self.state_for(args)?)),
+            "cctop_agents" => Ok(query::agents(&self.state_for(args)?)),
+            "cctop_advice" => Ok(query::advice(&self.state_for(args)?)),
+            "cctop_coach" => Ok(query::coach(&self.state_for(args)?, None)),
+            "cctop_overview" => {
+                let max_turns = match args.get("max_turns") {
+                    None => crate::overview::DEFAULT_MAX_TURNS,
+                    Some(v) => v
+                        .as_u64()
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| format!("max_turns {v}: expected a positive integer"))?
+                        as usize,
+                };
+                let mut state = self.state_for(args)?;
+                state.refresh_lineage();
+                Ok(query::overview(&state, max_turns))
+            }
+            "cctop_prefix" => {
+                let state = self.state_for(args)?;
+                let mut v = query::prefix(&state);
+                v["sources"] = query::sources(&state);
+                Ok(v)
+            }
+            "cctop_lineage" => Ok(query::lineage(&self.state_for(args)?)),
+            "cctop_events" => {
+                let since = match args.get("since").and_then(Value::as_str) {
+                    Some(s) => Some(
+                        query::parse_since(s)
+                            .ok_or_else(|| format!("since {s:?}: expected e.g. 10m, 2h, 90s"))?,
+                    ),
+                    None => None,
+                };
+                Ok(query::events(&self.state_for(args)?, since))
+            }
+            other => Err(format!("unknown tool {other}")),
         }
     }
-    Ok(())
+
+    /// Handle one JSON-RPC request; `None` for notifications.
+    pub fn handle(&mut self, req: &Value) -> Option<Value> {
+        let id = req.get("id").cloned();
+        let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = req.get("params").cloned().unwrap_or(json!({}));
+        let result = match method {
+            "initialize" => json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "cctop", "version": env!("CARGO_PKG_VERSION")},
+            }),
+            "notifications/initialized" | "notifications/cancelled" => return None,
+            "ping" => json!({}),
+            "tools/list" => json!({"tools": tools()}),
+            "tools/call" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                match self.call(name, &args) {
+                    Ok(v) => {
+                        json!({"content":[{"type":"text","text":serde_json::to_string_pretty(&v).unwrap_or_default()}],"isError":false})
+                    }
+                    Err(e) => json!({"content":[{"type":"text","text":e}],"isError":true}),
+                }
+            }
+            _ => {
+                return id.map(|id| json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("method not found: {method}")}}));
+            }
+        };
+        id.map(|id| json!({"jsonrpc":"2.0","id":id,"result":result}))
+    }
+
+    /// Serve newline-delimited JSON-RPC on the given reader/writer until EOF.
+    pub fn serve<R: BufRead, W: Write>(&mut self, input: R, mut output: W) -> std::io::Result<()> {
+        for line in input.lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(req) = serde_json::from_str::<Value>(&line) else {
+                let err = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}});
+                writeln!(output, "{err}")?;
+                output.flush()?;
+                continue;
+            };
+            if let Some(resp) = self.handle(&req) {
+                writeln!(output, "{resp}")?;
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `cctop mcp`: stdio transport.
 pub fn run_stdio() -> std::io::Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    serve(stdin.lock(), stdout.lock())
+    Server::default().serve(stdin.lock(), stdout.lock())
 }
 
 /// Rough token size of the tool schemas as a client would see them.
@@ -226,7 +237,9 @@ mod tests {
         .join("\n")
             + "\n{not json}\n";
         let mut out = Vec::new();
-        serve(Cursor::new(input), &mut out).unwrap();
+        Server::default()
+            .serve(Cursor::new(input), &mut out)
+            .unwrap();
         let lines: Vec<Value> = String::from_utf8(out)
             .unwrap()
             .lines()
@@ -266,7 +279,9 @@ mod tests {
     #[test]
     fn overview_tool_matches_the_query() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/session-b.jsonl");
-        let v = call("cctop_overview", &json!({"session":fixture,"max_turns":3})).unwrap();
+        let v = Server::default()
+            .call("cctop_overview", &json!({"session":fixture,"max_turns":3}))
+            .unwrap();
         let ids: Vec<&str> = v["charts"]
             .as_array()
             .unwrap()
@@ -285,19 +300,29 @@ mod tests {
                 .len(),
             3
         );
-        let state = state_for(&json!({"session":fixture})).unwrap();
+        let state = Server::default()
+            .state_for(&json!({"session":fixture}))
+            .unwrap();
         assert_eq!(v, query::overview(&state, 3));
-        let e = call("cctop_overview", &json!({"session":fixture,"max_turns":0})).unwrap_err();
+        let e = Server::default()
+            .call("cctop_overview", &json!({"session":fixture,"max_turns":0}))
+            .unwrap_err();
         assert!(e.contains("max_turns"), "{e}");
     }
 
     #[test]
     fn bad_arguments_are_tool_errors_not_silent_defaults() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/session-a.jsonl");
-        let e = call("cctop_explain_metric", &json!({"metric_id":"nope"})).unwrap_err();
+        let e = Server::default()
+            .call("cctop_explain_metric", &json!({"metric_id":"nope"}))
+            .unwrap_err();
         assert!(e.contains("unknown metric nope") && e.contains("cache_hit_ratio"));
-        let e = call("cctop_events", &json!({"session":fixture,"since":"10min"})).unwrap_err();
+        let e = Server::default()
+            .call("cctop_events", &json!({"session":fixture,"since":"10min"}))
+            .unwrap_err();
         assert!(e.contains("10min"), "{e}");
-        assert!(call("cctop_events", &json!({"session":fixture,"since":"10m"})).is_ok());
+        assert!(Server::default()
+            .call("cctop_events", &json!({"session":fixture,"since":"10m"}))
+            .is_ok());
     }
 }

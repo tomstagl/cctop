@@ -172,6 +172,8 @@ pub fn state_from_prefix(transcript: &Path, info: SessionInfo, n: usize) -> Stat
 /// of the same files.
 pub struct Session {
     transcript: PathBuf,
+    /// The registry's word when the session was opened.
+    info: SessionInfo,
     /// The lines asked for: all, or a point in time.
     n: usize,
     /// What the transcript's lines say, and nothing else.
@@ -210,6 +212,7 @@ impl Session {
                 .map(|p| (crate::history::Tailer::new(&p), Default::default())),
             insights: Default::default(),
             workflow_records: Vec::new(),
+            info,
         };
         let _ = session.read_lines();
         session
@@ -228,6 +231,37 @@ impl Session {
                 ControlFlow::Break(())
             }
         })
+    }
+
+    /// Reads on, for the session as the registry lists it now. False when
+    /// what was read no longer holds and the session has to be opened again:
+    /// another session, a transcript that was rewritten, other prices.
+    pub fn read_on(&mut self, transcript: &Path, info: &SessionInfo) -> bool {
+        let same = SessionInfo {
+            name: info.name.clone(),
+            status: info.status,
+            alive: info.alive,
+            ..self.info.clone()
+        };
+        if self.transcript != transcript
+            || same != *info
+            || self.lines.is_replaced()
+            || self.told.cost.pricing().fingerprint()
+                != crate::metrics::Pricing::load().fingerprint()
+            || self.read_lines().is_err()
+        {
+            return false;
+        }
+        self.told.session.name = info.name.clone();
+        self.told.session.status = info.status;
+        self.told.session.alive = info.alive;
+        true
+    }
+
+    /// The state now, with everything read so far kept.
+    pub fn state(&mut self) -> State {
+        let told = self.told.clone();
+        self.complete(told)
     }
 
     pub fn into_state(mut self) -> State {
@@ -317,6 +351,29 @@ impl Session {
     }
 }
 
+/// The whole session last asked for, kept between two questions (`cctop mcp`).
+#[derive(Default)]
+pub struct Kept(Option<Session>);
+
+impl Kept {
+    /// What [`state`] answers for a whole session, reading only what is new
+    /// when it is the session asked for last.
+    pub fn state(&mut self, t: &Target) -> Result<State, DiscoverError> {
+        let (transcript, info) = resolve(t)?;
+        if !self
+            .0
+            .as_mut()
+            .is_some_and(|s| s.read_on(&transcript, &info))
+        {
+            self.0 = None;
+        }
+        let session = self
+            .0
+            .get_or_insert_with(|| Session::open(&transcript, info, usize::MAX));
+        Ok(session.state())
+    }
+}
+
 /// The running binary, when it is `cctop` itself: a test binary is not.
 pub(crate) fn own_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -399,6 +456,37 @@ pub(crate) mod tests {
         /// (each test runs on its own).
         pub(crate) static LOADS: std::cell::RefCell<Vec<PathBuf>> =
             const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    #[test]
+    fn a_kept_session_is_opened_once_and_reads_on_until_its_file_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("cctop-load-kept-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let line = |n: usize| format!("{{\"type\":\"custom-title\",\"customTitle\":\"{n}\"}}\n");
+        fs::write(&path, line(1)).unwrap();
+        let target = Target {
+            session: Some(path.to_string_lossy().into_owned()),
+            ..Target::default()
+        };
+        let loads = || LOADS.with(|l| l.borrow().len());
+        let before = loads();
+        let mut kept = Kept::default();
+        assert_eq!(kept.state(&target).unwrap().lines_seen, 1);
+        for n in 2..5 {
+            let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            std::io::Write::write_all(&mut f, line(n).as_bytes()).unwrap();
+            assert_eq!(kept.state(&target).unwrap().lines_seen, n);
+        }
+        assert_eq!(loads() - before, 1);
+        // Shorter in place, then another file under the same name: read again.
+        fs::write(&path, line(9)).unwrap();
+        assert_eq!(kept.state(&target).unwrap().lines_seen, 1);
+        fs::write(dir.join("next"), [line(1), line(2), line(3)].concat()).unwrap();
+        fs::rename(dir.join("next"), &path).unwrap();
+        assert_eq!(kept.state(&target).unwrap().lines_seen, 3);
+        assert_eq!(loads() - before, 3);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
