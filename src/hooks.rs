@@ -228,9 +228,10 @@ pub fn record(home: &Path, at: i64, payload: &[u8]) -> Option<PathBuf> {
         .append(true)
         .open(&path)
         .ok()?;
-    let line = serde_json::to_string(&ev).ok()?;
+    // One write: hooks run in parallel, and only a single append stays whole.
+    let mut line = serde_json::to_string(&ev).ok()?;
+    line.push('\n');
     f.write_all(line.as_bytes()).ok()?;
-    f.write_all(b"\n").ok()?;
     Some(path)
 }
 
@@ -501,6 +502,22 @@ mod tests {
 
     fn ats(evs: &[HookEvent]) -> Vec<i64> {
         evs.iter().map(|e| e.at).collect()
+    }
+
+    #[test]
+    fn hooks_running_at_once_never_mix_their_lines() {
+        let (home, _, mut w) = spool("parallel");
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for i in 0..250 {
+                        record(&home, i, &stdin("PreToolUse", Some("t"))).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(w.poll().len(), 2000);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
