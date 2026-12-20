@@ -777,6 +777,7 @@ pub fn cache_light(state: &State) -> Light {
             .cost
             .pricing()
             .price(state.model().unwrap_or(""))
+            .map(|p| p.at(rewrite))
             .map(|p| format!(" ≈{}", usd_short(rewrite as f64 * p.cache_write_5m() / 1e6)))
             .unwrap_or_default()
     ));
@@ -1568,6 +1569,19 @@ mod tests {
             assert_eq!(fresh["nudge"], on_disk["nudge"], "{name} nudge");
             assert_eq!(fresh["next"], on_disk["next"], "{name} next");
         }
+    }
+
+    #[test]
+    fn a_cold_rewrite_is_priced_at_the_length_of_its_prompt() {
+        let rewrite = |context: u64| {
+            let mut s = State::new(crate::metrics::Pricing::bundled());
+            s.apply(&crate::transcript::Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"m","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":{context},"output_tokens":1}}}}}}"#
+            )).unwrap());
+            cache_light(&s).lines.last().unwrap().clone()
+        };
+        assert_eq!(rewrite(100_000), "re-write if cold 100k ≈$.01");
+        assert_eq!(rewrite(100_001), "re-write if cold 100k ≈$.06");
     }
 
     #[test]

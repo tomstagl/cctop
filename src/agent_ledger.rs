@@ -397,7 +397,10 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
         !a.is_fork && first.is_some_and(|c| c.usage.cache_write() > c.usage.cache_read);
     let cold_start_usd = if cold_start {
         first
-            .and_then(|c| pricing.price(&c.model).map(|p| (p, c)))
+            .and_then(|c| {
+                let p = pricing.price(&c.model)?;
+                Some((p.at(c.usage.total_input()), c))
+            })
             .map(|(p, c)| {
                 (c.usage.cache_write_5m as f64 * p.cache_write_5m()
                     + c.usage.cache_write_1h as f64 * p.cache_write_1h())
@@ -1054,6 +1057,24 @@ mod tests {
         assert_eq!(r.returned_tokens, None);
     }
 
+    /// The whole first prompt sets the price of a cold start, not the part
+    /// it wrote.
+    #[test]
+    fn a_cold_start_is_priced_at_the_length_of_its_first_prompt() {
+        let s = State::new(crate::metrics::Pricing::bundled());
+        let usd = |read: u64| {
+            let line = Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"{T0}","message":{{"id":"m1","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":{read},"cache_creation_input_tokens":60000,"cache_creation":{{"ephemeral_5m_input_tokens":60000}},"output_tokens":1}}}}}}"#
+            ))
+            .unwrap();
+            let r = row(&s, &Agent::from_lines("x", Meta::default(), &[line]));
+            assert!(r.cold_start);
+            r.cold_start_usd
+        };
+        assert!((usd(40_000) - 60_000.0 * 0.125 / 1e6).abs() < 1e-12);
+        assert!((usd(40_001) - 60_000.0 * 0.625 / 1e6).abs() < 1e-12);
+    }
+
     #[test]
     fn cold_starts_unpriced_models_and_totals() {
         let mut unpriced = agent("00000000000000013", 1, false, false);
@@ -1077,7 +1098,7 @@ mod tests {
         let cold = rs.iter().find(|r| r.id == "00000000000000014").unwrap();
         assert!(cold.cold_start);
         let p = crate::metrics::Pricing::bundled();
-        let expected = 50_000.0 * p.price("claude-opus-5").unwrap().cache_write_5m() / 1e6;
+        let expected = 50_000.0 * p.price("claude-opus-5").unwrap().at(0).cache_write_5m() / 1e6;
         assert!((cold.cold_start_usd - expected).abs() < 1e-12);
         assert_eq!(cold.waste, None);
         let unp = rs.iter().find(|r| r.id == "00000000000000013").unwrap();

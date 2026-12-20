@@ -6,6 +6,9 @@
 # A row is for one version of a model and its dated ids: "claude-haiku-4-5" also
 # prices "claude-haiku-4-5-20251001", but "claude-fable-5" does not price
 # "claude-fable-5-2". A version without a row has no price.
+#
+# [models."<id>".long_prompt] holds a second set of prices, for each request whose
+# prompt (input, cache reads and cache writes) is over above_prompt_tokens.
 
 [models."claude-fable-5-2"]
 input = 8.0
@@ -88,6 +91,15 @@ output = 15.0
 [models."claude-sonnet-4"]
 input = 3.0
 output = 15.0
+
+[models."claude-haiku-5-5"]
+input = 0.10
+output = 0.50
+
+[models."claude-haiku-5-5".long_prompt]
+above_prompt_tokens = 100_000
+input = 0.50
+output = 2.50
 
 [models."claude-haiku-4-5"]
 input = 1.0

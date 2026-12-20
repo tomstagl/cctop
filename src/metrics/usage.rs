@@ -477,6 +477,18 @@ impl Aggregate {
         self.turns.last()
     }
 
+    /// The calls of turn `number`, in order (`calls` is ordered by turn).
+    pub fn calls_of(&self, number: usize) -> &[CallRecord] {
+        let start = self.calls.partition_point(|c| c.turn < number);
+        let end = self.calls.partition_point(|c| c.turn <= number);
+        &self.calls[start..end]
+    }
+
+    /// The usage of each call of turn `number`.
+    pub fn usages_of(&self, number: usize) -> impl Iterator<Item = &Usage> {
+        self.calls_of(number).iter().map(|c| &c.usage)
+    }
+
     /// Context size the model last saw (0 before any call).
     pub fn context_size(&self) -> u64 {
         self.turns

@@ -174,9 +174,12 @@ pub(crate) fn human_turns_since(state: &State, turn: usize) -> usize {
         .count()
 }
 
-/// USD for `tokens` at the current model's price of `kind`.
+/// USD for `tokens` at the current model's price of `kind`, in prompts as
+/// long as the session's last one. `tokens` says nothing about that length:
+/// it can be the sum of several requests (A17: the prefix × calls per turn).
 pub(crate) fn usd(state: &State, tokens: u64, kind: PriceKind) -> Option<f64> {
-    let p = state.cost.pricing().price(state.model()?)?;
+    let prompt = state.agg.context_size();
+    let p = state.cost.pricing().price(state.model()?)?.at(prompt);
     let per_m = match kind {
         PriceKind::CacheRead => p.cache_read(),
         PriceKind::CacheWrite => match state.agg.observed_ttl {
@@ -194,7 +197,11 @@ pub(crate) fn usd(state: &State, tokens: u64, kind: PriceKind) -> Option<f64> {
 /// observed TTL on a transcript too old to split them).
 pub(crate) fn miss_usd(state: &State, m: &crate::requests::LocatedMiss) -> Option<f64> {
     let own = Some(m.model.as_str()).filter(|s| !s.is_empty() && !s.starts_with('<'));
-    let p = state.cost.pricing().price(own.or(state.model())?)?;
+    let p = state
+        .cost
+        .pricing()
+        .price(own.or(state.model())?)?
+        .at(m.prompt_tokens);
     if m.tokens_1h + m.tokens_5m == 0 {
         let per_m = match state.agg.observed_ttl {
             Some(crate::transcript::CacheTtl::OneHour) => p.cache_write_1h(),
@@ -340,6 +347,7 @@ mod tests {
             turn: Some(1),
             at: None,
             tokens: 1_000_000,
+            prompt_tokens: 1_000_000,
             tokens_1h: t1h,
             tokens_5m: t5m,
             model: model.into(),
@@ -356,6 +364,31 @@ mod tests {
         let own = miss_usd(&state, &miss("", 0, 1_000_000)).unwrap();
         assert!((own - 1.25).abs() < 1e-9, "{own}");
         assert_eq!(miss_usd(&state, &miss("no-such-model", 0, 1)), None);
+        // Haiku 5.5 pays by the whole prompt, not by the part it wrote.
+        let mut part = miss("claude-haiku-5-5", 0, 50_000);
+        part.tokens = 50_000;
+        part.prompt_tokens = 100_000;
+        let short = miss_usd(&state, &part).unwrap();
+        assert!((short - 0.00625).abs() < 1e-12, "{short}");
+        part.prompt_tokens = 100_001;
+        let long = miss_usd(&state, &part).unwrap();
+        assert!((long - 0.03125).abs() < 1e-12, "{long}");
+    }
+
+    #[test]
+    fn the_coach_prices_tokens_at_the_prompt_they_are_sent_in() {
+        let at = |context: u64| {
+            let mut s = State::new(crate::metrics::Pricing::bundled());
+            s.apply(&crate::transcript::Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"m","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":{context},"output_tokens":1}}}}}}"#
+            )).unwrap());
+            s
+        };
+        let read = |s: &State, tokens| usd(s, tokens, PriceKind::CacheRead).unwrap();
+        assert!((read(&at(100_000), 20_000) - 0.0002).abs() < 1e-12);
+        assert!((read(&at(100_001), 20_000) - 0.001).abs() < 1e-12);
+        // Six reads of a 50 000 prompt are no long prompt.
+        assert!((read(&at(50_000), 300_000) - 0.003).abs() < 1e-12);
     }
 
     #[test]

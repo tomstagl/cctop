@@ -2571,16 +2571,23 @@ impl State {
     /// since it landed, and what that cost at the cache-read price.
     pub fn reread_tax(&self, call: &crate::tools::Call) -> Option<(usize, f64)> {
         let at = call.finished_at?;
-        let rereads = self
-            .agg
-            .calls
-            .iter()
-            .filter(|c| c.at_ms.is_some_and(|t| t > at))
-            .count();
-        let price = self.cost.pricing().price(self.model()?)?.cache_read();
+        let price = self.cost.pricing().price(self.model()?)?;
+        let (mut short, mut long) = (0, 0);
+        for c in &self.agg.calls {
+            if c.at_ms.is_some_and(|t| t > at) {
+                if price.is_long(c.context()) {
+                    long += 1;
+                } else {
+                    short += 1;
+                }
+            }
+        }
+        let usd = |rereads: usize, p: &crate::metrics::Price| {
+            call.result_tokens_est as f64 * rereads as f64 * p.cache_read() / 1e6
+        };
         Some((
-            rereads,
-            call.result_tokens_est as f64 * rereads as f64 * price / 1e6,
+            short + long,
+            usd(short, price.at(0)) + usd(long, price.at(u64::MAX)),
         ))
     }
 
@@ -3055,6 +3062,36 @@ mod tests {
             r#"{{"type":"assistant","timestamp":"{at}","message":{{"id":"m-{at}","model":"claude-opus-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":2,"cache_read_input_tokens":100000,"cache_creation_input_tokens":{cache_write_1h},"cache_creation":{{"ephemeral_1h_input_tokens":{cache_write_1h},"ephemeral_5m_input_tokens":0}}}}}}}}"#
         ))
         .unwrap()
+    }
+
+    /// A result read again by a prompt of 100 000 tokens and one of 100 001.
+    #[test]
+    fn the_reread_tax_prices_each_later_call_by_its_own_prompt() {
+        let mut s = State::new(Pricing::bundled());
+        let call = |id: &str, sec: u32, content: &str, read: u64| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:0{sec}Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[{content}],"usage":{{"cache_read_input_tokens":{read},"output_tokens":1}}}}}}"#
+            )
+        };
+        let tool = r#"{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/x"}}"#;
+        let result = format!(
+            r#"{{"type":"user","timestamp":"2026-12-20T10:00:02Z","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":"{}"}}]}}}}"#,
+            "x".repeat(40_000)
+        );
+        for line in [
+            call("m1", 1, tool, 50_000),
+            result,
+            call("m2", 3, "", 100_000),
+            call("m3", 4, "", 100_001),
+        ] {
+            s.apply(&crate::transcript::Line::parse(&line).unwrap());
+        }
+        let read = &s.tools.calls[0];
+        assert!(read.result_tokens_est > 0);
+        let (n, usd) = s.reread_tax(read).unwrap();
+        assert_eq!(n, 2);
+        let want = read.result_tokens_est as f64 * (0.01 + 0.05) / 1e6;
+        assert!((usd - want).abs() < 1e-12, "{usd} {want}");
     }
 
     #[test]

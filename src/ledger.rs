@@ -124,7 +124,8 @@ pub fn rows(state: &State) -> Vec<Row> {
     }
     let price = state
         .model()
-        .and_then(|m| state.cost.pricing().price(m).copied());
+        .and_then(|m| state.cost.pricing().price(m))
+        .map(|p| *p.at(100_000));
     state
         .agg
         .turns
@@ -251,6 +252,19 @@ mod tests {
         s
     }
 
+    /// "At 100k" is a short prompt on Haiku 5.5, however long the turn's own
+    /// prompts were.
+    #[test]
+    fn the_cost_at_100k_uses_the_price_of_a_100k_prompt() {
+        let mut s = State::new(Pricing::bundled());
+        s.apply(&crate::transcript::Line::parse(r#"{"type":"user","timestamp":"2026-12-20T10:00:00Z","message":{"role":"user","content":"go"}}"#).unwrap());
+        s.apply(&crate::transcript::Line::parse(r#"{"type":"assistant","timestamp":"2026-12-20T10:00:01Z","message":{"id":"m","model":"claude-haiku-5-5","content":[],"usage":{"cache_read_input_tokens":200000,"output_tokens":1000}}}"#).unwrap());
+        let r = rows(&s);
+        let r = r.last().unwrap();
+        assert!((r.cost_at_100k_usd.unwrap() - 0.0015).abs() < 1e-12);
+        assert!((r.cost_usd.unwrap() - 0.0125).abs() < 1e-12);
+    }
+
     #[test]
     fn miss_turn_carries_the_located_short_form() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-r.jsonl");
@@ -276,6 +290,7 @@ mod tests {
             turn: Some(1),
             at: None,
             tokens: 30_000,
+            prompt_tokens: 1_000_000,
             tokens_1h: 0,
             tokens_5m: 0,
             model: String::new(),

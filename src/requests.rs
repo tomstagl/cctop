@@ -173,6 +173,9 @@ pub struct LocatedMiss {
     pub at: Option<String>,
     /// The miss's cache write, in tokens.
     pub tokens: u64,
+    /// The whole prompt of the response that wrote them, which decides the
+    /// price on a model priced by prompt length.
+    pub prompt_tokens: u64,
     /// The part of `tokens` written at the 1-hour and 5-minute TTLs (both 0
     /// on a transcript too old to split them).
     pub tokens_1h: u64,
@@ -449,6 +452,7 @@ impl RequestChain {
                         turn,
                         at: a.timestamp.clone(),
                         tokens: cur.cache_creation,
+                        prompt_tokens: crate::metrics::Usage::from_api(usage).total_input(),
                         tokens_1h: usage.cache_creation.ephemeral_1h_input_tokens,
                         tokens_5m: usage.cache_creation.ephemeral_5m_input_tokens,
                         model: a.message.model.clone(),
