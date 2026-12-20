@@ -249,7 +249,7 @@ test('session.id: the first id is learned, the same id is a no-op, a new id drop
   let model = run(SEQUENCE);
   model = reduce(model, { type: 'usage', usage: { startedAt: 0, context: { tokens: 90_000, window: 200_000 }, rateLimits: [] }, at: T0 });
   model = reduce(model, { type: 'binary', binary: 'present' });
-  model = reduce(model, { type: 'verbs', verbs: ['summary', 'tools'] });
+  model = reduce(model, { type: 'verbs', verbs: ['summary', 'tools'], isRoundSupported: false });
   model = reduce(model, { type: 'query', verb: 'summary', data: fixture('summary') });
   model = reduce(model, { type: 'tick', at: T0 + 3000, ok: true });
   model = reduce(model, { type: 'stale', stale: true });

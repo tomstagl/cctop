@@ -1,8 +1,9 @@
 // The query poller: pulls the deep metrics from the `cctop` binary with
-// `cctop query <verb> --session <id>`, one verb after another through a single
-// in-flight promise, every 2 s while busy and every 10 s otherwise. A verb
-// the binary lacks (per `cctop query --help`, read once) is never called; a
-// failed or unparsable call keeps the verb's previous JSON, and the model
+// `cctop query round --verbs … --session <id>`, one process and one load of
+// the session a tick (a binary without `round` is asked one verb after
+// another), every 2 s while busy and every 10 s otherwise. A verb the binary
+// lacks (per `cctop query --help`, read once) is never called; a failed or
+// unparsable answer keeps the verb's previous JSON, and the model
 // turns `stale` once no tick has fully succeeded for 30 s. It also follows
 // the session id (`sync`): `/clear` rotates it under the running pane.
 //
@@ -11,7 +12,7 @@
 // slice of `$` it uses, built there by a top-level function.
 import type { EngineInterface, Timer } from 'claude-code';
 import { chartsMarker } from './charts';
-import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, turnRunning, type Action, type Model, type QueryVerb } from './model';
+import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, turnRunning, type Action, type Model, type QueryData, type QueryVerb } from './model';
 import { maxTurnsFor } from './views/overview-charts';
 
 export type PollerEngine = {
@@ -66,6 +67,8 @@ export const BUSY_POLL_MS = 2000;
 export const IDLE_POLL_MS = 10000;
 export const STALE_AFTER_MS = 30000;
 export const QUERY_TIMEOUT_MS = 5000;
+/** For `query round`: one load of the session and, for the overview, one of its parent. */
+export const ROUND_TIMEOUT_MS = 20000;
 
 /** How often to poll: every 2 s while the session is busy, every 10 s idle or waiting on the person. */
 export function pollInterval(model: Model): number {
@@ -73,19 +76,29 @@ export function pollInterval(model: Model): number {
 }
 
 // The `Commands:` block of `cctop query --help`: one verb per line up to the
-// blank line before `Options:`; only the verbs the pane knows are kept.
-export function parseQueryVerbs(help: string): QueryVerb[] {
+// blank line before `Options:`.
+function helpCommands(help: string): Set<string> {
   const lines = help.split('\n');
   const start = lines.findIndex((line) => line.trim() === 'Commands:');
-  if (start < 0) return [];
   const found = new Set<string>();
+  if (start < 0) return found;
   for (const line of lines.slice(start + 1)) {
     if (line.trim() === '') break;
-    const m = /^\s+([a-z][\w-]*)/.exec(line);
-    const verb = m?.[1];
+    const verb = /^\s+([a-z][\w-]*)/.exec(line)?.[1];
     if (verb) found.add(verb);
   }
+  return found;
+}
+
+/** The verbs the binary lists, of those the pane knows. */
+export function parseQueryVerbs(help: string): QueryVerb[] {
+  const found = helpCommands(help);
   return QUERY_VERBS.filter((verb) => found.has(verb));
+}
+
+/** Whether the binary answers several verbs over one load. */
+export function hasRound(help: string): boolean {
+  return helpCommands(help).has('round');
 }
 
 // The marker's `facts` (cctop's header badges read them), without the
@@ -182,7 +195,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       const result = await $.process.run(['cctop', 'query', '--help'], { timeoutMs: QUERY_TIMEOUT_MS });
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}`);
       const verbs = parseQueryVerbs(result.stdout);
-      dispatch({ type: 'verbs', verbs });
+      dispatch({ type: 'verbs', verbs, isRoundSupported: hasRound(result.stdout) });
       return verbs;
     } catch (err) {
       // Unknown until the next tick: every verb is tried meanwhile.
@@ -194,6 +207,13 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   // The transcript path the engine named, else the id: the path says
   // exactly which transcript to read, the id is looked up in the registry.
   const queryKey = (sessionId: string): string => getModel().sessionFacts?.transcriptPath || sessionId;
+
+  // Logs a failure once until `name` succeeds again.
+  const failed = (name: string, err: unknown): void => {
+    if (failing.has(name)) return;
+    failing.add(name);
+    $.ui.log(`cctop: query ${name} failed: ${err instanceof Error ? err.message : String(err)}`);
+  };
 
   // `gen`: the generation the round began in (a round's later queries are
   // judged by its start, not their own).
@@ -220,10 +240,49 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       failing.delete(verb);
       return true;
     } catch (err) {
-      if (!failing.has(verb)) {
-        failing.add(verb);
-        $.ui.log(`cctop: query ${verb} failed: ${err instanceof Error ? err.message : String(err)}`);
+      failed(verb, err);
+      return false;
+    }
+  };
+
+  // Every verb of a round from one process, so the binary loads the session
+  // once; the answers land together. A verb that failed keeps its previous
+  // JSON and leaves the others standing.
+  const queryRound = async (verbs: readonly QueryVerb[], sessionId: string): Promise<boolean> => {
+    asked += 1;
+    const seq = asked;
+    const gen = generation;
+    try {
+      const extra = verbs.flatMap((verb) => verbArgs(verb, getModel()));
+      const argv = ['cctop', 'query', 'round', '--verbs', verbs.join(','), '--session', queryKey(sessionId), '--surface', 'pane', ...extra];
+      const result = await $.process.run(argv, { timeoutMs: ROUND_TIMEOUT_MS });
+      // As for a single verb: the session rotated or the poller stopped meanwhile.
+      if (getModel().sessionId !== sessionId || generation !== gen) return false;
+      if (result.isStdoutTruncated) {
+        // More than the engine hands over from one process: one process a verb from here on.
+        dispatch({ type: 'verbs', verbs: getModel().verbs ?? verbs, isRoundSupported: false });
+        throw new Error('the answer was cut off, asking each verb on its own');
       }
+      if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}: ${result.stderr.trim()}`);
+      const round = JSON.parse(result.stdout) as { answers: QueryData; errors: Partial<Record<QueryVerb, string>> };
+      const answers: QueryData = {};
+      let ok = true;
+      for (const verb of verbs) {
+        if (!(verb in round.answers)) {
+          ok = false;
+          failed(verb, round.errors[verb] ?? 'no answer');
+          continue;
+        }
+        failing.delete(verb);
+        if (seq < (applied.get(verb) ?? 0)) continue;
+        applied.set(verb, seq);
+        answers[verb] = round.answers[verb];
+      }
+      dispatch({ type: 'round', answers });
+      failing.delete('round');
+      return ok;
+    } catch (err) {
+      failed('round', err);
       return false;
     }
   };
@@ -264,21 +323,26 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     // A stop (the pane closed) ends the round: no query after it, no tick,
     // no marker; the next start's first answers are the baseline.
     const gen = generation;
-    let ok = true;
-    let called = 0;
-    const running = turnRunning(getModel());
-    for (const verb of QUERY_VERBS) {
-      if (generation !== gen) return;
-      if (!isSupported(getModel(), verb)) continue;
-      // A tick during a turn is the coach's: the slow verbs wait for its end.
-      if (running && IDLE_ONLY_VERBS.includes(verb)) continue;
-      // The overview's charts are read only while body 1 shows them.
-      if (SHOWN_ONLY_VERBS.includes(verb) && !overviewShown(getModel())) continue;
-      called += 1;
-      if (!(await query(verb, sessionId, gen))) ok = false;
+    const model = getModel();
+    const running = turnRunning(model);
+    const wanted = QUERY_VERBS.filter(
+      (verb) =>
+        isSupported(model, verb) &&
+        // A tick during a turn is the coach's: the slow verbs wait for its end.
+        !(running && IDLE_ONLY_VERBS.includes(verb)) &&
+        // The overview's charts are read only while body 1 shows them.
+        (!SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model)),
+    );
+    let ok = wanted.length > 0;
+    if (ok && model.isRoundSupported) ok = await queryRound(wanted, sessionId);
+    else {
+      for (const verb of wanted) {
+        if (generation !== gen) return;
+        if (!(await query(verb, sessionId, gen))) ok = false;
+      }
     }
     if (generation !== gen) return;
-    dispatch({ type: 'tick', at: await $.clock.now(), ok: ok && called > 0 });
+    dispatch({ type: 'tick', at: await $.clock.now(), ok });
     await updateStale();
     await writeMarker($, getModel());
   };

@@ -119,6 +119,8 @@ export type Model = {
   queryAt: number | null;
   /** The verbs `cctop query --help` lists; null until the poller has read it. */
   verbs: readonly QueryVerb[] | null;
+  /** Whether the binary answers several verbs over one load (`cctop query round`). */
+  isRoundSupported: boolean;
   view: View;
   open: boolean;
   /** When the pane was last opened (the marker's `openedAt`); null before the first open. */
@@ -199,8 +201,9 @@ export type Action =
   | { type: 'charts.info'; info: ChartsInfo }
   // A probe blit's answer; `fix` is `$.ui.blit`'s stable code when it was denied.
   | { type: 'charts.probe'; probe: Probe; fix?: string }
-  | { type: 'verbs'; verbs: readonly QueryVerb[] }
+  | { type: 'verbs'; verbs: readonly QueryVerb[]; isRoundSupported: boolean }
   | { type: 'query'; verb: QueryVerb; data: unknown }
+  | { type: 'round'; answers: QueryData }
   // One poller tick ended; `ok` when every verb it called parsed.
   | { type: 'tick'; at: number; ok: boolean }
   | { type: 'stale'; stale: boolean }
@@ -258,6 +261,7 @@ export function initialModel(): Model {
     query: {},
     queryAt: null,
     verbs: null,
+    isRoundSupported: false,
     view: 'overview',
     open: false,
     openedAt: null,
@@ -424,9 +428,11 @@ export function reduce(model: Model, action: Action): Model {
         viewedAgent: null,
       };
     case 'verbs':
-      return { ...model, verbs: action.verbs };
+      return { ...model, verbs: action.verbs, isRoundSupported: action.isRoundSupported };
     case 'query':
       return { ...model, query: { ...model.query, [action.verb]: action.data } };
+    case 'round':
+      return { ...model, query: { ...model.query, ...action.answers } };
     case 'tick':
       return action.ok ? { ...model, queryAt: action.at } : model;
     case 'stale':

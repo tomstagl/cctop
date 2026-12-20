@@ -53,7 +53,7 @@ function build(opts: Options = {}): Model {
   // the cells and the bodies as the TUI opens it (events, the way home) —
   // the TUI snapshots these rows are compared with. With the verb the
   // Overview is the charts (POC 7), tested below and in overview-charts.test.ts.
-  actions.push({ type: 'verbs', verbs: ['summary', 'dashboard', 'coach', 'tools', 'files', 'agents', 'advice', 'events'] });
+  actions.push({ type: 'verbs', verbs: ['summary', 'dashboard', 'coach', 'tools', 'files', 'agents', 'advice', 'events'], isRoundSupported: false });
   actions.push({ type: 'overview.body', id: opts.body ?? 'events' });
   return actions.reduce(reduce, initialModel());
 }
@@ -160,7 +160,7 @@ test('a binary without the overview verb draws body 1 from the dashboard\'s cont
   const dash = fixture<{ bodies: { id: string; rows: { text: string }[][] }[] }>('dashboard');
   const ctx = dash.bodies.find((b) => b.id === 'context')!;
   const first = ctx.rows.find((r) => r.length > 0)!.map((s) => s.text).join('').trim();
-  const model = reduce(build({ body: 'context' }), { type: 'verbs', verbs: ['summary', 'dashboard', 'coach'] });
+  const model = reduce(build({ body: 'context' }), { type: 'verbs', verbs: ['summary', 'dashboard', 'coach'], isRoundSupported: false });
   const lines = raw(model, 100);
   assert.ok(!lines.some((l) => l.includes('overview:')), JSON.stringify(lines));
   has(lines, first.slice(0, 30));

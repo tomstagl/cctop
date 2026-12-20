@@ -7,7 +7,7 @@ const SURFACE = { columns: 160, bodyColumns: 72 };
 import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
 import { initialModel, reduce, QUERY_VERBS, type Model } from '../../plugin/hooks/model';
-import { createPoller, parseQueryVerbs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
+import { createPoller, hasRound, parseQueryVerbs, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
 import { register } from '../../plugin/hooks/pane';
 
 const T0 = Date.UTC(2026, 8, 12, 12, 0, 0);
@@ -155,6 +155,114 @@ test('cadence: 2 s while busy, 10 s idle, re-evaluated on each turn change', asy
   assert.equal($.clock.pending(), 0, 'reschedule arms nothing once stopped');
   await advance(20000);
   assert.equal(queries($, 'summary').length, 7);
+});
+
+// The 0.12 binary: the same verbs and `round`.
+const HELP_ROUND = HELP.replace('  coach ', '  round     Several verbs over one load, in one object\n  coach ');
+
+const roundKey = (verbs: readonly string[]) => `cctop query round --verbs ${verbs.join(',')} --session ${SESSION} --surface pane`;
+
+// A round's answer from the fixtures, `errors` taking the place of some.
+function roundAnswer(verbs: readonly (typeof QUERY_FIXTURES)[number][], errors: Record<string, string> = {}): ProcessRunResult {
+  const answers = Object.fromEntries(verbs.filter((v) => !(v in errors)).map((v) => [v, fixture(v)]));
+  return ok(JSON.stringify({ schema: 1, answers, errors }));
+}
+
+function roundScripts(): Record<string, ProcessScript> {
+  return { ...binaryScripts(HELP_ROUND), [roundKey(POLLED)]: roundAnswer(POLLED) };
+}
+
+test('hasRound: only a binary that lists the round has it', () => {
+  assert.equal(hasRound(HELP_ROUND), true);
+  assert.equal(hasRound(HELP), false);
+  assert.deepEqual(parseQueryVerbs(HELP_ROUND), [...QUERY_VERBS], 'the round is not a verb of the pane');
+});
+
+test('with a binary that has it, a tick is one `query round` and the model equals the single verbs\'', async () => {
+  const one = bootPoller(roundScripts());
+  await one.poller.tick();
+  assert.deepEqual(queries(one.$), [roundKey(POLLED).split(' ')]);
+  const each = bootPoller();
+  await each.poller.tick();
+  assert.equal(queries(each.$).length, POLLED.length);
+  assert.deepEqual(one.model().query, each.model().query);
+  assert.equal(one.model().queryAt, T0);
+  await one.poller.tick();
+  assert.equal(queries(one.$).length, 2, 'one process a tick');
+});
+
+test('a round asks no advice during a turn, and the overview with its turns only while shown', async () => {
+  const { $, poller, busy, model } = bootPoller(roundScripts());
+  await busy();
+  await poller.tick();
+  assert.deepEqual(queries($).at(-1), roundKey(POLLED.filter((v) => v !== 'advice')).split(' '));
+
+  const shown: Model = { ...reduce(initialModel(), { type: 'binary', binary: 'present' }), open: true, view: 'overview', placement: 'dock', bodyColumns: 72 };
+  const pane = bootPoller(roundScripts(), shown);
+  await pane.poller.tick();
+  const argv = queries(pane.$)[0] ?? [];
+  assert.equal(argv[4], QUERY_VERBS.join(','));
+  assert.deepEqual(argv.slice(-2), verbArgs('overview', shown));
+  assert.equal(argv.at(-2), '--max-turns');
+  assert.ok(model().query.summary === undefined, 'no answer was scripted for the busy round');
+});
+
+test('one failing verb keeps its previous data; the others of the round are applied', async () => {
+  const { $, poller, model, advance } = bootPoller(roundScripts());
+  await poller.tick();
+  const tools = model().query.tools;
+  const files = model().query.files;
+  $.process.script[roundKey(POLLED)] = roundAnswer(POLLED, { tools: 'panicked' });
+  await advance(5000);
+  await poller.tick();
+  await poller.tick();
+  assert.equal(model().query.tools, tools, 'the same object: not replaced');
+  assert.notEqual(model().query.files, files, 'a new answer');
+  assert.equal(model().queryAt, T0, 'a round with a failure is not a successful one');
+  assert.deepEqual($.ui.logs.filter((l) => l.includes('failed')), ['cctop: query tools failed: panicked'], 'logged once');
+});
+
+test('a round that fails as a whole keeps every figure, is logged once and is not asked verb by verb', async () => {
+  const { $, poller, model } = bootPoller(roundScripts());
+  await poller.tick();
+  const before = model().query;
+  $.process.script[roundKey(POLLED)] = new Error('timed out');
+  await poller.tick();
+  await poller.tick();
+  assert.equal(model().query, before);
+  assert.ok(queries($).every((argv) => argv[2] === 'round'));
+  assert.equal($.ui.logs.filter((l) => l.includes('query round failed')).length, 1);
+});
+
+test('a round longer than the engine hands over: one process a verb from the next tick on', async () => {
+  const scripts = roundScripts();
+  scripts[roundKey(POLLED)] = { ...ok('{"schema":1,"ans'), isStdoutTruncated: true };
+  const { $, poller, model } = bootPoller(scripts);
+  await poller.tick();
+  assert.equal(model().isRoundSupported, false);
+  await poller.tick();
+  assert.deepEqual(queries($).map((argv) => argv[2]), ['round', ...POLLED]);
+  assert.deepEqual(model().query.summary, fixture('summary'));
+  assert.deepEqual(model().verbs, [...QUERY_VERBS]);
+});
+
+test('a round answered after the session rotated or the poller stopped is dropped', async () => {
+  for (const change of ['rotate', 'stop'] as const) {
+    let answer: (r: ProcessRunResult) => void = () => {};
+    const scripts = roundScripts();
+    scripts[roundKey(POLLED)] = () => new Promise<ProcessRunResult>((resolve) => { answer = resolve; });
+    const { $, poller, model } = bootPoller(scripts);
+    poller.start();
+    await settle();
+    if (change === 'rotate') {
+      $.session.scripted.id = 'next-session';
+      await poller.sync();
+    } else poller.stop();
+    answer(roundAnswer(POLLED));
+    await settle();
+    assert.deepEqual(model().query, {}, change);
+    poller.stop();
+  }
 });
 
 test('a slow summary blocks further ticks: one process at a time, no overlap', async () => {
