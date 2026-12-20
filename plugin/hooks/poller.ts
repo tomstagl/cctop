@@ -267,7 +267,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       if (result.isStdoutTruncated) {
         // More than the engine hands over from one process: one process a verb from here on.
         dispatch({ type: 'verbs', verbs: getModel().verbs ?? verbs, isRoundSupported: false });
-        throw new Error('the answer was cut off, asking each verb on its own');
+        failed('round', 'the answer was cut off, asking each verb on its own');
+        return false;
       }
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}: ${result.stderr.trim()}`);
       const round = JSON.parse(result.stdout) as { answers: QueryData; errors: Partial<Record<QueryVerb, string>> };
@@ -289,7 +290,18 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       failing.delete('round');
       return ok;
     } catch (err) {
+      // Not for a session that rotated or a poller stopped meanwhile.
+      if (getModel().sessionId !== sessionId || generation !== gen) return false;
       failed('round', err);
+      // A verb that never answered says so in its view; one that did keeps
+      // its figures, and the stale footer covers it after 30 s.
+      const error = err instanceof Error ? err.message : String(err);
+      for (const verb of verbs) {
+        if (getModel().query[verb] === undefined) dispatch({ type: 'query.failed', verb, error });
+      }
+      // The binary may have been swapped for one without `round` (it exits 2
+      // on the word): the next tick reads `--help` again, a cheap call.
+      dispatch({ type: 'verbs', verbs: null, isRoundSupported: getModel().isRoundSupported });
       return false;
     }
   };

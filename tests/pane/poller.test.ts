@@ -6,7 +6,7 @@ import { fakeEngine, fakeOn, paneRender, type FakeEngine, type ProcessScript } f
 const SURFACE = { columns: 160, bodyColumns: 72 };
 import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
-import { initialModel, reduce, QUERY_VERBS, type Model } from '../../plugin/hooks/model';
+import { failedBeforeAnswer, initialModel, reduce, QUERY_VERBS, type Model } from '../../plugin/hooks/model';
 import { createPoller, hasRound, parseQueryVerbs, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
 import { register } from '../../plugin/hooks/pane';
 
@@ -238,6 +238,38 @@ test('a round that fails as a whole keeps every figure, is logged once and is no
   assert.equal(model().query, before);
   assert.ok(queries($).every((argv) => argv[2] === 'round'));
   assert.equal($.ui.logs.filter((l) => l.includes('query round failed')).length, 1);
+});
+
+test('a first round that fails as a whole names every verb it asked, so no view keeps waiting', async () => {
+  const scripts = roundScripts();
+  scripts[roundKey(POLLED)] = new Error('timed out');
+  const { $, poller, model } = bootPoller(scripts);
+  await poller.tick();
+  assert.deepEqual(Object.keys(model().queryErrors), [...POLLED], 'each view says its query failed');
+  for (const verb of POLLED) assert.equal(failedBeforeAnswer(model(), verb), `cctop query ${verb} failed`);
+  assert.equal($.ui.logs.filter((l) => l.includes('failed')).length, 1, 'logged once, as the round');
+  $.process.script[roundKey(POLLED)] = roundAnswer(POLLED);
+  await poller.tick();
+  assert.deepEqual(model().queryErrors, {});
+  // A later whole failure keeps the figures and names no verb: the stale footer covers it.
+  $.process.script[roundKey(POLLED)] = new Error('timed out');
+  await poller.tick();
+  assert.deepEqual(model().queryErrors, {});
+});
+
+test('a binary swapped for one without the round while the pane is open: the next tick asks verb by verb', async () => {
+  const { $, poller, model } = bootPoller(roundScripts());
+  await poller.tick();
+  assert.equal(model().isRoundSupported, true);
+  // The older binary: no `round` in its help, and clap refuses the word.
+  $.process.script['cctop query --help'] = ok(HELP);
+  $.process.script[roundKey(POLLED)] = { exitCode: 2, stdout: '', stderr: "error: unrecognized subcommand 'round'", isStdoutTruncated: false, isStderrTruncated: false };
+  await poller.tick();
+  await poller.tick();
+  assert.equal(model().isRoundSupported, false);
+  assert.deepEqual(queries($).map((argv) => argv[2]), ['round', 'round', ...POLLED]);
+  assert.deepEqual(model().query.summary, fixture('summary'));
+  assert.deepEqual(model().queryErrors, {});
 });
 
 test('a round longer than the engine hands over: one process a verb from the next tick on', async () => {

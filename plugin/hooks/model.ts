@@ -204,7 +204,8 @@ export type Action =
   | { type: 'charts.info'; info: ChartsInfo }
   // A probe blit's answer; `fix` is `$.ui.blit`'s stable code when it was denied.
   | { type: 'charts.probe'; probe: Probe; fix?: string }
-  | { type: 'verbs'; verbs: readonly QueryVerb[]; isRoundSupported: boolean }
+  // `verbs: null`: unknown again, `cctop query --help` is read at the next tick.
+  | { type: 'verbs'; verbs: readonly QueryVerb[] | null; isRoundSupported: boolean }
   | { type: 'query'; verb: QueryVerb; data: unknown }
   // A verb's query failed (a non-zero exit, unparsable JSON, its entry in a round's `errors`).
   | { type: 'query.failed'; verb: QueryVerb; error: string }
