@@ -972,6 +972,32 @@ mod tests {
         }
     }
 
+    /// Prices move without a Claude Code release, so a person compares them
+    /// before each of ours; the table says when that was last done.
+    #[test]
+    fn the_release_checklist_compares_the_table_with_the_price_list() {
+        const LIST: &str = "https://platform.claude.com/docs/en/about-claude/pricing";
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(root.join("CLAUDE.md")).unwrap();
+        let from = text.find("Release checklist").expect("the checklist");
+        let list = &text[from..from + text[from..].find("\n## ").unwrap()];
+        let step = list
+            .lines()
+            .find(|l| l.contains("`pricing.toml`"))
+            .expect("a step for the prices");
+        assert!(step.contains(LIST) && step.contains("every_model_has_the_price_lists_prices"));
+        let header: String = BUNDLED.lines().take_while(|l| l.starts_with('#')).collect();
+        assert!(header.contains(LIST));
+        let day = header
+            .split("read on")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().find(|w| w.starts_with("20")));
+        assert!(
+            day.is_some_and(|d| parse_ts_ms(&format!("{d}T00:00:00Z")).is_some()),
+            "{header}"
+        );
+    }
+
     #[test]
     fn a_new_version_has_no_price_until_it_has_a_row_and_a_dated_id_has_one() {
         let p = Pricing::bundled();

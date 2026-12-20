@@ -48,12 +48,13 @@ INSTA_UPDATE=always cargo test                    # accept insta snapshots (src/
 make site                                         # site/ from README marked blocks + docs/metrics.md + themes
 ```
 
-Release checklist (issue #4 — the contract moves between Claude Code releases; every step is a command above):
+Release checklist (issue #4 — the contract moves between Claude Code releases; every step but 4 is a command above):
 
 1. `claude update`, then `scripts/regen-dts.sh` (the full d.ts, one model call, logged in) — regenerate the d.ts against the latest `claude`; `npm run typecheck` names every call site a changed surface touches.
 2. `make check-contract` — the §A headless load check (no model call), the surface diff, the validator, the pins; then `make check-facts` and bump `READ_FROM` in `src/harness_facts.rs` (`make check-types` fails past 5 releases behind). From 2.1.339 the published builds hold bytecode only: the checker then reports the constants as `unread` and exits 1, `READ_FROM` stays at 2.1.337, and `make check-types` only warns for such a build.
 3. `TESTED_WITH` in `plugin/hooks/model.ts` to the version of step 1; the plugin manifest version; the "Claude Code versions" table in `plugin/README.md` (the range the release runs on, and a new row when a contract change forced it); `KNOWN_INCOMPATIBLE` in `src/pane.rs` when a pair is known to fail.
-4. `make wasm` when `crates/cctop-charts` or `Cargo.lock` moved (tests/wasm_fresh.rs says so), then `make check && npm test`, the install lines and `make site`, then the release commit and the tag on `main`'s tip after the merge.
+4. Compare `pricing.toml` with the price list (https://platform.claude.com/docs/en/about-claude/pricing: "Model pricing" and "Long context pricing"), row by row, also when no model is new: prices change. Correct the table and the list in the test `every_model_has_the_price_lists_prices` (`src/metrics/cost.rs`), and put the day you read it in the table's header. A new model also needs a look at `default_window` (`src/metrics/context.rs`).
+5. `make wasm` when `crates/cctop-charts` or `Cargo.lock` moved (tests/wasm_fresh.rs says so), then `make check && npm test`, the install lines and `make site`, then the release commit and the tag on `main`'s tip after the merge.
 
 Useful for poking at behaviour without a live session: `--session` accepts a fixture path (`cctop query dashboard --session fixtures/session-b.jsonl`), `--lines N` feeds only the first N transcript lines (a point in time), and `CCTOP_FAKE_NOW=<epoch ms>` fixes the clock. For a recording, `scripts/replay-session.py fixtures/session-b.jsonl /tmp/replay.jsonl --from 700 --speed 60` appends the fixture on the real clock and `CCTOP_FIXTURE_LIVE=1 cctop run --session /tmp/replay.jsonl` shows it as a live session (fixture B compacts at line 766: ctx 33 % → 19 %). Never run `cctop run` or `claude` interactively in the foreground of a tool call; `claude -p … --max-turns 1` is fine for load checks, and its debug log is `~/.claude/debug/latest`.
 
