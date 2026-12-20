@@ -199,19 +199,19 @@ test('width forms: two columns at 105, stacked at 99, one row of cells at 59; no
   assert.ok(SPARKLINE === 60 && PAIRS === 100);
 });
 
-test('pictures where the terminal draws them: one keyed Image per chart the budget holds, the rest cells, at its cells, with an alt; no text inside', async () => {
+test('pictures where the terminal draws them: one keyed Image per chart, at its cells, with an alt; no text inside', async () => {
   const { tree, lines } = await draw(B(), 122, { mode: 'image' });
   const images = all(tree, 'Image');
-  assert.deepEqual(images.map((i) => i.props?.key).sort(), [barKey('cache'), chartKey('cache'), chartKey('context')].sort());
   assert.deepEqual(
-    all(tree, 'Raster').map((r) => r.props?.key).sort(),
-    [barKey('context'), ...['spend', 'cost_per_turn', 'tool_calls'].map(chartKey)].sort(),
+    images.map((i) => i.props?.key).sort(),
+    [barKey('cache'), barKey('context'), ...['context', 'spend', 'cost_per_turn', 'cache', 'tool_calls'].map(chartKey)].sort(),
   );
   for (const i of images) {
     const source = i.props?.source as { png?: string };
     assert.deepEqual([...Buffer.from(source.png ?? '', 'base64').slice(0, 4)], [0x89, 0x50, 0x4e, 0x47], String(i.props?.key));
     assert.ok(typeof i.props?.alt === 'string' && (i.props.alt as string).length > 0, String(i.props?.key));
   }
+  assert.equal(all(tree, 'Raster').length, 0);
   // The labels stay text beside the picture: the axis and the title are drawn as rows.
   assert.ok(lines.some((l) => l.startsWith(' Context window  142k of 1M')));
   assert.ok(lines.some((l) => /^ 1M\s+▒+$/.test(l)), JSON.stringify(lines.slice(0, 14)));
@@ -474,14 +474,23 @@ const HELP = `Commands:\n${VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const OVERVIEW_ARGV = (columns: number) => `cctop query overview --session ${SESSION} --surface pane --max-turns ${maxTurnsFor(columns)}`;
 
-async function bootPane(env: Record<string, string>, columns = 122, view = 'overview', overview = 'overview-b') {
+type RawOverview = { charts: { id: string; spec: { x: { from: number; to: number }; series: { points: { y: number }[] }[] } }[] };
+/** A body where fixture B with as many turns as it keeps has more charts than the budget holds: cost per turn is cells. */
+const CROWDED = 204;
+const crowded = (): RawOverview => {
+  const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as RawOverview;
+  for (const c of raw.charts) if (['cost_per_turn', 'cache', 'tool_calls'].includes(c.id)) c.spec.x.to = c.spec.x.from + maxTurnsFor(CROWDED) - 1;
+  return raw;
+};
+
+async function bootPane(env: Record<string, string>, columns = 122, view = 'overview', overview: unknown = fixture('overview-b')) {
   const script: Record<string, ProcessScript> = {
     'cctop --version': ok('cctop 0.12.0\n'),
     'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
     'cctop query --help': ok(HELP),
-    [OVERVIEW_ARGV(columns)]: ok(JSON.stringify(fixture(overview))),
+    [OVERVIEW_ARGV(columns)]: ok(JSON.stringify(overview)),
     // Before the first render the pane does not know its width, so it asks for every turn.
-    [`cctop query overview --session ${SESSION} --surface pane`]: ok(JSON.stringify(fixture(overview))),
+    [`cctop query overview --session ${SESSION} --surface pane`]: ok(JSON.stringify(overview)),
   };
   for (const verb of VERBS) {
     if (verb === 'overview') continue;
@@ -554,7 +563,7 @@ test('pictures in a picture terminal: Images, the first one probed once it is mo
   await advance(1);
   const tree = await render();
   const images = all(tree, 'Image');
-  assert.equal(images.length, imagePlan(pictureJobs(B(), 122), 'image').size);
+  assert.equal(images.length, pictureJobs(B(), 122).length);
   assert.equal($.ui.blits.length, 0, 'the probe waits for the Image to mount');
   await advance(200);
   assert.equal($.ui.blits.length, 1, 'one probe blit');
@@ -581,8 +590,8 @@ test('a denied probe turns the session to cells: every picture drawn again as a 
 });
 
 test('a large session in a wide picture terminal: the pane is drawn, under the limit, and nothing is logged', async () => {
-  for (const columns of [62, 80, 107, 152]) {
-    const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' }, columns);
+  for (const columns of [62, 80, 107, 152, CROWDED, 256, 300]) {
+    const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' }, columns, 'overview', columns === CROWDED ? crowded() : undefined);
     await advance(1);
     await advance(1);
     const before = $.ui.logs.length; // the load line
@@ -597,7 +606,7 @@ test('a large session in a wide picture terminal: the pane is drawn, under the l
 });
 
 test('a session that grows while the pane is open keeps updating, under the limit', async () => {
-  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' }, 80, 'overview', 'overview');
+  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' }, 80, 'overview', fixture('overview'));
   await advance(1);
   await advance(1);
   const small = await render();
@@ -613,19 +622,18 @@ test('a session that grows while the pane is open keeps updating, under the limi
 });
 
 test('an update with the same boxes keeps every chart what it was, and swaps it in place', async () => {
-  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' }, 80);
+  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' }, CROWDED, 'overview', crowded());
   await advance(1);
   await advance(1);
   const kinds = (tree: RenderElement): [string, string][] =>
     [...all(tree, 'Image'), ...all(tree, 'Raster')].map((n): [string, string] => [String(n.props?.key), n.type]).sort();
   const first = kinds(await render());
-  assert.deepEqual(new Set(first.map(([, kind]) => kind)), new Set(['Image', 'Raster']), 'some of each at 80 columns');
+  assert.deepEqual(new Set(first.map(([, kind]) => kind)), new Set(['Image', 'Raster']), 'some of each');
   await advance(200); // the probe
-  type Moved = { charts: { id: string; spec: { series: { points: { y: number }[] }[] } }[] };
   for (let i = 1; i <= 5; i++) {
-    const moved = JSON.parse(JSON.stringify(fixture('overview-b'))) as Moved;
+    const moved = crowded();
     for (const id of ['cost_per_turn', 'spend']) moved.charts.find((c) => c.id === id)!.spec.series[0]!.points.at(-1)!.y *= 1 - i / 20;
-    $.process.script[OVERVIEW_ARGV(80)] = ok(JSON.stringify(moved));
+    $.process.script[OVERVIEW_ARGV(CROWDED)] = ok(JSON.stringify(moved));
     const blits = $.ui.blits.length;
     await advance(10_000);
     await advance(1);
@@ -640,12 +648,12 @@ test('an update with the same boxes keeps every chart what it was, and swaps it 
 });
 
 test('a denied probe at a wide pane: all cells, and the charts that were cells are not drawn again', async () => {
-  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty', TMUX: '/tmp/tmux-1/default,1,0' }, 80);
+  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty', TMUX: '/tmp/tmux-1/default,1,0' }, CROWDED, 'overview', crowded());
   await advance(1);
   await advance(1);
   const images = all(await render(), 'Image').length;
   const renders = chartsRenderer()!.renders;
-  assert.ok(images > 0 && images < pictureJobs(B(), 80).length, String(images));
+  assert.ok(images > 0 && images < pictureJobs(overviewOf(crowded())!, CROWDED).length, String(images));
   Object.assign($.ui.blitAnswer, { deny: 'the Image draws its alt', fix: 'tmux-passthrough' });
   await advance(200);
   await advance(1);

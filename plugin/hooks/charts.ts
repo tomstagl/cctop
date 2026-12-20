@@ -254,15 +254,16 @@ export const IMAGE_SOURCE_LIMIT = 2 * 1024 * 1024;
 /** Kept free below the limit. */
 export const IMAGE_RESERVE = 64 * 1024;
 
-/** Everything a PNG carries beside its pixels: signature, IHDR, IDAT and IEND framing (57) and the zlib header and checksum (6). */
-const PNG_FRAMING = 63;
+/** Everything a PNG carries beside its pixels: signature, IHDR, IDAT and IEND framing (57), the zlib header and checksum (6), and a full palette with its alphas (12 + 768, 12 + 256). */
+const PNG_FRAMING = 57 + 6 + 780 + 268;
 
 /** The most bytes a PNG of `cols` × `rows` cells can take, whatever is drawn in it. */
 export function pngBound(cols: number, rows: number): number {
-  // encode_png (crates/cctop-charts) writes RGBA without filters, one byte
-  // before each line, and stores the data in blocks of 65535 (5 bytes each)
-  // when compressing does not make it smaller: no picture is larger than that.
-  const raw = rows * 16 * PNG_SCALE * (cols * 8 * PNG_SCALE * 4 + 1);
+  // encode_png_limited (crates/cctop-charts) keeps a picture to 256 colours
+  // and writes one byte a pixel and one before each line, and stores the data
+  // in blocks of 65535 (5 bytes each) when compressing does not make it
+  // smaller: no picture is larger than that.
+  const raw = rows * 16 * PNG_SCALE * (cols * 8 * PNG_SCALE + 1);
   return raw + Math.ceil(raw / 65535) * 5 + PNG_FRAMING;
 }
 

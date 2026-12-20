@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use cctop_charts::{
-    encode_png, render_cells, render_rgba, Cell, ChartSpec, Kind, Rgb, Theme, LOWER_HALF,
-    MAX_PIXELS, UPPER_HALF,
+    encode_png, encode_png_limited, render_cells, render_rgba, Cell, ChartSpec, Kind, Rgb, Theme,
+    LOWER_HALF, MAX_PIXELS, PALETTE_MAX, UPPER_HALF,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -181,14 +181,104 @@ fn the_widest_chart_at_2x_is_a_png_under_2_mib() {
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "{}", f.name);
         assert!(png.len() < 2 << 20, "{}: {} bytes", f.name, png.len());
         // And it decodes back to the same pixels.
-        let mut reader = png::Decoder::new(std::io::Cursor::new(&png))
-            .read_info()
-            .unwrap();
-        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
-        let info = reader.next_frame(&mut buf).unwrap();
-        assert_eq!((info.width, info.height), (w, h));
-        assert_eq!(&buf[..info.buffer_size()], &rgba[..], "{}", f.name);
+        assert!(decoded(&png, w, h) == rgba, "{}", f.name);
     }
+}
+
+/// A PNG's pixels as straight RGBA, its palette looked up.
+fn decoded(png: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(png));
+    dec.set_transformations(png::Transformations::EXPAND);
+    let mut reader = dec.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!((info.width, info.height), (w, h));
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    buf.truncate(info.buffer_size());
+    buf
+}
+
+fn colours(rgba: &[u8]) -> BTreeMap<[u8; 4], u32> {
+    let mut out = BTreeMap::new();
+    for p in rgba.chunks_exact(4) {
+        *out.entry([p[0], p[1], p[2], p[3]]).or_default() += 1;
+    }
+    out
+}
+
+/// The most bytes a PNG of at most 256 colours takes: one a pixel and one a
+/// line, stored as they are, beside its palette. `pngBound` in
+/// plugin/hooks/charts.ts counts on it.
+fn png_bound(w: u32, h: u32) -> usize {
+    let raw = (h * (w + 1)) as usize;
+    raw + raw.div_ceil(65535) * 5 + 63 + (12 + 3 * 256) + (12 + 256)
+}
+
+#[test]
+fn a_limited_picture_fits_a_palette_and_looks_the_same() {
+    // What a colour puts on the screen: its channels times its alpha.
+    let shown = |p: &[u8]| {
+        let a = p[3] as i32;
+        [
+            p[0] as i32 * a / 255,
+            p[1] as i32 * a / 255,
+            p[2] as i32 * a / 255,
+            a,
+        ]
+    };
+    let mut limited = 0;
+    for f in every() {
+        for cols in [f.cols, 57, 103] {
+            let wide = Fixture { cols, ..f.clone() };
+            let (w, h) = px(&wide, 2);
+            let before = render_rgba(&wide.spec, w, h, &Theme::DARK);
+            let png = encode_png_limited(&before, w, h);
+            assert!(png.len() <= png_bound(w, h), "{} {cols}", f.name);
+            let after = decoded(&png, w, h);
+            let (was, now) = (colours(&before), colours(&after));
+            assert!(now.len() <= PALETTE_MAX, "{}: {}", f.name, now.len());
+            if was.len() <= PALETTE_MAX {
+                assert!(before == after, "{}: changed for nothing", f.name);
+            } else {
+                limited += 1;
+                // The most used colour is untouched, and no pixel moves by
+                // more than 4 of 255.
+                let most = was.iter().max_by_key(|c| c.1).unwrap().0;
+                assert!(now.contains_key(most), "{}", f.name);
+                for (a, b) in before.chunks_exact(4).zip(after.chunks_exact(4)) {
+                    let (a, b) = (shown(a), shown(b));
+                    let off = (0..4).map(|k| (a[k] - b[k]).abs()).max().unwrap();
+                    assert!(off <= 4, "{} {cols}: {a:?} became {b:?}", f.name);
+                }
+            }
+        }
+    }
+    assert!(
+        limited > 0,
+        "no fixture has more than {PALETTE_MAX} colours"
+    );
+}
+
+#[test]
+fn a_picture_that_does_not_compress_takes_exactly_the_bound() {
+    let (w, h) = (640u32, 256u32);
+    let mut n = 1u32;
+    let mut noise = |colours: u32| -> Vec<u8> {
+        (0..w * h)
+            .flat_map(|_| {
+                n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let c = (n >> 16) % colours;
+                [c as u8, (c >> 8) as u8, 7, 200]
+            })
+            .collect()
+    };
+    let rgba = noise(256);
+    assert_eq!(colours(&rgba).len(), 256);
+    assert_eq!(encode_png(&rgba, w, h).len(), png_bound(w, h));
+    // More colours than a palette holds: limited, it still fits.
+    let many = noise(5000);
+    assert!(encode_png(&many, w, h).len() > png_bound(w, h));
+    assert!(encode_png_limited(&many, w, h).len() <= png_bound(w, h));
 }
 
 /// Every label field (`name`, `unit`) set to `to`, wherever it is.
@@ -296,7 +386,8 @@ fn each_chart_renders_in_under_30_ms() {
         let best = (0..5)
             .map(|_| {
                 let t = std::time::Instant::now();
-                let png = encode_png(&render_rgba(&wide.spec, w, h, &Theme::DARK), w, h);
+                let rgba = render_rgba(&wide.spec, w, h, &Theme::DARK);
+                let png = encode_png_limited(&rgba, w, h);
                 let cells = render_cells(&wide.spec, wide.cols, wide.rows);
                 assert!(!png.is_empty() && !cells.is_empty());
                 t.elapsed()

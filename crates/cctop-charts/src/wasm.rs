@@ -14,7 +14,7 @@
 //!   for the terminal's default. Anything that fails (bad JSON, a size over
 //!   the limits) returns `len` 0.
 
-use crate::{encode_cells, encode_png, render_cells, render_rgba, ChartSpec, Kind, Theme};
+use crate::{encode_cells, encode_png_limited, render_cells, render_rgba, ChartSpec, Kind, Theme};
 
 /// The kinds by index, in the order of [`Kind`]'s variants.
 const KINDS: [Kind; 7] = [
@@ -77,7 +77,9 @@ fn draw(kind: u32, json: &[u8], cols: u32, rows: u32, scale: u32, mode: u32) -> 
                 (rows * 16).checked_mul(scale)?,
             );
             let rgba = render_rgba(&spec, w, h, &Theme::DARK);
-            let png = encode_png(&rgba, w, h);
+            // Limited, so the pane knows the most a picture can take before
+            // it draws one (`pngBound` in plugin/hooks/charts.ts).
+            let png = encode_png_limited(&rgba, w, h);
             (!png.is_empty()).then_some(png)
         }
         1 => Some(encode_cells(&render_cells(&spec, c, r))),

@@ -770,10 +770,8 @@ hooks are off or before its module is accepted.
     `adjust-cell-height = 23%`; Claude Code in `/tui fullscreen`, the pane
     docked 100 or more columns wide on the Overview; press cell 1 (or `1`).
     Expected: the context chart across the width, then spend beside cost
-    per turn and the cache beside the tool calls. The charts that fit Claude
-    Code's 2 MiB for pictures are smooth (a picture, not half blocks), the
-    context chart among them up to about 130 body columns; the rest are half
-    blocks (#87). All sit on whole cells: the axis labels,
+    per turn and the cache beside the tool calls, each chart smooth (a
+    picture, not half blocks) and sitting on whole cells: the axis labels,
     titles and verdicts line up with the picture's edges and no letter is
     inside a picture. `cctop pane status` prints `charts drawn as
     pictures (this terminal)`. While a turn runs, a chart that changes swaps in place
@@ -960,11 +958,12 @@ hooks are off or before its module is accepted.
     several turns; `CCTOP_PANE_CHARTS=image`. Open `/cctop-pane` on the
     Overview, work for a few turns, then make the pane wider until the
     charts under the context chart stand side by side.
-    Expected: the pane is never empty. Some charts are smooth pictures and
-    the others half blocks, and none changes between the two while nothing
-    but values changes (a new turn or a new width may change one). Labels
-    and values keep updating. No `cctop: render failed` line appears in the
-    transcript.
+    Expected: the pane is never empty. Every chart is a smooth picture as
+    long as the pane's body is at most 190 columns wide, also while the
+    session sits idle for ten minutes. In a wider one some may be half
+    blocks, and none changes between the two while nothing but values
+    changes (a new turn or a new width may change one). Labels and values
+    keep updating. No `cctop: render failed` line appears in the transcript.
     Claude Code version:
     Result: pending
 

@@ -37,11 +37,24 @@ function renderer(): Promise<ChartRenderer> {
 const OVERVIEWS = readdirSync(join(repo, 'tests', 'pane', 'fixtures'))
   .filter((f) => /^overview(-(?!cells).*)?\.json$/.test(f))
   .map((f) => f.slice(0, -'.json'.length));
-/** Pane bodies Claude Code gives (62, 80, 89), the layout's edges, and wide ones. */
-const WIDTHS = [60, 62, 72, 80, 89, 107, 122, 152, 256];
+/** Pane bodies Claude Code gives (62, 80, 89), the layout's edges, and wide ones; not all charts fit from 190 on. */
+const WIDTHS = [60, 62, 72, 80, 89, 107, 122, 152, 190, 204, 256, 340, 470];
 const BUDGET = IMAGE_SOURCE_LIMIT - IMAGE_RESERVE;
 
 const load = (name: string): Overview => overviewOf(fixture(name))!;
+/** The overview with as many turns as it keeps at this width and the heat map's most tools: the largest boxes a session gets to. */
+function full(o: Overview, columns: number): Overview {
+  for (const c of o.charts) {
+    if (['cost_per_turn', 'cache', 'tool_calls'].includes(c.id)) c.spec.x.to = c.spec.x.from + maxTurnsFor(columns) - 1;
+    if (c.id === 'tool_calls') c.spec.series = Array.from({ length: 8 }, (_, i) => c.spec.series[i % c.spec.series.length]!);
+  }
+  return o;
+}
+/** A fixture as it is, and grown to its largest at this width. */
+const FORMS: [string, (name: string, columns: number) => Overview][] = [
+  ['as it is', load],
+  ['full', (name, columns) => full(load(name), columns)],
+];
 const planAt = (o: Overview, columns: number): string[] => [...imagePlan(pictureJobs(o, columns), 'image')].sort();
 const planned = (o: Overview, columns: number): PictureJob[] => {
   const jobs = pictureJobs(o, columns);
@@ -68,19 +81,25 @@ test('pngBound is never below a real PNG, and equals one that does not compress'
       }
     }
   }
-  // Fixture B's spend chart is stored as it is, so the bound is exact.
+  // Fixture B's spend chart is stored as it is, so the bound is exact but for
+  // the palette entries it leaves free: four bytes each, colour and alpha.
   const spend = pictureJobs(load('overview-b'), 80).find((j) => j.key === chartKey('spend'))!;
-  assert.equal(bytesOf(drawPicture(wasm, spend, 'image')), pngBound(spend.cols, spend.rows));
+  const png = Buffer.from((drawPicture(wasm, spend, 'image') as { png: string }).png, 'base64');
+  // PLTE follows the signature (8) and IHDR (25): its length is the next word.
+  const palette = new DataView(png.buffer, png.byteOffset).getUint32(33) / 3;
+  assert.ok(palette > 0 && palette <= 256, String(palette));
+  assert.equal(png.length + (256 - palette) * 4, pngBound(spend.cols, spend.rows));
 });
 
 test('the worst case of the planned pictures stays under the limit at every width, for every fixture', () => {
   assert.equal(IMAGE_SOURCE_LIMIT, 2_097_152);
   for (const name of OVERVIEWS) {
-    const o = load(name);
-    for (let columns = 1; columns <= 520; columns++) {
-      const jobs = planned(o, columns);
-      assert.ok(worstCase(jobs) <= BUDGET, `${name} ${columns}: ${worstCase(jobs)}`);
-      for (const j of jobs) assert.ok(fitsAnImage(j), `${name} ${columns}: ${j.key} cannot be an Image`);
+    for (const [form, make] of FORMS) {
+      for (let columns = 1; columns <= 520; columns++) {
+        const jobs = planned(make(name, columns), columns);
+        assert.ok(worstCase(jobs) <= BUDGET, `${name} ${form} ${columns}: ${worstCase(jobs)}`);
+        for (const j of jobs) assert.ok(fitsAnImage(j), `${name} ${form} ${columns}: ${j.key} cannot be an Image`);
+      }
     }
   }
 });
@@ -89,25 +108,41 @@ test('the real bytes of the planned pictures stay under the limit', async () => 
   const wasm = await renderer();
   for (const name of OVERVIEWS) {
     for (const columns of WIDTHS) {
-      const total = planned(load(name), columns).reduce((sum, j) => sum + bytesOf(drawPicture(wasm, j, 'image')), 0);
-      assert.ok(total <= IMAGE_SOURCE_LIMIT, `${name} ${columns}: ${total}`);
+      for (const [form, make] of FORMS) {
+        const total = planned(make(name, columns), columns).reduce((sum, j) => sum + bytesOf(drawPicture(wasm, j, 'image')), 0);
+        assert.ok(total <= IMAGE_SOURCE_LIMIT, `${name} ${form} ${columns}: ${total}`);
+      }
     }
   }
 });
 
-test('which charts are pictures: the area charts first, then what still fits', () => {
-  const o = load('overview-b');
+test('up to 190 columns every chart is a picture, however many turns and tools', () => {
+  // Claude Code gives the pane 62 columns in a terminal of 140, 80 in one of 180 and 89 in wider ones.
+  for (const name of OVERVIEWS) {
+    for (const [form, make] of FORMS) {
+      for (let columns = 60; columns <= 190; columns++) {
+        const jobs = pictureJobs(make(name, columns), columns);
+        assert.equal(imagePlan(jobs, 'image').size, jobs.length, `${name} ${form} ${columns}`);
+      }
+    }
+  }
+});
+
+test('which charts are pictures when not all fit: the area charts first, then what still does', () => {
   const context = chartKey('context');
   const spend = chartKey('spend');
   const cache = chartKey('cache');
+  const tools = chartKey('tool_calls');
   const want: [number, string[]][] = [
-    [62, [context, spend, barKey('context'), cache]],
-    [80, [context, barKey('context'), cache, chartKey('tool_calls'), chartKey('cost_per_turn'), barKey('cache')]],
-    [122, [context, cache, barKey('cache')]],
-    [256, [spend]],
+    [204, [context, spend, barKey('context'), cache, tools, barKey('cache')]],
+    [235, [context, spend, barKey('context'), cache, tools]],
+    [256, [context, spend, barKey('context'), cache, barKey('cache')]],
+    // Context and its bar are wider than an Image may be.
+    [340, [spend, cache, tools, barKey('cache')]],
     [59, []],
   ];
   for (const [columns, keys] of want) {
+    const o = full(load('overview-b'), columns);
     assert.deepEqual(planAt(o, columns), keys.sort(), String(columns));
     assert.equal(imagePlan(pictureJobs(o, columns), 'cells').size, 0, `${columns} in cells`);
   }
@@ -122,21 +157,27 @@ test('new values in the same boxes never change the choice', () => {
         for (const spec of [c.spec, c.bar]) for (const s of spec?.series ?? []) for (const p of s.points) p.y *= factor;
       }
       const moved = overviewOf(raw)!;
-      for (const columns of WIDTHS) assert.deepEqual(planAt(moved, columns), planAt(load(name), columns), `${name} ${columns} x${factor}`);
+      for (const columns of WIDTHS) {
+        assert.deepEqual(planAt(moved, columns), planAt(load(name), columns), `${name} ${columns} x${factor}`);
+      }
+      for (const columns of WIDTHS) {
+        assert.deepEqual(planAt(full(moved, columns), columns), planAt(full(load(name), columns), columns), `${name} full ${columns} x${factor}`);
+      }
     }
   }
 });
 
 test('the countdown running down never changes the choice', () => {
-  const withNote = (note: string): Overview => {
-    const o = load('overview-b');
-    o.charts.find((c) => c.id === 'cache')!.note = note;
-    return o;
-  };
-  const notes = ['stays warm ≈ 1 hour', 'stays warm ≈ 59 minutes', 'stays warm ≈ 5 minutes'].map(withNote);
-  for (let columns = 60; columns <= 300; columns++) {
-    const [first, ...rest] = notes.map((o) => planAt(o, columns));
-    for (const plan of rest) assert.deepEqual(plan, first, String(columns));
+  const notes = ['stays warm ≈ 1 hour', 'stays warm ≈ 59 minutes', 'stays warm ≈ 5 minutes'];
+  for (const [form, make] of FORMS) {
+    for (let columns = 60; columns <= 520; columns++) {
+      const [first, ...rest] = notes.map((note) => {
+        const o = make('overview-b', columns);
+        o.charts.find((c) => c.id === 'cache')!.note = note;
+        return planAt(o, columns);
+      });
+      for (const plan of rest) assert.deepEqual(plan, first, `${form} ${columns}`);
+    }
   }
 });
 
@@ -145,15 +186,19 @@ test('the labels of a dollar or token axis never change the choice', () => {
   // label ($2.50) than $4 or $6: one cell less for the chart beside it.
   const tops: Record<string, number[]> = { spend: [3, 4, 5, 6, 15, 20, 25, 100, 2500], cost_per_turn: [0.5, 2, 12.5, 100], context: [200_000, 1_000_000] };
   for (const name of OVERVIEWS) {
-    for (const [id, values] of Object.entries(tops)) {
-      const moved = values.map((to) => {
-        const o = load(name);
-        o.charts.find((c) => c.id === id)!.spec.y.to = to;
-        return o;
-      });
+    for (const [form, make] of FORMS) {
       for (let columns = 60; columns <= 520; columns++) {
-        const [first, ...rest] = moved.map((o) => planAt(o, columns));
-        for (const [i, plan] of rest.entries()) assert.deepEqual(plan, first, `${name} ${columns}: ${id} up to ${values[0]} and ${values[i + 1]}`);
+        const o = make(name, columns);
+        for (const [id, values] of Object.entries(tops)) {
+          const y = o.charts.find((c) => c.id === id)!.spec.y;
+          const was = y.to;
+          const plans = values.map((to) => {
+            y.to = to;
+            return planAt(o, columns);
+          });
+          y.to = was;
+          for (const [i, plan] of plans.entries()) assert.deepEqual(plan, plans[0], `${name} ${form} ${columns}: ${id} up to ${values[0]} and ${values[i]}`);
+        }
       }
     }
   }
