@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["tests/contract/claude-code-2.1.332.d.ts", "plugin/hooks"]
+}

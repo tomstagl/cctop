@@ -30,7 +30,7 @@ make check-facts                 # src/harness_facts.rs constants re-read from t
 Pane (TypeScript, Node ≥ 22, no bun):
 
 ```
-npm run typecheck                                       # tsconfig.json (plugin/, noUncheckedIndexedAccess on, as the validator checks it) and tsconfig.test.json (tests/pane, flag off)
+npm run typecheck                                       # tsconfig.json (plugin/, noUncheckedIndexedAccess on, as the validator checks it), tsconfig.oldest.json (plugin/ against the oldest supported contract, tests/contract/) and tsconfig.test.json (tests/pane, flag off)
 npm test                                                # tsc -p tsconfig.test.json → node --test '.test-build/tests/pane/**/*.test.js'
 node --test .test-build/tests/pane/poller.test.js       # one file, after the tsc step above
 CCTOP_WASM_TIMING=1 npm test                             # also asserts the 30 ms per-chart wasm budget (plain npm test asserts < 100 ms and prints the times)
@@ -80,6 +80,7 @@ tail.rs (follow .jsonl) → transcript::Line (typed, tolerant; unknown types →
 
 - **Read-only, and no prose.** cctop never modifies Claude Code's files or sends anything on its behalf, and never keeps what the person or the model wrote: collectors take lengths, counts and booleans from free text and drop it (`transcript/`, `history.rs`, `insights.rs` document what is deliberately not parsed). Fixture transcripts are anonymised copies of real sessions — regenerate with `scripts/anonymise-transcript.py` / `compose-fixture.py`, never hand-edit their structure.
 - **The plugin validator** (`claude plugin validate --strict`) follows `$` only into top-level `function`s of the same file: keep module state in module-scope `let`s, hand helper modules a facade type (a `Pick` of the `$` nouns, built in `pane.tsx` like `pollerEngine($)`), and spell `$.env.get("NAME")` literally in `pane.tsx`. Never name a local `h` or `Fragment` in a `.tsx` file (JSX compiles to the global `h`). Failures in a `.catch` are `next.error`, not `failure`.
+- **The plugin runs on Claude Code 2.1.332 and later.** `npm run typecheck` compiles `plugin/hooks` a second time against `tests/contract/claude-code-2.1.332.d.ts`, a copy of the generated file of that release: anything newer fails there until it is read through a type of our own that marks it optional, with a fallback. Replace the file only when the oldest supported version moves.
 - **Live-terminal checks are never marked passed by automation.** Anything that needs a person at a real terminal goes in `docs/verification/pane.md` as `Result: pending`.
 - Rustfmt reformats whole files, so `make check` can go red from drift in a file you touched lightly; fold it in rather than leave it.
 - Commit subjects are descriptive prose (`Coach: …`, `Docs: …`, `Site: …`, `release: vX.Y.Z — …`); ralph runs use `US-0NN: <story title>`. Do not commit `plugin/.claude/types/claude-code-mcp.d.ts`, `node_modules/` or `.test-build/`.
