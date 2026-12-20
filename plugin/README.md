@@ -45,6 +45,7 @@ between the last contract change and the next one:
 | 0.11.0 | 2.1.332 | 2.1.332 and later, as far as CI has seen (the validator type-checks with `noUncheckedIndexedAccess`, and `e.props.placement` gained `widget`, laid out as inline); says so at session start (`cctop: plugin 0.11.0 (hooks contract 2.1.332) loaded; self-check ok`) |
 | 0.12.0 | 2.1.332 | 2.1.332 and later, as far as CI has seen (additive: `$.wasm.compile` for the bundled `charts.wasm`, the `Image` and `Raster` elements for the charts, `$.ui.place` for rows placed in the transcript, the `$.ui.open` dialog for the act dialog, and `$.prompt.read` before every `$.prompt.fill`); says so at session start (`cctop: plugin 0.12.0 (hooks contract 2.1.332) loaded; self-check ok`) |
 | 0.13.0 | 2.1.337 | 2.1.332 and later, as far as CI has seen (`e.props.placement` gained `full`, a pane seated in the whole window, drawn as docked as the contract asks of an unknown seat; `overflowY` on `Box`, card buttons and `$.process.open` — additive, nothing else the pane calls moved; `/cctop-pane mini` and the prompt surfaces of 0.12.0 are gone); says so at session start (`cctop: plugin 0.13.0 (hooks contract 2.1.337) loaded; self-check ok`) |
+| 0.14.0 | 2.1.353 | 2.1.332 and later: loaded and self-checked on 2.1.332, 2.1.337 and 2.1.353, and type-checked against the 2.1.332 contract on every run (additive: `cellPixels`, the terminal's cell size, among the engine's own state values, `tools` and `from` on `$.model.complete`, `asApp` on `$.mcp.call`, a toast `position` — nothing the pane calls moved); says so at session start (`cctop: plugin 0.14.0 (hooks contract 2.1.353) loaded; self-check ok`) |
 
 Function hooks are early access and change between Claude Code releases.
 CI checks the contract against the latest release daily
@@ -152,7 +153,7 @@ Code version the module's contract was generated from (`2.1.337` for plugin
 and absolute `Box` placement, 2.1.278 an `Image` element, `$.prompt.read()`
 and a bytes form of `$.fs.read`, 2.1.284 `$.process.spawn` and a placement
 result from `$.ui.open`, 2.1.332 a `widget` placement, 2.1.337 a `full`
-one — none moved anything the pane calls). Update with `claude plugin marketplace update
+one, 2.1.353 the terminal's cell size in pixels — none moved anything the pane calls). Update with `claude plugin marketplace update
 cctop && claude plugin update cctop@cctop`, then restart Claude Code.
 
 ### When the contract moves

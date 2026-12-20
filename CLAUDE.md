@@ -34,7 +34,7 @@ npm run typecheck                                       # tsconfig.json (plugin/
 npm test                                                # tsc -p tsconfig.test.json → node --test '.test-build/tests/pane/**/*.test.js'
 node --test .test-build/tests/pane/poller.test.js       # one file, after the tsc step above
 CCTOP_WASM_TIMING=1 npm test                             # also asserts the 30 ms per-chart wasm budget (plain npm test asserts < 100 ms and prints the times)
-CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 claude plugin validate --strict ./plugin
+claude plugin validate --strict ./plugin
 ```
 
 Generated artefacts that tests assert are fresh (regenerate, never hand-edit):
