@@ -5,11 +5,14 @@ use crate::harness_facts::{autocompact, first_seen};
 
 use super::usage::{Aggregate, DropMark};
 
-/// Default context window per model family when the status line is absent.
+/// Default context window per model family when the status line is absent:
+/// the model's own, as `context_window_size` on the status line (1 000 000
+/// for Haiku 5.5 in Claude Code 2.1.353). The `effectiveWindow` of Claude
+/// Code's debug log is something else: the auto-compact window less the
+/// output reserve. From 2.1.334 `auto` can be 400 000 on a model with 1M,
+/// which the log shows as 380 000.
 pub fn default_window(model: Option<&str>) -> u64 {
     match model {
-        Some(m) if m.contains("haiku-4-5") => 200_000,
-        Some(m) if m.contains("haiku") => 200_000,
         Some(m) if m.contains("-3-") || m.contains("-4-5") || m.contains("-4-1") => 200_000,
         _ => 1_000_000,
     }
@@ -280,6 +283,8 @@ mod tests {
             "200 k − the 20 k output reserve − 13 k"
         );
         assert_eq!(default_window(Some("claude-haiku-4-5-20251001")), 200_000);
+        assert_eq!(default_window(Some("claude-3-5-haiku-20241022")), 200_000);
+        assert_eq!(default_window(Some("claude-haiku-5-5")), 1_000_000);
         assert_eq!(default_window(Some("claude-opus-5")), 1_000_000);
         assert_eq!(default_window(None), 1_000_000);
     }
