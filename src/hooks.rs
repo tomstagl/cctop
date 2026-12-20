@@ -290,7 +290,9 @@ pub fn prune_dir(dir: &Path, now_ms: i64) -> usize {
 pub struct Watcher {
     path: PathBuf,
     offset: u64,
-    partial: String,
+    /// The last line, when its newline is not there yet. Bytes, because a
+    /// read can end inside a character.
+    partial: Vec<u8>,
 }
 
 impl Watcher {
@@ -298,7 +300,7 @@ impl Watcher {
         Watcher {
             path: spool_path(home, session_id),
             offset: 0,
-            partial: String::new(),
+            partial: Vec::new(),
         }
     }
 
@@ -319,19 +321,19 @@ impl Watcher {
         if f.seek(std::io::SeekFrom::Start(self.offset)).is_err() {
             return Vec::new();
         }
-        let mut buf = String::new();
-        if f.read_to_string(&mut buf).is_err() {
+        let mut buf = Vec::new();
+        if f.read_to_end(&mut buf).is_err() {
             return Vec::new();
         }
         self.offset = len;
-        self.partial.push_str(&buf);
+        self.partial.extend_from_slice(&buf);
         let mut out = Vec::new();
-        while let Some(nl) = self.partial.find('\n') {
-            let line = self.partial[..nl].trim().to_string();
-            self.partial.drain(..=nl);
-            if let Ok(ev) = serde_json::from_str::<HookEvent>(&line) {
+        while let Some(nl) = self.partial.iter().position(|&b| b == b'\n') {
+            let line = String::from_utf8_lossy(&self.partial[..nl]);
+            if let Ok(ev) = serde_json::from_str::<HookEvent>(line.trim()) {
                 out.push(ev);
             }
+            self.partial.drain(..=nl);
         }
         out
     }
@@ -457,6 +459,57 @@ mod tests {
         assert!(w.poll().is_empty());
         record(&home, 2000, &stdin("PostToolUse", Some("t1")));
         assert_eq!(w.poll().len(), 1);
+    }
+
+    fn ev_line(i: i64, note: &str) -> String {
+        let ev = HookEvent {
+            at: i,
+            event: "PreToolUse".into(),
+            session_id: "s1".into(),
+            tool_use_id: Some(format!("t{i}")),
+            tool_name: Some("Bash".into()),
+            payload: serde_json::json!({ "note": note }),
+        };
+        serde_json::to_string(&ev).unwrap() + "\n"
+    }
+
+    /// A watcher on a spool of its own that does not exist yet.
+    fn spool(name: &str) -> (PathBuf, PathBuf, Watcher) {
+        let home = std::env::temp_dir().join(format!("cctop-spool-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(spool_dir(&home)).unwrap();
+        let w = Watcher::new(&home, "s1");
+        let path = spool_path(&home, "s1");
+        (home, path, w)
+    }
+
+    fn ats(evs: &[HookEvent]) -> Vec<i64> {
+        evs.iter().map(|e| e.at).collect()
+    }
+
+    #[test]
+    fn a_bad_line_costs_only_itself() {
+        let (home, path, mut w) = spool("bad");
+        let mut bytes = ev_line(1, "a").into_bytes();
+        bytes.extend_from_slice(b"\n  \nnot json\n\xff\xfe\n");
+        bytes.extend_from_slice(ev_line(2, "b").as_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(ats(&w.poll()), [1, 2]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_line_split_inside_a_character_arrives_whole() {
+        let (home, path, mut w) = spool("split");
+        let line = ev_line(1, "grün").into_bytes();
+        let cut = line.iter().position(|&b| b == 0xC3).unwrap() + 1;
+        std::fs::write(&path, &line[..cut]).unwrap();
+        assert!(w.poll().is_empty());
+        std::fs::write(&path, &line).unwrap();
+        let evs = w.poll();
+        assert_eq!(ats(&evs), [1]);
+        assert_eq!(evs[0].payload["note"], "grün");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
