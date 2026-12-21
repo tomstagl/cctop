@@ -191,7 +191,7 @@ pub fn view(
             .iter()
             .filter(|c| c.trigger == "auto")
             .map(|c| c.before)
-            .max()
+            .next_back()
     });
     let threshold = observed.unwrap_or_else(|| autocompact::threshold(window));
     let prefix = agg

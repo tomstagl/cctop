@@ -1039,9 +1039,10 @@ impl State {
                 // A /compact can come at any size: only Claude Code's own
                 // compaction says where its threshold is.
                 if pstr("trigger").as_deref() == Some("auto") {
+                    // The latest one: the window can change mid-session (a
+                    // resumed session back on 400K, `/autocompact`).
                     if let Some(m) = self.model().map(str::to_string) {
-                        let entry = self.learned_thresholds.entry(m).or_insert(size);
-                        *entry = (*entry).max(size);
+                        self.learned_thresholds.insert(m, size);
                     }
                 }
                 self.events.push(crate::events::Event {
@@ -3594,6 +3595,53 @@ mod tests {
             (s.context().threshold, s.context().threshold_source),
             (567_672, ThresholdSource::Learned)
         );
+    }
+
+    #[test]
+    fn the_latest_auto_compaction_teaches_the_threshold() {
+        // A session resumed above 400K compacts at ≈967k, then Claude Code
+        // is back on 400K (or the person lowered the window): the second
+        // auto-compaction, at 367k, is where it compacts now (#95).
+        let line = |l: String| Line::parse(&l).unwrap();
+        let call = |at: &str, id: &str, read: u64| {
+            line(format!(
+                r#"{{"type":"assistant","version":"2.1.353","timestamp":"2026-01-01T00:00:{at}Z","message":{{"id":"{id}","model":"claude-opus-5-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":5,"cache_read_input_tokens":{read},"output_tokens":10}}}}}}"#
+            ))
+        };
+        let boundary = |at: &str, pre: u64| {
+            line(format!(
+                r#"{{"type":"system","subtype":"compact_boundary","version":"2.1.353","timestamp":"2026-01-01T00:00:{at}Z","compactMetadata":{{"trigger":"auto","preTokens":{pre},"postTokens":20000,"durationMs":9000}}}}"#
+            ))
+        };
+        let mut s = State::new(Pricing::default());
+        s.apply(&call("01", "m1", 967_000));
+        s.apply(&boundary("02", 967_000));
+        s.apply(&call("03", "m2", 367_000));
+        s.apply(&boundary("04", 367_000));
+        s.apply(&call("05", "m3", 30_000));
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (367_000, ThresholdSource::Learned)
+        );
+        // The PreCompact hook the same way.
+        let mut s = State::new(Pricing::default());
+        for (at, size) in [(1_000, 967_000), (3_000, 367_000)] {
+            s.apply(&call(
+                &format!("{:02}", at / 1_000),
+                &format!("h{at}"),
+                size,
+            ));
+            s.apply_hook(&crate::hooks::HookEvent {
+                at: at + 500,
+                event: "PreCompact".into(),
+                session_id: "s".into(),
+                tool_use_id: None,
+                tool_name: None,
+                payload: serde_json::json!({ "trigger": "auto" }),
+            });
+        }
+        assert_eq!(s.learned_thresholds.get("claude-opus-5-5"), Some(&367_005));
     }
 
     #[test]
