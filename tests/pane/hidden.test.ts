@@ -319,3 +319,18 @@ test('a close during the open leaves no poller, heartbeat or clock behind', asyn
   assert.equal(p.$.clock.pending(), 0, 'no timer left');
   assert.equal(p.marker()?.open, false);
 });
+
+// A /clear while hidden follows the new session id with the hidden pane's
+// round (coach and summary), not a full one: the full round waits for the
+// pane to be shown again.
+test('a /clear while hidden asks only the coach and the summary of the new session', async () => {
+  const p = await boot();
+  await p.hideByDiff();
+  const before = p.$.process.calls.length;
+  p.$.session.scripted.id = 'next-session';
+  await p.turnStart();
+  await p.advance(3000);
+  const asked = p.$.process.calls.slice(before).filter((argv) => argv[1] === 'query' && argv[2] !== '--help' && argv[2] !== 'config');
+  assert.ok(asked.length >= 1, 'the new session is read');
+  for (const argv of asked) assert.match(argv.join(' '), /--verbs (summary,coach|coach,summary) --session next-session/, argv.join(' '));
+});

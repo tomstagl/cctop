@@ -1337,7 +1337,8 @@ function followSession($: EngineInterface): void {
       if (rotated) await readAgentLimits($);
       if (!rotated || !model.open) return;
       readUsage($);
-      void poller?.tick();
+      // Hidden: the hidden pane's round only; its showing runs the full one.
+      void poller?.tick(poller.paused() ? HIDDEN_VERBS : undefined);
     })
     .catch((err: unknown) => $.ui.log(`cctop: session.id failed: ${String(err)}`));
 }
