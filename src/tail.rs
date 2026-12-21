@@ -450,7 +450,6 @@ mod tests {
     async fn a_rewound_file_is_said_before_its_lines_come_again() {
         // The lines come again from the start; whoever applied the first
         // ones must start over, so the tailer says so (fix review, 3).
-        let _one = TEST_TAILERS.lock().unwrap_or_else(|e| e.into_inner());
         let path = temp("rewound");
         std::fs::write(&path, format!("{}\n{}\n", line(1), line(2))).unwrap();
         let mut t = Tailer::open(&path).unwrap();
