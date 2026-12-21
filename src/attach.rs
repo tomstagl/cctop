@@ -172,6 +172,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                         )
                     })
                     .collect();
+                refresh_own_status(state, &sessions, my_pid);
                 if state.rotated_to.is_none() {
                     state.rotated_to = rotated_entry(&sessions, my_pid, &state.session.session_id);
                 }
@@ -336,6 +337,30 @@ fn spool_hook(home: &Path, session_id: &str) -> crate::app::TickHook {
 /// `session_id`: `/clear` starts a new transcript and rewrites
 /// `sessions/<pid>.json` in place, and nothing else announces it. None for
 /// a fixture (no pid), an unchanged id, a gone entry or a dead process.
+/// This pid's own entry, read again: its status and since when, and its
+/// name. The clock step and the ages read the status (#72), so a TUI that
+/// attached during a turn must see the turn end, as the query path does
+/// every round. A missing entry (the process ended) is no longer busy; our
+/// pid under another id is a rotation, which re-attaches, so it is left be.
+/// A dead process's leftover file counts as missing.
+pub fn refresh_own_status(
+    state: &mut State,
+    sessions: &[crate::registry::Session],
+    pid: Option<u32>,
+) {
+    let Some(pid) = pid else { return };
+    match sessions.iter().find(|s| s.pid == pid && s.is_alive()) {
+        Some(s) if s.session_id == state.session.session_id => {
+            let info = SessionInfo::from_registry(s);
+            state.session.status = info.status;
+            state.session.status_since_ms = info.status_since_ms;
+            state.session.name = info.name;
+        }
+        Some(_) => {}
+        None => state.session.status = crate::ui::state::SessionStatus::Unknown,
+    }
+}
+
 pub fn rotated_entry(
     sessions: &[crate::registry::Session],
     pid: Option<u32>,
@@ -456,5 +481,49 @@ mod tests {
         assert!(rotated_entry(&[dead], Some(4_194_000), OLD).is_none());
         // An entry with no id (a broken file) is not a rotation either.
         assert!(rotated_entry(&[mine("")], pid, OLD).is_none());
+    }
+
+    /// `cctop run` attached during a turn must not stay busy once Claude
+    /// Code's own entry says idle: the clock step and the ages follow it,
+    /// as on the query path that reads the registry every round (#72).
+    #[test]
+    fn the_own_entry_refreshes_the_status_the_clock_reads() {
+        use crate::ui::state::{SessionInfo, SessionStatus};
+        let pid = Some(std::process::id());
+        let with = |raw: &str, since: u64| {
+            let mut s = mine(OLD);
+            s.status_raw = raw.into();
+            s.status_updated_at = since;
+            s
+        };
+        let busy_state = || {
+            let mut state = State::new(crate::metrics::cost::Pricing::default());
+            state.session = SessionInfo::from_registry(&with("busy", 1_000));
+            assert!(crate::clock::busy(&state));
+            state
+        };
+
+        let mut state = busy_state();
+        refresh_own_status(&mut state, &[with("idle", 2_000)], pid);
+        assert_eq!(state.session.status, SessionStatus::Idle);
+        assert_eq!(state.session.status_since_ms, Some(2_000));
+        assert!(!crate::clock::busy(&state));
+
+        // The entry is gone (the process ended): no longer busy either.
+        let mut state = busy_state();
+        refresh_own_status(&mut state, &[], pid);
+        assert_eq!(state.session.status, SessionStatus::Unknown);
+
+        // Our pid under a new id (a rotation, which re-attaches): untouched.
+        let mut rotated = with("idle", 2_000);
+        rotated.session_id = NEW.into();
+        let mut state = busy_state();
+        refresh_own_status(&mut state, &[rotated], pid);
+        assert_eq!(state.session.status, SessionStatus::Busy);
+        assert_eq!(state.session.status_since_ms, Some(1_000));
+        // A fixture (no pid) is never touched.
+        let mut state = busy_state();
+        refresh_own_status(&mut state, &[], None);
+        assert_eq!(state.session.status, SessionStatus::Busy);
     }
 }
