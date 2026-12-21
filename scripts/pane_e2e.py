@@ -8,6 +8,8 @@
     scripts/pane_e2e.py autocompact                 # Claude Code's own order of auto-compact sources (no pane)
     scripts/pane_e2e.py autocompact --only env      # the cases whose name contains "env"
     scripts/pane_e2e.py steady --seconds 80         # a live fixture on the real clock: the answers hold within a minute
+    scripts/pane_e2e.py quiet --seconds 60          # idle with the pane open: no byte on its side but a clock step's
+    scripts/pane_e2e.py hidden --seconds 60         # /diff hides the pane: no query; /diff again: a full round at once
     options: --tree DIR (another checkout), --bin FILE (another binary)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`). It
@@ -31,24 +33,90 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 VIEWS = ["Coach", "Overview", "Tools", "Agents", "Files", "Events", "Advisor"]
 # Lines of the debug log that mean the pane is broken, whatever it shows.
 BROKEN = re.compile(r"render failed|a tree \w+ refuses|hook failed|cctop: .*failed: ")
+# The debug log's line for each render of the pane (Claude Code 2.1.354).
+RENDER = re.compile(r"^(\S+) .*hooks module cctop@\S+ ui\.render settled in .* key=cctop\b")
+# The pane's idle poll (plugin/hooks/poller.ts IDLE_POLL_MS).
+IDLE_POLL_S = 10
+# Reads the terminal's output from `tmux pipe-pane -O` and keeps each chunk:
+# `<epoch ms> <length>\n` and the chunk's bytes.
+COUNTER = '''import sys, time
+out = open(sys.argv[1], "ab")
+while True:
+    b = sys.stdin.buffer.read1(65536)
+    if not b:
+        break
+    out.write(f"{int(time.time() * 1000)} {len(b)}\\n".encode() + b)
+    out.flush()
+'''
+CSI = re.compile(rb"\x1b\[([0-9;?]*)([ -/]*[@-~])|\x1b[^\[]|([\r\n\b])|([^\x1b\r\n\b]+)")
+
+
+def right_of(chunk, divider, rows, row=1, col=1):
+    """Whether `chunk` prints or erases right of the column `divider` on one
+    of the pane's `rows` (or clears the screen): cursor moves followed from
+    the home position the chunk starts at (Claude Code starts each with
+    `ESC[H`), each character one column. Claude Code's own notices on the
+    left (a tmux hint, "Not logged in") are not the pane's."""
+    for m in CSI.finditer(chunk):
+        params, final, ctl, text = m.groups()
+        if text is not None:
+            if row in rows and col + len(text.decode(errors="replace")) - 1 > divider:
+                return True
+            col += len(text.decode(errors="replace"))
+        elif ctl is not None:
+            col = 1 if ctl == b"\r" else col - 1 if ctl == b"\b" else col
+            row += ctl == b"\n"
+        elif final is not None:
+            n = [int(x) if x.isdigit() else 0 for x in params.decode().lstrip("?").split(";")] if params else []
+            first = (n[0] if n and n[0] else 1)
+            f = final[-1:]
+            if f in (b"H", b"f"):
+                row, col = first, (n[1] if len(n) > 1 and n[1] else 1)
+            elif f == b"C":
+                col += first
+            elif f == b"D":
+                col -= first
+            elif f == b"B":
+                row += first
+            elif f == b"A":
+                row -= first
+            elif f == b"G":
+                col = first
+            elif f in (b"K", b"X", b"P", b"@") and row in rows and col > divider:
+                # An erase from the left side ends a line with nothing after it:
+                # Claude Code's diffing renderer emits none across a drawn pane.
+                return True
+            elif f == b"J":
+                return True
+    return False
 CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium"]
+
+
+def iso_ms(stamp):
+    """`2026-12-21T21:44:07.155Z` (the debug log's) as epoch ms."""
+    return int(datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() * 1000)
 
 
 class Pane:
     """One Claude Code with the pane docked. Use as a context manager."""
 
-    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True, live=False):
+    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True, live=False, git=False, bytes=False):
         """`settings` is merged into Claude Code's settings.json, `args` go on its
         command line; with `pane=False` it stops once the plugin is loaded:
         no `/cctop-pane`, no queries. With `live=True` the fixture reads as a
         live session on the real clock and every `query round` answer is kept
-        in `answers/`, named by the second it was asked."""
-        self.tree, self.cols, self.rows, self.pane, self.live = Path(tree), cols, rows, pane, live
+        in `answers/`, named by the second it was asked. With `git=True` the
+        work folder is a repository with one committed file and one edit, so
+        `/diff` has something to show. With `bytes=True` every chunk Claude
+        Code writes to the terminal after the settle is counted in
+        `bytes.log` (`chunks()`)."""
+        self.tree, self.cols, self.rows, self.pane, self.live, self.bytes = Path(tree), cols, rows, pane, live, bytes
         self.dir = Path(tempfile.mkdtemp(prefix="cctop-e2e-"))
         self.socket = self.dir.name
         self.log = self.dir / "debug.log"
@@ -59,6 +127,14 @@ class Pane:
         if source.with_suffix("").is_dir():
             shutil.copytree(source.with_suffix(""), self.session.with_suffix(""))
         self._write(Path(binary).resolve(), env or {}, dock, settings or {}, args)
+        if git:
+            work = self.dir / "work"
+            g = ["git", "-C", str(work), "-c", "user.name=pane-e2e", "-c", "user.email=pane-e2e@example.invalid"]
+            subprocess.run(g + ["init", "-q"], check=True)
+            (work / "notes.txt").write_text("one\n")
+            subprocess.run(g + ["add", "notes.txt"], check=True)
+            subprocess.run(g + ["commit", "-qm", "notes"], check=True)
+            (work / "notes.txt").write_text("one\ntwo\n")
 
     def _write(self, binary, env, dock, settings, args):
         for name in ("home", "config", "cctop", "work", "bin"):
@@ -137,6 +213,9 @@ class Pane:
         # `query round` is a whole round; `query events` ends one of a binary or plugin without it.
         self._need("a full round of queries", lambda _: re.search(r"^query (round|events)", self.calls(), re.M))
         self._settle()
+        if self.bytes:
+            (self.dir / "count.py").write_text(COUNTER)
+            self._tmux("pipe-pane", "-O", "-t", "0", f"python3 -u '{self.dir}/count.py' '{self.dir}/bytes.log'")
         return self
 
     def _need(self, what, test):
@@ -197,6 +276,51 @@ class Pane:
 
     def ansi(self):
         return self._tmux("capture-pane", "-pe")
+
+    def keys(self, text):
+        """Types `text` and Enter, whatever the screen already shows (`_typed`
+        returns at once when the text is on screen, as a second `/diff` is)."""
+        self._tmux("send-keys", "-l", text)
+        time.sleep(1.5)
+        self._tmux("send-keys", "Enter")
+
+    def chunks(self):
+        """What reached the terminal since the counter started: `(epoch ms, the chunk's bytes)`."""
+        log = self.dir / "bytes.log"
+        data = log.read_bytes() if log.exists() else b""
+        out, at = [], 0
+        while at < len(data):
+            end = data.index(b"\n", at)
+            ms, n = map(int, data[at:end].split())
+            out.append((ms, data[end + 1:end + 1 + n]))
+            at = end + 1 + n
+        return out
+
+    def divider(self):
+        """The dock's divider on screen: its column and the rows it spans (from 1), else None."""
+        lines = self.text().split("\n")
+        cols = {line.index("│") + 1 for line in lines if "│" in line}
+        if not cols:
+            return None
+        col = min(cols)
+        return col, {i + 1 for i, line in enumerate(lines) if len(line) >= col and line[col - 1] == "│"}
+
+    def renders(self, since_ms=0):
+        """The epoch ms of each render of the pane the debug log names, from `since_ms` on."""
+        out = []
+        for line in self._log().split("\n"):
+            m = RENDER.match(line)
+            if m:
+                ms = iso_ms(m.group(1))
+                if ms >= since_ms:
+                    out.append(ms)
+        return out
+
+    def marker(self):
+        """The pane's marker (`~/.cctop/pane/<session>.json` under the private HOME) that says open, else the newest; None before one."""
+        files = sorted((self.dir / "home/.cctop/pane").glob("*.json"), key=lambda f: f.stat().st_mtime)
+        markers = [json.loads(f.read_text()) for f in files]
+        return next((m for m in reversed(markers) if m.get("open")), markers[-1] if markers else None)
 
     def calls(self):
         log = self.dir / "calls.log"
@@ -432,6 +556,95 @@ def check_steady(tree, binary, session, seconds):
     return f"{len(kept)} answers, {same} pairs inside a minute", across, problems
 
 
+def check_quiet(tree, binary, session, seconds):
+    """One pane idle on a live fixture for `seconds` after the settle: no byte
+    reaches the pane's side of the terminal outside `[step, step + IDLE_POLL_S + 5 s]` of a step
+    of the shown clock (the poll after the step, plus a round), and the pane
+    renders at most once per step plus one probe."""
+    problems = []
+    with Pane(tree, binary, 140, 50, session, {"CCTOP_PANE_CHARTS": "cells"}, live=True, bytes=True) as pane:
+        began = int(time.time() * 1000)
+        asked = len(pane.calls().splitlines())
+        time.sleep(seconds)
+        ended = int(time.time() * 1000)
+        divider = pane.divider()
+        every = [c for c in pane.chunks() if c[0] >= began]
+        chunks = [(t, len(b)) for t, b in every if divider is None or right_of(b, *divider)]
+        own = sum(len(b) for _, b in every) - sum(n for _, n in chunks)
+        renders = pane.renders(began)
+        queries = len(pane.calls().splitlines()) - asked
+        steps = sorted({json.loads(b)["answers"]["summary"]["clock"]["now_ms"] for _, b in answers_of(pane.dir / "answers") if b.strip()})
+        broken = pane.broken()
+    steps = [t for t in steps if began - (IDLE_POLL_S + 5) * 1000 <= t <= ended]
+    windows = [(t, t + (IDLE_POLL_S + 5) * 1000) for t in steps]
+    outside = [(t, n) for t, n in chunks if not any(a <= t <= b for a, b in windows)]
+    if outside:
+        problems.append(f"{sum(n for _, n in outside)} bytes in {len(outside)} chunks outside a step's window, first at +{(outside[0][0] - began) / 1000:.1f} s")
+    if len(renders) > len(steps) + 1:
+        problems.append(f"{len(renders)} renders for {len(steps)} steps: at most {len(steps) + 1}")
+    if broken:
+        problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    at = ", ".join(f"+{(t - began) / 1000:.0f} s" for t in steps) or "none"
+    said = (
+        f"{sum(n for _, n in chunks)} bytes in {len(chunks)} chunks to the pane's side ({own} more of Claude Code's own notices),"
+        f" {len(renders)} renders, {queries} queries; clock steps at {at}"
+    )
+    if divider is None:
+        problems.append("no divider on screen: every byte counted")
+    return said, problems
+
+
+def round_verbs(line):
+    """The verbs of a `query round --verbs a,b …` line, else None."""
+    m = re.match(r"query round --verbs (\S+)", line)
+    return set(m.group(1).split(",")) if m else None
+
+
+def check_hidden(tree, binary, session, seconds):
+    """/diff hides the pane: no `cctop` process for `seconds`, the marker open,
+    hidden and fresh; /diff again: a full round within IDLE_POLL_S."""
+    problems = []
+    with Pane(tree, binary, 140, 50, session, {"CCTOP_PANE_CHARTS": "cells"}, git=True) as pane:
+        full = next((v for v in map(round_verbs, reversed(pane.calls().splitlines())) if v), None)
+        pane.keys("/diff")
+        if not pane.wait(lambda _: re.search(r"^\s*cctop\s+Diff\b", pane.body(), re.M), 30):
+            raise RuntimeError(f"pane_e2e: /diff showed no Diff tab; the screen:\n{pane.text()}")
+        time.sleep(5)
+        asked = len(pane.calls().splitlines())
+        time.sleep(seconds)
+        hidden = pane.calls().splitlines()[asked:]
+        marker = pane.marker() or {}
+        age = (time.time() * 1000 - iso_ms(marker["heartbeatAt"])) / 1000 if "heartbeatAt" in marker else None
+        if hidden:
+            problems.append(f"{len(hidden)} queries while hidden, first: {hidden[0][:80]}")
+        if marker.get("open") is not True or marker.get("visibility") != "hidden":
+            problems.append(f"the marker while hidden: open {marker.get('open')}, visibility {marker.get('visibility')}")
+        if age is None or age >= 30:
+            problems.append(f"the marker's heartbeat is {age} s old while hidden: a reader counts it closed past 30 s")
+        before = len(pane.calls().splitlines())
+        pane.keys("/diff")
+        shown = time.time()
+        back = None
+        while time.time() - shown < IDLE_POLL_S + 3 and back is None:
+            later = pane.calls().splitlines()[before:]
+            if any(round_verbs(line) is not None and (full is None or full <= round_verbs(line)) for line in later):
+                back = time.time() - shown
+            time.sleep(0.2)
+        pane._settle(5)
+        if back is None:
+            problems.append(f"no full round within {IDLE_POLL_S} s of the second /diff ({len(pane.calls().splitlines()) - before} queries)")
+        # The dock's tab row reads `cctop  Diff` while the diff shows, the pane's view bar after.
+        if not re.search(r"^\s*cctop\s+Coach\b", pane.body(), re.M):
+            problems.append(f"the pane is not shown after the second /diff; the screen:\n{pane.text()}")
+        broken = pane.broken()
+    if broken:
+        problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    when = "never" if back is None else f"{back:.1f} s"
+    heart = "none" if age is None else f"{age:.0f} s old"
+    said = f"{len(hidden)} queries in {seconds} s hidden; marker {marker.get('visibility')}, heartbeat {heart}; a full round {when} after the second /diff"
+    return said, problems
+
+
 # Claude Code's model page: the variable over `--autocompact` over the settings;
 # in one file `modelSettings.<model>.autoCompactWindow` over `autoCompactWindow`;
 # "auto" is a choice; the variable below 100K reads as 100K. Each case:
@@ -475,7 +688,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -504,6 +717,12 @@ def main():
         print(f"{'FAIL' if problems else 'ok  '} steady, {Path(session).name}: {said}" + "".join(f"\n       {x}" for x in problems))
         for line in across:
             print(f"       across a minute {line}")
+        sys.exit(1 if problems else 0)
+    if a.what in ("quiet", "hidden"):
+        session = a.session or Path(a.tree) / "fixtures/session-a.jsonl"
+        check = check_quiet if a.what == "quiet" else check_hidden
+        said, problems = check(a.tree, binary, session, a.seconds)
+        print(f"{'FAIL' if problems else 'ok  '} {a.what}, {Path(session).name}: {said}" + "".join(f"\n       {x}" for x in problems))
         sys.exit(1 if problems else 0)
     if a.what == "autocompact":
         # One Claude Code at a time: each case is a fresh start.
