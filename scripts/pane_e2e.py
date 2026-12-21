@@ -572,6 +572,11 @@ def check_quiet(tree, binary, session, seconds):
         chunks = [(t, len(b)) for t, b in every if divider is None or right_of(b, *divider)]
         own = sum(len(b) for _, b in every) - sum(n for _, n in chunks)
         renders = pane.renders(began)
+        # The instruments themselves: the open drew the pane before `began`,
+        # so a counter that never started or a render line in a wording the
+        # pattern no longer matches shows here, not as a quiet pass.
+        counted = pane.chunks()
+        opened = pane.renders(0)
         queries = len(pane.calls().splitlines()) - asked
         steps = sorted({json.loads(b)["answers"]["summary"]["clock"]["now_ms"] for _, b in answers_of(pane.dir / "answers") if b.strip()})
         broken = pane.broken()
@@ -591,6 +596,10 @@ def check_quiet(tree, binary, session, seconds):
     )
     if divider is None:
         problems.append("no divider on screen: every byte counted")
+    if not counted:
+        problems.append("the byte counter saw nothing, not even the open: it did not run")
+    if not opened:
+        problems.append("no render of the pane in the debug log, not even the open's: the RENDER pattern no longer matches")
     return said, problems
 
 
@@ -609,7 +618,14 @@ def check_hidden(tree, binary, session, seconds):
         pane.keys("/diff")
         if not pane.wait(lambda _: re.search(r"^\s*cctop\s+Diff\b", pane.body(), re.M), 30):
             raise RuntimeError(f"pane_e2e: /diff showed no Diff tab; the screen:\n{pane.text()}")
-        time.sleep(5)
+        # Count from when the pane knows it is hidden: an idle pane learns it
+        # from the heartbeat (every 10 s), and a poll before that is no fault.
+        end = time.time() + 30
+        while time.time() < end and (pane.marker() or {}).get("visibility") != "hidden":
+            time.sleep(0.5)
+        if (pane.marker() or {}).get("visibility") != "hidden":
+            raise RuntimeError(f"pane_e2e: the marker never said hidden behind /diff: {pane.marker()}")
+        time.sleep(1)
         asked = len(pane.calls().splitlines())
         time.sleep(seconds)
         hidden = pane.calls().splitlines()[asked:]
