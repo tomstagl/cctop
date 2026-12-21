@@ -396,7 +396,7 @@ export function reduce(model: Model, action: Action): Model {
       return { ...model, compactions: model.compactions + 1 };
     case 'usage':
       // The same figures again: only when they were read moves.
-      if (model.usage !== null && JSON.stringify(model.usage) === JSON.stringify(action.usage)) return { ...model, usageAt: action.at };
+      if (model.usage !== null && sameFigures(model.usage, action.usage)) return { ...model, usageAt: action.at };
       return { ...model, usage: action.usage, usageAt: action.at };
     case 'breakdown.read':
       return { ...model, lastBreakdownAt: action.at };
@@ -577,6 +577,20 @@ const DRAWN_KEYS = (Object.keys(MODEL_KEYS) as (keyof Model)[]).filter((key) => 
 export function needsRender(before: Model, after: Model): boolean {
   if (before === after) return false;
   return DRAWN_KEYS.some((key) => before[key] !== after[key]);
+}
+
+// The same JSON value, whatever order the keys of its objects come in: a
+// measure and a read of the same moment list them differently.
+function sameFigures(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(rb, k) && sameFigures(ra[k], rb[k]));
 }
 
 /** Whether a turn of the main loop is under way: one this load saw start, or one it joined in the middle. */

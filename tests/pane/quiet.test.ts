@@ -169,3 +169,26 @@ test('no usage timer is ever armed', async () => {
   await settle();
   assert.equal($.clock.pending(), pending, "the poller's timer is replaced, nothing is added");
 });
+
+// A measure builds its reading in its own key order; a read of the same
+// moment from `$.session.usage()` lists the keys otherwise. The same figures
+// in another order are the same figures: nothing drawn changes.
+test('reduce: usage with the same figures in another key order changes only usageAt', () => {
+  const measured = {
+    startedAt: 0,
+    context: { usedTokens: 1200, windowTokens: 1_000_000 },
+    rateLimits: [{ kind: 'five_hour', usedFraction: 0.4 }],
+    cost: { usd: 1.25 },
+  } as unknown as SessionUsage;
+  const read = {
+    cost: { usd: 1.25 },
+    rateLimits: [{ usedFraction: 0.4, kind: 'five_hour' }],
+    context: { windowTokens: 1_000_000, usedTokens: 1200 },
+    startedAt: 0,
+  } as unknown as SessionUsage;
+  const m = reduce(loaded(), { type: 'usage', usage: measured, at: T0 });
+  const next = reduce(m, { type: 'usage', usage: read, at: T0 + 1000 });
+  assert.equal(next.usage, m.usage);
+  assert.equal(next.usageAt, T0 + 1000);
+  assert.equal(needsRender(m, next), false);
+});
