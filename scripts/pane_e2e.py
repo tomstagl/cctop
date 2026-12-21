@@ -391,9 +391,25 @@ def moved(one, two):
     return out
 
 
+def minute_of(t, answer):
+    """The minute of the shown clock that second `t` falls in, and the second
+    within it: whole minutes counted from the change the answer's
+    `summary.clock.from_ms` names (src/clock.rs); the wall clock's minutes
+    for a binary without it."""
+    try:
+        start = json.loads(answer)["answers"]["summary"]["clock"].get("from_ms")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        start = None
+    if start is None:
+        return t // 60, t % 60, None
+    off = t - start / 1000
+    return int(off // 60), off % 60, start
+
+
 def check_steady(tree, binary, session, seconds):
     """One pane on a live fixture for `seconds`: answers asked in the same
-    wall-clock minute (neither within 2 s of its edge) are byte-identical."""
+    minute of the shown clock (neither within 2 s of its edge) are
+    byte-identical."""
     problems = []
     with Pane(tree, binary, 140, 50, session, {"CCTOP_PANE_CHARTS": "cells"}, live=True) as pane:
         time.sleep(seconds)
@@ -401,12 +417,13 @@ def check_steady(tree, binary, session, seconds):
         broken = pane.broken()
     same, across = 0, []
     for (t1, one), (t2, two) in zip(kept, kept[1:]):
-        inside = t1 // 60 == t2 // 60 and all(2 <= t % 60 <= 57 for t in (t1, t2))
+        (m1, s1, f1), (m2, s2, f2) = minute_of(t1, one), minute_of(t2, two)
+        inside = f1 == f2 and m1 == m2 and all(2 <= x <= 57 for x in (s1, s2))
         if inside:
             same += 1
             if one != two:
-                problems.append(f"asked at :{t1 % 60:02} and :{t2 % 60:02} of one minute, the answers differ: {', '.join(moved(one, two)) or 'bytes only'}")
-        elif t1 // 60 != t2 // 60:
+                problems.append(f"asked at :{int(s1):02} and :{int(s2):02} of one minute, the answers differ: {', '.join(moved(one, two)) or 'bytes only'}")
+        elif m1 != m2:
             across.append(f"{time.strftime('%H:%M:%S', time.localtime(t1))} → {time.strftime('%H:%M:%S', time.localtime(t2))}: {', '.join(moved(one, two)) or 'nothing'}")
     if same < 3:
         problems.append(f"only {same} pairs of answers inside one minute ({len(kept)} answers kept): the check proves nothing")

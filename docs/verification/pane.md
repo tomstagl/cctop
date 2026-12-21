@@ -1015,9 +1015,11 @@ hooks are off or before its module is accepted.
     Setup: iTerm2, a live session idle after a turn on a 1 h cache,
     `/cctop-pane` open on the Overview, for 3 minutes. Then a session on a
     5 m cache, idle after a turn, until the cache is cold.
-    Expected: the screen changes once per wall-clock minute, not every 10 s;
-    with the 5 m cache the countdown moves in 5-second steps until it is
-    cold.
+    Expected: the screen changes once a minute (counted from the last
+    line), not every 10 s, and its ages read whole minutes (`IDLE <1m`,
+    then `IDLE 1m` a minute after the turn), no seconds; with the 5 m cache
+    the countdown moves in 5-second steps until it is cold, and from the
+    moment it is cold it stays cold.
     Claude Code version:
     Result: pending
     Automated reading, 2026-12-21: `scripts/pane_e2e.py steady` (tmux, fixture
