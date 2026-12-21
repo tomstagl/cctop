@@ -239,10 +239,12 @@ fn the_help_lists_every_verb_the_previous_plugin_polls() {
     }
 }
 
-/// `tests/query_compat.shapes`: every (verb, path, JSON type) an answer of
-/// plugin 0.13.0's binary had, over every fixture and pinned argv.
+/// `tests/query_compat.shapes`: every (verb, path, JSON type) an answer had
+/// before #72, over every fixture and pinned argv. Taken at 0.12.0's branch
+/// base, not at v0.11.0; every shape of v0.11.0 (plugin 0.13.0's binary) is
+/// among them, checked against a v0.11.0 build when the file was made.
 const SHAPES: &str = "tests/query_compat.shapes";
-const SHAPES_HEAD: &str = "# Every `<verb> <path> <type>` of a `cctop query` answer plugin 0.13.0's binary printed (tests/query_compat.rs).\n\
+const SHAPES_HEAD: &str = "# Every `<verb> <path> <type>` of a `cctop query` answer before #72 (taken at 0.12.0's branch base; v0.11.0's, plugin 0.13.0's binary, are all among them) (tests/query_compat.rs).\n\
 # A field here stays, with its type; new ones are free. CCTOP_SHAPES_UPDATE=1 cargo test --test query_compat rewrites it, only when a field goes on purpose.\n";
 
 /// The JSON type of a value as the shapes name it.
@@ -318,8 +320,8 @@ fn all_shapes() -> std::collections::BTreeSet<String> {
     all.into_inner().unwrap()
 }
 
-/// Every (verb, path, JSON type) an answer of plugin 0.13.0's binary had is
-/// still there with the same type (`tests/query_compat.shapes`), so a reader of
+/// Every (verb, path, JSON type) an answer had before #72 (a superset of
+/// plugin 0.13.0's binary's) is still there with the same type (`tests/query_compat.shapes`), so a reader of
 /// an older release finds each field it reads; new keys are free. A field that
 /// was `null` there may now hold a value. `CCTOP_SHAPES_UPDATE=1` rewrites the
 /// file, only when a field is removed on purpose.

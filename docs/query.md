@@ -72,7 +72,10 @@ the hour.
 from_ms}`, `step_ms` `null` while the clock stands still, `from_ms` the
 change its steps count from (`null` before any). Beside the ages and
 countdowns that have a field of their own, an epoch-ms moment says what they
-count from or to, so a reader can tick them itself:
+count from or to, so a reader can tick them itself. A turn's or phase's
+`started_at_ms` stays set once it has ended, when its elapsed is the
+recorded duration, not now minus the start: tick it only while the turn
+runs (`dashboard` `header.phase.glyph` is `●`).
 
 | Verb | Field | Beside |
 |---|---|---|

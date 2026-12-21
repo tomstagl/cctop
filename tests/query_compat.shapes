@@ -1,4 +1,4 @@
-# Every `<verb> <path> <type>` of a `cctop query` answer plugin 0.13.0's binary printed (tests/query_compat.rs).
+# Every `<verb> <path> <type>` of a `cctop query` answer before #72 (taken at 0.12.0's branch base; v0.11.0's, plugin 0.13.0's binary, are all among them) (tests/query_compat.rs).
 # A field here stays, with its type; new ones are free. CCTOP_SHAPES_UPDATE=1 cargo test --test query_compat rewrites it, only when a field goes on purpose.
 advice $ object
 advice items array
