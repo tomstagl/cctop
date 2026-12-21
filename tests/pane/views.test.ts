@@ -655,3 +655,14 @@ test('agents at 70 columns: the title drops depth before no background; 80 keeps
   const plain = { ...agents, limits: { line: '0 / 10 running · depth ≤ 2' } };
   assert.deepEqual(frameTitles(rawRows('agents', build({ query: { agents: plain } }), 70)), ['6 Agents & MCP ─ 1 agents · 0 / 10 running']);
 });
+
+// Issue #73: a background task's elapsed is the pane's own age: whole
+// minutes while idle (#72's rule), seconds while a main turn runs.
+test('an idle background task\'s elapsed reads whole minutes', () => {
+  const data = { ...fixture<Record<string, unknown>>('agents'), tasks: [{ id: 'b7f3a9c0ff', kind: 'bash', description: 'cargo build', started_at_ms: T0 - 252_000, status: 'running' }] };
+  const busy = reduce(build({ query: { agents: data } }), { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: 1000, from_ms: T0 } } });
+  const idle = reduce(reduce(busy, { type: 'turn.complete', at: T0, durationMs: 1, reason: 'answer' }), { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: 60_000, from_ms: T0 - 600_000 } } });
+  const task = (m: Model, now: number) => body(renderToText(renderAgents({ ...m, view: 'agents' }, el, 80, now), 80)).find((r) => r.startsWith('bg')) ?? '';
+  assert.match(task(idle, T0 + 30_000), /\s4m\s+b7f3a9c0 running$/);
+  assert.match(task(busy, T0), /\s4:12\s+b7f3a9c0 running$/);
+});

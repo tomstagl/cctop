@@ -14,7 +14,7 @@
 // prompt) is the strip: the status line, the coach's L1 line, the act line.
 import type { ElementTable, RenderElement } from 'claude-code';
 import { TESTED_WITH, failedBeforeAnswer, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
-import { DASH, at, formatDuration, isMissing, stringAt } from './format';
+import { DASH, ageCountdown, ageLong, agesOf, at, isMissing, shownClock, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
 import { PALETTE, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
 
@@ -64,7 +64,8 @@ export function header(model: Model, now: number): Header {
   return {
     status: model.turn.state,
     turn: model.turn.number,
-    elapsed: elapsed === null ? DASH : formatDuration(elapsed),
+    // Only while a turn runs, so seconds: the pane's ages follow one rule.
+    elapsed: elapsed === null ? DASH : ageLong(agesOf(model), elapsed),
     model: model.modelName ?? stringAt(summary, 'session', 'model') ?? DASH,
     mode: stringAt(summary, 'session', 'permission_mode'),
     effort: stringAt(summary, 'session', 'effort') ?? DASH,
@@ -475,7 +476,9 @@ function ruleRow(body: Body, expanded: boolean, columns: number, el: OverviewEle
  * limits on one line — the pane's figures with no binary behind them. */
 export function engineUsageLine(model: Model, now: number): Line | null {
   if (model.usage === null) return null;
-  const rows = usageRows(model.usage, now).filter((r) => r.key !== 'cost');
+  // The countdowns by the answer's clock while idle (whole minutes, #72).
+  const ages = agesOf(model);
+  const rows = usageRows(model.usage, shownClock(model, now), (ms) => ageCountdown(ages, ms)).filter((r) => r.key !== 'cost');
   if (rows.length === 0) return null;
   return [seg(' '), ...join(rows.map((r) => [dim(`${r.label.toLowerCase()} `), seg(r.value)]), dim(' · '))];
 }

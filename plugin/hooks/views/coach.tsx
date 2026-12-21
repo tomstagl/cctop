@@ -20,7 +20,7 @@
 // the person takes.
 import type { ElementTable, RenderElement } from 'claude-code';
 import { failedBeforeAnswer, type Model } from '../model';
-import { at, formatAgo, formatTokensTui, stringAt } from './format';
+import { ageAgo, agesOf, at, formatTokensTui, shownClock, stringAt } from './format';
 import { ACCENT, BUTTON_GAP, CRIT, OK, WARN, buttonWidth, clip, dim, lineWidth, pad, seg, textRow, width, type FrameButton, type Line, type Seg } from './frame';
 import { NEEDS_BINARY, dashboardOf, type ViewElements } from './overview';
 import { bodyWidth, line, panel, wrapWords, type FrameRow } from './table';
@@ -526,7 +526,8 @@ function nowCard(c: Coach, model: Model, columns: number, now: number, actions: 
     rows.push({ line: [dim(c.quietRow)], key: 'advice_saving' });
     for (const r of c.recent.slice(0, 2)) rows.push({ line: [dim(`  ${r}`)] });
   } else {
-    const age = n.firedAt === null ? '' : `${formatAgo(now - n.firedAt)} ago · `;
+    // By the answer's clock while idle (whole minutes, #72), the render's while busy.
+    const age = n.firedAt === null ? '' : `${ageAgo(agesOf(model), shownClock(model, now) - n.firedAt)} ago · `;
     rows.push(...headRows(n, `${age}rule ${n.id}`, inner));
     // The headline is a press (the act dialog), and `a` is its Button's key.
     wrapWords(n.headline, inner).forEach((t, i) => {

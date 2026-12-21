@@ -695,8 +695,9 @@ const LIMIT_KEYS: Record<string, { key: string; label: string }> = {
 
 // The engine-native rows: Context as `tokens / window (percent %)`, one row
 // per rate-limit window with its countdown, and the cost with two decimals.
-// A figure the engine left out is drawn as `?`, never as 0.
-export function usageRows(usage: SessionUsage, now: number): UsageRow[] {
+// A figure the engine left out is drawn as `?`, never as 0. `countdown`
+// prints the time to a reset (the views pass the pane's own age rule).
+export function usageRows(usage: SessionUsage, now: number, countdown: (ms: number) => string = formatCountdown): UsageRow[] {
   const rows: UsageRow[] = [];
   const { tokens, window } = usage.context;
   const percent =
@@ -709,7 +710,7 @@ export function usageRows(usage: SessionUsage, now: number): UsageRow[] {
     let value = `${Math.round(limit.percentUsed)} %`;
     if (limit.resetsAt !== undefined) {
       const resetsAt = Date.parse(limit.resetsAt);
-      if (!Number.isNaN(resetsAt)) value += `, resets in ${formatCountdown(resetsAt - now)}`;
+      if (!Number.isNaN(resetsAt)) value += `, resets in ${countdown(resetsAt - now)}`;
     }
     rows.push({ key: named.key, label: named.label, value });
   }

@@ -719,3 +719,22 @@ test('the context light shows a default threshold as an estimate, as the TUI doe
   assert.ok(text.includes('threshold ≈367k · ≈219k left'), text);
   assert.ok(!text.includes('967k'), text);
 });
+
+// Issue #73: the pane's own ages follow #72's rule. While idle the shown
+// clock moves by the minute, so the nudge's age reads whole minutes and
+// moves only with the answer's clock; while busy it keeps seconds.
+test("an idle nudge's age reads whole minutes and moves only with the answer's clock", () => {
+  const at = (fired: number, step: number, busy = false): Model => {
+    let m = build(withNudge({ ...A38, fired_at_ms: fired }));
+    m = reduce(m, { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: step, from_ms: T0 - 600_000 } } });
+    return busy ? reduce(m, { type: 'turn.start', at: T0 - 1000 }) : m;
+  };
+  const head = (m: Model, now: number) => body(card(draw(m, 72, noActions, now).rows)).find((r) => r.includes('rule A38')) ?? '';
+  const idle = at(T0 - 125_000, 60_000);
+  assert.ok(head(idle, T0 + 40_000).endsWith('2m ago · rule A38'), head(idle, T0 + 40_000));
+  assert.equal(head(idle, T0 + 50_000), head(idle, T0 + 40_000), 'the same until the answer steps');
+  // 50 s by the answer's clock, 90 s by the render's: the answer's counts.
+  assert.ok(head(at(T0 - 50_000, 60_000), T0 + 40_000).endsWith('<1m ago · rule A38'), head(at(T0 - 50_000, 60_000), T0 + 40_000));
+  assert.ok(head(at(T0 - 8_000, 60_000), T0 + 40_000).endsWith('<1m ago · rule A38'));
+  assert.ok(head(at(T0 - 8_000, 1000, true), T0).endsWith('8s ago · rule A38'), head(at(T0 - 8_000, 1000, true), T0));
+});

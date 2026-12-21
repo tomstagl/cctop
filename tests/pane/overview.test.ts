@@ -492,3 +492,15 @@ test('without the terminal\'s table the turn numbers stay Buttons', () => {
   assert.ok(buttons(tree).some((b) => b.props?.key === 'turn-cost_per_turn-3'));
   has(renderToText(tree, 105), /│ +1  2  3  4  5  6$/);
 });
+
+// Issue #73: the rate-limit countdown is the pane's own age: under a minute
+// it reads `<1m` while idle (#72's rule), seconds while busy.
+test('a rate-limit countdown under a minute reads <1m while idle', () => {
+  const usage: SessionUsage = { startedAt: T0 - 60_000, context: { tokens: 1000, window: 200_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 42, resetsAt: new Date(T0 + 30_000).toISOString() }] };
+  const base = reduce(reduce(initialModel(), { type: 'binary', binary: 'present' }), { type: 'usage', usage, at: T0 });
+  const idle = reduce(base, { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: 60_000, from_ms: T0 - 600_000 } } });
+  const busy = reduce(reduce(base, { type: 'turn.start', at: T0 - 1000 }), { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: 1000, from_ms: T0 } } });
+  const line = (m: Model, now: number) => renderToText(renderOverview(m, el, 72, 'inline', now), 72).join('\n');
+  assert.ok(line(idle, T0 + 20_000).includes('resets in <1m'), line(idle, T0 + 20_000));
+  assert.ok(line(busy, T0).includes('resets in 30s'), line(busy, T0));
+});

@@ -5,7 +5,7 @@
 // calls that put the most into the context (`top_ctx`).
 import type { RenderElement } from 'claude-code';
 import { failedBeforeAnswer, formatTokens, percentile, type Model } from '../model';
-import { DASH, at, formatDuration, formatShortMs, mark, measured, stringAt, tokensOf, type Measured } from './format';
+import { DASH, ageLong, agesOf, at, formatShortMs, mark, measured, stringAt, tokensOf, type Measured } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { MAX_ROWS, bodyWidth, line, panel, row, type Cell, type FrameRow } from './table';
 
@@ -38,6 +38,8 @@ function msOf(m: Measured | null): string {
 export function toolRows(model: Model, now: number): ToolRow[] {
   const listed = at(model.query.tools, 'tools');
   const running = model.turn.runningTool;
+  // A tool runs inside a turn: seconds, by the one rule of the pane's ages.
+  const ages = agesOf(model);
   const rows: ToolRow[] = [];
   for (const t of Array.isArray(listed) ? listed : []) {
     const name = stringAt(t, 'tool');
@@ -49,7 +51,7 @@ export function toolRows(model: Model, now: number): ToolRow[] {
       p50: msOf(measured(t, 'p50')),
       p95: msOf(measured(t, 'p95')),
       tokens: tokensOf(measured(t, 'tokens_to_ctx')),
-      running: running !== null && running.name === name ? formatDuration(now - running.startedAt) : null,
+      running: running !== null && running.name === name ? ageLong(ages, now - running.startedAt) : null,
     });
   }
   if (running !== null && !rows.some((r) => r.name === running.name)) {
@@ -62,7 +64,7 @@ export function toolRows(model: Model, now: number): ToolRow[] {
       p50: timed ? formatShortMs(percentile(stats.durationsMs, 0.5)) : DASH,
       p95: timed ? formatShortMs(percentile(stats.durationsMs, 0.95)) : DASH,
       tokens: stats === undefined ? DASH : mark(formatTokens(stats.tokensToCtx), true),
-      running: formatDuration(now - running.startedAt),
+      running: ageLong(ages, now - running.startedAt),
     });
   }
   return rows;

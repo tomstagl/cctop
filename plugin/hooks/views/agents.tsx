@@ -11,7 +11,7 @@
 // `back` Button (workflows PRD §4.4).
 import type { ElementTable, RenderElement } from 'claude-code';
 import { failedBeforeAnswer, type Model } from '../model';
-import { DASH, at, formatBytes, formatDuration, formatUsd, isMissing, measured, stringAt, tokensOf } from './format';
+import { DASH, ageLong, agesOf, at, formatBytes, formatDuration, formatUsd, isMissing, measured, shownClock, stringAt, tokensOf, type Ages } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { mapAgents, type AgentRow } from '../agentmap';
 import { THEME, seg, type Line } from './frame';
@@ -103,13 +103,13 @@ function mcpCells(m: unknown): Cell[] {
   ];
 }
 
-function taskCells(t: unknown, now: number): Cell[] {
+function taskCells(t: unknown, now: number, ages: Ages): Cell[] {
   const started = at(t, 'started_at_ms');
   return [
     { text: 'bg', width: W.prefix, dim: true },
     { text: stringAt(t, 'kind') ?? DASH, width: W.kind },
     { text: stringAt(t, 'description') ?? '', dim: true },
-    { text: typeof started === 'number' ? formatDuration(now - started) : DASH, width: W.elapsed, right: true },
+    { text: typeof started === 'number' ? ageLong(ages, now - started) : DASH, width: W.elapsed, right: true },
     { text: [stringAt(t, 'id')?.slice(0, 8), stringAt(t, 'status')].filter((x) => x !== undefined && x !== null).join(' '), width: W.status, dim: true },
   ];
 }
@@ -286,7 +286,8 @@ export function renderAgents(model: Model, el: ViewElements, columns: number, no
   }
   if (isMissing(data, 'mcp')) rows.push(line(`mcp: ${stringAt(data, 'mcp', 'hint') ?? DASH}`, { key: 'mcp_rss' }));
   for (const m of listAt(data, 'mcp')) rows.push(row(mcpCells(m), inner, 'mcp_rss'));
-  for (const t of listAt(data, 'tasks')) rows.push(row(taskCells(t, now), inner));
+  // The pane's own age: by the answer's clock while idle (whole minutes, #72).
+  for (const t of listAt(data, 'tasks')) rows.push(row(taskCells(t, shownClock(model, now), agesOf(model)), inner));
   if (rows.length === 0) rows.push(line('no subagents, MCP servers or background tasks'));
   return panel(p, rows, columns, fel);
 }
