@@ -76,6 +76,11 @@ export const HEARTBEAT_MS = 10_000;
 // invalidate, so the hidden watch never runs dry now that unchanged answers
 // draw nothing (#73). An unchanged tree sends no byte to the terminal.
 export const VISIBILITY_PROBE_MS = 60_000;
+// While a main turn is busy and the pane is shown: one render a second, the
+// due clock step of #72 (the shown clock moves by the second while busy), so
+// the turn's elapsed time moves between rounds and without the binary. It
+// reads nothing and builds no model; an unchanged tree sends no byte.
+export const CLOCK_TICK_MS = 1000;
 // How long after a render that drew the first Image its probe blit waits:
 // the tree is mounted at the surface's next frame, after the hook returned.
 export const PROBE_AFTER_MS = 200;
@@ -145,6 +150,8 @@ let renderPending = false;
 let hiddenTimer: Timer | null = null;
 // The open pane's heartbeat (HEARTBEAT_MS).
 let heartbeatTimer: Timer | null = null;
+// The busy, shown pane's clock step (CLOCK_TICK_MS).
+let clockTimer: Timer | null = null;
 // The one deferred spool write a skipped breakdown read leaves behind.
 let breakdownTimer: Timer | null = null;
 let renderWaiters: (() => void)[] = [];
@@ -227,6 +234,7 @@ function unhide($: EngineInterface): void {
   model = { ...model, hiddenBy: null };
   unpinStatus($);
   poller?.resume();
+  followClock($);
   updateMarker($);
 }
 
@@ -791,7 +799,7 @@ function clearResetTimers(): void {
 // and a round runs at once (turn.complete may not follow an interrupt).
 function noteStop($: EngineInterface): void {
   apply($, { type: 'turn.stop', at: Date.now() });
-  followState();
+  followState($);
   poller?.pollNow();
 }
 
@@ -805,7 +813,7 @@ function noteState($: EngineInterface, status: TurnState): void {
   // Joined holds until the first idle, through a prompt that waited.
   const joined = model.turn.isJoined && model.turn.state !== 'idle';
   apply($, { type: 'session.state', status });
-  followState();
+  followState($);
   if (status === 'waiting' || (status === 'idle' && joined)) poller?.pollNow();
   if (status === 'idle') {
     placeNotes($, false, false);
@@ -820,9 +828,37 @@ function turnEndedHidden(): void {
   if (model.open && model.visibility === 'hidden' && poller?.paused() === true) void poller.tick(HIDDEN_VERBS);
 }
 
-// The poll cadence, as the turn state now asks.
-function followState(): void {
+// The poll cadence and the clock step, as the turn state now asks.
+function followState($: EngineInterface): void {
   poller?.reschedule();
+  followClock($);
+}
+
+// A busy main turn in a shown pane: the clock steps by the second.
+function clockTicks(): boolean {
+  return model.open && model.visibility !== 'hidden' && model.turn.state === 'busy' && turnRunning(model);
+}
+
+// Starts or stops the clock step as clockTicks() now says.
+function followClock($: EngineInterface): void {
+  if (!clockTicks()) {
+    stopClockTimer();
+    return;
+  }
+  if (clockTimer === null) clockTimer = $.clock.every(CLOCK_TICK_MS, () => clockTick($));
+}
+
+function clockTick($: EngineInterface): void {
+  if (!clockTicks()) {
+    stopClockTimer();
+    return;
+  }
+  requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+}
+
+function stopClockTimer(): void {
+  clockTimer?.cancel();
+  clockTimer = null;
 }
 
 // What the coach view's Buttons do. None of it acts on the session: `fill`
@@ -1421,6 +1457,7 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     await poller?.sync();
     if (model.binary === 'present') poller?.start();
     startHeartbeat($);
+    followClock($);
     readUsage($);
     updateMarker($);
   }
@@ -1440,6 +1477,7 @@ function paneClosed($: EngineInterface): void {
   model = { ...model, open: false, visibility: 'unknown', hiddenBy: null, lastRoundMs: null };
   poller?.stop();
   stopHeartbeat();
+  stopClockTimer();
   stopRenderTimer();
   stopHiddenTimer();
   stopChartTimers();
@@ -1670,7 +1708,7 @@ export const register: Register = (on) => {
     }
     apply($, { type: 'turn.start', at: await clockNow($) });
     void readAgents($);
-    followState();
+    followState($);
     followSession($);
     return next(e);
   }).catch(($, e, next) => {
@@ -1686,7 +1724,7 @@ export const register: Register = (on) => {
     }
     apply($, { type: 'turn.complete', at: await clockNow($), durationMs: e.durationMs, reason: e.reason });
     placeNotes($, false, false);
-    followState();
+    followState($);
     // Where Claude Code has `session.state`, its idle is the turn's end.
     if (!model.turn.isStateReported) turnEndedHidden();
     // The turn's figures come by `session.measure`, raised after it.

@@ -167,7 +167,9 @@ test('no usage timer is ever armed', async () => {
   const pending = $.clock.pending();
   await turnStart();
   await settle();
-  assert.equal($.clock.pending(), pending, "the poller's timer is replaced, nothing is added");
+  // The only timer a busy turn adds is the shown pane's clock step, which
+  // reads no usage (the test above counts the reads).
+  assert.equal($.clock.pending(), pending + 1, "the poller's timer is replaced; the clock step is added");
 });
 
 // A measure builds its reading in its own key order; a read of the same
@@ -191,4 +193,42 @@ test('reduce: usage with the same figures in another key order changes only usag
   assert.equal(next.usage, m.usage);
   assert.equal(next.usageAt, T0 + 1000);
   assert.equal(needsRender(m, next), false);
+});
+
+// #72 steps the shown clock by the second while the main turn is busy, and
+// the pane draws the turn's elapsed time in seconds (header, running tool).
+// With the 1 s usage timer gone nothing else redraws it between rounds, and
+// with no binary nothing at all: a busy, shown pane asks for one render per
+// second, the due clock step, and reads nothing for it.
+test('a busy, shown pane redraws once a second for its clock and reads nothing', async () => {
+  const { $, turnStart, render, reads } = await bootOpen();
+  await turnStart();
+  await settle();
+  const first = (await render('inline')).join('\n');
+  const before = { invalidates: $.ui.invalidates['ui.render'] ?? 0, reads: reads() };
+  for (let i = 0; i < 6; i++) {
+    $.clock.tick(1000);
+    await settle();
+  }
+  assert.ok(($.ui.invalidates['ui.render'] ?? 0) - before.invalidates >= 5, String(($.ui.invalidates['ui.render'] ?? 0) - before.invalidates));
+  assert.equal(reads(), before.reads, 'the tick reads no usage');
+  assert.notEqual((await render('inline')).join('\n'), first, 'the elapsed time moved');
+});
+
+test('a waiting or idle pane gets no per-second redraw', async () => {
+  for (const status of ['waiting', 'idle'] as const) {
+    const { $, dispatch, turnStart } = await bootOpen();
+    await turnStart();
+    await dispatch('session.state', { status }, () => ({}));
+    for (let i = 0; i < 3; i++) {
+      $.clock.tick(1000);
+      await settle();
+    }
+    const before = $.ui.invalidates['ui.render'] ?? 0;
+    for (let i = 0; i < 6; i++) {
+      $.clock.tick(1000);
+      await settle();
+    }
+    assert.ok(($.ui.invalidates['ui.render'] ?? 0) - before <= 1, `${status}: ${($.ui.invalidates['ui.render'] ?? 0) - before}`);
+  }
 });

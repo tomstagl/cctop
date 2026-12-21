@@ -142,7 +142,7 @@ for (const origin of ['plugin', 'person', 'unload'] as Origin[]) {
     $.clock.tick(1000);
     await turnStart();
     await settle();
-    assert.equal($.clock.pending(), 2, 'the poller timer and the heartbeat while open and busy: no usage timer (#73)');
+    assert.equal($.clock.pending(), 3, 'the poller timer, the heartbeat and the clock step while open and busy: no usage timer (#73)');
     const polled = queries().length;
     assert.ok(polled > 0);
     const before = $.process.calls.length;

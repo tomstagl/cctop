@@ -156,7 +156,7 @@ test('usage is read once on open and once per main step; no timer, and nothing a
   await turnStart();
   assert.equal(reads.count, 1, 'turn.start reads nothing itself');
   await settle();
-  assert.equal($.clock.pending(), idle, 'no usage timer is armed for the turn (#73)');
+  assert.equal($.clock.pending(), idle + 1, 'only the clock step is armed for the turn, no usage timer (#73)');
   $.clock.tick(3000);
   await settle();
   assert.equal(reads.count, 1, 'no reads on a timer while busy');
