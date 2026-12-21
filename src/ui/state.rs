@@ -2036,45 +2036,37 @@ impl State {
 
     /// [`State::cache_clock`] at a given clock.
     pub fn cache_clock_at(&self, now: i64) -> Option<CacheClock> {
-        let last_call = self.last_api_call_ms();
-        let fresh =
-            self.cache.from_shim && last_call.is_none_or(|c| self.cache.sample_at_ms + 2_000 >= c);
-        if fresh {
-            if !self.cache.warm {
-                return Some(CacheClock {
-                    remaining_ms: 0,
-                    approx: false,
-                });
-            }
-            if let Some(exp) = self.cache.expires_at_ms {
-                return Some(CacheClock {
-                    remaining_ms: (exp - now).max(0),
-                    approx: false,
-                });
-            }
-        }
-        let last = last_call?;
+        let (end, approx) = self.cache_end()?;
         Some(CacheClock {
-            remaining_ms: (last + self.cache_ttl_ms() - now).max(0),
-            approx: true,
+            remaining_ms: end.map_or(0, |end| (end - now).max(0)),
+            approx,
         })
     }
 
     /// The epoch ms [`State::cache_clock_at`] counts down to: `None` before
     /// the first call or when a fresh status line reports the cache cold.
     pub fn cache_expires_at_ms(&self) -> Option<i64> {
+        self.cache_end()?.0
+    }
+
+    /// The one reading both of the above share, so `expires_at_ms - now`
+    /// is always the countdown: `None` before the first call; else the
+    /// moment the cache goes cold (`None` when a status line at least as
+    /// new as the last call says it already is) and whether it is `≈`
+    /// (the last call plus the observed TTL, not the status line's).
+    fn cache_end(&self) -> Option<(Option<i64>, bool)> {
         let last_call = self.last_api_call_ms();
         let fresh =
             self.cache.from_shim && last_call.is_none_or(|c| self.cache.sample_at_ms + 2_000 >= c);
         if fresh {
             if !self.cache.warm {
-                return None;
+                return Some((None, false));
             }
             if let Some(exp) = self.cache.expires_at_ms {
-                return Some(exp);
+                return Some((Some(exp), false));
             }
         }
-        Some(last_call? + self.cache_ttl_ms())
+        Some((Some(last_call? + self.cache_ttl_ms()), true))
     }
 
     /// Whether the prompt cache is warm right now, with the `≈` flag.
