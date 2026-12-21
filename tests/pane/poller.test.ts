@@ -6,7 +6,7 @@ import { fakeEngine, fakeOn, paneRender, type FakeEngine, type ProcessScript } f
 const SURFACE = { columns: 160, bodyColumns: 72 };
 import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
-import { failedBeforeAnswer, initialModel, reduce, QUERY_VERBS, type Model } from '../../plugin/hooks/model';
+import { failedBeforeAnswer, initialModel, needsRender, reduce, QUERY_VERBS, type Model } from '../../plugin/hooks/model';
 import { createPoller, hasRound, parseQueryVerbs, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
 import { register } from '../../plugin/hooks/pane';
 
@@ -212,12 +212,16 @@ test('one failing verb keeps its previous data; the others of the round are appl
   await poller.tick();
   const tools = model().query.tools;
   const files = model().query.files;
-  $.process.script[roundKey(POLLED)] = roundAnswer(POLLED, { tools: 'panicked' });
+  // Tools fails; files answers something new (an unchanged answer is not applied again, #73).
+  const round = JSON.parse(roundAnswer(POLLED, { tools: 'panicked' }).stdout) as { answers: Record<string, unknown> };
+  round.answers.files = { ...(round.answers.files as Record<string, unknown>), moved: true };
+  $.process.script[roundKey(POLLED)] = ok(JSON.stringify(round));
   await advance(5000);
   await poller.tick();
   await poller.tick();
   assert.equal(model().query.tools, tools, 'the same object: not replaced');
   assert.notEqual(model().query.files, files, 'a new answer');
+  assert.equal((model().query.files as { moved?: boolean }).moved, true);
   assert.deepEqual(model().queryErrors, { tools: 'panicked' }, 'the failed verb is named in the model');
   assert.equal(model().queryAt, T0 + 5000, 'the others answered: the round counts for them');
   assert.deepEqual($.ui.logs.filter((l) => l.includes('failed')), ['cctop: query tools failed: panicked'], 'logged once');
@@ -875,4 +879,75 @@ test('pollNow on a stopped poller does nothing', async () => {
   poller.pollNow();
   await settle();
   assert.equal(queries($).length, 0);
+});
+
+// Issue #73: an answer whose text did not change is not applied again, so
+// it builds no new model object and asks for no render.
+test('a round whose answers did not change dispatches nothing that draws', async () => {
+  const { poller, model } = bootPoller(roundScripts());
+  await poller.tick();
+  const before = model();
+  await poller.tick();
+  assert.equal(model().query, before.query, 'the same answers object');
+  assert.equal(needsRender(before, model()), false);
+});
+
+test('a round with one changed verb applies only that verb', async () => {
+  const { $, poller, model } = bootPoller(roundScripts());
+  await poller.tick();
+  const before = model();
+  const tools = { ...fixture<Record<string, unknown>>('tools'), changed: true };
+  const answers = Object.fromEntries(POLLED.map((v) => [v, v === 'tools' ? tools : fixture(v)]));
+  $.process.script[roundKey(POLLED)] = ok(JSON.stringify({ schema: 1, answers, errors: {} }));
+  await poller.tick();
+  assert.deepEqual(model().query.tools, tools);
+  assert.equal(model().query.summary, before.query.summary, 'an unchanged verb keeps its object');
+  assert.equal(model().query.events, before.query.events);
+});
+
+test('a single-verb poll (no round) skips an unchanged stdout', async () => {
+  const { poller, model } = bootPoller(binaryScripts(HELP));
+  await poller.tick();
+  const before = model();
+  await poller.tick();
+  assert.equal(model().query.summary, before.query.summary);
+  assert.equal(model().query, before.query);
+  assert.equal(needsRender(before, model()), false);
+});
+
+test('after a /clear the first answers apply even when their text is the same', async () => {
+  const { $, poller, model } = bootPoller(binaryScripts(HELP));
+  await poller.tick();
+  $.session.scripted.id = NEXT;
+  Object.assign($.process.script, rotatedScripts());
+  await poller.sync();
+  assert.deepEqual(model().query, {});
+  await poller.tick();
+  assert.deepEqual(model().query.summary, fixture('summary'));
+});
+
+test('a verb that failed and answers the same text again clears its error', async () => {
+  const { $, poller, model } = bootPoller(roundScripts());
+  await poller.tick();
+  const tools = model().query.tools;
+  $.process.script[roundKey(POLLED)] = roundAnswer(POLLED, { tools: 'panicked' });
+  await poller.tick();
+  assert.deepEqual(model().queryErrors, { tools: 'panicked' });
+  $.process.script[roundKey(POLLED)] = roundAnswer(POLLED);
+  await poller.tick();
+  assert.equal(model().queryErrors.tools, undefined);
+  assert.equal(model().query.tools, tools, 'the old answer, the same object');
+});
+
+test('the first answers after a restart are applied again, even unchanged: they are the open\'s baseline', async () => {
+  const { poller, model } = bootPoller(roundScripts());
+  await poller.tick();
+  const before = model().query.coach;
+  poller.stop();
+  poller.start();
+  await settle();
+  await settle();
+  assert.notEqual(model().query.coach, before, 'a new object, so the open takes it as its baseline');
+  assert.deepEqual(model().query.coach, before);
+  poller.stop();
 });

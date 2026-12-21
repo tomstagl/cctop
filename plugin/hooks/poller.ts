@@ -183,6 +183,14 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   // after a newer one is dropped.
   let asked = 0;
   const applied = new Map<QueryVerb, number>();
+  // The text of each verb's last applied answer (#73): an answer whose text
+  // is the same is not applied again, so it builds no model and no render.
+  // Between two clock steps every answer is byte-identical (#72), so a text
+  // that changed holds new data or a due step, and both are drawn.
+  const lastText = new Map<QueryVerb, string>();
+
+  // Whether `text` is what the model already holds for `verb`.
+  const unchanged = (verb: QueryVerb, text: string): boolean => lastText.get(verb) === text && getModel().query[verb] !== undefined;
 
   const dispatch = (action: Action): void => setModel(reduce(getModel(), action));
 
@@ -238,8 +246,16 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       if (generation !== gen) return false;
       if (seq < (applied.get(verb) ?? 0)) return false;
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}: ${result.stderr.trim()}`);
+      if (unchanged(verb, result.stdout)) {
+        applied.set(verb, seq);
+        failing.delete(verb);
+        // The same answer: only an error it ends is news.
+        if (getModel().queryErrors[verb] !== undefined) dispatch({ type: 'round', answers: {}, answered: [verb] });
+        return true;
+      }
       const data = JSON.parse(result.stdout) as unknown;
       applied.set(verb, seq);
+      lastText.set(verb, result.stdout);
       dispatch({ type: 'query', verb, data });
       failing.delete(verb);
       return true;
@@ -286,9 +302,13 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         if (seq < (applied.get(verb) ?? 0)) continue;
         applied.set(verb, seq);
         answered.push(verb);
+        const text = JSON.stringify(round.answers[verb]);
+        if (unchanged(verb, text)) continue;
+        lastText.set(verb, text);
         answers[verb] = round.answers[verb];
       }
-      dispatch({ type: 'round', answers, answered });
+      // Nothing changed and no error to end: no dispatch at all.
+      if (Object.keys(answers).length > 0 || answered.some((verb) => getModel().queryErrors[verb] !== undefined)) dispatch({ type: 'round', answers, answered });
       failing.delete('round');
       return ok;
     } catch (err) {
@@ -324,6 +344,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       // again; stale is judged from here, the new session having had no
       // success yet.
       failing.clear();
+      lastText.clear();
       startedAt = await $.clock.now();
       $.ui.log(`cctop: session ${before.sessionId} rotated to ${id}: following it`);
     }
@@ -374,6 +395,9 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     start() {
       if (active) return;
       active = true;
+      // The first answers after a start are the open's baseline (placed
+      // rows, toasts): applied even when their text is the same.
+      lastText.clear();
       poller.reschedule();
       // The first round follows the start time, which `stale` is judged
       // against until the first success; a stop meanwhile ends it there.

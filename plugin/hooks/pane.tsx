@@ -290,7 +290,9 @@ function replaceModel($: EngineInterface, next: Model): void {
   // Only a change the pane draws asks for a render (#73): a tick's time, a
   // usage read with the same figures or a toast's key change nothing on screen.
   if ((model.open || model.actOpen) && needsRender(before, model)) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
-  if (model.query.coach !== before.query.coach) coachChanged($);
+  // A new turn too: a fire held back by the one-toast-per-turn rule is
+  // toasted then, now that an unchanged answer is not applied again (#73).
+  if (model.query.coach !== before.query.coach || model.turn.number !== before.turn.number) coachChanged($);
   if (model.query.coach !== before.query.coach || model.query.summary !== before.query.summary) placeNotes($, model.query.coach !== before.query.coach, model.query.summary !== before.query.summary);
   if (model.queryAt !== before.queryAt) checkFilled($);
   overviewChanged($, before);
@@ -302,7 +304,9 @@ function replaceModel($: EngineInterface, next: Model): void {
     // The act dialog acts on the old session's nudges: it closes.
     if (model.actOpen) closeAct($).catch((err: unknown) => $.ui.log(`cctop: act dialog close failed: ${String(err)}`));
   }
-  if (model.query.agents !== before.query.agents) agentsPolled($);
+  // Once per round that answered, changed or not: an agent the engine did
+  // not list yet is asked for again on the next poll.
+  if (model.queryAt !== before.queryAt) agentsPolled($);
 }
 
 // How many reads of `$.agent.list()` each running, unmapped id has caused (a
@@ -314,7 +318,7 @@ const AGENT_ASK_TRIES = 3;
 // An agent that starts mid-turn is not in `liveAgents` (read on turn.start /
 // turn.complete / the agents view opening): a running row the live list does
 // not map (as the Buttons map it) reads the list again, at most one read per
-// poll and AGENT_ASK_TRIES per id.
+// poll (at the end of each round that answered) and AGENT_ASK_TRIES per id.
 function agentsPolled($: EngineInterface): void {
   const agents = (model.query.agents as { agents?: unknown } | null | undefined)?.agents;
   if (!Array.isArray(agents)) return;
