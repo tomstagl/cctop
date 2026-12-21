@@ -127,7 +127,8 @@ impl ContextView {
 
 /// Compute the view from the aggregate. `window_override` and `size_override`
 /// come from the status line when the shim is installed; `learned_threshold`
-/// is the size observed just before a compaction for this model, if known.
+/// is the size observed just before an auto-compaction for this model (the
+/// PreCompact hook), if known.
 pub fn view(
     agg: &Aggregate,
     window_override: Option<u64>,
@@ -183,7 +184,15 @@ pub fn view(
             None => delta,
         });
     }
-    let observed = learned_threshold.or_else(|| compactions.iter().map(|c| c.before).max());
+    // Only Claude Code's own compactions say where it compacts: a /compact
+    // can come at any size, and an inferred drop has no trigger.
+    let observed = learned_threshold.or_else(|| {
+        compactions
+            .iter()
+            .filter(|c| c.trigger == "auto")
+            .map(|c| c.before)
+            .max()
+    });
     let threshold = observed.unwrap_or_else(|| autocompact::threshold(window));
     let prefix = agg
         .turns
@@ -446,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn compaction_detected_and_learned_on_old_transcripts() {
+    fn compaction_detected_but_not_learned_on_old_transcripts() {
         let mut a = Aggregate::default();
         let mk = |id: &str, ctx: u64| -> Vec<Line> {
             vec![
@@ -478,8 +487,10 @@ mod tests {
                 duration_ms: None,
             }
         );
-        assert_eq!(v.threshold, 200_000, "learned from the observed compaction");
-        assert!(v.threshold_learned);
+        // An inferred drop has no trigger: it may be a /compact, so it does
+        // not say where Claude Code compacts on its own (#95).
+        assert_eq!(v.threshold, 967_000, "the model's window, not the drop");
+        assert!(!v.threshold_learned);
         // Velocity ignores the compaction step: deltas 50k, 50k, 30k.
         assert!(
             v.velocity.unwrap() > 30_000.0 && v.velocity.unwrap() < 50_000.0,
@@ -581,8 +592,8 @@ mod tests {
             .compactions
             .iter()
             .all(|c| c.trigger.is_empty() && c.duration_ms.is_none()));
-        assert_eq!(v.threshold, 150_000, "the largest size seen before one");
-        assert!(v.threshold_learned);
+        assert_eq!(v.threshold, 967_000, "inferred drops teach no threshold");
+        assert!(!v.threshold_learned);
     }
 
     #[test]
@@ -629,7 +640,9 @@ mod tests {
         let c = view(&agg("session-c"), None, None, None);
         assert!(c.compactions_heuristic);
         assert_eq!(pairs(&c.compactions), vec![(171_488, 60_070)]);
-        assert_eq!(c.threshold, 171_488);
+        // ... and not a threshold: the seam is no auto-compaction (#95).
+        assert_eq!(c.threshold, 967_000);
+        assert!(!c.threshold_learned);
     }
 
     #[test]
@@ -744,7 +757,8 @@ impl WindowSource {
 /// Where the auto-compact threshold came from, best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThresholdSource {
-    /// A compaction in this transcript, or the PreCompact hook.
+    /// An auto-compaction in this transcript, or the PreCompact hook with
+    /// `trigger: auto`.
     Learned,
     /// Claude Code's own `autoCompactThreshold`, from the pane's spool.
     Reported,

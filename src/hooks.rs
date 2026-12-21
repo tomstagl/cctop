@@ -1409,7 +1409,9 @@ mod state_tests {
         assert_eq!(s.session.permission_wait_ms, 24_000);
         assert!(s.session.hooks_installed);
 
-        s.apply_hook(&ev("PreCompact", t0 + 40_000, ""));
+        let mut pre = ev("PreCompact", t0 + 40_000, "");
+        pre.payload = serde_json::json!({"trigger": "auto"});
+        s.apply_hook(&pre);
         assert_eq!(s.learned_thresholds.get("claude-opus-5"), Some(&150_000));
         assert!(s.events.iter().any(|e| e.text == "compacting at 150k"));
         assert!(s

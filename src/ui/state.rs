@@ -1036,9 +1036,13 @@ impl State {
             }),
             "PreCompact" => {
                 let size = self.context().size;
-                if let Some(m) = self.model().map(str::to_string) {
-                    let entry = self.learned_thresholds.entry(m).or_insert(size);
-                    *entry = (*entry).max(size);
+                // A /compact can come at any size: only Claude Code's own
+                // compaction says where its threshold is.
+                if pstr("trigger").as_deref() == Some("auto") {
+                    if let Some(m) = self.model().map(str::to_string) {
+                        let entry = self.learned_thresholds.entry(m).or_insert(size);
+                        *entry = (*entry).max(size);
+                    }
                 }
                 self.events.push(crate::events::Event {
                     at,
@@ -3590,6 +3594,62 @@ mod tests {
             (s.context().threshold, s.context().threshold_source),
             (567_672, ThresholdSource::Learned)
         );
+    }
+
+    #[test]
+    fn only_an_auto_compaction_teaches_the_threshold() {
+        // 2.1.353, Opus 5.5: a /compact at 150k says nothing about where
+        // Claude Code compacts on its own; the default (≈367k) stays.
+        let line = |l: String| Line::parse(&l).unwrap();
+        let call = |at: &str, id: &str, read: u64| {
+            line(format!(
+                r#"{{"type":"assistant","version":"2.1.353","timestamp":"2026-01-01T00:00:{at}Z","message":{{"id":"{id}","model":"claude-opus-5-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":5,"cache_read_input_tokens":{read},"output_tokens":10}}}}}}"#
+            ))
+        };
+        let boundary = |trigger: &str| {
+            line(format!(
+                r#"{{"type":"system","subtype":"compact_boundary","version":"2.1.353","timestamp":"2026-01-01T00:00:02Z","compactMetadata":{{"trigger":"{trigger}","preTokens":150000,"postTokens":20000,"durationMs":9000}}}}"#
+            ))
+        };
+        for (trigger, want) in [
+            ("manual", (367_000, ThresholdSource::Auto)),
+            ("auto", (150_000, ThresholdSource::Learned)),
+        ] {
+            let mut s = State::new(Pricing::default());
+            s.apply(&call("01", "m1", 150_000));
+            s.apply(&boundary(trigger));
+            s.apply(&call("03", "m2", 40_000));
+            let v = s.context();
+            assert_eq!(v.compactions.len(), 1, "{trigger}: still a compaction");
+            assert_eq!((v.threshold, v.threshold_source), want, "{trigger}");
+            assert_eq!(s.bands().threshold, want.0, "{trigger}");
+        }
+        // The PreCompact hook: only `trigger: auto` is learned.
+        for (trigger, learned) in [("manual", None), ("auto", Some(&150_005))] {
+            let mut s = State::new(Pricing::default());
+            s.apply(&call("01", "m1", 150_000));
+            s.apply_hook(&crate::hooks::HookEvent {
+                at: 2_000,
+                event: "PreCompact".into(),
+                session_id: "s".into(),
+                tool_use_id: None,
+                tool_name: None,
+                payload: serde_json::json!({ "trigger": trigger }),
+            });
+            assert_eq!(
+                s.learned_thresholds.get("claude-opus-5-5"),
+                learned,
+                "{trigger}"
+            );
+        }
+        // Fixture C (2.1.258): a drop cctop infers is no proof Claude Code
+        // compacted on its own, so its 171k is not the threshold.
+        let c = fixture("session-c");
+        let s = crate::load::state_from(&c, SessionInfo::from_fixture(&c));
+        let v = s.context();
+        assert!(v.compactions_heuristic && !v.compactions.is_empty());
+        assert_ne!(v.threshold_source, ThresholdSource::Learned);
+        assert_eq!(v.threshold, 967_000);
     }
 
     #[test]
