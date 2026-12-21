@@ -369,9 +369,10 @@ function replaceModel($: EngineInterface, next: Model): void {
   // Only a change the pane draws asks for a render (#73): a tick's time, a
   // usage read with the same figures or a toast's key change nothing on screen.
   if ((model.open || model.actOpen) && needsRender(before, model)) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
-  // A new turn too: a fire held back by the one-toast-per-turn rule is
-  // toasted then, now that an unchanged answer is not applied again (#73).
-  if (model.query.coach !== before.query.coach || model.turn.number !== before.turn.number) coachChanged($);
+  // A new turn too, while the pane is open: a fire held back by the
+  // one-toast-per-turn rule is toasted then, now that an unchanged answer is
+  // not applied again (#73). A closed pane's last answer raises nothing.
+  if (model.query.coach !== before.query.coach || (model.open && model.turn.number !== before.turn.number)) coachChanged($);
   if (model.query.coach !== before.query.coach || model.query.summary !== before.query.summary) placeNotes($, model.query.coach !== before.query.coach, model.query.summary !== before.query.summary);
   if (model.queryAt !== before.queryAt) checkFilled($);
   overviewChanged($, before);

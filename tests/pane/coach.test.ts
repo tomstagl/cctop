@@ -712,6 +712,28 @@ test('a NOW nudge taking the slot raises one toast per fire and at most one per 
   assert.equal($.ui.toasts.length, 2, JSON.stringify($.ui.toasts));
 });
 
+// #73: a new turn re-reads the last coach answer for a fire the
+// one-toast-per-turn rule held back. A closed pane raises nothing: the held
+// fire is not toasted at the next turn.start.
+test('a fire held back in one turn is not toasted at the next turn while the pane is closed', async () => {
+  const raw = moment('idle');
+  const now = { ...raw, nudge: { ...raw.nudge, class: 'NOW', id: 'A47', line1: '▸ Rate limit (session) · resets 22:20', fired_at_ms: 1 } };
+  const { $, dispatch } = await boot(now);
+  assert.equal($.ui.toasts.length, 1);
+  $.process.script[`cctop query coach --session ${SESSION} --surface pane`] = ok(JSON.stringify({ ...now, nudge: { ...now.nudge, fired_at_ms: 2 } }));
+  $.clock.tick(10_000);
+  await settle();
+  await settle();
+  assert.equal($.ui.toasts.length, 1, 'held for the next turn');
+  await dispatch('ui.close', { id: 'cctop', origin: 'person' }, () => ({}));
+  await settle();
+  await dispatch('turn.start', {}, () => ({}));
+  $.clock.tick(2_000);
+  await settle();
+  await settle();
+  assert.equal($.ui.toasts.length, 1, JSON.stringify($.ui.toasts));
+});
+
 test('the context light shows a default threshold as an estimate, as the TUI does (#95)', () => {
   // Fixture R at 2.1.353: ≈367k on a current 1M model (tests/pane/fixtures/coach-r353.json).
   const raw = fixture<Raw>('coach-r353');
