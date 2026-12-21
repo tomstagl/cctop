@@ -1003,6 +1003,13 @@ hooks are off or before its module is accepted.
     967k everywhere.
     Claude Code version:
     Result: pending
+    Automated reading, 2026-12-21, Claude Code 2.1.353, logged in (Claude
+    Max), no turn: on Opus 5.5, Sonnet 5.5 and Haiku 5.5, with no user
+    settings, no variable and no flag, `/autocompact` says `auto (400k
+    tokens)` and `/context` shows `/400k tokens` and `Autocompact buffer:
+    33k`, so Claude Code compacts at 367k, cctop's default for these models
+    from 2.1.334. Logged out the same build names 1M. The pane, the TUI and
+    `/autocompact 1M` above are still a person's check.
 
 ### Run notes (automated, 2026-09-14)
 
