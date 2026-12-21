@@ -10,6 +10,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 use cctop::clock::{self, Step};
 use serde_json::Value;
@@ -27,8 +29,13 @@ fn root() -> &'static Path {
 struct Home(PathBuf);
 
 impl Home {
-    fn new(tag: &str) -> Home {
-        let dir = std::env::temp_dir().join(format!("cctop-it-clock-{tag}-{}", std::process::id()));
+    fn new() -> Home {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "cctop-it-clock-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Home(dir)
@@ -107,8 +114,8 @@ fn moments() -> Vec<Moment> {
 }
 
 /// `cctop query round` over every verb at `clock`, as bytes.
-fn round(m: &Moment, clock: i64, tag: &str) -> Vec<u8> {
-    let home = Home::new(tag);
+fn round(m: &Moment, clock: i64) -> Vec<u8> {
+    let home = Home::new();
     let mut c = Command::new(env!("CARGO_BIN_EXE_cctop"));
     c.current_dir(root())
         .args(["query", "round", "--verbs", VERBS, "--session", &m.fixture])
@@ -151,13 +158,12 @@ fn pairs(across: bool) -> Vec<Pair> {
         let done: Vec<Pair> = std::thread::scope(|s| {
             let handles: Vec<_> = chunk
                 .iter()
-                .enumerate()
-                .map(|(i, m)| {
+                .map(|m| {
                     s.spawn(move || {
                         let (c1, c2) = clocks(m.base, across);
                         let (b1, b2) = std::thread::scope(|s| {
-                            let one = s.spawn(|| round(m, c1, &format!("{i}a{across}")));
-                            let two = s.spawn(|| round(m, c2, &format!("{i}b{across}")));
+                            let one = s.spawn(|| round(m, c1));
+                            let two = s.spawn(|| round(m, c2));
                             (one.join().unwrap(), two.join().unwrap())
                         });
                         let json = (
@@ -178,6 +184,18 @@ fn pairs(across: bool) -> Vec<Pair> {
         out.extend(done);
     }
     out
+}
+
+/// The pairs inside a minute and across one, each asked once for both
+/// tests: one set at a time, so at most four processes run.
+fn inside() -> &'static [Pair] {
+    static PAIRS: OnceLock<Vec<Pair>> = OnceLock::new();
+    PAIRS.get_or_init(|| pairs(false))
+}
+
+fn across() -> &'static [Pair] {
+    static PAIRS: OnceLock<Vec<Pair>> = OnceLock::new();
+    PAIRS.get_or_init(|| pairs(true))
 }
 
 /// Every leaf of `v` by path (see `cctop::clock::Field`): an array element
@@ -267,10 +285,10 @@ fn report(bad: &[(String, String, String, String, String)]) -> String {
 
 #[test]
 fn answers_differ_only_in_clock_fields() {
-    let inside = pairs(false);
+    let inside = inside();
     // The fields first, so a failure names everything that moved.
     let mut bad = Vec::new();
-    for p in &inside {
+    for p in inside {
         let m = &p.moment.name;
         assert!(
             p.json.0["errors"].as_object().is_none_or(|e| e.is_empty()),
@@ -296,7 +314,7 @@ fn answers_differ_only_in_clock_fields() {
     );
     // Idle: nothing moves within a minute.
     let mut steps: BTreeMap<i64, usize> = BTreeMap::new();
-    for p in &inside {
+    for p in inside {
         let m = &p.moment.name;
         let step = step_of(&p.json.0).unwrap_or_else(|| panic!("{m}: no clock.step_ms"));
         *steps.entry(step).or_default() += 1;
@@ -323,7 +341,7 @@ fn answers_differ_only_in_clock_fields() {
     assert!(steps.get(&1_000).copied().unwrap_or(0) >= 1, "{steps:?}");
     let mut bad = Vec::new();
     let mut expired = 0;
-    for p in &pairs(true) {
+    for p in across() {
         if crossed_expiry(p) {
             eprintln!(
                 "{}: the cache expired between the clocks; not compared",
@@ -354,7 +372,7 @@ fn ceil_div(a: i64, b: i64) -> i64 {
 #[test]
 fn chart_specs_hold_between_steps() {
     let mut held_bars = 0;
-    for p in &pairs(false) {
+    for p in inside() {
         let m = &p.moment.name;
         let (one, two) = (&p.json.0["answers"], &p.json.1["answers"]);
         let charts = |a: &Value| a["overview"]["charts"].as_array().cloned().unwrap();
@@ -403,7 +421,7 @@ fn chart_specs_hold_between_steps() {
         held_bars > 0,
         "no moment had a bar that held: the check proves nothing"
     );
-    let moved = pairs(true).iter().any(|p| {
+    let moved = across().iter().any(|p| {
         let spend = |v: &Value| {
             v["answers"]["overview"]["charts"]
                 .as_array()
