@@ -75,6 +75,10 @@ pub struct ContextCapture {
     pub autocompact_buffer: Option<u64>,
     /// `Auto-compact window: 1m tokens` — the effective window.
     pub autocompact_window: Option<u64>,
+    /// Claude Code's own `autoCompactThreshold`, from the pane's breakdown:
+    /// the token count at which auto-compaction runs (managed settings,
+    /// the account and a raised window included).
+    pub autocompact_threshold: Option<u64>,
     /// `(count, tokens)` of MCP tools and of skills.
     pub mcp_tools: Option<(u64, u64)>,
     pub skills: Option<(u64, u64)>,

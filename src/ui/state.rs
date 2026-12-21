@@ -2412,6 +2412,23 @@ impl State {
         Some((&s.capture, turn, CaptureSource::Spool, s.at_ms))
     }
 
+    /// Claude Code's own auto-compact threshold, from the pane's spool: only
+    /// while the spool is anchored (written after the last compaction and
+    /// after a call) and that call ran the session's current model.
+    pub fn reported_threshold(&self) -> Option<u64> {
+        let (capture, _, _, at) = self.anchored_spool()?;
+        let call = self
+            .agg
+            .calls
+            .iter()
+            .rev()
+            .find(|c| c.at_ms.is_some_and(|t| t <= at))?;
+        (Some(call.model.as_str()) == self.model())
+            .then_some(capture.autocompact_threshold)
+            .flatten()
+            .filter(|t| *t > 0)
+    }
+
     /// What is in the window right now and what put it there: the per-call
     /// model behind the bar (PRD context-residency §4).
     pub fn residency(&self) -> crate::metrics::context::Residency {
@@ -3008,7 +3025,13 @@ impl State {
             self.context_size_exact,
             learned,
         );
-        if !v.threshold_learned {
+        if v.threshold_learned {
+            return v;
+        }
+        if let Some(t) = self.reported_threshold() {
+            v.threshold = t;
+            v.threshold_source = crate::metrics::context::ThresholdSource::Reported;
+        } else {
             let aw = self.auto_window();
             v.threshold =
                 crate::metrics::context::bands(self.model_window(), aw, &self.autocompact)
@@ -3516,6 +3539,59 @@ mod tests {
     }
     fn env(k: &str, v: &str) -> BTreeMap<String, String> {
         BTreeMap::from([(k.to_string(), v.to_string())])
+    }
+
+    fn spool_with(at_ms: i64, threshold: u64) -> crate::context_spool::SpoolCapture {
+        let mut sp = spool_at(at_ms, 148_000);
+        sp.capture.autocompact_threshold = Some(threshold);
+        sp
+    }
+
+    #[test]
+    fn claude_codes_own_threshold_wins_over_every_source_but_a_learned_one() {
+        let (_a, mut s) = state_at("session-r", "2.1.353");
+        let last = s.agg.calls.last().unwrap().at_ms.unwrap();
+        let sp = spool_with(last + 1, 467_000);
+        s.apply_context_spool(sp.clone());
+        s.autocompact = AutocompactConfig::from_sources(
+            &[],
+            &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1M"),
+            None,
+        );
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (467_000, ThresholdSource::Reported)
+        );
+        assert!(!v.threshold_estimate());
+        assert_eq!(s.reported_threshold(), Some(467_000));
+        // before the first call: not anchored, ignored
+        let mut early = sp.clone();
+        early.at_ms = 0;
+        s.apply_context_spool(early);
+        assert_eq!(s.context().threshold, 967_000);
+        // a learned threshold still wins
+        let (_b, mut s) = state_at("session-b", "2.1.353");
+        let last = s.agg.calls.last().unwrap().at_ms.unwrap();
+        s.apply_context_spool(spool_with(last + 1, 467_000));
+        assert_eq!(
+            (s.context().threshold, s.context().threshold_source),
+            (567_672, ThresholdSource::Learned)
+        );
+    }
+
+    #[test]
+    fn a_spool_written_under_another_model_is_not_claude_codes_figure_now() {
+        let mut s = with_calls(&[(1, 1000), (2, 3000)]);
+        s.agg.calls[0].model = "a".into();
+        s.agg.calls[1].model = "b".into();
+        s.agg.model = Some("b".into());
+        s.apply_context_spool(spool_with(2000, 467_000));
+        assert_eq!(s.reported_threshold(), None);
+        assert_ne!(s.context().threshold_source, ThresholdSource::Reported);
+        s.apply_context_spool(spool_with(4000, 467_000));
+        assert_eq!(s.reported_threshold(), Some(467_000));
+        assert_eq!(s.context().threshold, 467_000);
     }
 
     #[test]

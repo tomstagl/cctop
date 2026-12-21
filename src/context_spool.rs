@@ -105,7 +105,8 @@ pub fn parse(text: &str) -> Option<SpoolCapture> {
             .collect(),
         free_tokens: sum("free"),
         autocompact_buffer: sum("buffer"),
-        autocompact_window: s.autocompact_threshold,
+        autocompact_window: None,
+        autocompact_threshold: s.autocompact_threshold,
         mcp_tools: Some((
             s.mcp_tools.len() as u64,
             s.mcp_tools.iter().map(|t| t.tokens).sum(),
@@ -213,7 +214,8 @@ mod tests {
         );
         assert_eq!(c.free_tokens, Some(850_000));
         assert_eq!(c.autocompact_buffer, Some(33_000));
-        assert_eq!(c.autocompact_window, Some(967_000));
+        assert_eq!(c.autocompact_threshold, Some(967_000));
+        assert_eq!(c.autocompact_window, None, "a threshold, not a window");
         assert_eq!(c.mcp_tools, Some((2, 900)));
         assert_eq!(c.skills, Some((4, 1200)));
     }
@@ -223,6 +225,7 @@ mod tests {
         let s = parse(r#"{"v":1,"at":5,"tokens":10,"window":100,"model":null}"#).unwrap();
         assert_eq!(s.capture.skills, None);
         assert_eq!(s.capture.autocompact_window, None);
+        assert_eq!(s.capture.autocompact_threshold, None);
         assert_eq!(s.capture.free_tokens, None);
     }
 
@@ -244,7 +247,7 @@ mod tests {
         let c = s.capture;
         assert_eq!((c.used_tokens, c.window_tokens), (11, 100));
         assert_eq!(c.categories, [("Messages".to_string(), 6)]);
-        assert_eq!(c.autocompact_window, Some(90));
+        assert_eq!(c.autocompact_threshold, Some(90));
         assert_eq!(c.mcp_tools, Some((1, 2)));
         assert_eq!(c.skills, Some((3, 8)));
     }
