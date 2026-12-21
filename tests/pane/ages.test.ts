@@ -60,3 +60,15 @@ test('agesOf and shownClock follow summary.clock', () => {
   assert.equal(agesOf(busy).minutes, false);
   assert.equal(shownClock(busy, T + 42_000), T + 42_000);
 });
+
+// A turn that waits on the person is not busy (src/clock.rs `busy()`): the
+// answer's clock moves by the minute and the pane's own ages print whole
+// minutes, as the TUI does, not a seconds figure that stands still.
+test('a turn waiting on the person reads by the minute, as src/clock.rs does', () => {
+  const started = reduce(initialModel(), { type: 'turn.start', at: T });
+  const waiting = withClock(60_000, reduce(started, { type: 'session.state', status: 'waiting' }));
+  assert.equal(waiting.turn.state, 'waiting');
+  assert.equal(agesOf(waiting).minutes, true);
+  assert.equal(shownClock(waiting, T + 42_000), T);
+  assert.equal(ageAgo(agesOf(waiting), 55_000), '<1m');
+});

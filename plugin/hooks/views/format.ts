@@ -168,13 +168,15 @@ function answerClock(model: Model): { now: number; step: number } | null {
   return typeof now === 'number' && typeof step === 'number' ? { now, step } : null;
 }
 
-// The answer's clock moves by the minute and no main turn runs.
+// The answer's clock moves by the minute and no main turn is busy. A turn
+// waiting on the person is not busy, as in src/clock.rs `busy()`.
 function byTheMinute(model: Model): { now: number } | null {
   const clock = answerClock(model);
-  return clock !== null && clock.step >= 60_000 && !turnRunning(model) ? clock : null;
+  const busy = turnRunning(model) && model.turn.state === 'busy';
+  return clock !== null && clock.step >= 60_000 && !busy ? clock : null;
 }
 
-/** The unit of the ages the pane computes: the answer's (minutes while idle), seconds while busy. */
+/** The unit of the ages the pane computes: the answer's (minutes while idle or waiting), seconds while busy. */
 export function agesOf(model: Model): Ages {
   return byTheMinute(model) === null ? SECONDS : MINUTES;
 }
