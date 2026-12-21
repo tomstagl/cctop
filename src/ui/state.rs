@@ -2254,14 +2254,53 @@ impl State {
         self.agg.model.as_deref()
     }
 
+    /// The model's own window: the status line's, else the model default.
+    pub fn model_window(&self) -> u64 {
+        self.context_window_exact
+            .unwrap_or_else(|| crate::metrics::context::default_window(self.model()))
+    }
+
+    /// The Claude Code the session runs on: the status line's version, else
+    /// the newest line's.
+    pub fn claude_version(&self) -> Option<&str> {
+        self.status_facts
+            .version
+            .as_deref()
+            .or(self.agg.latest_version.as_deref())
+    }
+
+    /// The auto-compact window in force for the session's model and Claude
+    /// Code. When that is the `auto` default (400K) and the session already
+    /// ran past it without compacting, the default did not hold: Claude
+    /// Code's model page names a session resumed past 400K ("1M until the
+    /// conversation compacts"), one with more than about 180K of system
+    /// prompt, tools and instructions ("raised for that conversation"), and
+    /// scheduled tasks and self-hosted sessions (1M). The window is then the
+    /// model's, still an estimate.
+    pub fn auto_window(&self) -> crate::metrics::context::AutoWindow {
+        use crate::metrics::context::{bands, ran_past, AutoWindow, ThresholdSource};
+        let model_window = self.model_window();
+        let aw = self
+            .autocompact
+            .window_for(self.model(), model_window, self.claude_version());
+        if aw.source == ThresholdSource::Auto
+            && ran_past(
+                &self.agg,
+                self.model(),
+                bands(model_window, aw, &self.autocompact).threshold,
+            )
+        {
+            return AutoWindow {
+                window: model_window,
+                source: ThresholdSource::AutoRaised,
+            };
+        }
+        aw
+    }
+
     /// The three bands of the context gauge for the current window.
     pub fn bands(&self) -> crate::metrics::context::Bands {
-        let window = self.context().window;
-        crate::metrics::context::bands(
-            window,
-            self.autocompact.window_for(self.model(), window, None),
-            &self.autocompact,
-        )
+        crate::metrics::context::bands(self.model_window(), self.auto_window(), &self.autocompact)
     }
 
     /// First turn after the last context boundary (1 when none).
@@ -2970,8 +3009,11 @@ impl State {
             learned,
         );
         if !v.threshold_learned {
-            let aw = self.autocompact.window_for(self.model(), v.window, None);
-            v.threshold = crate::metrics::context::bands(v.window, aw, &self.autocompact).threshold;
+            let aw = self.auto_window();
+            v.threshold =
+                crate::metrics::context::bands(self.model_window(), aw, &self.autocompact)
+                    .threshold;
+            v.threshold_source = aw.source;
         }
         v
     }
@@ -3463,6 +3505,134 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    use crate::load::test_support::state_at;
+    use crate::metrics::context::{AutocompactConfig, ThresholdSource, WindowSource};
+    use std::collections::BTreeMap;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("fixtures/{name}.jsonl"))
+    }
+    fn env(k: &str, v: &str) -> BTreeMap<String, String> {
+        BTreeMap::from([(k.to_string(), v.to_string())])
+    }
+
+    #[test]
+    fn the_default_threshold_follows_model_and_claude_code() {
+        // Fixture R: Sonnet 5.5, 1M, 148k, no compaction.
+        let (_a, s) = state_at("session-r", "2.1.353");
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (367_000, ThresholdSource::Auto)
+        );
+        assert!(v.threshold_estimate());
+        assert_eq!(v.threshold_mark(), "≈");
+        assert_eq!(s.bands().warn_at, 347_000);
+        let (_a, s) = state_at("session-r", "2.1.333");
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (967_000, ThresholdSource::ModelWindow)
+        );
+        assert!(!v.threshold_estimate());
+        assert_eq!(v.threshold_mark(), "");
+        // A 200k model: default_window gives Haiku 4.5 200k, so 180k − 13k.
+        let mut s = State::new(Pricing::default());
+        s.agg.model = Some("claude-haiku-4-5-20251001".into());
+        s.agg.latest_version = Some("2.1.353".into());
+        assert_eq!(s.context().threshold, 167_000);
+    }
+
+    #[test]
+    fn a_configured_window_applies_to_the_session() {
+        let (_a, mut s) = state_at("session-r", "2.1.353");
+        s.autocompact = AutocompactConfig::from_sources(
+            &[],
+            &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1M"),
+            None,
+        );
+        assert_eq!(s.context().threshold, 967_000);
+        assert!(!s.context().threshold_estimate());
+        let user = serde_json::json!({"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 400000}}});
+        s.autocompact = AutocompactConfig::from_sources(&[&user], &BTreeMap::new(), None);
+        assert_eq!(
+            s.context().threshold_source,
+            ThresholdSource::Configured(WindowSource::ModelSettings)
+        );
+        assert_eq!(s.context().threshold, 367_000);
+    }
+
+    #[test]
+    fn a_session_past_the_auto_point_expects_1m() {
+        // Fixture W: Fable 5.1, 758k, never compacted: it ran far past 367k.
+        let (_a, s) = state_at("session-w", "2.1.353");
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (967_000, ThresholdSource::AutoRaised)
+        );
+        assert!(v.threshold_estimate());
+        assert_eq!(s.bands().threshold, 967_000);
+        // fixture A (Sonnet 5, 396k, no compaction) too
+        let (_a, s) = state_at("session-a", "2.1.353");
+        assert_eq!(s.context().threshold, 967_000);
+    }
+
+    #[test]
+    fn a_learned_threshold_wins_over_every_default() {
+        // Fixture B auto-compacted at 567,672; T at 375,502.
+        for (name, learned) in [("session-b", 567_672), ("session-t", 375_502)] {
+            let (_a, mut s) = state_at(name, "2.1.353");
+            for cfg in [
+                AutocompactConfig::default(),
+                AutocompactConfig::from_sources(
+                    &[],
+                    &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000"),
+                    None,
+                ),
+                AutocompactConfig::from_sources(&[], &BTreeMap::new(), Some("1M")),
+            ] {
+                s.autocompact = cfg;
+                let v = s.context();
+                assert_eq!(
+                    (v.threshold, v.threshold_source),
+                    (learned, ThresholdSource::Learned),
+                    "{name}"
+                );
+                assert!(!v.threshold_estimate());
+            }
+        }
+    }
+
+    #[test]
+    fn the_newest_claude_code_decides_the_default() {
+        // A session started on 2.1.320 and resumed on 2.1.353: the first is
+        // kept as `version`, the newest as `latest_version`, and the default
+        // follows the newest.
+        let mut s = State::new(Pricing::default());
+        for (v, at) in [("2.1.320", "00:00:01"), ("2.1.353", "00:00:02")] {
+            s.apply(&Line::parse(&format!(
+                r#"{{"type":"user","version":"{v}","timestamp":"2026-01-01T{at}Z","message":{{"role":"user","content":"x"}}}}"#
+            )).unwrap());
+        }
+        s.agg.model = Some("claude-opus-5-5".into());
+        assert_eq!(s.agg.version.as_deref(), Some("2.1.320"));
+        assert_eq!(s.agg.latest_version.as_deref(), Some("2.1.353"));
+        assert_eq!(s.claude_version(), Some("2.1.353"));
+        assert_eq!(s.context().threshold, 367_000);
+        // Fixture B opens and ends on 2.1.270 (the older lines sit between).
+        let s = crate::load::state_from(
+            &fixture("session-b"),
+            SessionInfo::from_fixture(&fixture("session-b")),
+        );
+        assert_eq!(s.agg.latest_version.as_deref(), Some("2.1.270"));
+        // the status line's version wins
+        let mut s = State::new(Pricing::default());
+        s.agg.latest_version = Some("2.1.330".into());
+        s.status_facts.version = Some("2.1.353".into());
+        assert_eq!(s.claude_version(), Some("2.1.353"));
     }
 
     fn with_calls(times: &[(usize, i64)]) -> State {

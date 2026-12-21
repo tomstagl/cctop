@@ -82,6 +82,9 @@ pub struct ContextView {
     /// size observed just before a compaction when one was seen.
     pub threshold: u64,
     pub threshold_learned: bool,
+    /// Where [`ContextView::threshold`] came from: `Learned` when observed,
+    /// else what the session's auto-compact window gave (`ui::State::context`).
+    pub threshold_source: ThresholdSource,
 }
 
 impl ContextView {
@@ -99,6 +102,20 @@ impl ContextView {
 
     pub fn messages(&self) -> u64 {
         self.size.saturating_sub(self.prefix)
+    }
+
+    /// The threshold is cctop's estimate of Claude Code's default.
+    pub fn threshold_estimate(&self) -> bool {
+        self.threshold_source.is_estimate()
+    }
+
+    /// `≈` in front of an estimated threshold, nothing otherwise.
+    pub fn threshold_mark(&self) -> &'static str {
+        if self.threshold_estimate() {
+            "≈"
+        } else {
+            ""
+        }
     }
 
     /// Turns until autocompact at the current velocity; `None` when not filling.
@@ -185,7 +202,45 @@ pub fn view(
         compactions_heuristic: !exact,
         threshold,
         threshold_learned: observed.is_some(),
+        threshold_source: if observed.is_some() {
+            ThresholdSource::Learned
+        } else {
+            ThresholdSource::ModelWindow
+        },
     }
+}
+
+/// The session ran past `threshold` without compacting: a call of `model`
+/// saw at least the threshold and a later call of the same model followed
+/// it, with no compaction between them. Claude Code compacts before the
+/// request that would cross the threshold, so the later call proves it did
+/// not hold; one call at or past it with nothing after means compaction is
+/// due now, and that is not "ran past".
+pub fn ran_past(agg: &Aggregate, model: Option<&str>, threshold: u64) -> bool {
+    let Some(model) = model else {
+        return false;
+    };
+    let last = agg.compactions.last();
+    let compacted_ms = last
+        .and_then(|c| c.at.as_deref())
+        .and_then(super::cost::parse_ts_ms);
+    let after_compaction = |c: &super::usage::CallRecord| match (last, compacted_ms, c.at_ms) {
+        (None, _, _) => true,
+        (Some(_), Some(t), Some(at)) => at > t,
+        (Some(comp), _, _) => c.turn > comp.turn,
+    };
+    let mut seen = false;
+    for c in agg
+        .calls
+        .iter()
+        .filter(|c| c.model == model && after_compaction(c))
+    {
+        if seen {
+            return true;
+        }
+        seen = c.context() >= threshold;
+    }
+    false
 }
 
 /// Compactions read from the drops between consecutive API calls, for
@@ -242,6 +297,91 @@ mod tests {
         )
         .unwrap();
         Aggregate::from_lines(&lines)
+    }
+
+    fn call_rec(turn: usize, at_ms: i64, model: &str, ctx: u64) -> super::super::usage::CallRecord {
+        super::super::usage::CallRecord {
+            turn,
+            at_ms: Some(at_ms),
+            model: model.into(),
+            usage: super::super::usage::Usage {
+                cache_read: ctx,
+                ..Default::default()
+            },
+            machine: false,
+        }
+    }
+    /// One call per turn, a second apart, of `(model, context)`.
+    fn calls_of(c: &[(&str, u64)]) -> Aggregate {
+        let mut a = Aggregate::default();
+        for (i, (m, ctx)) in c.iter().enumerate() {
+            a.calls.push(call_rec(
+                i + 1,
+                1_767_225_600_000 + i as i64 * 1000,
+                m,
+                *ctx,
+            ));
+        }
+        a
+    }
+    fn calls(c: &[u64]) -> Aggregate {
+        calls_of(&c.iter().map(|x| ("m", *x)).collect::<Vec<_>>())
+    }
+    /// `before`, then a compaction in the next turn, then `after`.
+    fn calls_with_compaction(before: &[u64], after: &[u64]) -> Aggregate {
+        let mut a = calls(before);
+        let turn = before.len() + 1;
+        a.compactions.push(super::super::usage::CompactionRecord {
+            at: Some("2026-01-01T00:10:00Z".into()),
+            turn,
+            trigger: "auto".into(),
+            pre_tokens: before.last().copied().unwrap_or(0),
+            post_tokens: 40_000,
+            duration_ms: 1,
+        });
+        let compacted_at = crate::metrics::cost::parse_ts_ms("2026-01-01T00:10:00Z").unwrap();
+        for (i, ctx) in after.iter().enumerate() {
+            a.calls.push(call_rec(
+                turn + i,
+                compacted_at + 1000 * (i as i64 + 1),
+                "m",
+                *ctx,
+            ));
+        }
+        a
+    }
+
+    #[test]
+    fn ran_past_needs_a_later_call_without_a_compaction() {
+        let t = 367_000;
+        assert!(!ran_past(&calls(&[300_000, 360_000]), Some("m"), t));
+        assert!(
+            !ran_past(&calls(&[300_000, 370_000]), Some("m"), t),
+            "at it, nothing after: due now"
+        );
+        assert!(ran_past(&calls(&[300_000, 370_000, 380_000]), Some("m"), t));
+        assert!(
+            ran_past(&calls(&[370_000, 120_000]), Some("m"), t),
+            "a later call of any size proves it"
+        );
+        // a compaction between them: not past
+        assert!(!ran_past(
+            &calls_with_compaction(&[370_000], &[50_000, 60_000]),
+            Some("m"),
+            t
+        ));
+        // after the compaction it counts again
+        assert!(ran_past(
+            &calls_with_compaction(&[370_000], &[370_000, 60_000]),
+            Some("m"),
+            t
+        ));
+        // another model's calls do not count
+        assert!(!ran_past(
+            &calls_of(&[("other", 370_000), ("other", 380_000)]),
+            Some("m"),
+            t
+        ));
     }
 
     #[test]

@@ -389,6 +389,9 @@ pub struct Aggregate {
     pub drop_marks: Vec<(usize, DropMark)>,
     /// The Claude Code version that wrote the transcript (first seen).
     pub version: Option<String>,
+    /// The Claude Code version of the newest line that carries one: a
+    /// resumed session runs on the Claude Code that resumed it.
+    pub latest_version: Option<String>,
     /// The transcript's own `sessionId` (first seen): a fixture has no
     /// registry entry, so this is where its id comes from.
     pub session_id: Option<String>,
@@ -504,8 +507,13 @@ impl Aggregate {
     }
 
     pub fn push(&mut self, line: &Line) {
-        if self.version.is_none() {
-            self.version = line.version().map(str::to_string);
+        if let Some(v) = line.version() {
+            if self.version.is_none() {
+                self.version = Some(v.to_string());
+            }
+            if self.latest_version.as_deref() != Some(v) {
+                self.latest_version = Some(v.to_string());
+            }
         }
         if self.session_id.is_none() {
             self.session_id = line.session_id().map(str::to_string);

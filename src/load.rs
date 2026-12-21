@@ -445,6 +445,74 @@ fn read_team(
     )
 }
 
+/// Fixtures at another Claude Code version, for tests whose answer depends
+/// on it. The committed fixtures are never edited.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::ui::state::{SessionInfo, State};
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    /// A temporary copy of `fixtures/<name>.jsonl` (and its subagent folder)
+    /// whose every `"version":"…"` is `version`; deleted on drop.
+    pub struct AtVersion {
+        pub dir: PathBuf,
+        pub path: PathBuf,
+    }
+
+    impl AtVersion {
+        pub fn new(name: &str, version: &str) -> AtVersion {
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+            let dir = std::env::temp_dir().join(format!(
+                "cctop-ut-at-version-{name}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let re = regex::Regex::new(r#""version":"[^"]*""#).unwrap();
+            let text = std::fs::read_to_string(fixtures.join(format!("{name}.jsonl"))).unwrap();
+            let path = dir.join(format!("{name}.jsonl"));
+            let with = format!(r#""version":"{version}""#);
+            std::fs::write(&path, re.replace_all(&text, with.as_str()).as_ref()).unwrap();
+            let sub = fixtures.join(name);
+            if sub.is_dir() {
+                copy_dir(&sub, &dir.join(name));
+            }
+            AtVersion { dir, path }
+        }
+    }
+
+    impl Drop for AtVersion {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(e.file_name());
+            if e.path().is_dir() {
+                copy_dir(&e.path(), &target);
+            } else {
+                std::fs::copy(e.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// Fixture `name` loaded as if Claude Code `version` had written it.
+    /// Keep the guard alive as long as the state's files are needed.
+    pub fn state_at(name: &str, version: &str) -> (AtVersion, State) {
+        let at = AtVersion::new(name, version);
+        let s = super::state_from(&at.path, SessionInfo::from_fixture(&at.path));
+        (at, s)
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
