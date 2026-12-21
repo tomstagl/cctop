@@ -146,25 +146,13 @@ pub const HOOK_ROW_MS: u64 = 500;
 /// Order the groups are shown in.
 pub const DECIDER_GROUPS: [&str; 5] = ["you", "rule", "classifier", "hook", "other"];
 
-/// `<argv0> <sub>` of a command; the subcommand only when it is a word, not a
-/// flag or a path. Assignments before the name (`TOKEN=… gh`) are skipped, and
-/// a name still holding a quote the split could not close is no name: the
-/// shape is stored in the spool, so it never carries a value. The shape of a
-/// shape is the shape itself.
+/// The shape a permission prompt is keyed and stored by: the coach's
+/// [`crate::tools::command_shape`] (argv0's name, a known tool's
+/// subcommand, never an argument, an assignment or a piece of a
+/// substitution). The spool stores it, so it never carries a value. The
+/// shape of a shape is the shape itself.
 pub fn command_shape(cmd: &str) -> String {
-    let mut words = crate::tools::shell_words(cmd)
-        .into_iter()
-        .skip_while(|w| crate::tools::is_env_assignment(w));
-    let argv0 = words.next().unwrap_or("");
-    if argv0.contains(['"', '\'', '=']) {
-        return String::new();
-    }
-    let sub = words
-        .next()
-        .filter(|w| !w.starts_with('-') && !w.contains(['/', '=', '"', '\'']) && w.len() <= 20)
-        .map(|w| format!(" {w}"))
-        .unwrap_or_default();
-    format!("{argv0}{sub}")
+    crate::tools::command_shape(cmd)
 }
 
 /// The rule-shaped key of a permission prompt: `Bash(<command shape>)` for

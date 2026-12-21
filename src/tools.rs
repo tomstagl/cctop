@@ -349,11 +349,11 @@ pub fn shell_words(s: &str) -> Vec<&str> {
 }
 
 /// The command's name, or nothing when what is left still holds a quote
-/// (an assignment or argument the split could not close): never a piece
-/// of a quoted value as a name.
+/// or a substitution (`$(…)`, `` `…` ``, `${…}`, which the split does not
+/// keep whole): never a piece of a value as a name.
 fn argv0_of<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<String> {
     let argv0 = words.next()?;
-    (!argv0.contains(['"', '\''])).then(|| argv0_name(argv0))
+    (!argv0.contains(['"', '\'', '$', '`', '(', ')', '{', '}'])).then(|| argv0_name(argv0))
 }
 
 pub fn command_shape(cmd: &str) -> String {

@@ -1104,6 +1104,14 @@ mod tests {
             ("Bash", r#"TOKEN="SECRET x" gh pr view"#, Some("gh pr")),
             ("Bash", r#"TOKEN="SECRET x gh"#, Some("")),
             ("Bash", "TOKEN=SECRET", Some("")),
+            // Substitutions split into words; no part of them is a name, and
+            // only a known tool's subcommand is kept (fix review, 1).
+            ("Bash", "TOKEN=$(echo SECRET) gh pr list", Some("")),
+            ("Bash", "PGPASSWORD=`cat SECRET` psql -h x", Some("")),
+            ("Bash", "X=${SECRET} make", Some("make")),
+            ("Bash", "echo SECRET | sudo -S ls", Some("echo")),
+            ("Bash", "echo secret", Some("echo")),
+            ("Bash", "/Users/SECRET/bin/tool run", Some("tool")),
             ("Bash", "", Some("")),
             ("PowerShell", "Get-Item SECRET", None),
         ] {
