@@ -145,10 +145,10 @@
       "value": 60070
     },
     "turns_until_compaction": {
-      "approx": false,
+      "approx": true,
       "metric_id": "turns_until_compaction",
       "unit": "turns",
-      "value": 27.262105355467824
+      "value": 221.9104741606781
     },
     "velocity": {
       "approx": false,

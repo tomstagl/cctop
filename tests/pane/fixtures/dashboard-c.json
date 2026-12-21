@@ -42,7 +42,7 @@
             "tone": "dim"
           },
           {
-            "text": "171k",
+            "text": "967k",
             "tone": "fg"
           },
           {
@@ -50,7 +50,7 @@
             "tone": "dim"
           },
           {
-            "text": "111k",
+            "text": "906k",
             "tone": "fg"
           },
           {
@@ -309,7 +309,7 @@
             "tone": "dim"
           },
           {
-            "text": "~28 turns",
+            "text": "~222 turns",
             "tone": "fg"
           }
         ],
@@ -322,7 +322,7 @@
         ],
         [
           {
-            "text": "  threshold 171k · 111k left · prefix 58k (97 %)",
+            "text": "  threshold 967k · 906k left · prefix 58k (97 %)",
             "tone": "dim"
           }
         ]
@@ -2411,7 +2411,7 @@
           "tone": "dim"
         },
         {
-          "text": "111k left",
+          "text": "906k left",
           "tone": "fg"
         }
       ],
@@ -2429,7 +2429,7 @@
           "tone": "dim"
         },
         {
-          "text": "111k left",
+          "text": "906k left",
           "tone": "fg"
         }
       ],
