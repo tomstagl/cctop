@@ -1475,10 +1475,10 @@ impl Rule for DenialStreak {
             .get(&key)
             .and_then(|a| a.rule.clone())
             .filter(|r| r.contains('('));
+        // Never another tool's bare name: it allows all of that tool.
         let rule = match suggested {
             Some(r) => r,
-            None if key.starts_with("Bash(") => super::fallback_bash_rule(&key)?,
-            None => key.clone(),
+            None => super::fallback_bash_rule(&key)?,
         };
         if rule == "Bash" || state.allow_rules.contains(&rule) {
             return None;

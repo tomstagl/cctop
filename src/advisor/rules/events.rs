@@ -196,11 +196,12 @@ impl Rule for PermissionWaits {
             None => super::ident(key),
         };
         // Claude Code's own suggestion, else the key's own words when its
-        // shape kept them all; a key whose shape lost words gets no rule.
+        // shape kept them all; a key whose shape lost words gets no rule,
+        // and neither does another tool: its bare name allows all of it
+        // (every domain, every file), and the spool keeps no suggestion.
         let rule = match ask.rule.clone().filter(|r| r.contains('(')) {
             Some(r) => r,
-            None if key.starts_with("Bash(") => super::fallback_bash_rule(key)?,
-            None => key.clone(),
+            None => super::fallback_bash_rule(key)?,
         };
         if state.allow_rules.iter().any(|r| r == &rule) {
             return None;
@@ -604,7 +605,7 @@ mod tests {
         assert!(a.evidence_rows.iter().all(|r| !r.contains("who decided")));
         assert_eq!(
             a.action_text, "Bash(gh api:*)",
-            "Claude Code's own suggestion, verbatim"
+            "the suggestion the state carries, else the shape's own"
         );
         assert_eq!(a.action_kind, ActionKind::AllowRule);
         // The full words: the rule to copy, named in the body.
@@ -643,6 +644,26 @@ mod tests {
         }
         bare.session.permission_wait_ms = 200_000;
         assert!(PermissionWaits.evaluate(&bare).is_none(), "never bare Bash");
+        // The spool keeps no suggested rule content (#68): a WebFetch or
+        // Read prompt has no rule narrower than the whole tool, so none.
+        for tool in ["WebFetch", "Read"] {
+            let mut other = State::new(Pricing::bundled());
+            for _ in 0..3 {
+                other.apply_hook(
+                    &crate::hooks::HookEvent::from_stdin(
+                        0,
+                        serde_json::json!({"session_id":"s","hook_event_name":"PermissionRequest","tool_name":tool,
+                            "permission_suggestions":[{"type":"addRules","rules":[{"toolName":tool,"ruleContent":"domain:x"}]}]}),
+                    )
+                    .unwrap(),
+                );
+            }
+            other.session.permission_wait_ms = 200_000;
+            assert!(
+                PermissionWaits.evaluate(&other).is_none(),
+                "never bare {tool}"
+            );
+        }
     }
 
     #[test]
