@@ -232,3 +232,14 @@ test('a waiting or idle pane gets no per-second redraw', async () => {
     assert.ok(($.ui.invalidates['ui.render'] ?? 0) - before <= 1, `${status}: ${($.ui.invalidates['ui.render'] ?? 0) - before}`);
   }
 });
+
+// A reload (`register` again, the module state reset) mid-turn leaves none
+// of the old load's timers running, the clock step among them.
+test('register again mid-turn cancels the clock step with the other timers', async () => {
+  const { $, turnStart } = await bootOpen();
+  await turnStart();
+  await settle();
+  assert.ok($.clock.pending() >= 3, 'poller, heartbeat and clock step');
+  register(fakeOn($, { surface: { columns: 160, bodyColumns: 72 } }).on, {});
+  assert.equal($.clock.pending(), 0);
+});

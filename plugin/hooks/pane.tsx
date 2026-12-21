@@ -1654,6 +1654,7 @@ const BAR_LEAD = 'cctop';
 export const register: Register = (on) => {
   model = initialModel();
   stopHeartbeat();
+  stopClockTimer();
   stopRenderTimer();
   stopHiddenTimer();
   breakdownTimer?.cancel();
