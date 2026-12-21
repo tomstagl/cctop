@@ -3,7 +3,7 @@
 // object), accessors that read one out of the untyped query JSON, and the
 // number and time formats the TUI uses (src/ui/fmt.rs) so both draw the same
 // text.
-import { formatTokens } from '../model';
+import { formatCountdown, formatTokens, turnRunning, type Model } from '../model';
 
 /** A measured number as `cctop query` reports it. */
 export type Measured = { value: number; unit: string; metric_id: string; approx: boolean };
@@ -125,4 +125,65 @@ export function formatAgo(ms: number): string {
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
+}
+
+/**
+ * How the pane prints an age it computes itself, as src/clock.rs's `Ages`:
+ * whole minutes while the shown clock moves by the minute, so no text shows
+ * seconds that stand still for a minute; seconds otherwise.
+ */
+export type Ages = { minutes: boolean };
+export const SECONDS: Ages = { minutes: false };
+export const MINUTES: Ages = { minutes: true };
+
+// Under an hour by the minute: `<1m`, `4m`; null for every other case, which
+// the seconds form prints (from an hour on it shows whole minutes already).
+function inMinutes(a: Ages, ms: number): string | null {
+  const s = Math.floor(Math.max(0, ms) / 1000);
+  if (!a.minutes || s >= 3600) return null;
+  return s < 60 ? '<1m' : `${Math.floor(s / 60)}m`;
+}
+
+/** `formatAgo`'s form: `8s`, `41m`, `2h10`; `<1m`, `4m` by the minute. */
+export function ageAgo(a: Ages, ms: number): string {
+  return inMinutes(a, ms) ?? formatAgo(ms);
+}
+
+/** `formatDuration`'s form: `0:48`, `2h 10m`; `<1m`, `4m` by the minute. */
+export function ageLong(a: Ages, ms: number): string {
+  return inMinutes(a, ms) ?? formatDuration(ms);
+}
+
+/** `formatCountdown`'s form: `30s`, `45m`, `2h 30m`, `now`; `<1m` under a minute by the minute. */
+export function ageCountdown(a: Ages, ms: number): string {
+  if (ms > 0 && a.minutes && ms < 60_000) return '<1m';
+  return formatCountdown(ms);
+}
+
+// The clock the last summary answer was printed by (`summary.clock`, #72):
+// its time and step, when the step is a number.
+function answerClock(model: Model): { now: number; step: number } | null {
+  const now = at(model.query.summary, 'clock', 'now_ms');
+  const step = at(model.query.summary, 'clock', 'step_ms');
+  return typeof now === 'number' && typeof step === 'number' ? { now, step } : null;
+}
+
+// The answer's clock moves by the minute and no main turn runs.
+function byTheMinute(model: Model): { now: number } | null {
+  const clock = answerClock(model);
+  return clock !== null && clock.step >= 60_000 && !turnRunning(model) ? clock : null;
+}
+
+/** The unit of the ages the pane computes: the answer's (minutes while idle), seconds while busy. */
+export function agesOf(model: Model): Ages {
+  return byTheMinute(model) === null ? SECONDS : MINUTES;
+}
+
+/**
+ * The time the pane's own ages are counted to: the answer's shown clock
+ * while it moves by the minute (so they step with the answer's texts), else
+ * the render's own `now`.
+ */
+export function shownClock(model: Model, now: number): number {
+  return byTheMinute(model)?.now ?? now;
 }
