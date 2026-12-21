@@ -62,8 +62,9 @@ impl Rule for PostCompaction {
         let mut a = Advice::new("A06", "post-compaction", Urgency::Next);
         a.headline = if retrigger {
             format!(
-                "Compaction will re-trigger: {} left after it, threshold {}{approx}",
+                "Compaction will re-trigger: {} left after it, threshold {}{}{approx}",
                 fmt::tokens(last.after),
+                v.threshold_mark(),
                 fmt::tokens(v.threshold)
             )
         } else {
@@ -90,7 +91,10 @@ impl Rule for PostCompaction {
         a.hole("n", v.compactions.len().to_string());
         a.hole("before", fmt::tokens(last.before));
         a.hole("after", fmt::tokens(last.after));
-        a.hole("threshold", fmt::tokens(v.threshold));
+        a.hole(
+            "threshold",
+            format!("{}{}", v.threshold_mark(), fmt::tokens(v.threshold)),
+        );
         a.hole(
             "approx",
             if v.compactions_heuristic {
@@ -560,6 +564,31 @@ mod tests {
         }
         assert!(PostCompaction.evaluate(&b).is_none());
         assert!(PostCompaction.evaluate(&fixture_state()).is_none());
+    }
+
+    #[test]
+    fn a06_marks_an_estimated_threshold_as_the_other_surfaces_do() {
+        // 2.1.353, Opus 5.5: a /compact at 420k leaves 360k, close to the
+        // default ≈367k (a manual compaction teaches nothing), so it will
+        // re-trigger. The threshold is cctop's estimate: ≈, as the
+        // dashboard, coach and overview print it (#95).
+        let line = |l: String| Line::parse(&l).unwrap();
+        let call = |at: &str, id: &str, read: u64| {
+            line(format!(
+                r#"{{"type":"assistant","version":"2.1.353","timestamp":"2026-01-01T00:00:{at}Z","message":{{"id":"{id}","model":"claude-opus-5-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":5,"cache_read_input_tokens":{read},"output_tokens":10}}}}}}"#
+            ))
+        };
+        let mut s = State::new(Pricing::bundled());
+        s.apply(&call("01", "m1", 300_000));
+        s.apply(&line(r#"{"type":"system","subtype":"compact_boundary","version":"2.1.353","timestamp":"2026-01-01T00:00:02Z","compactMetadata":{"trigger":"manual","preTokens":420000,"postTokens":360000,"durationMs":9000}}"#.into()));
+        s.apply(&call("03", "m2", 360_000));
+        assert!(s.context().threshold_estimate());
+        let a = PostCompaction.evaluate(&s).expect("fires");
+        assert_eq!(
+            a.headline,
+            "Compaction will re-trigger: 360k left after it, threshold ≈367k"
+        );
+        assert!(a.holes.contains(&("threshold", "≈367k".to_string())));
     }
 
     #[test]
