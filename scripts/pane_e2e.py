@@ -5,6 +5,7 @@
     scripts/pane_e2e.py check                       # every layout; exit 1 when one fails
     scripts/pane_e2e.py check --only 180            # the layouts whose name contains "180"
     scripts/pane_e2e.py shot out/ --cols 140        # one screen: out/pane.txt, .ansi, .html (and .png with Chrome)
+    scripts/pane_e2e.py autocompact                 # Claude Code's own order of auto-compact sources (no pane)
     options: --tree DIR (another checkout), --bin FILE (another binary)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`). It
@@ -21,6 +22,7 @@ import html
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -38,8 +40,11 @@ CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "goog
 class Pane:
     """One Claude Code with the pane docked. Use as a context manager."""
 
-    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None):
-        self.tree, self.cols, self.rows = Path(tree), cols, rows
+    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True):
+        """`settings` is merged into Claude Code's settings.json, `args` go on its
+        command line; with `pane=False` it stops once the plugin is loaded:
+        no `/cctop-pane`, no queries."""
+        self.tree, self.cols, self.rows, self.pane = Path(tree), cols, rows, pane
         self.dir = Path(tempfile.mkdtemp(prefix="cctop-e2e-"))
         self.socket = self.dir.name
         self.log = self.dir / "debug.log"
@@ -49,15 +54,15 @@ class Pane:
         shutil.copy(source, self.session)
         if source.with_suffix("").is_dir():
             shutil.copytree(source.with_suffix(""), self.session.with_suffix(""))
-        self._write(Path(binary).resolve(), env or {}, dock)
+        self._write(Path(binary).resolve(), env or {}, dock, settings or {}, args)
 
-    def _write(self, binary, env, dock):
+    def _write(self, binary, env, dock, settings, args):
         for name in ("home", "config", "cctop", "work", "bin"):
             (self.dir / name).mkdir()
         # A copy: an interactive Claude Code writes its types into the plugin.
         shutil.copytree(self.tree / "plugin", self.dir / "plugin")
         work = self.dir.resolve() / "work"
-        (self.dir / "config/settings.json").write_text('{"tui":"fullscreen"}')
+        (self.dir / "config/settings.json").write_text(json.dumps({"tui": "fullscreen", **settings}))
         config = {"hasCompletedOnboarding": True, "theme": "dark", "projects": {str(work): {"hasTrustDialogAccepted": True}}}
         if dock:
             # The dock as a person drags it: without it the pane's body stops at 89 columns.
@@ -97,7 +102,7 @@ class Pane:
         run.write_text(
             f"#!/bin/bash\ncd '{work}'\nexec env -i {words} \"TMUX=$TMUX\" \"TMUX_PANE=$TMUX_PANE\" '{claude}'"
             f" --debug-file '{self.log}' --strict-mcp-config --mcp-config '{{\"mcpServers\":{{}}}}'"
-            f" --plugin-dir '{self.dir}/plugin'\n"
+            f" --plugin-dir '{self.dir}/plugin'{''.join(' ' + shlex.quote(a) for a in args)}\n"
         )
         run.chmod(0o755)
 
@@ -111,6 +116,8 @@ class Pane:
         # failure (an exception), not the pane's.
         self._need("Claude Code's prompt", lambda s: "❯" in s)
         self._need("the plugin", lambda _: "self-check" in self._log())
+        if not self.pane:
+            return self
         self._need("the typed command", self._typed("/cctop-pane"))
         self._tmux("send-keys", "Enter")
         self._need("the docked pane", lambda s: "│" in s)
@@ -136,6 +143,17 @@ class Pane:
             return text in self.text()
 
         return shown
+
+    def command(self, text, expect, seconds=30):
+        """Types `text` and Enter, then waits for the regex `expect` (any case)
+        on screen and returns the screen; RuntimeError with the screen when it
+        never comes."""
+        self._need(f"the typed {text}", self._typed(text))
+        self._tmux("send-keys", "Enter")
+        if not self.wait(lambda s: re.search(expect, s, re.I), seconds):
+            raise RuntimeError(f"pane_e2e: {expect!r} did not come after {text} within {seconds} s; the screen:\n{self.text()}")
+        self._settle(5)
+        return self.text()
 
     def _settle(self, seconds=15):
         """Returns once the screen has been still for a second."""
@@ -336,9 +354,49 @@ def check_layout(tree, binary, cols, charts, session, dock):
     return problems
 
 
+# Claude Code's model page: the variable over `--autocompact` over the settings;
+# in one file `modelSettings.<model>.autoCompactWindow` over `autoCompactWindow`;
+# "auto" is a choice; the variable below 100K reads as 100K. Each case:
+# (name, env, settings, args, the size `/autocompact` must name, or None to print
+# it only, or "!300k" for any size but that).
+OPUS_SETTINGS = {"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 500000}}}
+AUTOCOMPACT_CASES = [
+    ("default", {}, {}, [], None),
+    ("autoCompactWindow", {}, {"autoCompactWindow": 300000}, [], "300k"),
+    ("modelSettings beats it", {}, OPUS_SETTINGS, [], "500k"),
+    ("\"auto\" beats it", {}, {"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}, [], "!300k"),
+    ("the flag beats the settings", {}, OPUS_SETTINGS, ["--autocompact", "600k"], "600k"),
+    ("the variable beats the flag", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"}, OPUS_SETTINGS, ["--autocompact", "600k"], "400k"),
+    ("the variable below the minimum", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200"}, {}, [], "100k"),
+]
+SETTING = r"Current setting for [^\n]*?: (\S+) tokens \(([^)\n]*)\)"
+
+
+def check_autocompact(tree, binary, name, env, settings, args, want):
+    """One case: the size `/autocompact` names, and for 400K the window and buffer of `/context`."""
+    with Pane(tree, binary, 120, 40, env=env, settings=settings, args=["--model", "claude-opus-5-5", *args], pane=False) as pane:
+        size, source = re.search(SETTING, pane.command("/autocompact", SETTING)).groups()
+        said = f"{size} ({source})"
+        if want is None:
+            return said, []
+        if want.startswith("!") and size == want[1:] or not want.startswith("!") and size != want:
+            return said, [f"/autocompact names {said}, expected {want}"]
+        if want != "400k":
+            return said, []
+        pane._tmux("send-keys", "Escape")
+        pane._settle(5)
+        screen = pane.command("/context", r"Auto-compact window:\s+\S+ tokens")
+        window = re.search(r"Auto-compact window:\s+(\S+) tokens", screen).group(1)
+        buffer = re.search(r"Autocompact buffer: (\S+)", screen)
+        buffer = buffer.group(1) if buffer else "?"
+        said += f"; /context: window {window}, buffer {buffer}"
+        problems = [] if (window, buffer) == ("400k", "33k") else [f"/context: window {window}, buffer {buffer}, expected 400k and 33k (367k)"]
+        return said, problems
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot"])
+    p.add_argument("what", choices=["check", "shot", "autocompact"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -360,6 +418,17 @@ def main():
                     pane.shot(Path(a.out) / view.lower())
         print(a.out)
         return
+    if a.what == "autocompact":
+        # One Claude Code at a time: each case is a fresh start.
+        failed = False
+        for name, env, settings, args, want in AUTOCOMPACT_CASES:
+            try:
+                said, problems = check_autocompact(a.tree, binary, name, env, settings, args, want)
+            except RuntimeError as e:
+                said, problems = "", [str(e)]
+            failed |= bool(problems)
+            print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
+        sys.exit(1 if failed else 0)
     layouts = [l for l in LAYOUTS if a.only in " ".join(map(str, l))]
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda l: check_layout(a.tree, binary, *l), layouts))
