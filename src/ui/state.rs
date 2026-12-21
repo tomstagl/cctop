@@ -2256,7 +2256,12 @@ impl State {
 
     /// The three bands of the context gauge for the current window.
     pub fn bands(&self) -> crate::metrics::context::Bands {
-        crate::metrics::context::bands(self.context().window, &self.autocompact)
+        let window = self.context().window;
+        crate::metrics::context::bands(
+            window,
+            self.autocompact.window_for(self.model(), window, None),
+            &self.autocompact,
+        )
     }
 
     /// First turn after the last context boundary (1 when none).
@@ -2924,8 +2929,9 @@ impl State {
             self.claude_env = crate::procenv::env_of(pid);
         }
         self.autocompact = crate::metrics::context::AutocompactConfig::from_sources(
-            Some(&settings),
+            &[&settings],
             &self.claude_env,
+            None,
         );
         self.allow_rules = settings
             .get("permissions")
@@ -2949,7 +2955,8 @@ impl State {
             learned,
         );
         if !v.threshold_learned {
-            v.threshold = crate::metrics::context::bands(v.window, &self.autocompact).threshold;
+            let aw = self.autocompact.window_for(self.model(), v.window, None);
+            v.threshold = crate::metrics::context::bands(v.window, aw, &self.autocompact).threshold;
         }
         v
     }

@@ -195,7 +195,7 @@ impl Pricing {
 /// another model, whose price nobody knows yet: `claude-fable-5` is not for
 /// `claude-fable-5-2`. An id that ends in no number (`my-proxy`) names no
 /// version and is for everything that starts with it.
-fn covers(id: &str, model: &str) -> bool {
+pub(crate) fn covers(id: &str, model: &str) -> bool {
     let Some(rest) = model.strip_prefix(id) else {
         return false;
     };

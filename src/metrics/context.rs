@@ -511,23 +511,180 @@ mod tests {
 
 // ------------------------------------------------------------ autocompact
 
-/// The autocompact settings in force, from `settings.json` and the `claude`
-/// process environment (`ps eww` / procfs). Precedence follows Claude Code:
-/// environment over settings over the model default.
+/// A window size as Claude Code reads it from `--autocompact`,
+/// `/autocompact` and the settings files: a number of tokens, or `auto`
+/// (the default for the model).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    Tokens(u64),
+    Auto,
+}
+
+/// A number with an optional `k` / `M` suffix (`1.5M` too); `None` for
+/// anything else.
+fn suffixed(raw: &str) -> Option<(f64, bool)> {
+    let lower = raw.to_ascii_lowercase();
+    let (num, mult) = if let Some(n) = lower.strip_suffix('k') {
+        (n, 1_000.0)
+    } else if let Some(n) = lower.strip_suffix('m') {
+        (n, 1_000_000.0)
+    } else {
+        (lower.as_str(), 1.0)
+    };
+    let n: f64 = num.trim().parse().ok()?;
+    (n.is_finite() && n > 0.0).then_some((n * mult, mult > 1.0))
+}
+
+/// The flag and the command: a plain count, a `k` / `M` suffix, or a bare
+/// 100–1000 meaning thousands; `auto`. Below the 100K minimum it is
+/// ignored (the documented minimum; what Claude Code does with it is not
+/// documented).
+pub fn parse_size(raw: &str) -> Option<Size> {
+    let raw = raw.trim();
+    if raw.eq_ignore_ascii_case("auto") {
+        return Some(Size::Auto);
+    }
+    let (n, suffix) = suffixed(raw)?;
+    let n = if !suffix && (100.0..=1000.0).contains(&n) {
+        n * 1_000.0
+    } else {
+        n
+    };
+    let n = n.round() as u64;
+    (n >= autocompact::MIN_WINDOW).then_some(Size::Tokens(n))
+}
+
+/// `CLAUDE_CODE_AUTO_COMPACT_WINDOW`: a number of tokens (`200` is 200
+/// tokens), with `k` / `M` from 2.1.304. Below 100K Claude Code "treats it
+/// as the 100k minimum"; anything else (`auto` too) it ignores, and the
+/// next source applies.
+pub fn parse_env_window(raw: &str, version: Option<&str>) -> Option<u64> {
+    let raw = raw.trim();
+    let (n, suffix) = suffixed(raw)?;
+    if suffix && !autocompact::ENV_SUFFIX_SINCE.at_most(version) {
+        return None;
+    }
+    if !suffix && raw.contains(['.', 'e', 'E']) {
+        return None;
+    }
+    Some((n.round() as u64).max(autocompact::MIN_WINDOW))
+}
+
+/// A settings file's value: a number of at least 100K, or `"auto"`.
+fn settings_size(v: &serde_json::Value) -> Option<Size> {
+    match v {
+        serde_json::Value::String(s) if s.trim().eq_ignore_ascii_case("auto") => Some(Size::Auto),
+        _ => v
+            .as_u64()
+            .filter(|n| *n >= autocompact::MIN_WINDOW)
+            .map(Size::Tokens),
+    }
+}
+
+/// Where a configured auto-compact window came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowSource {
+    Env,
+    Flag,
+    ModelSettings,
+    Settings,
+}
+
+impl WindowSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowSource::Env => "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+            WindowSource::Flag => "--autocompact",
+            WindowSource::ModelSettings => "modelSettings",
+            WindowSource::Settings => "autoCompactWindow",
+        }
+    }
+}
+
+/// Where the auto-compact threshold came from, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThresholdSource {
+    /// A compaction in this transcript, or the PreCompact hook.
+    Learned,
+    /// Claude Code's own `autoCompactThreshold`, from the pane's spool.
+    Reported,
+    /// A window the person set.
+    Configured(WindowSource),
+    /// `auto` at 400K: an estimate (the account, a raised window or a
+    /// resumed session can change it).
+    Auto,
+    /// `auto`, but the session ran past it without compacting: 1M, an
+    /// estimate too.
+    AutoRaised,
+    /// The model's own window.
+    #[default]
+    ModelWindow,
+}
+
+impl ThresholdSource {
+    /// The figure is cctop's guess at Claude Code's default: printed `≈`.
+    pub fn is_estimate(self) -> bool {
+        matches!(self, ThresholdSource::Auto | ThresholdSource::AutoRaised)
+    }
+
+    /// For the TUI panel; empty for the model's own window.
+    pub fn label(self) -> &'static str {
+        match self {
+            ThresholdSource::Learned => "learned",
+            ThresholdSource::Reported => "per Claude Code",
+            ThresholdSource::Configured(s) => s.label(),
+            ThresholdSource::Auto => "auto, estimate",
+            ThresholdSource::AutoRaised => "ran past 400k, estimate",
+            ThresholdSource::ModelWindow => "",
+        }
+    }
+}
+
+/// The auto-compact window in force and where it came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoWindow {
+    pub window: u64,
+    pub source: ThresholdSource,
+}
+
+impl AutoWindow {
+    /// `window − 20 000 − 13 000`, before a pct override.
+    pub fn threshold(&self) -> u64 {
+        autocompact::threshold(self.window)
+    }
+}
+
+/// One settings file's windows: `modelSettings.<model>.autoCompactWindow`
+/// by model key, and the top-level `autoCompactWindow`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SettingsWindows {
+    pub by_model: Vec<(String, Size)>,
+    pub all: Option<Size>,
+}
+
+/// The autocompact settings in force, from the settings files, the `claude`
+/// process environment (`ps eww` / procfs) and its `--autocompact` flag.
+/// The raw sources are kept; [`AutocompactConfig::window_for`] resolves them
+/// for a model in Claude Code's order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AutocompactConfig {
     /// `DISABLE_AUTO_COMPACT`, `DISABLE_COMPACT` or `autoCompactEnabled: false`.
     pub disabled: bool,
-    /// `CLAUDE_CODE_AUTO_COMPACT_WINDOW` / `autoCompactWindow`: the window
-    /// Claude Code reasons with instead of the model's.
-    pub window_override: Option<u64>,
+    /// The raw `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in force: the process
+    /// environment over the settings files' `env` blocks.
+    pub env_window: Option<String>,
+    /// The raw value after `--autocompact`.
+    pub flag_window: Option<String>,
+    /// The settings files' windows, highest precedence first.
+    pub settings: Vec<SettingsWindows>,
     /// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`: fire at this share of the window
     /// (never above window − 13 000). From 2.1.337, when the window itself
     /// came from a Claude Code experiment, the share is taken of the model's
     /// own effective window instead (`compactAtMost`); cctop cannot see that
     /// source and reads the share of the window in force.
     pub pct_override: Option<f64>,
-    /// Where the overrides came from: `env`, `settings`, or `default`.
+    /// Where the overrides came from, as the panel prints it: `env`,
+    /// `flag`, `settings`, or `default`.
     pub source: &'static str,
 }
 
@@ -535,7 +692,9 @@ impl Default for AutocompactConfig {
     fn default() -> Self {
         AutocompactConfig {
             disabled: false,
-            window_override: None,
+            env_window: None,
+            flag_window: None,
+            settings: Vec::new(),
             pct_override: None,
             source: "default",
         }
@@ -543,55 +702,159 @@ impl Default for AutocompactConfig {
 }
 
 impl AutocompactConfig {
+    /// `settings` highest precedence first (`settings.local.json`, the
+    /// project's `settings.json`, the user's). Their `env` blocks apply
+    /// lowest first, then the process environment `env`; `flag` is the
+    /// value after `--autocompact`.
     pub fn from_sources(
-        settings: Option<&serde_json::Value>,
+        settings: &[&serde_json::Value],
         env: &std::collections::BTreeMap<String, String>,
+        flag: Option<&str>,
     ) -> AutocompactConfig {
         let mut c = AutocompactConfig::default();
-        if let Some(s) = settings {
+        let mut from_settings = false;
+        for s in settings {
             if s.get("autoCompactEnabled").and_then(|v| v.as_bool()) == Some(false) {
                 c.disabled = true;
-                c.source = "settings";
+                from_settings = true;
             }
-            if let Some(w) = s.get("autoCompactWindow").and_then(|v| v.as_u64()) {
-                c.window_override = Some(w);
-                c.source = "settings";
-            }
+            let by_model: Vec<(String, Size)> = s
+                .get("modelSettings")
+                .and_then(|v| v.as_object())
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| {
+                    let size = settings_size(v.get("autoCompactWindow")?)?;
+                    Some((k.to_ascii_lowercase(), size))
+                })
+                .collect();
+            let all = s.get("autoCompactWindow").and_then(settings_size);
+            from_settings |= all.is_some() || !by_model.is_empty();
+            c.settings.push(SettingsWindows { by_model, all });
+        }
+        let mut from_env = false;
+        for s in settings.iter().rev() {
             if let Some(e) = s.get("env").and_then(|v| v.as_object()) {
                 let get = |k: &str| e.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
-                c.apply_env(&get);
+                from_env |= c.apply_env(&get);
             }
         }
         let get = |k: &str| env.get(k).cloned();
-        c.apply_env(&get);
+        from_env |= c.apply_env(&get);
+        c.flag_window = flag.map(str::to_string);
+        c.source = if from_env {
+            "env"
+        } else if c.flag_window.is_some() {
+            "flag"
+        } else if from_settings {
+            "settings"
+        } else {
+            "default"
+        };
         c
     }
 
-    fn apply_env(&mut self, get: &dyn Fn(&str) -> Option<String>) {
+    /// `true` when `get` set anything.
+    fn apply_env(&mut self, get: &dyn Fn(&str) -> Option<String>) -> bool {
+        let mut set = false;
         let truthy = |v: Option<String>| v.is_some_and(|v| !matches!(v.trim(), "" | "0" | "false"));
         if truthy(get("DISABLE_AUTO_COMPACT")) || truthy(get("DISABLE_COMPACT")) {
             self.disabled = true;
-            self.source = "env";
+            set = true;
         }
-        if let Some(w) = get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").and_then(|v| v.trim().parse().ok())
-        {
-            self.window_override = Some(w);
-            self.source = "env";
+        if let Some(w) = get("CLAUDE_CODE_AUTO_COMPACT_WINDOW") {
+            self.env_window = Some(w);
+            set = true;
         }
         if let Some(p) = get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE").and_then(|v| v.trim().parse().ok())
         {
             self.pct_override = Some(p);
-            self.source = "env";
+            set = true;
         }
+        set
+    }
+
+    /// The auto-compact window for `model` on Claude Code `version`, in the
+    /// order Claude Code's model page gives: the variable, `--autocompact`,
+    /// then the settings files from the highest (in one file
+    /// `modelSettings.<model>.autoCompactWindow` before the top-level
+    /// `autoCompactWindow`), then the default. `auto` anywhere ends the
+    /// search with the default; every window is capped at the model's.
+    /// With autocompact off the window is the model's.
+    pub fn window_for(
+        &self,
+        model: Option<&str>,
+        model_window: u64,
+        version: Option<&str>,
+    ) -> AutoWindow {
+        let model_own = AutoWindow {
+            window: model_window,
+            source: ThresholdSource::ModelWindow,
+        };
+        if self.disabled {
+            return model_own;
+        }
+        let set = |w: u64, s: WindowSource| AutoWindow {
+            window: w.min(model_window),
+            source: ThresholdSource::Configured(s),
+        };
+        let default = || {
+            let w = autocompact::auto_window(model, model_window, version);
+            if w < model_window {
+                AutoWindow {
+                    window: w,
+                    source: ThresholdSource::Auto,
+                }
+            } else {
+                model_own
+            }
+        };
+        let resolve = |size: Size, s: WindowSource| match size {
+            Size::Tokens(w) => set(w, s),
+            Size::Auto => default(),
+        };
+        if let Some(w) = self
+            .env_window
+            .as_deref()
+            .and_then(|raw| parse_env_window(raw, version))
+        {
+            return set(w, WindowSource::Env);
+        }
+        if let Some(size) = self.flag_window.as_deref().and_then(parse_size) {
+            return resolve(size, WindowSource::Flag);
+        }
+        let id = model.map(|m| {
+            let m = m.to_ascii_lowercase();
+            match m.find("claude-") {
+                Some(i) => m[i..].to_string(),
+                None => m,
+            }
+        });
+        let model_settings = autocompact::MODEL_SETTINGS_SINCE.at_most(version);
+        for file in &self.settings {
+            let entry = id.as_deref().filter(|_| model_settings).and_then(|id| {
+                file.by_model
+                    .iter()
+                    .filter(|(k, _)| super::cost::covers(k, id))
+                    .max_by_key(|(k, _)| k.len())
+            });
+            if let Some((_, size)) = entry {
+                return resolve(*size, WindowSource::ModelSettings);
+            }
+            if let Some(size) = file.all {
+                return resolve(size, WindowSource::Settings);
+            }
+        }
+        default()
     }
 }
 
 /// The three bands of the context gauge and where they start, in tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bands {
-    /// The window Claude Code reasons with: the nominal one less the 20 000
-    /// output reserve (980 000 on a 1M model, 180 000 on 200 k), or the
-    /// override.
+    /// The window Claude Code reasons with: the auto-compact window less
+    /// the 20 000 output reserve (980 000 on a 1M window, 380 000 on 400K,
+    /// 180 000 on 200 k).
     pub effective_window: u64,
     /// Where autocompact fires: `effective − 13 000`, lowered by a pct override.
     pub threshold: u64,
@@ -599,17 +862,19 @@ pub struct Bands {
     pub warn_at: u64,
     /// `window − 3 000`: requests are refused.
     pub block_at: u64,
-    /// 80 % of the window: a background summary starts.
+    /// 80 % of the auto-compact window: a background summary starts.
     pub precompute_at: u64,
     /// Autocompact is off: the threshold will not fire.
     pub disabled: bool,
 }
 
-pub fn bands(window: u64, cfg: &AutocompactConfig) -> Bands {
-    let effective = cfg
-        .window_override
-        .map(|w| w.min(window))
-        .unwrap_or_else(|| autocompact::effective_window(window));
+/// The bands for a model `window` and the auto-compact window `auto` in
+/// force. Precompute arms at 80 % of the auto-compact window, not of the
+/// model's: 80 % of 1M would never arm before a compaction at 367k, and
+/// fixture T's at 375k was precomputed. (Not re-verifiable from the bundle
+/// since 2.1.339, whose builds hold bytecode only.)
+pub fn bands(window: u64, auto: AutoWindow, cfg: &AutocompactConfig) -> Bands {
+    let effective = autocompact::effective_window(auto.window);
     let base = effective.saturating_sub(autocompact::BUFFER_TOKENS);
     let threshold = match cfg.pct_override {
         Some(p) if p > 0.0 => ((effective as f64 * p / 100.0).floor() as u64).min(base),
@@ -620,7 +885,7 @@ pub fn bands(window: u64, cfg: &AutocompactConfig) -> Bands {
         threshold,
         warn_at: threshold.saturating_sub(autocompact::WARN_TOKENS),
         block_at: window.saturating_sub(autocompact::BLOCK_TOKENS),
-        precompute_at: (window as f64 * autocompact::PRECOMPUTE_RATIO) as u64,
+        precompute_at: (auto.window as f64 * autocompact::PRECOMPUTE_RATIO) as u64,
         disabled: cfg.disabled,
     }
 }
@@ -1275,11 +1540,20 @@ mod band_tests {
     use super::*;
     use std::collections::BTreeMap;
 
+    fn env(k: &str, v: &str) -> BTreeMap<String, String> {
+        BTreeMap::from([(k.to_string(), v.to_string())])
+    }
+    const OPUS: Option<&str> = Some("claude-opus-5-5");
+    const NEW: Option<&str> = Some("2.1.353");
+    fn thr(cfg: &AutocompactConfig) -> u64 {
+        bands(1_000_000, cfg.window_for(OPUS, 1_000_000, NEW), cfg).threshold
+    }
+
     #[test]
     fn bands_follow_claude_codes_arithmetic() {
-        let cfg = AutocompactConfig::from_sources(None, &BTreeMap::new());
+        let cfg = AutocompactConfig::from_sources(&[], &BTreeMap::new(), None);
         assert_eq!(cfg.source, "default");
-        let b = bands(1_000_000, &cfg);
+        let b = bands(1_000_000, cfg.window_for(None, 1_000_000, None), &cfg);
         assert_eq!(b.effective_window, 980_000);
         assert_eq!(b.threshold, 967_000);
         assert_eq!(b.warn_at, 947_000);
@@ -1295,7 +1569,7 @@ mod band_tests {
         );
         assert!(!b.precompute_armed(412_000));
         assert!(b.precompute_armed(800_000));
-        let b = bands(200_000, &cfg);
+        let b = bands(200_000, cfg.window_for(None, 200_000, None), &cfg);
         assert_eq!(b.effective_window, 180_000);
         assert_eq!(b.threshold, 167_000);
         assert_eq!(b.footer(134_000), "19% until auto-compact");
@@ -1304,25 +1578,233 @@ mod band_tests {
     #[test]
     fn overrides_from_settings_and_env() {
         let settings = serde_json::json!({"autoCompactWindow": 400000, "env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}});
-        let cfg = AutocompactConfig::from_sources(Some(&settings), &BTreeMap::new());
-        assert_eq!(cfg.window_override, Some(400_000));
+        let cfg = AutocompactConfig::from_sources(&[&settings], &BTreeMap::new(), None);
         assert_eq!(cfg.pct_override, Some(50.0));
         assert_eq!(cfg.source, "env");
-        let b = bands(1_000_000, &cfg);
-        assert_eq!(b.effective_window, 400_000);
-        assert_eq!(b.threshold, 200_000, "min(400k × 50 %, 400k − 13k)");
-        let mut env = BTreeMap::new();
-        env.insert("DISABLE_AUTO_COMPACT".to_string(), "1".to_string());
-        let cfg = AutocompactConfig::from_sources(Some(&serde_json::json!({})), &env);
+        let aw = cfg.window_for(None, 1_000_000, None);
+        assert_eq!(aw.window, 400_000);
+        // A configured window loses the 20 000 output reserve like the
+        // model's own (until #95 it was taken as the effective window).
+        let b = bands(1_000_000, aw, &cfg);
+        assert_eq!(b.effective_window, 380_000);
+        assert_eq!(b.threshold, 190_000, "min(380k × 50 %, 380k − 13k)");
+        let cfg = AutocompactConfig::from_sources(
+            &[&serde_json::json!({})],
+            &env("DISABLE_AUTO_COMPACT", "1"),
+            None,
+        );
         assert!(cfg.disabled);
-        let b = bands(1_000_000, &cfg);
+        let b = bands(1_000_000, cfg.window_for(None, 1_000_000, None), &cfg);
         assert_eq!(b.footer(412_000), "42% context used");
         assert!(!b.precompute_armed(900_000));
         let cfg = AutocompactConfig::from_sources(
-            Some(&serde_json::json!({"autoCompactEnabled": false})),
+            &[&serde_json::json!({"autoCompactEnabled": false})],
             &BTreeMap::new(),
+            None,
         );
         assert!(cfg.disabled);
+    }
+
+    #[test]
+    fn sizes_parse_as_claude_code_reads_them() {
+        assert_eq!(parse_size("400000"), Some(Size::Tokens(400_000)));
+        assert_eq!(parse_size("500k"), Some(Size::Tokens(500_000)));
+        assert_eq!(parse_size("500K"), Some(Size::Tokens(500_000)));
+        assert_eq!(parse_size("1M"), Some(Size::Tokens(1_000_000)));
+        assert_eq!(parse_size("1m"), Some(Size::Tokens(1_000_000)));
+        assert_eq!(
+            parse_size("200"),
+            Some(Size::Tokens(200_000)),
+            "bare 100–1000 = thousands"
+        );
+        assert_eq!(parse_size(" auto "), Some(Size::Auto));
+        assert_eq!(parse_size("50000"), None, "below the 100K minimum");
+        assert_eq!(parse_size("lots"), None);
+        assert_eq!(parse_env_window("400000", NEW), Some(400_000));
+        assert_eq!(
+            parse_env_window("200", NEW),
+            Some(100_000),
+            "200 tokens: the 100k minimum"
+        );
+        assert_eq!(parse_env_window("500k", NEW), Some(500_000));
+        assert_eq!(
+            parse_env_window("500k", Some("2.1.303")),
+            None,
+            "no suffix before 2.1.304"
+        );
+        assert_eq!(parse_env_window("auto", NEW), None);
+    }
+
+    #[test]
+    fn a_configured_window_loses_the_reserve_from_every_source() {
+        let user =
+            |v: serde_json::Value| AutocompactConfig::from_sources(&[&v], &BTreeMap::new(), None);
+        for (w, want) in [("400000", 367_000), ("1000000", 967_000)] {
+            let n: u64 = w.parse().unwrap();
+            let cases = [
+                (
+                    "process env",
+                    AutocompactConfig::from_sources(
+                        &[],
+                        &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", w),
+                        None,
+                    ),
+                ),
+                (
+                    "settings env",
+                    user(serde_json::json!({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": w}})),
+                ),
+                (
+                    "flag",
+                    AutocompactConfig::from_sources(&[], &BTreeMap::new(), Some(w)),
+                ),
+                (
+                    "modelSettings",
+                    user(
+                        serde_json::json!({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": n}}}),
+                    ),
+                ),
+                (
+                    "autoCompactWindow",
+                    user(serde_json::json!({"autoCompactWindow": n})),
+                ),
+            ];
+            for (name, cfg) in cases {
+                assert_eq!(thr(&cfg), want, "{name} {w}");
+                assert!(
+                    !cfg.window_for(OPUS, 1_000_000, NEW).source.is_estimate(),
+                    "{name}"
+                );
+            }
+        }
+        let b = bands(
+            1_000_000,
+            AutocompactConfig::default().window_for(OPUS, 1_000_000, NEW),
+            &AutocompactConfig::default(),
+        );
+        assert_eq!(
+            (b.effective_window, b.threshold, b.warn_at, b.precompute_at),
+            (380_000, 367_000, 347_000, 320_000)
+        );
+        // Capped at the model's window, the reserve off the cap.
+        let two_m = AutocompactConfig::from_sources(
+            &[],
+            &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "2000000"),
+            None,
+        );
+        assert_eq!(thr(&two_m), 967_000);
+        let haiku = Some("claude-haiku-4-5-20251001");
+        let cfg = AutocompactConfig::from_sources(
+            &[],
+            &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000"),
+            None,
+        );
+        assert_eq!(
+            bands(200_000, cfg.window_for(haiku, 200_000, NEW), &cfg).threshold,
+            167_000
+        );
+    }
+
+    #[test]
+    fn sources_follow_the_documented_order() {
+        let user = serde_json::json!({"autoCompactWindow": 300000,
+            "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 500000}}});
+        let src = |cfg: &AutocompactConfig| cfg.window_for(OPUS, 1_000_000, NEW);
+        let configured = |s| ThresholdSource::Configured(s);
+        // modelSettings over autoCompactWindow in one file
+        let c = AutocompactConfig::from_sources(&[&user], &BTreeMap::new(), None);
+        assert_eq!(
+            src(&c),
+            AutoWindow {
+                window: 500_000,
+                source: configured(WindowSource::ModelSettings)
+            }
+        );
+        // the entry matches dated and [1m] ids, not another version
+        assert_eq!(
+            c.window_for(Some("claude-opus-5-5-20261201"), 1_000_000, NEW)
+                .window,
+            500_000
+        );
+        assert_eq!(
+            c.window_for(Some("claude-opus-5-5[1m]"), 1_000_000, NEW)
+                .window,
+            500_000
+        );
+        assert_eq!(
+            c.window_for(Some("us.anthropic.claude-opus-5-5"), 1_000_000, NEW)
+                .window,
+            500_000
+        );
+        assert_eq!(
+            c.window_for(Some("claude-opus-5"), 1_000_000, NEW).window,
+            300_000
+        );
+        // before 2.1.288 modelSettings is not read
+        assert_eq!(
+            c.window_for(OPUS, 1_000_000, Some("2.1.287")).window,
+            300_000
+        );
+        // the flag over the settings, the variable over the flag
+        let c = AutocompactConfig::from_sources(&[&user], &BTreeMap::new(), Some("600k"));
+        assert_eq!(src(&c).source, configured(WindowSource::Flag));
+        let c = AutocompactConfig::from_sources(
+            &[&user],
+            &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000"),
+            Some("600k"),
+        );
+        assert_eq!(
+            src(&c),
+            AutoWindow {
+                window: 400_000,
+                source: configured(WindowSource::Env)
+            }
+        );
+        // an unusable variable is ignored: the flag applies
+        let c = AutocompactConfig::from_sources(
+            &[&user],
+            &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "lots"),
+            Some("600k"),
+        );
+        assert_eq!(src(&c).window, 600_000);
+        // the highest file that sets either decides: a project's top-level
+        // beats the user's modelSettings
+        let project = serde_json::json!({"autoCompactWindow": 250000});
+        let c = AutocompactConfig::from_sources(&[&project, &user], &BTreeMap::new(), None);
+        assert_eq!(
+            src(&c),
+            AutoWindow {
+                window: 250_000,
+                source: configured(WindowSource::Settings)
+            }
+        );
+        // "auto" in modelSettings is the default, not an absence
+        let auto = serde_json::json!({"autoCompactWindow": 300000,
+            "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}});
+        let c = AutocompactConfig::from_sources(&[&auto], &BTreeMap::new(), None);
+        assert_eq!(
+            src(&c),
+            AutoWindow {
+                window: 400_000,
+                source: ThresholdSource::Auto
+            }
+        );
+        assert_eq!(
+            c.window_for(OPUS, 1_000_000, Some("2.1.333")).source,
+            ThresholdSource::ModelWindow
+        );
+        // "auto" on the flag ends the search the same way
+        let c = AutocompactConfig::from_sources(&[&user], &BTreeMap::new(), Some("auto"));
+        assert_eq!(src(&c).source, ThresholdSource::Auto);
+        // nothing set
+        assert_eq!(
+            src(&AutocompactConfig::default()).source,
+            ThresholdSource::Auto
+        );
+        // autocompact off: the model's window
+        let off = AutocompactConfig::from_sources(&[], &env("DISABLE_AUTO_COMPACT", "1"), None);
+        assert_eq!(src(&off).source, ThresholdSource::ModelWindow);
+        assert_eq!(src(&off).window, 1_000_000);
     }
 
     fn synth(lines: Vec<serde_json::Value>) -> (Aggregate, crate::tools::Stats) {
