@@ -1,0 +1,537 @@
+[
+  {
+    "at_ms": 1792869730209,
+    "kind": "tool",
+    "text": "Skill skill1 ▶"
+  },
+  {
+    "at_ms": 1792869730320,
+    "kind": "tool",
+    "text": "Skill ✓ 8"
+  },
+  {
+    "at_ms": 1792869734929,
+    "kind": "tool",
+    "text": "Bash cat lorem_ipsum_dolor_sit_amet git remote lorem_i lorem_i gh auth status 2>&1 | head -5; ls lorem_ipsum_dolor_sit_amet_conse ▶"
+  },
+  {
+    "at_ms": 1792869737178,
+    "kind": "tool",
+    "text": "Bash ✓ 220"
+  },
+  {
+    "at_ms": 1792869741679,
+    "kind": "tool",
+    "text": "Bash lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmod_tempor_incididunt_ut_labore_et_do && lorem_ipsum_dolor_sit_am && lorem_ gh api lorem_ipsum_dolor_sit_amet_consectetu --jq lorem |… ▶"
+  },
+  {
+    "at_ms": 1792869745107,
+    "kind": "tool",
+    "text": "Bash ✓ 500"
+  },
+  {
+    "at_ms": 1792869748483,
+    "kind": "tool",
+    "text": "Bash lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmod_tempor_incididunt_ut_labore_et_do python3 - lorem lorem_ lore lorem_ lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_d… ▶"
+  },
+  {
+    "at_ms": 1792869751316,
+    "kind": "tool",
+    "text": "Bash ✓ 500"
+  },
+  {
+    "at_ms": 1792869755756,
+    "kind": "tool",
+    "text": "Bash git lorem_i --name-only lorem_ipsum lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_ei.md lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do echo ---; git lorem_i --name-only… ▶"
+  },
+  {
+    "at_ms": 1792869757873,
+    "kind": "tool",
+    "text": "Bash ✓ 204"
+  },
+  {
+    "at_ms": 1792869766289,
+    "kind": "tool",
+    "text": "Bash lorem_ipsum_dolor_ lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_s git status --short | lorem git checkout -b lorem_ipsum_dolor_sit_amet_c lorem_ipsum 2>&1 | tail -1 gh issue lore lore --add… ▶"
+  },
+  {
+    "at_ms": 1792869775138,
+    "kind": "tool",
+    "text": "Bash ✓ 62"
+  },
+  {
+    "at_ms": 1792869777477,
+    "kind": "tool",
+    "text": "ToolSearch lorem ipsum dolor sit ame ▶"
+  },
+  {
+    "at_ms": 1792869777557,
+    "kind": "tool",
+    "text": "ToolSearch ✓ 0"
+  },
+  {
+    "at_ms": 1792869781317,
+    "kind": "cost",
+    "text": "cache miss: tools_changed 58k"
+  },
+  {
+    "at_ms": 1792869781322,
+    "kind": "cost",
+    "text": "cache miss: tools_changed 58k"
+  },
+  {
+    "at_ms": 1792869782110,
+    "kind": "tool",
+    "text": "Bash cat lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do echo lorem_i wc -l lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmo git log --format=%s lorem_ipsum_.HEAD ▶"
+  },
+  {
+    "at_ms": 1792869782110,
+    "kind": "cost",
+    "text": "cache miss: tools_changed 58k"
+  },
+  {
+    "at_ms": 1792869782853,
+    "kind": "api",
+    "text": "Bash ✗ error"
+  },
+  {
+    "at_ms": 1792869786842,
+    "kind": "tool",
+    "text": "Bash lorem_ipsum_dolor_sit_amet_consec && python3 lorem_i.py lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_se.md --agents-dir lorem_ipsum_do --roster lorem_ip.json --hard-core lorem_ipsum_ --hard… ▶"
+  },
+  {
+    "at_ms": 1792869787700,
+    "kind": "tool",
+    "text": "Bash ✓ 500"
+  },
+  {
+    "at_ms": 1792869798234,
+    "kind": "tool",
+    "text": "Agent lorem ipsum dolor sit ▶"
+  },
+  {
+    "at_ms": 1792869799017,
+    "kind": "tool",
+    "text": "Agent ✓ 265"
+  },
+  {
+    "at_ms": 1792869800504,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 63ms"
+  },
+  {
+    "at_ms": 1792869800516,
+    "kind": "note",
+    "text": "turn done in 1:13"
+  },
+  {
+    "at_ms": 1792870014160,
+    "kind": "tool",
+    "text": "Bash git log --format='%h lor lorem_ipsum_dolor_ git show --stat --format=%B lore | tail -8; git status --short; git checkout lorem_ipsum_dolor_sit_amet_c.json && git status --short ▶"
+  },
+  {
+    "at_ms": 1792870015301,
+    "kind": "tool",
+    "text": "Bash ✓ 119"
+  },
+  {
+    "at_ms": 1792870021452,
+    "kind": "tool",
+    "text": "Agent lorem ipsum dolor sit amet co… ▶"
+  },
+  {
+    "at_ms": 1792870022150,
+    "kind": "tool",
+    "text": "Agent ✓ 265"
+  },
+  {
+    "at_ms": 1792870023620,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 66ms"
+  },
+  {
+    "at_ms": 1792870023627,
+    "kind": "note",
+    "text": "turn done in 0:11"
+  },
+  {
+    "at_ms": 1792870171496,
+    "kind": "tool",
+    "text": "Bash git log --format='%h lor lorem_ipsum_dolor_ git show --stat --format= lorem git status --short ▶"
+  },
+  {
+    "at_ms": 1792870171931,
+    "kind": "tool",
+    "text": "Bash ✓ 117"
+  },
+  {
+    "at_ms": 1792870177108,
+    "kind": "tool",
+    "text": "Agent lorem ipsum dolor sit amet co… ▶"
+  },
+  {
+    "at_ms": 1792870177854,
+    "kind": "tool",
+    "text": "Agent ✓ 265"
+  },
+  {
+    "at_ms": 1792870179544,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 53ms"
+  },
+  {
+    "at_ms": 1792870179550,
+    "kind": "note",
+    "text": "turn done in 0:10"
+  },
+  {
+    "at_ms": 1792870303350,
+    "kind": "tool",
+    "text": "Bash git log --format='%h lor lorem_ipsum_dolor_ git show --stat --format= lorem git status --short ▶"
+  },
+  {
+    "at_ms": 1792870303715,
+    "kind": "tool",
+    "text": "Bash ✓ 119"
+  },
+  {
+    "at_ms": 1792870309829,
+    "kind": "tool",
+    "text": "Agent lorem ipsum dolor sit amet co… ▶"
+  },
+  {
+    "at_ms": 1792870311353,
+    "kind": "tool",
+    "text": "Agent ✓ 265"
+  },
+  {
+    "at_ms": 1792870313309,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 268ms"
+  },
+  {
+    "at_ms": 1792870313322,
+    "kind": "note",
+    "text": "turn done in 0:11"
+  },
+  {
+    "at_ms": 1792870427382,
+    "kind": "tool",
+    "text": "Bash git log --format='%h lor lorem_ipsum_dolor_ git show --stat --format= lorem git status --short run(){ echo lore $lor lore -c lore > lorem_.out lorem echo lorem_ipsu tail -6 lorem_ipsum l run \"yarn in… ▶"
+  },
+  {
+    "at_ms": 1792870696768,
+    "kind": "tool",
+    "text": "Bash ✓ 500"
+  },
+  {
+    "at_ms": 1792870701691,
+    "kind": "tool",
+    "text": "Bash git status --short; npx eslint lorem_ipsum_dolo $(git diff --name-only lorem_ipsum_.HEAD | grep -E lorem_ipsum_do ; echo lorem_ipsum_dolor_sit_amet_c ▶"
+  },
+  {
+    "at_ms": 1792870706868,
+    "kind": "tool",
+    "text": "Agent lorem ipsum dolor sit amet co… ▶"
+  },
+  {
+    "at_ms": 1792870729110,
+    "kind": "tool",
+    "text": "Bash ✓ 6"
+  },
+  {
+    "at_ms": 1792870729290,
+    "kind": "tool",
+    "text": "Agent ✓ 265"
+  },
+  {
+    "at_ms": 1792870731177,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 68ms"
+  },
+  {
+    "at_ms": 1792870731184,
+    "kind": "note",
+    "text": "turn done in 5:07"
+  },
+  {
+    "at_ms": 1792870795910,
+    "kind": "tool",
+    "text": "Bash sed -n lorem_ip lorem_ipsum_dolor_sit_amet_consec sed -n lorem_ip lorem_ipsum_dolor_sit_amet_consec grep -n -i -B1 -A4 lorem_ lorem_ipsum_dolor_sit_amet_co lorem_ipsum_dolor_sit_amet_consectetur_adip… ▶"
+  },
+  {
+    "at_ms": 1792870796620,
+    "kind": "tool",
+    "text": "Bash ✓ 500"
+  },
+  {
+    "at_ms": 1792870807852,
+    "kind": "tool",
+    "text": "Agent lorem ipsum dolor sit amet co… ▶"
+  },
+  {
+    "at_ms": 1792870808506,
+    "kind": "tool",
+    "text": "Agent ✓ 265"
+  },
+  {
+    "at_ms": 1792870810092,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 121ms"
+  },
+  {
+    "at_ms": 1792870810099,
+    "kind": "note",
+    "text": "turn done in 0:17"
+  },
+  {
+    "at_ms": 1792870810099,
+    "kind": "coach",
+    "text": "last run: 21 calls, 3 edits, nothing tested · ask for a test run, or /goal <end state>"
+  },
+  {
+    "at_ms": 1792870973783,
+    "kind": "tool",
+    "text": "Bash git log --format='%h lor lorem_ipsum_dolor_ git show --stat --format= lorem git status --short run(){ echo lore $lor lore -c lore > lorem_.out lorem echo lorem_ipsu tail -5 lorem_ipsum l run \"yarn lo… ▶"
+  },
+  {
+    "at_ms": 1792871234081,
+    "kind": "tool",
+    "text": "Bash ✓ 338"
+  },
+  {
+    "at_ms": 1792871239184,
+    "kind": "tool",
+    "text": "Bash grep -hnE lorem_ipsum_dolor lorem_ipsum_dolor_sit_amet_consectetur_adipi.ts lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_el.ts | sed lorem_ipsu ; git diff lorem_ipsum_.HEAD -U0 -- lorem_ipsum_do… ▶"
+  },
+  {
+    "at_ms": 1792871242550,
+    "kind": "tool",
+    "text": "Bash ✓ 485"
+  },
+  {
+    "at_ms": 1792871253881,
+    "kind": "tool",
+    "text": "Bash lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmod_tempor_incididunt_ut_labore_et_do cat > lore.md lorem_i lorem_ lorem_ lorem lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_eli… ▶"
+  },
+  {
+    "at_ms": 1792871257054,
+    "kind": "tool",
+    "text": "Bash ✓ 12"
+  },
+  {
+    "at_ms": 1792871261158,
+    "kind": "tool",
+    "text": "Bash lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmod_tempor_incididunt_ut_labore_et_do gh issue lore lore lorem_ipsum_do lorem_ipsum_dolor | tail -1 printf lor lorem_i lorem_ipsum_do… ▶"
+  },
+  {
+    "at_ms": 1792871312189,
+    "kind": "tool",
+    "text": "Bash ✓ 170"
+  },
+  {
+    "at_ms": 1792871320786,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 48ms"
+  },
+  {
+    "at_ms": 1792871320791,
+    "kind": "note",
+    "text": "turn done in 26:33"
+  },
+  {
+    "at_ms": 1792871320791,
+    "kind": "coach",
+    "text": "last run: 25 calls, 4 edits, nothing tested · ask for a test run, or /goal <end state>"
+  },
+  {
+    "at_ms": 1792873016448,
+    "kind": "tool",
+    "text": "Bash gh issue list --state lor --search lorem_ lor lorem_ lorem_ipsum_ --json lorem_ipsum_dolor_ --limit lor grep -n lorem_ipsum_dolor_sit lorem_ipsum_dolor_sit_amet_co.ts | head -5; grep -n lorem_ipsum_d… ▶"
+  },
+  {
+    "at_ms": 1792873017558,
+    "kind": "tool",
+    "text": "Bash ✓ 220"
+  },
+  {
+    "at_ms": 1792873029005,
+    "kind": "tool",
+    "text": "Bash lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmod_tempor_incididunt_ut_labore_et_do cat > lorem_i.md lorem_i lo lorem_i lor lorem_ipsum_dolor_ lorem lor lorem_i lor lorem_ip lorem… ▶"
+  },
+  {
+    "at_ms": 1792873033160,
+    "kind": "tool",
+    "text": "Bash ✓ 46"
+  },
+  {
+    "at_ms": 1792873037600,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 47ms"
+  },
+  {
+    "at_ms": 1792873037608,
+    "kind": "note",
+    "text": "turn done in 0:25"
+  },
+  {
+    "at_ms": 1792873223525,
+    "kind": "tool",
+    "text": "Bash gh pr lorem_ lore 2>&1 | head -12; gh pr view lore --json lorem_ipsum_dolor_si --jq lorem_ipsum_dolor_sit_amet_consectetur_adipi gh issue view lore --json lorem_ --jq lorem_ips.name ▶"
+  },
+  {
+    "at_ms": 1792873226082,
+    "kind": "tool",
+    "text": "Bash ✓ 281"
+  },
+  {
+    "at_ms": 1792873230256,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 55ms"
+  },
+  {
+    "at_ms": 1792873230263,
+    "kind": "note",
+    "text": "turn done in 0:10"
+  },
+  {
+    "at_ms": 1792873299204,
+    "kind": "tool",
+    "text": "Bash git lorem lorem_ --prune 2>&1 | tail -2; git branch -r | grep lorem git lorem_ipsu lorem_ipsum_d lorem_ipsum_dolor_sit_amet_c lorem_ipsum && echo lorem_ipsu lore || echo lorem_ipsu lo lorem_ipsum git… ▶"
+  },
+  {
+    "at_ms": 1792873301866,
+    "kind": "tool",
+    "text": "Bash ✓ 49"
+  },
+  {
+    "at_ms": 1792873305916,
+    "kind": "note",
+    "text": "destructive git: git branch -D"
+  },
+  {
+    "at_ms": 1792873305916,
+    "kind": "tool",
+    "text": "Bash git diff --stat lorem_ipsum_dolor_sit_amet_c lorem_ipsum -- $(git diff --name-only lorem_ipsum_d lorem_ipsum 2>/dev/null | head -0) $(git diff --name-only lorem_ip lorem_ipsum_dolor_sit_amet_con echo… ▶"
+  },
+  {
+    "at_ms": 1792873310206,
+    "kind": "tool",
+    "text": "Bash ✓ 66"
+  },
+  {
+    "at_ms": 1792873314277,
+    "kind": "tool",
+    "text": "Bash lorem_i diff --name-only lorem_ip lorem_ipsu echo lorem git diff --stat lorem_ip lore -- $lo echo lorem_ipsum_dol git branch lorem_ipsum_dol git status --short ▶"
+  },
+  {
+    "at_ms": 1792873315232,
+    "kind": "tool",
+    "text": "Bash ✓ 155"
+  },
+  {
+    "at_ms": 1792873319194,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 88ms"
+  },
+  {
+    "at_ms": 1792873319203,
+    "kind": "note",
+    "text": "turn done in 0:22"
+  },
+  {
+    "at_ms": 1793361655833,
+    "kind": "api",
+    "text": "API error: authentication_failed"
+  },
+  {
+    "at_ms": 1793361655847,
+    "kind": "note",
+    "text": "turn done in 0:00"
+  },
+  {
+    "at_ms": 1793361746950,
+    "kind": "cost",
+    "text": "cache TTL now 5m (was 1h)"
+  },
+  {
+    "at_ms": 1793361746950,
+    "kind": "cost",
+    "text": "cold write 144k"
+  },
+  {
+    "at_ms": 1793361747182,
+    "kind": "cost",
+    "text": "cold write 144k"
+  },
+  {
+    "at_ms": 1793361748252,
+    "kind": "tool",
+    "text": "Bash git branch lorem_ipsum_dol git status --short | lorem git lorem lorem_ --prune 2>&1 | tail -3; git lorem_ip --left-right --count lorem_ipsum_dolor_s git branch -vv | lorem gh pr list --author lor --s… ▶"
+  },
+  {
+    "at_ms": 1793361748252,
+    "kind": "cost",
+    "text": "cold write 144k"
+  },
+  {
+    "at_ms": 1793361753047,
+    "kind": "tool",
+    "text": "Bash ✓ 500"
+  },
+  {
+    "at_ms": 1793361757520,
+    "kind": "tool",
+    "text": "Bash git pull --ff-only 2>&1 | tail -3; git log --oneline -3; git lorem_ip --left-right --count lorem_ipsum_dolor_s git status --short | head -3 ▶"
+  },
+  {
+    "at_ms": 1793361760912,
+    "kind": "tool",
+    "text": "Bash ✓ 130"
+  },
+  {
+    "at_ms": 1793361765004,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 89ms"
+  },
+  {
+    "at_ms": 1793361765012,
+    "kind": "note",
+    "text": "turn done in 0:26"
+  },
+  {
+    "at_ms": 1793363431120,
+    "kind": "cost",
+    "text": "cold write 147k"
+  },
+  {
+    "at_ms": 1793363431385,
+    "kind": "cost",
+    "text": "cold write 147k"
+  },
+  {
+    "at_ms": 1793363433228,
+    "kind": "tool",
+    "text": "Bash gh issue view lore --json lorem_ipsum_do --jq lo gh pr view lore --json lorem_ipsum --jq lo gh issue view lore --json lorem_ipsum_ --jq lorem_ipsum_dolor_sit_amet_consect gh pr list --state open --js… ▶"
+  },
+  {
+    "at_ms": 1793363433228,
+    "kind": "cost",
+    "text": "cold write 147k"
+  },
+  {
+    "at_ms": 1793363437346,
+    "kind": "tool",
+    "text": "Bash ✓ 151"
+  },
+  {
+    "at_ms": 1793363447176,
+    "kind": "hook",
+    "text": "Stop hooks 2 ran, 67ms"
+  },
+  {
+    "at_ms": 1793363447182,
+    "kind": "note",
+    "text": "turn done in 0:21"
+  }
+]

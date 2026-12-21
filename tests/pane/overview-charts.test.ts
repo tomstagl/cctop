@@ -735,3 +735,19 @@ test('numbers print as Rust prints them: exact ties to even, near-ties by their 
   assert.equal(formatUsd(103.5), '$104');
   assert.equal(axisLabel('USD', 2.125), '$2.12');
 });
+
+test('a default threshold is drawn as the estimate cctop query marks it (#95)', async () => {
+  // Fixture R at 2.1.353 (scripts/pane-fixtures.sh … r353 2.1.353): a current
+  // 1M model on a Claude Code whose default auto-compact window is 400K, so
+  // the threshold is ≈367k, not the 967k of the model's window. The same text
+  // as the TUI (src/query.rs the_surfaces_show_one_threshold_marked_as_an_estimate).
+  const raw = fixture<{ charts: { id: string; spec: { thresholds: { name: string; y: number }[] } }[] }>('overview-r353');
+  const t = raw.charts.find((c) => c.id === 'context')!.spec.thresholds[0]!;
+  assert.deepEqual([t.name, t.y], ['auto-compact ≈', 367000]);
+  const o = overviewOf(raw)!;
+  for (const columns of [80, 140]) {
+    const { lines } = await draw(o, columns);
+    assert.ok(lines.some((l) => l.includes('auto-compact ≈ 367k')), `${columns} columns:\n${lines.join('\n')}`);
+    assert.ok(!lines.some((l) => l.includes('967k')), `${columns} columns: no 1M threshold`);
+  }
+});

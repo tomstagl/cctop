@@ -1,0 +1,389 @@
+{
+  "advice_count": 1,
+  "advice_primary": "A02",
+  "agents": {
+    "approx": false,
+    "metric_id": "agent_state",
+    "unit": "count",
+    "value": 6
+  },
+  "agents_cost": {
+    "share": {
+      "approx": true,
+      "metric_id": "agents_cost",
+      "unit": "ratio",
+      "value": 0.0
+    },
+    "usd": {
+      "approx": true,
+      "metric_id": "agents_cost",
+      "unit": "USD",
+      "value": 0.0
+    }
+  },
+  "api_calls": {
+    "approx": false,
+    "metric_id": "api_calls",
+    "unit": "count",
+    "value": 45
+  },
+  "attribution": [
+    {
+      "owner": "skill:skill1",
+      "share": {
+        "approx": false,
+        "metric_id": "attribution",
+        "unit": "ratio",
+        "value": 0.1768829842861752
+      }
+    }
+  ],
+  "behaviour_flags": {
+    "cache_miss_pct": {
+      "approx": false,
+      "metric_id": "behaviour_flags",
+      "unit": "%",
+      "value": 0.0
+    },
+    "cron": false,
+    "high_parallel": false,
+    "long_context_pct": {
+      "approx": false,
+      "metric_id": "behaviour_flags",
+      "unit": "%",
+      "value": 0.0
+    },
+    "subagent_pct": {
+      "approx": false,
+      "metric_id": "behaviour_flags",
+      "unit": "%",
+      "value": 0.0
+    },
+    "tips": []
+  },
+  "burn_rate": {
+    "approx": true,
+    "metric_id": "burn_rate",
+    "unit": "USD/h",
+    "value": 23.761595999999997
+  },
+  "cache": {
+    "expected_rebuilds": null,
+    "expires_in": {
+      "approx": true,
+      "metric_id": "cache_expires_in",
+      "unit": "ms",
+      "value": 299936
+    },
+    "hit_ratio": {
+      "approx": true,
+      "metric_id": "cache_hit_ratio",
+      "unit": "ratio",
+      "value": 0.9127465698221683
+    },
+    "last_miss_cause": null,
+    "located_misses": [
+      {
+        "api_reason": "tools_changed",
+        "at": "2026-10-24T19:23:01.317Z",
+        "cost": {
+          "approx": true,
+          "metric_id": "cache_miss_cost",
+          "unit": "USD",
+          "value": 0.282836
+        },
+        "located": {
+          "detail": "tools changed: +EnterWorktree,mcp__server2__tool5,mcp__server3__tool6,mcp__server3__tool7 −0",
+          "kind": "tools_changed",
+          "words": "a new MCP tool loaded (mcp__server2__tool5)"
+        },
+        "message_id": "msg_011CgMcApk8Wt1XX5BxnZmun",
+        "tokens": {
+          "approx": false,
+          "metric_id": "cache_write",
+          "unit": "tokens",
+          "value": 70709
+        },
+        "turn": 1
+      },
+      {
+        "api_reason": "previous_message_not_found",
+        "at": "2026-10-30T12:02:26.950Z",
+        "cost": {
+          "approx": true,
+          "metric_id": "cache_miss_cost",
+          "unit": "USD",
+          "value": 0.36083
+        },
+        "located": {
+          "detail": "cache expired (8140m gap > 5m TTL)",
+          "kind": "expired",
+          "words": "the cache expired after 135 hours 40 minutes idle"
+        },
+        "message_id": "msg_011CgYPRTTRGbJ4Rrtfi1Prt",
+        "tokens": {
+          "approx": false,
+          "metric_id": "cache_write",
+          "unit": "tokens",
+          "value": 144332
+        },
+        "turn": 6
+      },
+      {
+        "api_reason": null,
+        "at": "2026-10-30T12:30:31.120Z",
+        "cost": {
+          "approx": true,
+          "metric_id": "cache_miss_cost",
+          "unit": "USD",
+          "value": 0.3680275
+        },
+        "located": {
+          "detail": "cache expired (27m gap > 5m TTL)",
+          "kind": "expired",
+          "words": "the cache expired after 28 minutes idle"
+        },
+        "message_id": "msg_011CgYRZof3gtWbRy45bcbgt",
+        "tokens": {
+          "approx": false,
+          "metric_id": "cache_write",
+          "unit": "tokens",
+          "value": 147211
+        },
+        "turn": 7
+      }
+    ],
+    "miss_causes": {},
+    "misses": {
+      "hint": "run cctop install",
+      "source": "missing"
+    },
+    "recache_tokens_if_cold": {
+      "approx": true,
+      "metric_id": "cache_recache_if_cold",
+      "unit": "tokens",
+      "value": 147889
+    },
+    "source": "transcript",
+    "ttl": {
+      "approx": true,
+      "metric_id": "cache_ttl",
+      "unit": "enum",
+      "value": "5m"
+    },
+    "warm": {
+      "approx": true,
+      "metric_id": "cache_warm",
+      "unit": "bool",
+      "value": true
+    }
+  },
+  "context": {
+    "compactions": {
+      "approx": false,
+      "metric_id": "compactions",
+      "unit": "count",
+      "value": 0
+    },
+    "prefix": {
+      "approx": false,
+      "metric_id": "context_prefix",
+      "unit": "tokens",
+      "value": 82574
+    },
+    "ratio": {
+      "approx": true,
+      "metric_id": "context_size",
+      "unit": "ratio",
+      "value": 0.147889
+    },
+    "size": {
+      "approx": true,
+      "metric_id": "context_size",
+      "unit": "tokens",
+      "value": 147889
+    },
+    "turns_until_compaction": {
+      "approx": true,
+      "metric_id": "turns_until_compaction",
+      "unit": "turns",
+      "value": 82.21307538759397
+    },
+    "velocity": {
+      "approx": false,
+      "metric_id": "context_velocity",
+      "unit": "tokens/turn",
+      "value": 2665.1600000000003
+    },
+    "window": {
+      "approx": true,
+      "metric_id": "context_window",
+      "unit": "tokens",
+      "value": 1000000
+    }
+  },
+  "cost": {
+    "approx": true,
+    "metric_id": "cost",
+    "unit": "USD",
+    "value": 2.2001144
+  },
+  "cost_by_model": {
+    "claude-sonnet-5-5": 2.2001144
+  },
+  "cost_combined": {
+    "approx": true,
+    "metric_id": "cost_combined",
+    "source": "priced",
+    "unit": "USD",
+    "value": 2.2001144
+  },
+  "cost_gradient": {
+    "calls_per_turn": 3.0,
+    "cold": false,
+    "next_30_calls": {
+      "approx": true,
+      "metric_id": "cost_per_turn",
+      "unit": "USD",
+      "value": 0.558867
+    },
+    "per_call": {
+      "approx": true,
+      "metric_id": "cost_per_call",
+      "unit": "USD",
+      "value": 0.0186289
+    },
+    "per_turn": {
+      "approx": true,
+      "metric_id": "cost_per_turn",
+      "unit": "USD",
+      "value": 0.0558867
+    },
+    "per_turn_at_100k": {
+      "approx": true,
+      "metric_id": "cost_per_turn",
+      "unit": "USD",
+      "value": 0.04152
+    }
+  },
+  "current_turn_elapsed": {
+    "approx": false,
+    "metric_id": "turn_elapsed",
+    "unit": "ms",
+    "value": 21297
+  },
+  "hooks_installed": false,
+  "hooks_missing": [],
+  "input_rate": {
+    "approx": false,
+    "metric_id": "input_rate",
+    "unit": "tokens/min",
+    "value": 295102.0
+  },
+  "insights": {
+    "hint": "no ~/.claude/usage-data (run /insights), or a fixture",
+    "source": "missing"
+  },
+  "limit_weight_tier": 3.0,
+  "limits": {
+    "hint": "run cctop install",
+    "source": "missing"
+  },
+  "machine_turns": {
+    "approx": false,
+    "metric_id": "turn_number",
+    "unit": "count",
+    "value": 0
+  },
+  "otel": {
+    "hint": "run cctop with --otlp and export telemetry (cctop install --otel)",
+    "source": "missing"
+  },
+  "permission_waits": {
+    "hint": "run cctop install",
+    "source": "missing"
+  },
+  "queued_prompts": {
+    "approx": false,
+    "metric_id": "queued_prompts",
+    "unit": "count",
+    "value": 0
+  },
+  "session": {
+    "alive": false,
+    "cwd": "/home/user/project",
+    "effort": "medium",
+    "fast_mode": false,
+    "model": "claude-sonnet-5-5",
+    "name": "session-r",
+    "permission_mode": "auto",
+    "pid": null,
+    "plan": {
+      "hint": "no ~/.claude.json tier",
+      "source": "missing"
+    },
+    "pr": 1241,
+    "session_id": "",
+    "session_name": null,
+    "thinking": null,
+    "title": "lorem ipsum dolor sit amet cons",
+    "version": "2.1.353"
+  },
+  "tokens": {
+    "cache_hit_ratio": {
+      "approx": false,
+      "metric_id": "cache_hit_ratio",
+      "unit": "ratio",
+      "value": 0.9127465698221683
+    },
+    "cache_read": {
+      "approx": false,
+      "metric_id": "cache_read",
+      "unit": "tokens",
+      "value": 5004479
+    },
+    "cache_ttl": "FiveMinutes",
+    "cache_write": {
+      "approx": false,
+      "metric_id": "cache_write",
+      "unit": "tokens",
+      "value": 478298
+    },
+    "fresh_input": {
+      "approx": false,
+      "metric_id": "fresh_input",
+      "unit": "tokens",
+      "value": 102
+    },
+    "output": {
+      "approx": false,
+      "metric_id": "output",
+      "unit": "tokens",
+      "value": 22771
+    },
+    "thinking": {
+      "approx": false,
+      "metric_id": "thinking",
+      "unit": "tokens",
+      "value": 3555
+    }
+  },
+  "tokens_to_ctx": {
+    "approx": true,
+    "metric_id": "tokens_to_ctx",
+    "unit": "tokens",
+    "value": 8048
+  },
+  "tool_calls": {
+    "approx": false,
+    "metric_id": "tool_calls",
+    "unit": "count",
+    "value": 34
+  },
+  "turns": {
+    "approx": false,
+    "metric_id": "turn_number",
+    "unit": "count",
+    "value": 7
+  }
+}

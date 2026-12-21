@@ -1,0 +1,68 @@
+{
+  "items": [
+    {
+      "action": "batch your questions or answer within the TTL (5 min on this session); done? hand-off note + /clear",
+      "action_kind": "advice",
+      "action_text": "",
+      "actions": [
+        {
+          "kind": "read",
+          "label": "Got it",
+          "payload": ""
+        }
+      ],
+      "body": "You were away for 28 minutes before turn 7, longer than the cache's 5-minute lifetime, so 147k tokens were written again, about $0.37. Answering within that time, or batching questions into one message, keeps the cache warm; when the task is done, a hand-off note and /clear is cheaper.",
+      "class": "LATER",
+      "doc_key": "A02",
+      "evidence": "27:40 idle > 5 min TTL",
+      "evidence_rows": [],
+      "explain": "A cache entry lives 5 minutes (or 1 hour, as the API reports for this session). After that, the next request re-writes the entire context. Batching questions or answering within the TTL avoids the cold write; a cold turn on a 400k context costs as much as ~20 warm ones.",
+      "family": "cache-expiry",
+      "fix_prompt": null,
+      "foot": "a tip, nothing to type · goes away after three turns",
+      "headline": "Cache expired before turn 7 · 147k re-written ≈$0.37",
+      "name": "The cache expired",
+      "retires_on": "3 turns",
+      "rule": "A02",
+      "saving": "~147k once",
+      "since_turn": 7,
+      "window_turns": 3
+    }
+  ],
+  "next": null,
+  "primary": {
+    "acting": false,
+    "action": "batch your questions or answer within the TTL (5 min on this session); done? hand-off note + /clear",
+    "action_kind": "advice",
+    "action_text": "",
+    "actions": [
+      {
+        "kind": "read",
+        "label": "Got it",
+        "payload": ""
+      }
+    ],
+    "body": "You were away for 28 minutes before turn 7, longer than the cache's 5-minute lifetime, so 147k tokens were written again, about $0.37. Answering within that time, or batching questions into one message, keeps the cache warm; when the task is done, a hand-off note and /clear is cheaper.",
+    "class": "LATER",
+    "doc_key": "A02",
+    "evidence": "27:40 idle > 5 min TTL",
+    "evidence_rows": [],
+    "explain": "A cache entry lives 5 minutes (or 1 hour, as the API reports for this session). After that, the next request re-writes the entire context. Batching questions or answering within the TTL avoids the cold write; a cold turn on a 400k context costs as much as ~20 warm ones.",
+    "family": "cache-expiry",
+    "fired_at_ms": 1793363447182,
+    "fix_prompt": null,
+    "foot": "a tip, nothing to type · goes away after three turns",
+    "headline": "Cache expired before turn 7 · 147k re-written ≈$0.37",
+    "name": "The cache expired",
+    "retires_on": "3 turns",
+    "rule": "A02",
+    "saving": "~147k once",
+    "since_turn": 7,
+    "window_turns": 3
+  },
+  "recent": [],
+  "schema": 2,
+  "session_mode": "interactive",
+  "snoozed": [],
+  "suppressed": []
+}

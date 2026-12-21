@@ -708,3 +708,11 @@ test('a NOW nudge taking the slot raises one toast per fire and at most one per 
   await settle();
   assert.equal($.ui.toasts.length, 2, JSON.stringify($.ui.toasts));
 });
+
+test('the context light shows a default threshold as an estimate, as the TUI does (#95)', () => {
+  // Fixture R at 2.1.353: ≈367k on a current 1M model (tests/pane/fixtures/coach-r353.json).
+  const raw = fixture<Raw>('coach-r353');
+  const text = flat(draw(build(raw, { coachLight: 'context' }), 72).rows);
+  assert.ok(text.includes('threshold ≈367k · ≈219k left'), text);
+  assert.ok(!text.includes('967k'), text);
+});

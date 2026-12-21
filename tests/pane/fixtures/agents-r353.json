@@ -1,0 +1,343 @@
+{
+  "agents": [
+    {
+      "cold_start": false,
+      "cost": {
+        "approx": true,
+        "metric_id": "agent_cost",
+        "source": "priced",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "depth": 0,
+      "description": "",
+      "elapsed": {
+        "approx": false,
+        "metric_id": "agent_state",
+        "unit": "ms",
+        "value": 162649
+      },
+      "fork_context_messages": null,
+      "id": "a9a97bcd05f9713df",
+      "inherited_context": null,
+      "launched_turn": 1,
+      "model": "claude-sonnet-5-5",
+      "returned_tokens": {
+        "approx": true,
+        "metric_id": "agent_returned",
+        "unit": "tokens",
+        "value": 37
+      },
+      "state": "done",
+      "status": {
+        "approx": false,
+        "metric_id": "agent_status",
+        "unit": "enum",
+        "value": "completed"
+      },
+      "tokens": {
+        "approx": false,
+        "metric_id": "agent_tokens",
+        "unit": "tokens",
+        "value": 0
+      },
+      "type": "agent1",
+      "waste": null,
+      "workflow": null
+    },
+    {
+      "cold_start": false,
+      "cost": {
+        "approx": true,
+        "metric_id": "agent_cost",
+        "source": "priced",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "depth": 0,
+      "description": "",
+      "elapsed": {
+        "approx": false,
+        "metric_id": "agent_state",
+        "unit": "ms",
+        "value": 123718
+      },
+      "fork_context_messages": null,
+      "id": "aaee8a2cc7125357c",
+      "inherited_context": null,
+      "launched_turn": 1,
+      "model": "claude-sonnet-5-5",
+      "returned_tokens": {
+        "approx": true,
+        "metric_id": "agent_returned",
+        "unit": "tokens",
+        "value": 37
+      },
+      "state": "done",
+      "status": {
+        "approx": false,
+        "metric_id": "agent_status",
+        "unit": "enum",
+        "value": "completed"
+      },
+      "tokens": {
+        "approx": false,
+        "metric_id": "agent_tokens",
+        "unit": "tokens",
+        "value": 0
+      },
+      "type": "agent2",
+      "waste": null,
+      "workflow": null
+    },
+    {
+      "cold_start": false,
+      "cost": {
+        "approx": true,
+        "metric_id": "agent_cost",
+        "source": "priced",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "depth": 0,
+      "description": "",
+      "elapsed": {
+        "approx": false,
+        "metric_id": "agent_state",
+        "unit": "ms",
+        "value": 212920
+      },
+      "fork_context_messages": null,
+      "id": "ab924de763a3d3db9",
+      "inherited_context": null,
+      "launched_turn": 1,
+      "model": "claude-sonnet-5-5",
+      "returned_tokens": {
+        "approx": true,
+        "metric_id": "agent_returned",
+        "unit": "tokens",
+        "value": 37
+      },
+      "state": "done",
+      "status": {
+        "approx": false,
+        "metric_id": "agent_status",
+        "unit": "enum",
+        "value": "completed"
+      },
+      "tokens": {
+        "approx": false,
+        "metric_id": "agent_tokens",
+        "unit": "tokens",
+        "value": 0
+      },
+      "type": "agent1",
+      "waste": null,
+      "workflow": null
+    },
+    {
+      "cold_start": false,
+      "cost": {
+        "approx": true,
+        "metric_id": "agent_cost",
+        "source": "priced",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "depth": 0,
+      "description": "",
+      "elapsed": {
+        "approx": false,
+        "metric_id": "agent_state",
+        "unit": "ms",
+        "value": 147395
+      },
+      "fork_context_messages": null,
+      "id": "ac24abf86eb38baa9",
+      "inherited_context": null,
+      "launched_turn": 1,
+      "model": "claude-sonnet-5-5",
+      "returned_tokens": {
+        "approx": true,
+        "metric_id": "agent_returned",
+        "unit": "tokens",
+        "value": 37
+      },
+      "state": "done",
+      "status": {
+        "approx": false,
+        "metric_id": "agent_status",
+        "unit": "enum",
+        "value": "completed"
+      },
+      "tokens": {
+        "approx": false,
+        "metric_id": "agent_tokens",
+        "unit": "tokens",
+        "value": 0
+      },
+      "type": "agent1",
+      "waste": null,
+      "workflow": null
+    },
+    {
+      "cold_start": false,
+      "cost": {
+        "approx": true,
+        "metric_id": "agent_cost",
+        "source": "priced",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "depth": 0,
+      "description": "",
+      "elapsed": {
+        "approx": false,
+        "metric_id": "agent_state",
+        "unit": "ms",
+        "value": 113728
+      },
+      "fork_context_messages": null,
+      "id": "ae03de1869c946c3c",
+      "inherited_context": null,
+      "launched_turn": 1,
+      "model": "claude-sonnet-5-5",
+      "returned_tokens": {
+        "approx": true,
+        "metric_id": "agent_returned",
+        "unit": "tokens",
+        "value": 37
+      },
+      "state": "done",
+      "status": {
+        "approx": false,
+        "metric_id": "agent_status",
+        "unit": "enum",
+        "value": "completed"
+      },
+      "tokens": {
+        "approx": false,
+        "metric_id": "agent_tokens",
+        "unit": "tokens",
+        "value": 0
+      },
+      "type": "agent3",
+      "waste": null,
+      "workflow": null
+    },
+    {
+      "cold_start": false,
+      "cost": {
+        "approx": true,
+        "metric_id": "agent_cost",
+        "source": "priced",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "depth": 0,
+      "description": "",
+      "elapsed": {
+        "approx": false,
+        "metric_id": "agent_state",
+        "unit": "ms",
+        "value": 63694
+      },
+      "fork_context_messages": null,
+      "id": "ae1e9d38fc6e4dc1d",
+      "inherited_context": null,
+      "launched_turn": 1,
+      "model": "claude-sonnet-5-5",
+      "returned_tokens": {
+        "approx": true,
+        "metric_id": "agent_returned",
+        "unit": "tokens",
+        "value": 37
+      },
+      "state": "done",
+      "status": {
+        "approx": false,
+        "metric_id": "agent_status",
+        "unit": "enum",
+        "value": "completed"
+      },
+      "tokens": {
+        "approx": false,
+        "metric_id": "agent_tokens",
+        "unit": "tokens",
+        "value": 0
+      },
+      "type": "general-purpose",
+      "waste": null,
+      "workflow": null
+    }
+  ],
+  "depth": 0,
+  "limits": null,
+  "mcp": {
+    "hint": "no live process (fixture)",
+    "source": "missing"
+  },
+  "mcp_failed": [],
+  "mcp_needs_auth": [],
+  "tasks": [],
+  "teammates": [],
+  "tool_search_loads": {
+    "builtin": 4
+  },
+  "totals": {
+    "classified": 0,
+    "cold_start_usd": {
+      "approx": true,
+      "metric_id": "agents_cold_starts",
+      "unit": "USD",
+      "value": 0.0
+    },
+    "cold_starts": {
+      "approx": false,
+      "metric_id": "agents_cold_starts",
+      "unit": "count",
+      "value": 0
+    },
+    "cost": {
+      "approx": true,
+      "metric_id": "agents_cost",
+      "source": "priced",
+      "unit": "USD",
+      "value": 0.0
+    },
+    "returned_ratio": null,
+    "waste": {
+      "approx": true,
+      "metric_id": "agents_waste",
+      "unit": "USD",
+      "value": 0.0
+    },
+    "waste_by_reason": {
+      "failed": {
+        "approx": true,
+        "metric_id": "agents_waste",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "idle": {
+        "approx": true,
+        "metric_id": "agents_waste",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "killed": {
+        "approx": true,
+        "metric_id": "agents_waste",
+        "unit": "USD",
+        "value": 0.0
+      },
+      "no_ret": {
+        "approx": true,
+        "metric_id": "agents_waste",
+        "unit": "USD",
+        "value": 0.0
+      }
+    }
+  },
+  "workflows": []
+}

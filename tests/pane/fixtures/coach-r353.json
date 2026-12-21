@@ -1,0 +1,132 @@
+{
+  "agents": "agents 6 run · 0%",
+  "exposed": true,
+  "footer": "spent so far ≈$2.20 at API prices",
+  "lights": [
+    {
+      "alt": "147k ▇▁▁▁▁▁▁▁▁▁ 15% · re-reads 147k/call",
+      "approx": true,
+      "figure": 15.0,
+      "glyph": "○",
+      "id": "context",
+      "level": "quiet",
+      "lines": [
+        "next 3c ≈$.06 · fresh ≈$.04",
+        "threshold ≈367k · ≈219k left · prefix 82k (56 %)"
+      ],
+      "number": "147k",
+      "source": "transcript",
+      "text": "147k ▇▁▁▁▁▁▁▁▁▁ 15% · ≈$.02/call",
+      "unit": "%"
+    },
+    {
+      "alt": null,
+      "approx": true,
+      "figure": 4.0,
+      "glyph": "○",
+      "id": "cache",
+      "level": "quiet",
+      "lines": [
+        "hit ratio 91 % · misses 1 (last +EnterWorktree +3 …)",
+        "TTL 5m (observed)",
+        "re-write if cold 147k ≈$.37"
+      ],
+      "number": "4:59",
+      "source": "transcript",
+      "text": "warm 4:59 (5m) ≈",
+      "unit": "m"
+    },
+    {
+      "alt": null,
+      "approx": false,
+      "figure": null,
+      "glyph": "○",
+      "id": "limits",
+      "level": "quiet",
+      "lines": [
+        "install the status line shim for the limits"
+      ],
+      "number": "—",
+      "source": "status line",
+      "text": "— no status line",
+      "unit": "%"
+    },
+    {
+      "alt": null,
+      "approx": false,
+      "figure": 6.0,
+      "glyph": "◐",
+      "id": "rework",
+      "level": "watch",
+      "lines": [
+        "no check yet this session",
+        "fails: Other 1",
+        "rewind 0 checkpoints this turn"
+      ],
+      "number": "6 unchecked",
+      "source": "transcript",
+      "text": "edits 6 ✓ none 137h08",
+      "unit": "unchecked"
+    }
+  ],
+  "lines": {
+    "l0": "○147k ≈$.02 · ○cache 4:59 · ○5h — · ◐edits 6 · ▸ batch your questions or answer within the TTL (5 …",
+    "l1": "○15% ○— ○4:59 ◐6 unchecked ▸",
+    "l2": "○○○◐"
+  },
+  "model": "claude-sonnet-5-5",
+  "next": null,
+  "next_row": "next     —",
+  "nudge": {
+    "acting": false,
+    "action_kind": "advice",
+    "action_text": "",
+    "actions": [
+      {
+        "kind": "read",
+        "label": "Got it",
+        "payload": ""
+      }
+    ],
+    "body": "You were away for 28 minutes before turn 7, longer than the cache's 5-minute lifetime, so 147k tokens were written again, about $0.37. Answering within that time, or batching questions into one message, keeps the cache warm; when the task is done, a hand-off note and /clear is cheaper.",
+    "class": "LATER",
+    "evidence": [
+      "27:40 idle > 5 min TTL"
+    ],
+    "explain": "A cache entry lives 5 minutes (or 1 hour, as the API reports for this session). After that, the next request re-writes the entire context. Batching questions or answering within the TTL avoids the cold write; a cold turn on a 400k context costs as much as ~20 warm ones.",
+    "family": "cache-expiry",
+    "fired_at_ms": 1793363447182,
+    "fix_prompt": null,
+    "foot": "a tip, nothing to type · goes away after three turns",
+    "headline": "Cache expired before turn 7 · 147k re-written ≈$0.37",
+    "id": "A02",
+    "line1": "▸ Cache expired before turn 7 · 147k re-written ≈$0…",
+    "line2": "  batch your questions or answer within the TTL (5 …",
+    "line3": "  LATER · since turn 7 · +0 queued",
+    "name": "The cache expired",
+    "queued": 0,
+    "retires_on": "3 turns",
+    "saving": "~147k once",
+    "since_turn": 7
+  },
+  "nudges_this_hour": 1,
+  "queued": 0,
+  "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
+  "recent": [],
+  "schema": 2,
+  "session": "session-r",
+  "session_mode": "interactive",
+  "snoozed": [],
+  "snoozed_row": "snoozed  —",
+  "start_line": null,
+  "state": {
+    "kind": "◆ WAITING",
+    "line": "◆ WAITING 0:00 · Claude asked, no reply yet",
+    "tokens": [
+      "0:00",
+      "Claude asked, no reply yet"
+    ]
+  },
+  "suppressed": [],
+  "turn": 7
+}

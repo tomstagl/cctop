@@ -10,6 +10,12 @@
 #   scripts/pane-fixtures.sh fixtures/session-w.jsonl w   # → <verb>-w.json (a completed workflow run)
 #   CCTOP_FAKE_NOW=$(cat fixtures/session-w-live.now) \
 #     scripts/pane-fixtures.sh fixtures/session-w-live.jsonl wlive   # → <verb>-wlive.json
+#   scripts/pane-fixtures.sh fixtures/session-r.jsonl r353 2.1.353   # → <verb>-r353.json
+#
+# A third argument reads a copy of the session with every `version` set to it
+# (the copy is thrown away): fixture R at 2.1.353 is a current 1M model on a
+# Claude Code whose default auto-compact window is 400K, so its threshold is
+# the estimate ≈367k (#95; src/load.rs `AtVersion` makes the same copy).
 #
 # Fixture W's live cut is read at its own clock (`session-w-live.now`, the
 # one the TUI's fixture-W snapshots use), so its dashboard carries the
@@ -24,6 +30,17 @@ session=${1:-fixtures/session-a.jsonl}
 suffix=${2:+-$2}
 out=tests/pane/fixtures
 mkdir -p "$out"
+if [[ -n "${3:-}" ]]; then
+  at=$(mktemp -d)
+  trap 'rm -rf "$at"' EXIT
+  python3 - "$session" "$at/$(basename "$session")" "$3" <<'EOF'
+import re, sys
+src, dst, version = sys.argv[1:]
+text = open(src).read()
+open(dst, "w").write(re.sub(r'"version":"[^"]*"', f'"version":"{version}"', text))
+EOF
+  session="$at/$(basename "$session")"
+fi
 for verb in summary dashboard overview tools files agents advice coach events; do
   cargo run -q -- query "$verb" --session "$session" > "$out/$verb$suffix.json"
   echo "$out/$verb$suffix.json"
