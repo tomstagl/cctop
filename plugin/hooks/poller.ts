@@ -446,7 +446,9 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         .now()
         .then((now) => {
           startedAt = now;
-          return active ? poller.tick() : undefined;
+          // A start paused at once (the pane was found hidden) runs no
+          // round: its resume runs the full one.
+          return active && !isPaused ? poller.tick() : undefined;
         })
         .catch((err: unknown) => $.ui.log(`cctop: poll failed: ${err instanceof Error ? err.message : String(err)}`));
     },

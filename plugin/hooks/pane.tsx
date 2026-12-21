@@ -217,6 +217,9 @@ function markHidden($: EngineInterface, by: 'render' | 'panes'): void {
     // `$.ui.panes()` saying so outranks a missing render: its "shown" again
     // resumes the pane even if Claude Code asks for no tree on the way back.
     if (by === 'panes' && model.hiddenBy !== 'panes') model = { ...model, hiddenBy: 'panes' };
+    // A poller started after the pane was found hidden (the binary answered
+    // late) pauses here at the latest, at the next heartbeat.
+    poller?.pause();
     return;
   }
   model = { ...reduce(model, { type: 'visibility', visibility: 'hidden' }), hiddenBy: by };
@@ -226,6 +229,14 @@ function markHidden($: EngineInterface, by: 'render' | 'panes'): void {
   }
   poller?.pause();
   updateMarker($);
+}
+
+// Starts the poller of an open pane; one already found hidden (the open
+// came before `cctop --version` answered) starts paused, and its showing
+// again resumes it.
+function startPoller(): void {
+  poller?.start();
+  if (model.visibility === 'hidden') poller?.pause();
 }
 
 // The pane is shown again: the poller runs one full round at once and its
@@ -1210,7 +1221,7 @@ function detectBinary($: EngineInterface): Promise<void> {
     )
     .then((binary) => {
       apply($, { type: 'binary', binary });
-      if (binary === 'present' && model.open) poller?.start();
+      if (binary === 'present' && model.open) startPoller();
     })
     .catch((err: unknown) => $.ui.log(`cctop: binary detection failed: ${String(err)}`));
 }
@@ -1455,7 +1466,7 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     // The id first, so a `/clear` since the last look does not wipe the
     // usage read next.
     await poller?.sync();
-    if (model.binary === 'present') poller?.start();
+    if (model.binary === 'present') startPoller();
     startHeartbeat($);
     followClock($);
     readUsage($);

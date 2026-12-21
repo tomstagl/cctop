@@ -249,3 +249,45 @@ test('the heartbeat stops with the pane', async () => {
   assert.equal(p.marker()?.open, false);
   assert.equal(p.$.clock.pending(), 0);
 });
+
+// The pane opened while /diff holds the dock, before `cctop --version`
+// answered: the open finds it hidden while no poller runs yet. The poller
+// the late answer starts must come up paused, and stay so, not run at full
+// cadence behind /diff.
+test('a pane hidden before the binary answered starts its poller paused', async () => {
+  let answer: (r: ProcessRunResult) => void = () => {};
+  const version = new Promise<ProcessRunResult>((resolve) => (answer = resolve));
+  const process: Record<string, ProcessRunResult | (() => Promise<ProcessRunResult>)> = { 'cctop --version': () => version, 'cctop query --help': ok(help(true)) };
+  for (const verb of QUERY_FIXTURES) process[`cctop query ${verb} --session ${SESSION} --surface pane`] = ok(JSON.stringify(fixture(verb)));
+  for (const verbs of [VERBS, VERBS.filter((v) => v !== 'advice'), ['summary', 'coach']]) process[roundKey(verbs)] = roundAnswer(verbs);
+  const $ = fakeEngine({ now: T0, env: { HOME: '/home/user' }, process });
+  const surface: FakeSurface = { columns: 160, bodyColumns: 72, hidden: true };
+  const { on, dispatch } = fakeOn($, { surface });
+  register(on, {});
+  await dispatch('session.start', { cwd: '/home/user/project', surface: 'terminal', isInteractive: true }, () => ({ cwd: '/home/user/project' }));
+  await settle();
+  const opened = dispatch('command.run', { command: 'cctop-pane', args: 'tools', origin: 'person' });
+  for (let i = 0; i < 3; i++) {
+    $.clock.tick(500);
+    await settle();
+  }
+  await opened;
+  const queries = () => $.process.calls.filter((argv) => argv[1] === 'query' && argv[2] !== '--help' && argv[2] !== 'config').length;
+  const before = queries();
+  answer(ok('cctop 0.12.0\n'));
+  await settle();
+  await settle();
+  for (let i = 0; i < 120; i++) {
+    $.clock.tick(1000);
+    await settle();
+  }
+  assert.equal(JSON.parse($.fs.files.get(MARKER) ?? 'null')?.visibility, 'hidden');
+  assert.equal(queries() - before, 0, 'no round while hidden');
+  // Shown again: the heartbeat finds it shown, and a full round runs.
+  surface.hidden = false;
+  for (let i = 0; i < HEARTBEAT_MS / 1000 + 1; i++) {
+    $.clock.tick(1000);
+    await settle();
+  }
+  assert.ok(queries() - before >= 1, 'polls once shown again');
+});
