@@ -1027,6 +1027,26 @@ hooks are off or before its module is accepted.
     minute were byte-identical. The build before #72 differed in every pair.
     What iTerm2 draws is still a person's check.
 
+63. **A hidden pane rests; a closed one is closed** (#73).
+    Setup: iTerm2, a live session idle after a turn, `/cctop-pane` open,
+    Activity Monitor filtered on `cctop`. `/diff` for 2 minutes, then `/diff`
+    again. Then `/cctop-pane close` for 2 minutes, and `/cctop-pane` again.
+    Expected: while hidden, no `cctop` process starts (one after a turn ends,
+    if you run one); `!cctop pane status` says the pane is open and hidden,
+    and `cctop split` refuses. On the second `/diff` the pane shows current
+    figures within a second or two. While closed, no `cctop` process, and
+    `cctop pane status` says closed. Reopened, it is current at once.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-21, Claude Code 2.1.354: `scripts/pane_e2e.py
+    hidden --seconds 60` (tmux, fixture A): 0 queries in 60 s behind /diff,
+    the marker open and hidden with an 8 s old heartbeat, a full round 0.2 s
+    after the second /diff; the build before #73 ran 6 rounds in the 60 s and
+    its full round came 10.1 s after. `pane_e2e.py quiet --seconds 60`: 0
+    bytes to the pane's side and 1 render in 60 s idle, against 13 renders
+    before #73. What iTerm2 and Activity Monitor show is still a person's
+    check.
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

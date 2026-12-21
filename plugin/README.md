@@ -119,6 +119,17 @@ useful with nothing installed; once the `cctop` binary is found, the rest
 (the lights, the nudge, tool timings, files, agents, the Advisor) is filled in
 from `cctop query`.
 
+The pane does no work nobody sees. It runs one `cctop query round` every 2 s
+while a turn runs and every 10 s while idle, waiting longer after a slow round
+(four times its length, at most a minute); an answer that did not change is
+not drawn again, and ages it prints itself read whole minutes while idle, like
+the binary's. The engine's figures come with Claude Code's own measure events
+and one read per main step, not on a timer. Hidden (behind `/diff`, behind
+another pane's tab, or not placed) it stops polling: one round of the coach
+and the summary when a turn ends, so toasts and notifications still come, and
+a full round the moment it is shown again. Its marker keeps a 10 s heartbeat
+all the while, so `cctop split` and `cctop pane status` see it open.
+
 Every open answers with where the pane went, so the state is never a guess:
 
 | reply | meaning |
@@ -126,7 +137,7 @@ Every open answers with where the pane went, so the state is never a guess:
 | `cctop pane docked beside the transcript (71 columns): …` | in the side dock |
 | `cctop pane drawn above the prompt: the terminal is 100 columns wide, 110 or more dock it …` | inline, terminal too narrow |
 | `cctop pane drawn above the prompt: /tui fullscreen docks it …` | inline, classic renderer |
-| `cctop pane is open but not shown: the /diff panel holds the side dock. Run /diff …` | hidden behind the diff panel |
+| `cctop pane is open but not shown: the /diff panel holds the side dock. Run /diff …` | hidden behind the diff panel (it stops polling until shown) |
 
 ### `/clear` and the session id
 
@@ -242,7 +253,8 @@ the pane raises a native notification, through the channel your
 
 Notifications are sent only while the pane is open (`/cctop-pane`): both
 moments are read by the pane's own polls (the coach and the usage read),
-which stop while it is closed, and a reset is not announced after you quit
+which stop while it is closed (while it is hidden, the coach is read when a
+turn ends and the usage comes with Claude Code's measure events), and a reset is not announced after you quit
 Claude Code. A reset booked while the pane was open still fires after you
 close it. A terminal (iTerm2,
 kitty, Ghostty, the bell) raises a notification the moment it is sent and

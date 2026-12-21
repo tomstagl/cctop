@@ -221,6 +221,17 @@ columns with the diff panel open:
 The engine emits no event for this. There is also no way for a plugin to read
 `replTab`; the only observable is whether renders arrive.
 
+Read on 2.1.354 (the e2e harness, 140 columns, fullscreen; issue #73): with
+the diff panel open the dock shows two tabs, `cctop  Diff`, and
+`$.ui.panes()` answers `{"id":"cctop","isShown":false,"isPlaced":true}` for
+as long as the diff shows, then `isShown: true` again within 3 s of the
+second `/diff`. So a plugin can read it after all, by asking `panes()` on its
+own timer (the pane does every 10 s). A render came 10 ms after the second
+`/diff`; an invalidate had been pending for 1.3 s then, so whether the engine
+draws a returning pane with nothing pending is not shown. A pane that stops
+invalidating while hidden should therefore not rely on a render to learn it
+is back.
+
 ### 5.5 Hotkeys: only the band above the prompt
 
 `Button.hotkey` (one digit or lowercase letter) is honoured by exactly one
