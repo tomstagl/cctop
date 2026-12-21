@@ -564,6 +564,10 @@ pub struct State {
     /// `now_ms` is the clock even for a dead session (`CCTOP_FAKE_NOW`):
     /// renders of a fixture at a chosen moment.
     pub clock_override: bool,
+    /// The clock `set_clock` settled: the `now_ms` it was settled for and the
+    /// clock shown (src/clock.rs). Read only while `now_ms` is unchanged, so a
+    /// direct write to `now_ms` reads the exact clock.
+    pub shown_clock: Option<(i64, i64)>,
     /// Footer replacement: message and the epoch ms it expires.
     pub toast: Option<(String, i64)>,
     /// Updates are buffered, not applied.
@@ -2009,7 +2013,11 @@ impl State {
     /// otherwise from the last API call plus the observed TTL, marked `≈`.
     /// `None` before the first call.
     pub fn cache_clock(&self) -> Option<CacheClock> {
-        let now = self.clock_ms();
+        self.cache_clock_at(self.clock_ms())
+    }
+
+    /// [`State::cache_clock`] at a given clock.
+    pub fn cache_clock_at(&self, now: i64) -> Option<CacheClock> {
         let last_call = self.last_api_call_ms();
         let fresh =
             self.cache.from_shim && last_call.is_none_or(|c| self.cache.sample_at_ms + 2_000 >= c);
@@ -2032,6 +2040,23 @@ impl State {
             remaining_ms: (last + self.cache_ttl_ms() - now).max(0),
             approx: true,
         })
+    }
+
+    /// The epoch ms [`State::cache_clock_at`] counts down to: `None` before
+    /// the first call or when a fresh status line reports the cache cold.
+    pub fn cache_expires_at_ms(&self) -> Option<i64> {
+        let last_call = self.last_api_call_ms();
+        let fresh =
+            self.cache.from_shim && last_call.is_none_or(|c| self.cache.sample_at_ms + 2_000 >= c);
+        if fresh {
+            if !self.cache.warm {
+                return None;
+            }
+            if let Some(exp) = self.cache.expires_at_ms {
+                return Some(exp);
+            }
+        }
+        Some(last_call? + self.cache_ttl_ms())
     }
 
     /// Whether the prompt cache is warm right now, with the `≈` flag.
@@ -2104,12 +2129,56 @@ impl State {
         self.console_body.unwrap_or(crate::dashboard::EVENTS_BODY)
     }
 
-    /// "Now" for elapsed-time arithmetic: frozen at the end for dead sessions.
-    pub fn clock_ms(&self) -> i64 {
-        if self.session.alive || self.clock_override {
+    /// Set the wall clock and settle the clock the surfaces show on the
+    /// step grid of `crate::clock::step_ms`. Production sets the clock only
+    /// through this.
+    pub fn set_clock(&mut self, now_ms: i64) {
+        self.now_ms = now_ms;
+        self.shown_clock = None;
+        let exact = self.exact_clock_ms();
+        let shown = match crate::clock::step_ms(self) {
+            Some(step) => crate::clock::floor(exact, step),
+            None => exact,
+        };
+        self.shown_clock = Some((now_ms, shown));
+    }
+
+    /// Whether the clock moves: a live session, or a fixture read at a
+    /// chosen moment (`clock_override`).
+    pub fn clock_moves(&self) -> bool {
+        self.session.alive || self.clock_override
+    }
+
+    /// The exact "now": `now_ms`, frozen at the end for dead sessions.
+    pub fn exact_clock_ms(&self) -> i64 {
+        if self.clock_moves() {
             self.now_ms
         } else {
             self.session.ended_at_ms.unwrap_or(self.now_ms)
+        }
+    }
+
+    /// Whether `set_clock` settled the clock for the current `now_ms`.
+    fn settled(&self) -> Option<i64> {
+        self.shown_clock
+            .filter(|(at, _)| *at == self.now_ms)
+            .map(|(_, shown)| shown)
+    }
+
+    /// "Now" for elapsed-time arithmetic: the shown clock `set_clock`
+    /// settled (src/clock.rs), else the exact clock.
+    pub fn clock_ms(&self) -> i64 {
+        self.settled().unwrap_or_else(|| self.exact_clock_ms())
+    }
+
+    /// "Now" for charts and rates: the clock floored to a whole minute once
+    /// settled and moving, so they never move faster than a minute.
+    pub fn minute_ms(&self) -> i64 {
+        let exact = self.exact_clock_ms();
+        if self.settled().is_some() && self.clock_moves() {
+            crate::clock::floor(exact, crate::clock::MINUTE_MS)
+        } else {
+            exact
         }
     }
 
