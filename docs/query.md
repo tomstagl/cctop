@@ -39,6 +39,48 @@ An optional source that is not on disk is reported, never guessed:
 {"source": "missing", "hint": "run cctop install"}
 ```
 
+## The clock
+
+An answer changes only when the session's data changes or a clock step is
+due, so a reader that compares answers redraws only then (#72). One rule
+(`src/clock.rs`) sets the clock every age and countdown is read at:
+
+- **a minute** at a time while idle or while someone is waited for,
+- **a second** while the main session is busy (a turn runs, or the registry
+  says busy, and no one is waited for),
+- **a sixtieth of the TTL** (5 s) while a 5-minute prompt cache is warm,
+- never before the newest transcript line already read;
+- an ended session read without `CCTOP_FAKE_NOW` keeps its clock at its last line.
+
+Formatted texts keep their formats (`3:12`, `55m`, `4m ago`) and move only at
+these steps. Charts and rates move at most once a minute: the spend chart's
+axis and forecast end on the whole minute, `burn_rate` and `input_rate` are
+read at it. The cache bar (`overview` `charts[cache].bar`) counts down in
+sixtieths of its TTL, rounded up: 5 s for the 5-minute cache, a minute for
+the hour.
+
+`summary.clock` says which clock an answer was read at: `{now_ms, step_ms}`,
+`step_ms` `null` while the clock stands still. Beside the ages and
+countdowns that have a field of their own, an epoch-ms moment says what they
+count from or to, so a reader can tick them itself:
+
+| Verb | Field | Beside |
+|---|---|---|
+| `summary` | `current_turn_started_at_ms` | `current_turn_elapsed` |
+| `summary` | `cache.expires_at_ms` (`null` before the first call or when the status line says cold) | `cache.expires_in` |
+| `dashboard` | `header.started_at_ms`, `header.phase.started_at_ms` | `header.elapsed`, `header.phase.elapsed` |
+| `coach` | `state.since_ms` (waiting, silent or idle since; absent otherwise) | the state line's age |
+| `coach` | `lights[cache].until_ms` (while warm; absent on the other lights) | the cache light's countdown |
+| `overview` | `charts[cache].until_ms` (while its bar is drawn) | `note`, `bar` |
+| `agents` | `agents[].started_at_ms`, `teammates[].started_at_ms` | `elapsed` |
+| `ledger` | `started_at_ms` (already there) | `duration` |
+
+Prose that contains an age (dashboard cells, bodies and act line, coach
+lights and nudge, advice) has no moment of its own. `FIELDS` in
+`src/clock.rs` names every field that moves with the clock;
+`tests/clock_steps.rs` fails when any other field of any verb differs
+between two answers 10 s apart.
+
 ## Subcommands
 
 | What | Returns |

@@ -6,7 +6,7 @@ counterpart prints, so `docs/query.md` describes the shapes.
 
 | Tool | Equivalent |
 |---|---|
-| `cctop_summary` | `cctop query summary` |
+| `cctop_summary` | `cctop query summary`, with `clock` and the epoch moments beside its ages ([the clock](query.md#the-clock)) |
 | `cctop_ledger` (`last`) | `cctop query ledger --last N` |
 | `cctop_tools` | `cctop query tools` |
 | `cctop_agents` | `cctop query agents` |

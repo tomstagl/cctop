@@ -1011,6 +1011,20 @@ hooks are off or before its module is accepted.
     from 2.1.334. Logged out the same build names 1M. The pane, the TUI and
     `/autocompact 1M` above are still a person's check.
 
+62. **An idle pane sends nothing between minutes** (#72).
+    Setup: iTerm2, a live session idle after a turn on a 1 h cache,
+    `/cctop-pane` open on the Overview, for 3 minutes. Then a session on a
+    5 m cache, idle after a turn, until the cache is cold.
+    Expected: the screen changes once per wall-clock minute, not every 10 s;
+    with the 5 m cache the countdown moves in 5-second steps until it is
+    cold.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-21: `scripts/pane_e2e.py steady` (tmux, fixture
+    A as a live session, 100 s) kept 11 answers; the 6 pairs asked inside one
+    minute were byte-identical. The build before #72 differed in every pair.
+    What iTerm2 draws is still a person's check.
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
