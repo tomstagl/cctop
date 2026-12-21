@@ -142,6 +142,7 @@ expression: "serde_json::to_string_pretty(&summary(&s)).unwrap()"
     }
   },
   "clock": {
+    "from_ms": 1787825847564,
     "now_ms": 1787825847564,
     "step_ms": null
   },

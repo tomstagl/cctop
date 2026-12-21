@@ -60,7 +60,7 @@
       "id": "rework",
       "level": "watch",
       "lines": [
-        "last check `python3 - lorem_i lorem…` ok 25m ago",
+        "last check `python3 - lorem_i lorem…` ok 26m ago",
         "fails: Denied 4 · Other 2",
         "rewind 0 checkpoints this turn"
       ],
@@ -115,25 +115,25 @@
         "payload": ""
       }
     ],
-    "body": "Claude asked a question 3 minutes ago, and nothing moves until you answer. A one-word reply is enough; /btw asks a side question first if you need a detail.",
+    "body": "Claude asked a question 4 minutes ago, and nothing moves until you answer. A one-word reply is enough; /btw asks a side question first if you need a detail.",
     "class": "NOW",
     "evidence": [
       "or /btw <question> if you need a detail first"
     ],
     "explain": "When Claude asks a question, waits on a permission dialog, or ends the turn with a question, nothing happens until you answer — and the cache entry holding the context keeps expiring on its clock. A one-word reply within the warm window keeps the whole context at the cache-read price; a reply after the entry died re-writes it all.",
     "family": "waiting",
-    "fired_at_ms": 1789397580000,
+    "fired_at_ms": 1789397627982,
     "fix_prompt": null,
     "foot": "goes away when you reply",
-    "headline": "◆ WAITING 3:12 · Claude asked a question",
+    "headline": "◆ WAITING 4:00 · Claude asked a question",
     "id": "A41",
-    "line1": "▸ ◆ WAITING 3:12 · Claude asked a question",
+    "line1": "▸ ◆ WAITING 4:00 · Claude asked a question",
     "line2": "  reply now · a one-word answer unblocks the task",
     "line3": "  NOW · fired at call 1 · +3 queued (n)",
     "name": "Claude is waiting for you",
     "queued": 3,
     "retires_on": "your reply",
-    "saving": "~3:12/turn",
+    "saving": "~4:00/turn",
     "since_turn": 6
   },
   "nudges_this_hour": 1,
@@ -148,10 +148,10 @@
   "start_line": null,
   "state": {
     "kind": "◆ WAITING",
-    "line": "◆ WAITING 3:12 · Claude asked a question",
+    "line": "◆ WAITING 4:00 · Claude asked a question",
     "since_ms": 1789397387982,
     "tokens": [
-      "3:12",
+      "4:00",
       "Claude asked a question"
     ]
   },

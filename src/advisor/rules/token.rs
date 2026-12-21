@@ -3195,8 +3195,17 @@ impl Rule for ColdResume {
         let ended = state.agg.current_turn().is_some_and(|t| {
             t.duration_ms.is_some() || t.last_stop_reason.as_deref() == Some("end_turn")
         });
-        let primary =
-            ended && idle > state.cache_ttl_ms() && state.cache_warm().is_some_and(|(w, _)| !w);
+        // Idle past the TTL, or the cache ran out while the session sat
+        // idle: then the rule fires at the expiry the shown clock stops at
+        // (src/clock.rs), not a step later because the newest line came
+        // a moment after the last call.
+        let ran_out_idle = state
+            .cache_expires_at_ms()
+            .zip(state.last_line_at_ms)
+            .is_some_and(|(e, last)| last <= e && e <= now);
+        let primary = ended
+            && (idle > state.cache_ttl_ms() || ran_out_idle)
+            && state.cache_warm().is_some_and(|(w, _)| !w);
         let secondary = state
             .session
             .resume
@@ -3456,6 +3465,21 @@ mod phase5_tests {
         small.apply(&prompt("2026-01-01T10:00:00Z"));
         small.apply(&response("m1", "2026-01-01T10:00:05Z", 2, 0, 50_000));
         assert!(LoopArmed.evaluate(&small).is_none());
+    }
+
+    /// The shown clock reads cold from the expiry on (src/clock.rs): the
+    /// rule fires there too, not a minute later because the last line came
+    /// a second after the last call.
+    #[test]
+    fn a30_fires_when_the_cache_expires() {
+        let mut s = a30_idle();
+        let expiry = s.cache_expires_at_ms().unwrap();
+        assert!(s.last_line_at_ms.unwrap() > s.last_api_call_ms().unwrap());
+        s.set_clock(expiry - 1_000);
+        assert!(ColdResume.evaluate(&s).is_none(), "still warm");
+        s.set_clock(expiry + 2_000);
+        assert_eq!(s.clock_ms(), expiry);
+        assert!(ColdResume.evaluate(&s).is_some(), "cold at the expiry");
     }
 
     #[test]

@@ -2,7 +2,9 @@
 //!
 //! Every verb of `cctop query round`, for every fixture at moments that are
 //! idle, busy, waiting, on a warm 5-minute cache and a cold one, is asked at
-//! two clocks 10 s apart: once inside a wall-clock minute, once across one.
+//! two clocks 10 s apart: once inside a minute of the shown clock (whose
+//! minutes count from the latest change, `summary.clock.from_ms`), once
+//! across one.
 //! A difference is allowed only in a field `cctop::clock::FIELDS` names, and
 //! inside a minute only in one that moves with the shown clock or the cache
 //! countdown. Every chart spec holds between the steps.
@@ -115,10 +117,15 @@ fn moments() -> Vec<Moment> {
 
 /// `cctop query round` over every verb at `clock`, as bytes.
 fn round(m: &Moment, clock: i64) -> Vec<u8> {
+    round_of(m, clock, VERBS)
+}
+
+/// `cctop query round` over `verbs` at `clock`, as bytes.
+fn round_of(m: &Moment, clock: i64, verbs: &str) -> Vec<u8> {
     let home = Home::new();
     let mut c = Command::new(env!("CARGO_BIN_EXE_cctop"));
     c.current_dir(root())
-        .args(["query", "round", "--verbs", VERBS, "--session", &m.fixture])
+        .args(["query", "round", "--verbs", verbs, "--session", &m.fixture])
         .env("HOME", &home.0)
         .env_remove("CCTOP_HOME")
         .env("CCTOP_FAKE_NOW", clock.to_string());
@@ -135,10 +142,18 @@ fn round(m: &Moment, clock: i64) -> Vec<u8> {
     out.stdout
 }
 
-/// The two clocks of a pair: `inside` a minute (a whole minute plus 20 s and
-/// 10 s later) or `across` one (plus 55 s and 10 s later).
-fn clocks(base: i64, across: bool) -> (i64, i64) {
-    let start = clock::floor(base, clock::MINUTE_MS) + if across { 115_000 } else { 80_000 };
+/// The moment the shown clock's steps count from at `m`'s own time.
+fn from_ms(m: &Moment) -> Option<i64> {
+    let v: Value = serde_json::from_slice(&round_of(m, m.base, "summary")).unwrap();
+    v["answers"]["summary"]["clock"]["from_ms"].as_i64()
+}
+
+/// The two clocks of a pair: `inside` a minute of the shown clock (a whole
+/// minute from `from` plus 20 s and 10 s later) or `across` one (plus 55 s
+/// and 10 s later), a minute or two after `base`.
+fn clocks(base: i64, from: Option<i64>, across: bool) -> (i64, i64) {
+    let start =
+        clock::stepped(base, from, clock::MINUTE_MS) + if across { 115_000 } else { 80_000 };
     (start, start + 10_000)
 }
 
@@ -160,7 +175,7 @@ fn pairs(across: bool) -> Vec<Pair> {
                 .iter()
                 .map(|m| {
                     s.spawn(move || {
-                        let (c1, c2) = clocks(m.base, across);
+                        let (c1, c2) = clocks(m.base, from_ms(m), across);
                         let (b1, b2) = std::thread::scope(|s| {
                             let one = s.spawn(|| round(m, c1));
                             let two = s.spawn(|| round(m, c2));
@@ -323,9 +338,14 @@ fn answers_differ_only_in_clock_fields() {
                 .as_i64()
                 .unwrap();
             let step = step_of(json).unwrap();
+            let from = json["answers"]["summary"]["clock"]["from_ms"].as_i64();
+            assert!(
+                from.is_none_or(|f| f <= at),
+                "{m}: from {from:?} after {at}"
+            );
             assert_eq!(
                 shown,
-                clock::floor(at, step),
+                clock::stepped(at, from, step),
                 "{m}: the shown clock at {at}"
             );
         }

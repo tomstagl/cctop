@@ -106,7 +106,8 @@
     }
   },
   "clock": {
-    "now_ms": 1789233275000,
+    "from_ms": 1789228496241,
+    "now_ms": 1789233274241,
     "step_ms": 1000
   },
   "context": {
@@ -196,7 +197,7 @@
     "approx": false,
     "metric_id": "turn_elapsed",
     "unit": "ms",
-    "value": 5111433
+    "value": 5110674
   },
   "current_turn_started_at_ms": 1789228163567,
   "hooks_installed": false,

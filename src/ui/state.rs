@@ -34,6 +34,9 @@ pub struct SessionInfo {
     pub cwd: PathBuf,
     pub version: String,
     pub status: SessionStatus,
+    /// When the registry's `status` last changed (epoch ms): the shown clock
+    /// counts its steps from it (src/clock.rs).
+    pub status_since_ms: Option<i64>,
     pub started_at_ms: Option<i64>,
     /// False once the pid is gone; values freeze and the header shows ENDED.
     pub alive: bool,
@@ -185,6 +188,19 @@ pub struct ResumeInfo {
     pub at_ms: i64,
 }
 
+/// The clock the surfaces show, as `State::set_clock` settled it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownClock {
+    /// The `now_ms` and `lines_seen` it was settled for.
+    pub at: i64,
+    pub seen: usize,
+    /// The step it moves in and the moment its steps count from.
+    pub step: i64,
+    pub from: Option<i64>,
+    /// The clock shown.
+    pub shown: i64,
+}
+
 /// A background task Claude Code listed at turn end.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackgroundTask {
@@ -224,6 +240,7 @@ impl SessionInfo {
                 Status::Idle => SessionStatus::Idle,
                 Status::Other => SessionStatus::Unknown,
             },
+            status_since_ms: (s.status_updated_at > 0).then_some(s.status_updated_at as i64),
             started_at_ms: (s.started_at > 0).then_some(s.started_at as i64),
             alive: s.is_alive(),
             ..Default::default()
@@ -564,11 +581,11 @@ pub struct State {
     /// `now_ms` is the clock even for a dead session (`CCTOP_FAKE_NOW`):
     /// renders of a fixture at a chosen moment.
     pub clock_override: bool,
-    /// The clock `set_clock` settled: the `now_ms` and `lines_seen` it was
-    /// settled for and the clock shown (src/clock.rs). Read only while both
-    /// are unchanged, so a direct write to `now_ms`, or lines read since,
-    /// read the exact clock until it is settled again.
-    pub shown_clock: Option<(i64, usize, i64)>,
+    /// The clock `set_clock` settled (src/clock.rs). Read only while the
+    /// `now_ms` and `lines_seen` it was settled for are unchanged, so a
+    /// direct write to `now_ms`, or lines read since, read the exact clock
+    /// until it is settled again.
+    pub shown_clock: Option<ShownClock>,
     /// Footer replacement: message and the epoch ms it expires.
     pub toast: Option<(String, i64)>,
     /// Updates are buffered, not applied.
@@ -2131,8 +2148,9 @@ impl State {
     }
 
     /// Set the wall clock and settle the clock the surfaces show on the
-    /// step grid of `crate::clock::step_ms`. Production sets the clock only
-    /// through this.
+    /// step grid of `crate::clock::step_ms`, counted from the latest change
+    /// ([`State::clock_from_ms`]). Production sets the clock only through
+    /// this.
     pub fn set_clock(&mut self, now_ms: i64) {
         self.now_ms = now_ms;
         self.shown_clock = None;
@@ -2140,20 +2158,36 @@ impl State {
         // A clock that stands still is never settled: it is the session's
         // end, which the lines still to come can move.
         self.shown_clock = crate::clock::step_ms(self).map(|step| {
-            let shown = self.not_before_newest_line(crate::clock::floor(exact, step));
-            (now_ms, self.lines_seen, shown)
+            let from = self.clock_from_ms();
+            ShownClock {
+                at: now_ms,
+                seen: self.lines_seen,
+                step,
+                from,
+                shown: crate::clock::stepped(exact, from, step),
+            }
         });
     }
 
-    /// A floored clock, but never before the newest transcript line already
-    /// read (nor after the exact clock): an age or countdown never counts
-    /// from before data the surfaces show.
-    fn not_before_newest_line(&self, floored: i64) -> i64 {
+    /// The moment the shown clock counts its steps from: the latest of the
+    /// newest line, the start of a wait, the registry's last status change
+    /// and a cache expiry, among those not after the exact clock (the
+    /// newest line no later than it). So an age counts whole steps of its
+    /// own from the change that started it, and the clock never falls back
+    /// before a change already passed: an expired cache reads cold, a
+    /// running clock that turns coarse does not jump back.
+    pub fn clock_from_ms(&self) -> Option<i64> {
         let exact = self.exact_clock_ms();
-        match self.last_line_at_ms {
-            Some(newest) => floored.max(newest.min(exact)),
-            None => floored,
-        }
+        let passed = |t: Option<i64>| t.filter(|t| *t <= exact);
+        [
+            self.last_line_at_ms.map(|t| t.min(exact)),
+            passed(self.waiting_parts().and_then(|(_, since)| since)),
+            passed(self.session.status_since_ms),
+            passed(self.cache_expires_at_ms()),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
     }
 
     /// Whether the clock moves: a live session, or a fixture read at a
@@ -2173,27 +2207,26 @@ impl State {
 
     /// The shown clock, when `set_clock` settled it for the current `now_ms`
     /// and no line was read since.
-    fn settled(&self) -> Option<i64> {
+    fn settled(&self) -> Option<ShownClock> {
         self.shown_clock
-            .filter(|(at, seen, _)| *at == self.now_ms && *seen == self.lines_seen)
-            .map(|(_, _, shown)| shown)
+            .filter(|c| c.at == self.now_ms && c.seen == self.lines_seen)
     }
 
     /// "Now" for elapsed-time arithmetic: the shown clock `set_clock`
     /// settled (src/clock.rs), else the exact clock.
     pub fn clock_ms(&self) -> i64 {
-        self.settled().unwrap_or_else(|| self.exact_clock_ms())
+        self.settled()
+            .map_or_else(|| self.exact_clock_ms(), |c| c.shown)
     }
 
-    /// "Now" for charts and rates: the clock floored to a whole minute once
-    /// settled and moving (never before the newest line), so they move only
-    /// at a minute or with new data.
+    /// "Now" for charts and rates: once settled and moving, the clock in
+    /// whole minutes from the same moment as the shown clock, so they move
+    /// only at a minute or with new data.
     pub fn minute_ms(&self) -> i64 {
         let exact = self.exact_clock_ms();
-        if self.settled().is_some() {
-            self.not_before_newest_line(crate::clock::floor(exact, crate::clock::MINUTE_MS))
-        } else {
-            exact
+        match self.settled() {
+            Some(c) => crate::clock::stepped(exact, c.from, crate::clock::MINUTE_MS),
+            None => exact,
         }
     }
 
@@ -2802,35 +2835,31 @@ impl State {
 
     /// What the model is waiting on, if anything.
     pub fn waiting(&self) -> Option<Waiting> {
+        self.waiting_parts().map(|(kind, since)| Waiting {
+            kind,
+            since_ms: since.unwrap_or(self.clock_ms()),
+        })
+    }
+
+    /// [`State::waiting`]'s kind, and its start when one was recorded.
+    fn waiting_parts(&self) -> Option<(WaitingKind, Option<i64>)> {
         if self.session.permission_pending {
-            return Some(Waiting {
-                kind: WaitingKind::Permission,
-                since_ms: self
-                    .session
-                    .permission_waiting_since_ms
-                    .unwrap_or(self.clock_ms()),
-            });
+            return Some((
+                WaitingKind::Permission,
+                self.session.permission_waiting_since_ms,
+            ));
         }
         if let Some((_, since_ms)) = self.open_elicitation() {
-            return Some(Waiting {
-                kind: WaitingKind::Elicitation,
-                since_ms,
-            });
+            return Some((WaitingKind::Elicitation, Some(since_ms)));
         }
         if let Some(c) = self.tools.running() {
             if matches!(c.name.as_str(), "AskUserQuestion" | "ExitPlanMode") {
-                return Some(Waiting {
-                    kind: WaitingKind::Question,
-                    since_ms: c.started_at.unwrap_or(self.clock_ms()),
-                });
+                return Some((WaitingKind::Question, c.started_at));
             }
         }
         if let Some((kind, at)) = &self.session.notification {
             if matches!(kind.as_str(), "agent_needs_input" | "idle_prompt") {
-                return Some(Waiting {
-                    kind: WaitingKind::Notification,
-                    since_ms: *at,
-                });
+                return Some((WaitingKind::Notification, Some(*at)));
             }
         }
         let t = self.agg.current_turn()?;
@@ -2839,10 +2868,7 @@ impl State {
                 .last_at
                 .as_deref()
                 .and_then(crate::metrics::cost::parse_ts_ms)?;
-            return Some(Waiting {
-                kind: WaitingKind::Asked,
-                since_ms: at,
-            });
+            return Some((WaitingKind::Asked, Some(at)));
         }
         None
     }

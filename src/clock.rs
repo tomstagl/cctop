@@ -3,9 +3,12 @@
 //!
 //! The shown clock moves a minute at a time while idle, a second at a time
 //! while the main session is busy, and a sixtieth of the TTL (5 s) while a
-//! 5-minute prompt cache is warm. Charts and rates read the clock floored to
-//! the minute (`State::minute_ms`); the cache bar rounds its countdown up to
-//! a sixtieth of the TTL ([`countdown_ms`]). [`FIELDS`] names every answer
+//! 5-minute prompt cache is warm. Its steps count from the latest change
+//! (`State::clock_from_ms`: the newest line, the start of a wait, a status
+//! change, a cache expiry already passed), so an age reads whole steps of
+//! its own and the clock never falls back before a change. Charts and rates
+//! read the same clock in whole minutes (`State::minute_ms`); the cache bar
+//! rounds its countdown up to a sixtieth of the TTL ([`countdown_ms`]). [`FIELDS`] names every answer
 //! field that moves with the clock; `tests/clock_steps.rs` fails on any
 //! other field that does.
 
@@ -50,6 +53,7 @@ pub const FIELDS: &[Field] = &[
     Field { verb: "summary", path: "cache.warm.value", step: Step::Clock },
     Field { verb: "summary", path: "clock.now_ms", step: Step::Clock },
     Field { verb: "summary", path: "clock.step_ms", step: Step::Clock },
+    Field { verb: "summary", path: "clock.from_ms", step: Step::Clock },
     // summary: rates over the last 15 minutes, read at the minute.
     Field { verb: "summary", path: "burn_rate.value", step: Step::Minute },
     Field { verb: "summary", path: "input_rate.value", step: Step::Minute },
@@ -156,6 +160,15 @@ pub fn step_ms(state: &State) -> Option<i64> {
 /// `ms` floored to a multiple of `step` on the epoch grid.
 pub fn floor(ms: i64, step: i64) -> i64 {
     ms - ms.rem_euclid(step)
+}
+
+/// `exact` floored to whole steps counted from `from` (the epoch without
+/// one): the shown clock of `State::set_clock`.
+pub fn stepped(exact: i64, from: Option<i64>, step: i64) -> i64 {
+    match from {
+        Some(from) => from + floor(exact - from, step),
+        None => floor(exact, step),
+    }
 }
 
 /// The step a countdown of `ttl_ms` moves in.
@@ -304,12 +317,106 @@ mod tests {
         let mut s = idle();
         s.now_ms = T;
         assert_eq!(step_ms(&s), Some(MINUTE_MS));
+        // The latest change is the cache's expiry, five minutes after the
+        // answer: whole minutes count from it.
+        let expired = s.cache_expires_at_ms().unwrap();
+        let shown = expired + floor(T - expired, MINUTE_MS);
         s.set_clock(T);
-        assert_eq!(s.clock_ms(), 1_790_000_040_000);
+        assert_eq!(s.clock_ms(), shown);
         s.set_clock(T + 10_000);
-        assert_eq!(s.clock_ms(), 1_790_000_040_000);
-        s.set_clock(T + 60_000);
-        assert_eq!(s.clock_ms(), 1_790_000_100_000);
+        assert_eq!(s.clock_ms(), shown);
+        s.set_clock(shown + MINUTE_MS);
+        assert_eq!(s.clock_ms(), shown + MINUTE_MS);
+    }
+
+    /// An idle age counts whole minutes of its own: one minute after the
+    /// newest line it reads a minute, not the seconds to the wall clock's
+    /// last whole minute (#72 review).
+    #[test]
+    fn idle_counts_whole_minutes_from_the_newest_line() {
+        let (mut s, _) = cached(true);
+        let last = s.last_line_at_ms.unwrap();
+        for (plus, shown) in [
+            (5_000, 0),
+            (50_000, 0),
+            (65_000, 60_000),
+            (905_000, 900_000),
+        ] {
+            s.set_clock(last + plus);
+            assert_eq!(step_ms(&s), Some(MINUTE_MS));
+            assert_eq!(s.clock_ms() - last, shown, "+{plus} ms");
+            assert_eq!(s.minute_ms() - last, shown, "+{plus} ms");
+        }
+    }
+
+    /// A cache that just expired reads cold: the coarser step after the
+    /// expiry never floors the clock to before it (#72 review).
+    #[test]
+    fn the_shown_clock_never_falls_before_a_passed_cache_expiry() {
+        let (mut s, _) = cached(false);
+        let expiry = s.cache_expires_at_ms().unwrap();
+        s.set_clock(expiry - 3_000);
+        assert_eq!(step_ms(&s), Some(5_000));
+        assert_eq!(s.cache_warm(), Some((true, true)));
+        for plus in [0, 2_000, 10_000, 59_999] {
+            s.set_clock(expiry + plus);
+            assert_eq!(step_ms(&s), Some(MINUTE_MS), "+{plus} ms");
+            assert_eq!(s.clock_ms(), expiry, "+{plus} ms");
+            assert_eq!(s.cache_warm(), Some((false, true)), "+{plus} ms");
+        }
+        s.set_clock(expiry + 60_000);
+        assert_eq!(s.clock_ms(), expiry + 60_000);
+    }
+
+    /// The same on fixture R, whose 5-minute cache runs out after its last
+    /// line: the summary's countdown is 0 from the expiry on.
+    #[test]
+    fn fixture_r_reads_cold_from_its_expiry() {
+        let end = tests_support::line_ms("fixtures/session-r.jsonl", usize::MAX);
+        let expiry = tests_support::settled_at("fixtures/session-r.jsonl", usize::MAX, end)
+            .cache_expires_at_ms()
+            .unwrap();
+        assert!(expiry > end);
+        for plus in [2_000, 10_000] {
+            let s =
+                tests_support::settled_at("fixtures/session-r.jsonl", usize::MAX, expiry + plus);
+            assert!(s.clock_ms() >= expiry, "+{plus} ms");
+            assert_eq!(s.cache_clock().unwrap().remaining_ms, 0, "+{plus} ms");
+        }
+    }
+
+    /// A wait that starts with no new line (a permission hook) counts its
+    /// minutes from its start, and the clock does not fall back before it.
+    #[test]
+    fn a_wait_counts_whole_minutes_from_its_start() {
+        let mut s = running();
+        let since = T - 7_000;
+        s.session.permission_pending = true;
+        s.session.permission_waiting_since_ms = Some(since);
+        for (plus, shown) in [(0, 0), (30_000, 0), (61_000, 60_000), (125_000, 120_000)] {
+            s.set_clock(since + plus);
+            assert_eq!(s.clock_ms() - since, shown, "+{plus} ms");
+        }
+    }
+
+    /// The registry turning idle with no new line: the minutes count from
+    /// that change, not from a line read long before.
+    #[test]
+    fn a_status_change_starts_the_minutes() {
+        let mut s = idle();
+        s.session.alive = true;
+        s.clock_override = false;
+        s.session.status = crate::ui::state::SessionStatus::Idle;
+        let changed = T - 1_234;
+        s.session.status_since_ms = Some(changed);
+        s.set_clock(T);
+        assert_eq!(s.clock_ms(), changed);
+        s.set_clock(changed + 61_000);
+        assert_eq!(s.clock_ms(), changed + 60_000);
+        // A change not yet reached (a clock read before it) starts nothing.
+        s.session.status_since_ms = Some(T + 5_000);
+        s.set_clock(T);
+        assert!(s.clock_ms() <= T);
     }
 
     #[test]
@@ -345,9 +452,10 @@ mod tests {
     fn a_warm_five_minute_cache_moves_in_five_seconds() {
         let (mut s, t0) = cached(false);
         assert_eq!(s.cache_ttl_ms(), 300_000);
-        s.set_clock(t0 + 30_000);
+        let last = s.last_line_at_ms.unwrap();
+        s.set_clock(t0 + 32_000);
         assert_eq!(step_ms(&s), Some(5_000));
-        assert_eq!(s.clock_ms(), floor(t0 + 30_000, 5_000));
+        assert_eq!(s.clock_ms(), last + floor(t0 + 32_000 - last, 5_000));
         s.set_clock(t0 + 301_000);
         assert_eq!(step_ms(&s), Some(MINUTE_MS));
     }
@@ -425,10 +533,9 @@ mod tests {
         assert_eq!(s.clock_ms(), last);
         assert_eq!(s.minute_ms(), last);
         assert!(s.cache_clock().unwrap().remaining_ms <= s.cache_ttl_ms());
-        let next = floor(last, MINUTE_MS) + MINUTE_MS;
-        s.set_clock(next + 2_000);
-        assert_eq!(s.clock_ms(), next);
-        assert_eq!(s.minute_ms(), next);
+        s.set_clock(last + MINUTE_MS + 2_000);
+        assert_eq!(s.clock_ms(), last + MINUTE_MS);
+        assert_eq!(s.minute_ms(), last + MINUTE_MS);
         // Never ahead of the exact clock either (a point in time read
         // before its newest line).
         s.set_clock(t0 - 10_000);

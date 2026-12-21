@@ -22,7 +22,7 @@
     {
       "alt": null,
       "approx": true,
-      "figure": 56.0,
+      "figure": 55.0,
       "glyph": "○",
       "id": "cache",
       "level": "quiet",
@@ -31,9 +31,9 @@
         "TTL 1h (observed)",
         "re-write if cold 333k ≈$2.1"
       ],
-      "number": "56m",
+      "number": "55m",
       "source": "transcript",
-      "text": "warm 56m (1h) ≈",
+      "text": "warm 55m (1h) ≈",
       "unit": "m",
       "until_ms": 1789399913666
     },
@@ -60,7 +60,7 @@
       "id": "rework",
       "level": "quiet",
       "lines": [
-        "last check `python3 - lorem_i lorem…` ok 7m ago",
+        "last check `python3 - lorem_i lorem…` ok 8m ago",
         "fails: Other 2",
         "rewind 0 checkpoints this turn"
       ],
@@ -71,8 +71,8 @@
     }
   ],
   "lines": {
-    "l0": "●333k ≈$.18 · ○cache 56m · ○5h — · ○edits 1 · ▸ clean stop: /compact <focus>, or hand-off + /clear",
-    "l1": "●33% ○— ○56m ○1 unchecked ▸",
+    "l0": "●333k ≈$.18 · ○cache 55m · ○5h — · ○edits 1 · ▸ clean stop: /compact <focus>, or hand-off + /clear",
+    "l1": "●33% ○— ○55m ○1 unchecked ▸",
     "l2": "●○○○"
   },
   "model": "claude-opus-5",
@@ -117,7 +117,7 @@
     ],
     "explain": "Every API call re-reads the whole context at the cache-read price, and a turn is many calls. Past 300 k on a 1M window each call costs several times what it did at 100 k, so a clean stop (end_turn, nothing in the background) is the moment to /compact with a focus or to write a hand-off note and /clear. The projection uses this session's own calls per turn, never a constant.",
     "family": "context-reset",
-    "fired_at_ms": 1789396500000,
+    "fired_at_ms": 1789396553739,
     "fix_prompt": null,
     "foot": "goes away after a /compact or /clear",
     "headline": "ctx 333k → ≈$.18/call, ≈$6.3/turn (was ≈$2.2)",
@@ -143,11 +143,11 @@
   "start_line": null,
   "state": {
     "kind": "IDLE",
-    "line": "IDLE 3m · python3 - lor… ok 7m ago",
+    "line": "IDLE 4m · python3 - lor… ok 8m ago",
     "since_ms": 1789396313739,
     "tokens": [
-      "3m",
-      "python3 - lor… ok 7m ago"
+      "4m",
+      "python3 - lor… ok 8m ago"
     ]
   },
   "suppressed": [],

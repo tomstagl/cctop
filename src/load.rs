@@ -240,6 +240,7 @@ impl Session {
         let same = SessionInfo {
             name: info.name.clone(),
             status: info.status,
+            status_since_ms: info.status_since_ms,
             alive: info.alive,
             ..self.info.clone()
         };
@@ -254,6 +255,7 @@ impl Session {
         }
         self.told.session.name = info.name.clone();
         self.told.session.status = info.status;
+        self.told.session.status_since_ms = info.status_since_ms;
         self.told.session.alive = info.alive;
         true
     }

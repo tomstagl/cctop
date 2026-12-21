@@ -204,7 +204,11 @@ fn summary_object(state: &State) -> Value {
     });
     // The clock the ages above were read at (src/clock.rs) and the moment
     // the current turn's elapsed time counts from (#72).
-    v["clock"] = json!({"now_ms": state.clock_ms(), "step_ms": crate::clock::step_ms(state)});
+    v["clock"] = json!({
+        "now_ms": state.clock_ms(),
+        "step_ms": crate::clock::step_ms(state),
+        "from_ms": state.clock_from_ms(),
+    });
     v["current_turn_started_at_ms"] = current
         .and_then(|t| t.started_at.as_deref())
         .and_then(cost::parse_ts_ms)

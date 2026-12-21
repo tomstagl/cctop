@@ -1295,12 +1295,14 @@ mod tests {
     const MIN: i64 = crate::clock::MINUTE_MS;
 
     /// Fixture B at 214 lines runs a turn (the clock steps by the second);
-    /// the spend chart still holds within a minute and ends on it (#72).
+    /// the spend chart still holds within a minute and ends on it (#72),
+    /// a minute counted from the newest line like the shown clock's.
     #[test]
     fn the_spend_chart_holds_within_a_minute_while_a_turn_runs() {
         let b = "fixtures/session-b.jsonl";
-        let t = crate::clock::floor(line_ms(b, 214), MIN) + 80_000;
+        let t = line_ms(b, 214) + 80_000;
         let s = settled_at(b, 214, t);
+        assert_eq!(s.clock_from_ms(), Some(line_ms(b, 214)));
         assert_eq!(crate::clock::step_ms(&s), Some(1_000));
         let one = build(&s);
         let two = build(&settled_at(b, 214, t + 10_000));
@@ -1310,14 +1312,14 @@ mod tests {
             .as_deref()
             .and_then(parse_ts_ms)
             .unwrap();
-        let x = (crate::clock::floor(t, MIN) - t0) as f64 / 60_000.0;
+        let x = (line_ms(b, 214) + MIN - t0) as f64 / 60_000.0;
         assert_eq!(chart(&one, "spend").axis[0].x, x);
     }
 
     #[test]
     fn the_spend_chart_moves_at_the_minute() {
         let b = "fixtures/session-b.jsonl";
-        let t = crate::clock::floor(line_ms(b, 214), MIN) + 80_000;
+        let t = line_ms(b, 214) + 80_000;
         let one = build(&settled_at(b, 214, t));
         let two = build(&settled_at(b, 214, t + 40_000));
         let (one, two) = (chart(&one, "spend"), chart(&two, "spend"));
