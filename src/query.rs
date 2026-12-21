@@ -135,7 +135,7 @@ fn summary_object(state: &State) -> Value {
             "ratio": m(ctx.ratio(), "ratio", "context_size", !ctx.window_exact),
             "prefix": m(ctx.prefix, "tokens", "context_prefix", false),
             "velocity": m(ctx.velocity, "tokens/turn", "context_velocity", false),
-            "turns_until_compaction": ctx.turns_until_compaction().map(|n| m(n, "turns", "turns_until_compaction", !ctx.threshold_learned)),
+            "turns_until_compaction": ctx.turns_until_compaction().map(|n| m(n, "turns", "turns_until_compaction", !ctx.threshold_known())),
             "compactions": m(ctx.compactions.len(), "count", "compactions", false),
         },
         "tokens": {

@@ -3582,6 +3582,16 @@ mod tests {
         );
         assert!(!v.threshold_estimate());
         assert_eq!(s.reported_threshold(), Some(467_000));
+        // Claude Code's own figure: the turns until it are not "est" any
+        // more (the registry's est column), in the query and the TUI alike.
+        assert!(v.threshold_known());
+        let q = crate::query::answer(&s, "summary", 30).unwrap();
+        assert_eq!(
+            q["context"]["turns_until_compaction"]["approx"],
+            serde_json::json!(false),
+            "{}",
+            q["context"]
+        );
         // before the first call: not anchored, ignored
         let mut early = sp.clone();
         early.at_ms = 0;

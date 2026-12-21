@@ -181,7 +181,7 @@ impl Panel for Context {
                 fmt::tokens(velocity as u64)
             )));
             if let Some(n) = v.turns_until_compaction() {
-                let mark = if v.threshold_learned { "" } else { " est" };
+                let mark = if v.threshold_known() { "" } else { " est" };
                 trend.push(Span::raw(" → autocompact in "));
                 trend.push(Span::styled(
                     format!("~{} turns", n.ceil() as u64),

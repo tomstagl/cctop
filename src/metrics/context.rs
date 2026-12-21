@@ -118,6 +118,16 @@ impl ContextView {
         }
     }
 
+    /// The threshold is where Claude Code compacts, not cctop's reading of
+    /// a window: learned from an auto-compaction, or Claude Code's own
+    /// figure. The turns until it are an estimate otherwise.
+    pub fn threshold_known(&self) -> bool {
+        matches!(
+            self.threshold_source,
+            ThresholdSource::Learned | ThresholdSource::Reported
+        )
+    }
+
     /// Turns until autocompact at the current velocity; `None` when not filling.
     pub fn turns_until_compaction(&self) -> Option<f64> {
         let velocity = self.velocity.filter(|v| *v > 0.0)?;
