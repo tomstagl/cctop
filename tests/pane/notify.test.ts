@@ -215,6 +215,23 @@ test('a measure at 90 % while the pane is closed or never opened books no reset'
   assert.deepEqual(closed.$.ui.notifies, [], 'closed: nothing');
 });
 
+// A reset booked while the pane was open still fires after it is closed
+// (plugin/README.md), and a closed pane's measure takes nothing back: one
+// below 90 % in the same window cancels nothing.
+test('a reset booked while open still fires after close; a closed measure below 90 % cancels nothing', async () => {
+  const at = Date.UTC(2026, 8, 12, 15, 0, 0);
+  const { $, dispatch } = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
+  await turn(dispatch, $);
+  await dispatch('command.run', { command: 'cctop-pane', args: 'close', origin: { kind: 'composer' } });
+  await settle();
+  $.session.scripted.usage = rl(40, at);
+  await turn(dispatch, $);
+  assert.deepEqual($.ui.cancels, [], 'nothing taken back while closed');
+  $.clock.tick(4 * 3600_000);
+  await settle();
+  assert.equal($.ui.notifies.length, 1, JSON.stringify($.ui.notifies));
+});
+
 test('a fired reset is forgotten: the new window below 90 % takes nothing back', () => {
   const s = initialNotifyState();
   resetActions(s, [{ key: 'reset-5h', usedPct: 95, resetsAtMs: 5000 }], 0);
