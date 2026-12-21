@@ -545,6 +545,8 @@ pub struct State {
     pub autocompact: crate::metrics::context::AutocompactConfig,
     /// The allowlisted variables of the claude process (`—` when absent).
     pub claude_env: std::collections::BTreeMap<String, String>,
+    /// The claude process's `--autocompact` value, read with `claude_env`.
+    pub autocompact_flag: Option<String>,
     /// `permissions.allow` from settings, as written.
     pub allow_rules: Vec<String>,
     /// What `~/.claude/history.jsonl` says about this session and project
@@ -2992,7 +2994,8 @@ impl State {
         self.prefix
             .scan_plugins(&settings, catalog.as_ref(), claude_json.as_ref(), &model);
         if let Some(pid) = self.session.pid {
-            self.claude_env = crate::procenv::env_of(pid);
+            (self.claude_env, self.autocompact_flag) =
+                crate::procenv::env_and_flag(pid, "--autocompact");
         }
         // The project's files over the user's (managed settings are not
         // read); a missing file reads as `{}`, which sets nothing.
@@ -3004,14 +3007,10 @@ impl State {
             }
         };
         let (local, shared) = (project("settings.local.json"), project("settings.json"));
-        let flag = self
-            .session
-            .pid
-            .and_then(|p| crate::procenv::flag_of(p, "--autocompact"));
         self.autocompact = crate::metrics::context::AutocompactConfig::from_sources(
             &[&local, &shared, &settings],
             &self.claude_env,
-            flag.as_deref(),
+            self.autocompact_flag.as_deref(),
         );
         self.allow_rules = settings
             .get("permissions")

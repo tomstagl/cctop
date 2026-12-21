@@ -3,7 +3,7 @@
 //! source, reminders). Read from `ps eww` on macOS and `/proc/<pid>/environ`
 //! on Linux; only allowlisted keys are kept, and secrets are never read.
 //! Of the command line only the value after `--autocompact` is read
-//! ([`flag_of`]).
+//! ([`env_and_flag`]).
 
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -31,29 +31,6 @@ pub const PRESENCE_ONLY: &[&str] = &[
     "CLAUDE_CODE_USE_VERTEX",
 ];
 
-/// The allowlisted variables of a process: value, or `"<set>"` for the
-/// presence-only ones.
-pub fn env_of(pid: u32) -> BTreeMap<String, String> {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(bytes) = std::fs::read(format!("/proc/{pid}/environ")) {
-            return filter(
-                bytes
-                    .split(|b| *b == 0)
-                    .map(|s| String::from_utf8_lossy(s).into_owned()),
-            );
-        }
-    }
-    let Ok(out) = Command::new("ps")
-        .args(["eww", "-o", "command=", "-p", &pid.to_string()])
-        .output()
-    else {
-        return BTreeMap::new();
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    filter(text.split_whitespace().map(str::to_string))
-}
-
 /// The value of `flag` (`--x v` or `--x=v`; the last one wins) in a
 /// process's arguments; `None` when it is absent or has no value.
 pub fn flag_value(args: &[String], flag: &str) -> Option<String> {
@@ -72,28 +49,44 @@ pub fn flag_value(args: &[String], flag: &str) -> Option<String> {
     found.filter(|v| !v.is_empty())
 }
 
-/// The value of `flag` on the command line of process `pid`, from
-/// `/proc/<pid>/cmdline` on Linux and `ps -ww -o args=` elsewhere. Only that
-/// value leaves this function: the rest of the command line is dropped
-/// unread, because an argument can be a prompt (read-only, no prose).
-pub fn flag_of(pid: u32, flag: &str) -> Option<String> {
+/// The allowlisted variables of process `pid` (value, or `"<set>"` for the
+/// presence-only ones) and the value of `flag` on its command line. Linux
+/// reads `/proc/<pid>/environ` and `cmdline`; elsewhere one `ps eww`, whose
+/// line holds the arguments and then the environment. Only the flag's value
+/// leaves this function of the command line: the rest is dropped unread,
+/// because an argument can be a prompt (read-only, no prose).
+pub fn env_and_flag(pid: u32, flag: &str) -> (BTreeMap<String, String>, Option<String>) {
     #[cfg(target_os = "linux")]
     {
-        if let Ok(bytes) = std::fs::read(format!("/proc/{pid}/cmdline")) {
-            let args: Vec<String> = bytes
+        let split = |bytes: Vec<u8>| -> Vec<String> {
+            bytes
                 .split(|b| *b == 0)
                 .map(|s| String::from_utf8_lossy(s).into_owned())
-                .collect();
-            return flag_value(&args, flag);
+                .collect()
+        };
+        if let Ok(env) = std::fs::read(format!("/proc/{pid}/environ")) {
+            let args = std::fs::read(format!("/proc/{pid}/cmdline"))
+                .map(split)
+                .unwrap_or_default();
+            return (filter(split(env).into_iter()), flag_value(&args, flag));
         }
     }
-    let out = Command::new("ps")
-        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+    let Ok(out) = Command::new("ps")
+        .args(["eww", "-o", "command=", "-p", &pid.to_string()])
         .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let args: Vec<String> = text.split_whitespace().map(str::to_string).collect();
-    flag_value(&args, flag)
+    else {
+        return (BTreeMap::new(), None);
+    };
+    from_ps(&String::from_utf8_lossy(&out.stdout), flag)
+}
+
+/// [`env_and_flag`] from a `ps eww -o command=` line. Split on whitespace,
+/// so a value with spaces is not read whole (a size has none); a "value"
+/// with `=` is the first variable, not the flag's.
+pub fn from_ps(line: &str, flag: &str) -> (BTreeMap<String, String>, Option<String>) {
+    let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+    let value = flag_value(&words, flag).filter(|v| !v.contains('='));
+    (filter(words.into_iter()), value)
 }
 
 /// Keep only the allowlisted `KEY=VALUE` pairs.
@@ -135,7 +128,27 @@ mod tests {
         assert!(!env.contains_key("HOME"));
         assert_eq!(env.len(), 2);
         // Our own process: the call works and returns only allowlisted keys.
-        let own = env_of(std::process::id());
+        let (own, _) = env_and_flag(std::process::id(), "--autocompact");
+        assert!(own
+            .keys()
+            .all(|k| KEYS.contains(&k.as_str()) || PRESENCE_ONLY.contains(&k.as_str())));
+    }
+
+    #[test]
+    fn one_ps_line_gives_the_variables_and_the_flag() {
+        // `ps eww -o command=`: the arguments, then the environment.
+        let line = "claude --autocompact 500k fix it HOME=/x CLAUDE_CODE_AUTO_COMPACT_WINDOW=400K ANTHROPIC_API_KEY=sk";
+        let (env, flag) = from_ps(line, "--autocompact");
+        assert_eq!(flag.as_deref(), Some("500k"));
+        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "400K");
+        assert_eq!(env["ANTHROPIC_API_KEY"], "<set>");
+        assert_eq!(env.len(), 2);
+        // A flag with no value is not given the first variable.
+        let (_, flag) = from_ps("claude --autocompact HOME=/x", "--autocompact");
+        assert_eq!(flag, None);
+        // Our own process: one call, allowlisted keys only, no flag.
+        let (own, flag) = env_and_flag(std::process::id(), "--autocompact");
+        assert_eq!(flag, None);
         assert!(own
             .keys()
             .all(|k| KEYS.contains(&k.as_str()) || PRESENCE_ONLY.contains(&k.as_str())));
