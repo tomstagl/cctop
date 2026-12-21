@@ -220,8 +220,83 @@ pub mod workflow_run {
 
 /// Autocompact arithmetic (recovered from the 2.1.269 binary and the debug
 /// log's `autocompact: tokens=… effectiveWindow=…` line; re-read from the
-/// 2.1.273 bundle by `scripts/check-harness-facts.py`).
+/// 2.1.273 bundle by `scripts/check-harness-facts.py`). Every figure here is
+/// of an *auto-compact window*, which is the model's own window only when
+/// nothing else applies: since 2.1.334 the default (`auto`) is 400K on the
+/// current native-1M models, and the person can set it (see
+/// `metrics::context::AutocompactConfig::window_for`).
 pub mod autocompact {
+    use super::Version;
+
+    /// The `auto` window on the models of [`AUTO_400K_FAMILIES`]: "On `auto`
+    /// at 400K, compaction runs at about 367K" (Claude Code's model page,
+    /// "Default auto-compact thresholds", read 2026-12-21; the debug log
+    /// shows `effectiveWindow=380000` for it on Haiku 5.5).
+    pub const AUTO_WINDOW: u64 = 400_000;
+    /// Before this release the `auto` window was the model's (1M).
+    pub const AUTO_400K_SINCE: Version = Version(2, 1, 334);
+    /// `/autocompact <size>` saves to `modelSettings.<model>.autoCompactWindow`
+    /// from this release; before it, to the top-level `autoCompactWindow`.
+    pub const MODEL_SETTINGS_SINCE: Version = Version(2, 1, 288);
+    /// `CLAUDE_CODE_AUTO_COMPACT_WINDOW` reads `k` / `M` suffixes from this
+    /// release; before it, a plain number of tokens only.
+    pub const ENV_SUFFIX_SINCE: Version = Version(2, 1, 304);
+    /// The smallest window Claude Code accepts.
+    pub const MIN_WINDOW: u64 = 100_000;
+    /// Family and first `(major, minor)` whose models run 1M natively and get
+    /// `auto` at 400K: Fable models, Sonnet 5 and later, Haiku 5.5, Opus 4.7
+    /// and later (the model page's list, read 2026-12-21). Mythos is not on
+    /// it and keeps its own window. The documented exceptions (more than
+    /// about 180K of system prompt and tools, a session resumed past 400K,
+    /// scheduled tasks and self-hosted sessions) are caught after the fact
+    /// by `ui::State::auto_window`.
+    pub const AUTO_400K_FAMILIES: &[(&str, (u32, u32))] = &[
+        ("fable", (0, 0)),
+        ("sonnet", (5, 0)),
+        ("haiku", (5, 5)),
+        ("opus", (4, 7)),
+    ];
+
+    /// `true` when `model` is one of [`AUTO_400K_FAMILIES`] at or after its
+    /// first version. Dated, `[1m]` and provider-prefixed ids match; a model
+    /// id without a version number does not.
+    pub fn auto_is_400k(model: &str) -> bool {
+        let model = model.to_ascii_lowercase();
+        let model = model.split(['[', '@']).next().unwrap_or_default();
+        let Some(at) = model.find("claude-") else {
+            return false;
+        };
+        let rest = &model[at + "claude-".len()..];
+        AUTO_400K_FAMILIES.iter().any(|(family, min)| {
+            let Some(tail) = rest.strip_prefix(family).and_then(|t| t.strip_prefix('-')) else {
+                return false;
+            };
+            let mut groups = Vec::with_capacity(2);
+            for g in tail.split(['-', '.']).take(2) {
+                if g.is_empty() || g.len() > 3 || !g.bytes().all(|b| b.is_ascii_digit()) {
+                    break;
+                }
+                groups.push(g.parse::<u32>().unwrap_or(0));
+            }
+            match groups.as_slice() {
+                [] => false,
+                [major] => (*major, 0) >= *min,
+                [major, minor, ..] => (*major, *minor) >= *min,
+            }
+        })
+    }
+
+    /// `auto` for this model on this Claude Code: `min(400K, model window)`
+    /// on the models of [`AUTO_400K_FAMILIES`] from [`AUTO_400K_SINCE`], the
+    /// model's window otherwise (an unknown version reads as older).
+    pub fn auto_window(model: Option<&str>, model_window: u64, version: Option<&str>) -> u64 {
+        if model.is_some_and(auto_is_400k) && AUTO_400K_SINCE.at_most(version) {
+            AUTO_WINDOW.min(model_window)
+        } else {
+            model_window
+        }
+    }
+
     /// The threshold is the effective window minus this.
     pub const BUFFER_TOKENS: u64 = 13_000;
     /// The warn band starts this far below the threshold.
@@ -371,6 +446,61 @@ mod tests {
         assert_eq!(effort_cost_index("claude-opus-5-5", "max"), Some(3.44));
         assert_eq!(effort_cost_index("claude-sonnet-5-5", "xhigh"), Some(1.87));
         assert_eq!(effort_cost_index("claude-haiku-5-5", "low"), Some(0.38));
+    }
+
+    #[test]
+    fn auto_is_400k_on_current_1m_models_from_2_1_334() {
+        use autocompact::*;
+        for m in [
+            "claude-opus-5-5",
+            "claude-opus-4-7",
+            "claude-opus-4-8-20260101",
+            "claude-sonnet-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-fable-5",
+            "us.anthropic.claude-opus-5-5",
+            "claude-opus-5-5[1m]",
+        ] {
+            assert!(auto_is_400k(m), "{m}");
+        }
+        for m in [
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5-20251001",
+            "claude-3-5-sonnet-20241022",
+            "claude-mythos-5-1",
+            "my-gateway-opus",
+            "claude-opus",
+            "",
+        ] {
+            assert!(!auto_is_400k(m), "{m}");
+        }
+        let opus = Some("claude-opus-5-5");
+        let haiku = Some("claude-haiku-4-5-20251001");
+        assert_eq!(auto_window(opus, 1_000_000, Some("2.1.334")), 400_000);
+        assert_eq!(auto_window(opus, 1_000_000, Some("2.1.353")), 400_000);
+        assert_eq!(auto_window(opus, 1_000_000, Some("2.1.333")), 1_000_000);
+        assert_eq!(
+            auto_window(opus, 1_000_000, None),
+            1_000_000,
+            "unknown version = older"
+        );
+        assert_eq!(auto_window(haiku, 200_000, Some("2.1.353")), 200_000);
+        assert_eq!(auto_window(None, 1_000_000, Some("2.1.353")), 1_000_000);
+        assert_eq!(
+            threshold(auto_window(opus, 1_000_000, Some("2.1.353"))),
+            367_000
+        );
+        assert_eq!(
+            threshold(auto_window(opus, 1_000_000, Some("2.1.333"))),
+            967_000
+        );
+        assert_eq!(
+            threshold(auto_window(haiku, 200_000, Some("2.1.353"))),
+            167_000
+        );
     }
 
     #[test]
