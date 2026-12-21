@@ -216,9 +216,16 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   // Between two clock steps every answer is byte-identical (#72), so a text
   // that changed holds new data or a due step, and both are drawn.
   const lastText = new Map<QueryVerb, string>();
+  // The object each verb's last applied answer left in the model: the text
+  // above speaks for the model only while it still holds that object, not
+  // one the pane applied itself since (a snooze's coach answer).
+  const lastApplied = new Map<QueryVerb, unknown>();
 
   // Whether `text` is what the model already holds for `verb`.
-  const unchanged = (verb: QueryVerb, text: string): boolean => lastText.get(verb) === text && getModel().query[verb] !== undefined;
+  const unchanged = (verb: QueryVerb, text: string): boolean => {
+    const held = getModel().query[verb];
+    return lastText.get(verb) === text && held !== undefined && held === lastApplied.get(verb);
+  };
 
   const dispatch = (action: Action): void => setModel(reduce(getModel(), action));
 
@@ -289,6 +296,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       applied.set(verb, seq);
       lastText.set(verb, result.stdout);
       dispatch({ type: 'query', verb, data });
+      lastApplied.set(verb, getModel().query[verb]);
       failing.delete(verb);
       return true;
     } catch (err) {
@@ -341,6 +349,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       }
       // Nothing changed and no error to end: no dispatch at all.
       if (Object.keys(answers).length > 0 || answered.some((verb) => getModel().queryErrors[verb] !== undefined)) dispatch({ type: 'round', answers, answered });
+      for (const verb of Object.keys(answers) as QueryVerb[]) lastApplied.set(verb, getModel().query[verb]);
       failing.delete('round');
       return ok;
     } catch (err) {

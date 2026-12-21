@@ -92,7 +92,11 @@ function bootPoller(process: Record<string, ProcessScript> = binaryScripts(), fr
       await settle();
     }
   };
-  return { $, poller, model: () => model, busy, idle, advance };
+  // The pane applying an answer outside the poller (a snooze's coach answer).
+  const set = (next: Model) => {
+    model = next;
+  };
+  return { $, poller, model: () => model, set, busy, idle, advance };
 }
 
 test('parseQueryVerbs keeps the known verbs of the Commands block', () => {
@@ -903,6 +907,20 @@ test('a round with one changed verb applies only that verb', async () => {
   assert.deepEqual(model().query.tools, tools);
   assert.equal(model().query.summary, before.query.summary, 'an unchanged verb keeps its object');
   assert.equal(model().query.events, before.query.events);
+});
+
+// The skip trusts the poller's own last text only while the model still
+// holds what the poller applied: an answer the pane applied itself (a
+// snooze's coach answer) is replaced by the next poll even when the poll's
+// text is the same as the poller's last.
+test('an answer applied outside the poller is replaced by the next poll, round or single verb', async () => {
+  for (const scripts of [roundScripts(), binaryScripts(HELP)]) {
+    const { poller, model, set } = bootPoller(scripts);
+    await poller.tick();
+    set(reduce(model(), { type: 'query', verb: 'coach', data: { snooze: 'A36 snoozed for 5 turns' } }));
+    await poller.tick();
+    assert.deepEqual(model().query.coach, fixture('coach'));
+  }
 });
 
 test('a single-verb poll (no round) skips an unchanged stdout', async () => {
