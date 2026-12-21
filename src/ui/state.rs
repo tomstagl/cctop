@@ -3182,8 +3182,8 @@ impl State {
     }
 
     /// The view and the bands from one threshold: learned from a
-    /// compaction, else the one Claude Code reports, else the bands' own
-    /// for the auto-compact window in force.
+    /// compaction while auto-compact is on, else the one Claude Code
+    /// reports, else the bands' own for the auto-compact window in force.
     fn context_and_bands(&self) -> (crate::metrics::ContextView, crate::metrics::context::Bands) {
         use crate::metrics::context::{autocompact_warn, bands, view, ThresholdSource};
         let learned = self
@@ -3195,6 +3195,10 @@ impl State {
             self.context_size_exact,
             learned,
         );
+        // What auto-compaction once did holds only while it is on.
+        if self.autocompact.disabled {
+            v.threshold_learned = false;
+        }
         let aw = self.auto_window();
         let mut b = bands(self.model_window(), aw, &self.autocompact);
         if !v.threshold_learned {
@@ -3834,6 +3838,19 @@ mod tests {
             assert_eq!(v.compactions.len(), 1, "{trigger}: still a compaction");
             assert_eq!((v.threshold, v.threshold_source), want, "{trigger}");
             assert_eq!(s.bands().threshold, want.0, "{trigger}");
+            // Auto-compact off now: what it once did is no threshold.
+            let mut off = s.clone();
+            off.autocompact.disabled = true;
+            let mut fresh = State::new(Pricing::default());
+            fresh.autocompact.disabled = true;
+            fresh.apply(&call("01", "m1", 150_000));
+            let (v, f) = (off.context(), fresh.context());
+            assert_ne!(v.threshold_source, ThresholdSource::Learned, "{trigger}");
+            assert_eq!(
+                (v.threshold, v.threshold_source),
+                (f.threshold, f.threshold_source)
+            );
+            assert_eq!(off.bands().threshold, fresh.bands().threshold, "{trigger}");
         }
         // The PreCompact hook: only `trigger: auto` is learned.
         for (trigger, learned) in [("manual", None), ("auto", Some(&150_005))] {
