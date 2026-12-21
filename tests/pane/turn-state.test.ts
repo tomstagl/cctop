@@ -203,6 +203,21 @@ test('the first open after a load reads the advice once the session is idle, not
   assert.equal(p.polls('advice'), before + 1, 'the advice at once');
 });
 
+test('the first open reads the advice at idle also when a prompt waited in between', async () => {
+  // Fix review, 5: busy → waiting → idle, all before any turn was seen.
+  const p = boot();
+  await p.start();
+  await settle();
+  const before = p.polls('advice');
+  await p.state('busy');
+  await p.open();
+  await p.state('waiting');
+  await settle();
+  await p.state('idle');
+  await settle();
+  assert.equal(p.polls('advice'), before + 1, 'the advice at idle');
+});
+
 test('opening the pane between turns reads every verb at once, though the command itself makes the session busy for a moment', async () => {
   const p = boot();
   await p.start();

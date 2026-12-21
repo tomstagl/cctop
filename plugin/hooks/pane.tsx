@@ -715,7 +715,8 @@ function noteStop($: EngineInterface): void {
 // advice. At idle, a note held back by a turn this load did not see start
 // is placed.
 function noteState($: EngineInterface, status: TurnState): void {
-  const joined = model.turn.isJoined && model.turn.state === 'busy';
+  // Joined holds until the first idle, through a prompt that waited.
+  const joined = model.turn.isJoined && model.turn.state !== 'idle';
   apply($, { type: 'session.state', status });
   followState($);
   if (status === 'waiting' || (status === 'idle' && joined)) poller?.pollNow();
