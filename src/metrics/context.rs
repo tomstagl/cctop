@@ -810,8 +810,8 @@ pub struct SettingsWindows {
 pub struct AutocompactConfig {
     /// `DISABLE_AUTO_COMPACT`, `DISABLE_COMPACT` or `autoCompactEnabled: false`.
     pub disabled: bool,
-    /// The raw `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in force: the process
-    /// environment over the settings files' `env` blocks.
+    /// The raw `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in force: the settings
+    /// files' `env` blocks over the process environment.
     pub env_window: Option<String>,
     /// The raw value after `--autocompact`.
     pub flag_window: Option<String>,
@@ -843,9 +843,10 @@ impl Default for AutocompactConfig {
 
 impl AutocompactConfig {
     /// `settings` highest precedence first (`settings.local.json`, the
-    /// project's `settings.json`, the user's). Their `env` blocks apply
-    /// lowest first, then the process environment `env`; `flag` is the
-    /// value after `--autocompact`.
+    /// project's `settings.json`, the user's). The process environment
+    /// `env` applies first, then the files' `env` blocks lowest first, so a
+    /// file's variable wins as in Claude Code; `flag` is the value after
+    /// `--autocompact`.
     pub fn from_sources(
         settings: &[&serde_json::Value],
         env: &std::collections::BTreeMap<String, String>,
@@ -872,15 +873,20 @@ impl AutocompactConfig {
             from_settings |= all.is_some() || !by_model.is_empty();
             c.settings.push(SettingsWindows { by_model, all });
         }
-        let mut from_env = false;
+        // Claude Code copies the files' `env` blocks into its environment
+        // at start, lowest first, over what it was started with.
+        let mut merged = env.clone();
         for s in settings.iter().rev() {
             if let Some(e) = s.get("env").and_then(|v| v.as_object()) {
-                let get = |k: &str| e.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
-                from_env |= c.apply_env(&get);
+                for (k, v) in e {
+                    if let Some(v) = v.as_str() {
+                        merged.insert(k.clone(), v.to_string());
+                    }
+                }
             }
         }
-        let get = |k: &str| env.get(k).cloned();
-        from_env |= c.apply_env(&get);
+        let get = |k: &str| merged.get(k).cloned();
+        let from_env = c.apply_env(&get);
         c.flag_window = flag.map(str::to_string);
         c.source = if from_env {
             "env"
@@ -1945,6 +1951,37 @@ mod band_tests {
         let off = AutocompactConfig::from_sources(&[], &env("DISABLE_AUTO_COMPACT", "1"), None);
         assert_eq!(src(&off).source, ThresholdSource::ModelWindow);
         assert_eq!(src(&off).window, 1_000_000);
+    }
+
+    #[test]
+    fn the_settings_files_env_beats_the_process_env() {
+        // Claude Code copies the settings' `env` blocks into its environment
+        // at start, over what it was started with (2.1.353: process 400000,
+        // settings 600000, `/autocompact` names 600k).
+        let process = BTreeMap::from([
+            (
+                "CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(),
+                "400000".to_string(),
+            ),
+            (
+                "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE".to_string(),
+                "80".to_string(),
+            ),
+        ]);
+        let user = serde_json::json!({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "600000",
+            "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}});
+        let c = AutocompactConfig::from_sources(&[&user], &process, None);
+        assert_eq!(c.env_window.as_deref(), Some("600000"));
+        assert_eq!(c.pct_override, Some(50.0));
+        assert_eq!(c.window_for(OPUS, 1_000_000, NEW).window, 600_000);
+        // a variable no file sets stays the process's
+        let c = AutocompactConfig::from_sources(&[&serde_json::json!({"env": {}})], &process, None);
+        assert_eq!(c.env_window.as_deref(), Some("400000"));
+        // among the files the highest wins: settings.local.json over the user's
+        let local = serde_json::json!({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000"}});
+        let c = AutocompactConfig::from_sources(&[&local, &user], &process, None);
+        assert_eq!(c.window_for(OPUS, 1_000_000, NEW).window, 500_000);
+        assert_eq!(c.pct_override, Some(50.0), "the user's, over the process's");
     }
 
     fn synth(lines: Vec<serde_json::Value>) -> (Aggregate, crate::tools::Stats) {

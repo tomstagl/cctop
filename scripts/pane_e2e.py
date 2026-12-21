@@ -6,6 +6,7 @@
     scripts/pane_e2e.py check --only 180            # the layouts whose name contains "180"
     scripts/pane_e2e.py shot out/ --cols 140        # one screen: out/pane.txt, .ansi, .html (and .png with Chrome)
     scripts/pane_e2e.py autocompact                 # Claude Code's own order of auto-compact sources (no pane)
+    scripts/pane_e2e.py autocompact --only env      # the cases whose name contains "env"
     options: --tree DIR (another checkout), --bin FILE (another binary)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`). It
@@ -368,6 +369,7 @@ AUTOCOMPACT_CASES = [
     ("the flag beats the settings", {}, OPUS_SETTINGS, ["--autocompact", "600k"], "600k"),
     ("the variable beats the flag", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"}, OPUS_SETTINGS, ["--autocompact", "600k"], "400k"),
     ("the variable below the minimum", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200"}, {}, [], "100k"),
+    ("the settings env beats the process env", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"}, {"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "600000"}}, [], "600k"),
 ]
 SETTING = r"Current setting for [^\n]*?: (\S+) tokens \(([^)\n]*)\)"
 
@@ -422,6 +424,8 @@ def main():
         # One Claude Code at a time: each case is a fresh start.
         failed = False
         for name, env, settings, args, want in AUTOCOMPACT_CASES:
+            if a.only not in name:
+                continue
             try:
                 said, problems = check_autocompact(a.tree, binary, name, env, settings, args, want)
             except RuntimeError as e:
