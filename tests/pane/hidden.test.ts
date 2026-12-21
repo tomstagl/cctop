@@ -219,3 +219,33 @@ test('a host whose panes() does not know /diff: a render-hidden pane is probed e
   assert.equal(p.marker()?.visibility, 'visible');
   assert.equal(p.queries().length, asked + 1, 'the render resumed the poller');
 });
+
+// Trap 2 of #73: `cctop split` and `cctop pane status` count a marker
+// whose heartbeat is older than 30 s as closed (src/pane.rs, src/split.rs).
+test('the marker stays fresh while polling is paused', async () => {
+  const p = await boot();
+  await p.hideByDiff();
+  const asked = p.queries().length;
+  for (let i = 0; i < 24; i++) {
+    await p.advance(5000);
+    const now = await p.$.clock.now();
+    const m = p.marker();
+    assert.ok(Date.parse(String(m?.heartbeatAt)) >= now - 15_000, `${String(m?.heartbeatAt)} at ${new Date(now).toISOString()}`);
+    assert.equal(m?.open, true);
+    assert.equal(m?.visibility, 'hidden');
+  }
+  assert.equal(p.queries().length, asked, 'no query meanwhile');
+});
+
+test('the heartbeat stops with the pane', async () => {
+  const p = await boot();
+  await p.advance(25_000);
+  await p.dispatch('ui.close', { id: 'cctop', origin: { kind: 'person' } });
+  await settle();
+  const closed = p.marker();
+  assert.equal(closed?.open, false);
+  await p.advance(60_000, 5000);
+  assert.equal(p.marker()?.heartbeatAt, closed?.heartbeatAt, 'no write after the close');
+  assert.equal(p.marker()?.open, false);
+  assert.equal(p.$.clock.pending(), 0);
+});

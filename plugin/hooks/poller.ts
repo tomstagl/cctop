@@ -144,7 +144,9 @@ function markerFacts(model: Model): Record<string, unknown> | undefined {
 // this session: `cctop split` refuses a second dashboard while it is open
 // (US-009) and `cctop pane status` reports it. Written once the module knows
 // its session id (so `loaded: true` alone proves the hooks module runs in
-// this session), on open, on every tick, and with `open: false` on ui.close.
+// this session), on open, on every tick, every 10 s by the open pane's own
+// heartbeat (pane.tsx; a hidden pane does not poll), and with `open: false`
+// on ui.close.
 // `$.fs` cannot delete, so a reader treats `open: false` or a `heartbeatAt`
 // older than 30 s as "not open".
 export async function writeMarker($: PollerEngine, model: Model): Promise<void> {

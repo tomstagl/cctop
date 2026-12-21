@@ -68,8 +68,9 @@ export const OPEN_SETTLE_MS = 800;
 // line under the prompt says so.
 export const HIDDEN_AFTER_MS = 2000;
 // While the pane is open, hidden or not: how often the heartbeat runs. It
-// reads `$.ui.panes()` (a pane behind another tab, or waiting undrawn, is
-// hidden; one shown again resumes) and probes a quiet visible pane.
+// writes the marker (fresh against the 30 s its readers allow), reads
+// `$.ui.panes()` (a pane behind another tab, or waiting undrawn, is hidden;
+// one shown again resumes) and probes a quiet visible pane.
 export const HEARTBEAT_MS = 10_000;
 // A visible pane that has asked for no render this long gets one probe
 // invalidate, so the hidden watch never runs dry now that unchanged answers
@@ -229,9 +230,13 @@ function unhide($: EngineInterface): void {
   updateMarker($);
 }
 
-// Every HEARTBEAT_MS while the pane is open: where `$.ui.panes()` says the
-// pane stands, then the probe of a quiet visible pane.
+// Every HEARTBEAT_MS while the pane is open: the marker first (its own
+// heartbeat: `cctop split` and `cctop pane status` count one older than
+// 30 s as closed, and a hidden pane's paused poller writes none), then
+// where `$.ui.panes()` says the pane stands, then the probe of a quiet
+// visible pane.
 function heartbeat($: EngineInterface): void {
+  updateMarker($);
   $.ui
     .panes()
     .then((panes) => {
