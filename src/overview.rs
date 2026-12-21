@@ -336,8 +336,14 @@ fn context(state: &State) -> Chart {
     }
     spec.forecast = forecast;
     if v.window > 0 {
+        // `≈` when the threshold is Claude Code's default, which cctop
+        // estimates: drawn `auto-compact ≈ 367k`.
         spec.thresholds.push(Threshold {
-            name: "auto-compact".into(),
+            name: if v.threshold_estimate() {
+                "auto-compact ≈".into()
+            } else {
+                "auto-compact".into()
+            },
             y: v.threshold as f64,
             role: Role::Warn,
         });

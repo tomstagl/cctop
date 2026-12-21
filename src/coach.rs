@@ -607,8 +607,9 @@ pub fn context_light(state: &State) -> Light {
             usd_short(g.per_turn_at_100k)
         ));
     }
+    let mark = v.threshold_mark();
     lines.push(format!(
-        "threshold {} · {} left · prefix {} ({:.0} %)",
+        "threshold {mark}{} · {mark}{} left · prefix {} ({:.0} %)",
         fmt::tokens(v.threshold),
         fmt::tokens(v.threshold.saturating_sub(size)),
         fmt::tokens(v.prefix),

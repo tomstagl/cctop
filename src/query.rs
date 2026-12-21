@@ -1744,3 +1744,118 @@ mod tests {
         assert!(dashboard(&state()).get("budget_usd").is_none());
     }
 }
+
+#[cfg(test)]
+mod autocompact_surfaces {
+    use super::*;
+    use crate::ui::state::SessionInfo;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("fixtures/{name}.jsonl"))
+    }
+    fn text(segments: &Value) -> String {
+        segments
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["text"].as_str())
+            .collect()
+    }
+    fn context_body(d: &Value) -> (usize, &Value) {
+        d["bodies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b["id"] == "context")
+            .unwrap()
+    }
+    fn row1(d: &Value) -> String {
+        text(&context_body(d).1["rows"][0])
+    }
+    fn context_light_line(d: &Value) -> String {
+        let l = d["lights"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == "context")
+            .unwrap();
+        l["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l.as_str())
+            .find(|l| l.starts_with("threshold "))
+            .unwrap()
+            .to_string()
+    }
+    fn chart<'a>(d: &'a Value, id: &str) -> &'a Value {
+        d["charts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_surfaces_show_one_threshold_marked_as_an_estimate() {
+        let (at, s) = crate::load::test_support::state_at("session-r", "2.1.353");
+        let dash = answer(&s, "dashboard", 30).unwrap();
+        assert!(
+            row1(&dash).contains("autocompact ≈367k   ≈219k left"),
+            "{}",
+            row1(&dash)
+        );
+        let cell = text(&dash["cells"][0]["label"]);
+        assert!(cell.ends_with("≈219k left"), "{cell}");
+        let coach = answer(&s, "coach", 30).unwrap();
+        let line = context_light_line(&coach);
+        assert!(
+            line.starts_with("threshold ≈367k · ≈219k left · "),
+            "{line}"
+        );
+        let ov = answer(&s, "overview", 30).unwrap();
+        let t = &chart(&ov, "context")["spec"]["thresholds"][0];
+        assert_eq!(
+            (t["name"].as_str(), t["y"].as_f64()),
+            (Some("auto-compact ≈"), Some(367_000.0))
+        );
+        // The TUI draws the same cell and chart, and its panel names the
+        // source.
+        let mut app = crate::app::App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        crate::attach::attach_headless(&mut app, &at.path, SessionInfo::from_fixture(&at.path));
+        app.state.console_body = Some(context_body(&dash).0);
+        let screen = crate::app::render_to_string(&app, 120, 40);
+        assert!(screen.contains("1: ctx 15% · ≈219k left"), "{screen}");
+        assert!(screen.contains("auto-compact ≈ 367k"), "{screen}");
+        app.state.console_body = None;
+        app.state.open = Some(1);
+        let screen = crate::app::render_to_string(&app, 120, 51);
+        assert!(
+            screen.contains("autocompact ≈367k (auto, estimate)"),
+            "{screen}"
+        );
+        // The same fixture as committed (2.1.310): the model's own window,
+        // no mark.
+        let s = crate::load::state_from(
+            &fixture("session-r"),
+            SessionInfo::from_fixture(&fixture("session-r")),
+        );
+        let dash = answer(&s, "dashboard", 30).unwrap();
+        let r = row1(&dash);
+        assert!(r.contains("autocompact 967k   ") && !r.contains('≈'), "{r}");
+        assert!(!text(&dash["cells"][0]["label"]).contains('≈'));
+        assert!(
+            context_light_line(&answer(&s, "coach", 30).unwrap()).starts_with("threshold 967k · ")
+        );
+        let ov = answer(&s, "overview", 30).unwrap();
+        assert_eq!(
+            chart(&ov, "context")["spec"]["thresholds"][0]["name"].as_str(),
+            Some("auto-compact")
+        );
+    }
+}

@@ -700,11 +700,12 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
         "—".into()
     };
     let left = v.threshold.saturating_sub(v.size);
+    let mark = v.threshold_mark();
     let mut context = cell(
         '1',
         "context",
         vec![fg("ctx "), seg(pct, level_tone(ctx_level))],
-        (v.window > 0).then(|| vec![fg(format!("{} left", fmt::tokens(left)))]),
+        (v.window > 0).then(|| vec![fg(format!("{mark}{} left", fmt::tokens(left)))]),
     );
     context.composition = Composition::of(state);
     // 2 · limits: the 5-hour window and its reset.
@@ -993,10 +994,18 @@ fn body_context(state: &State, c: &Coach) -> Body {
         dim(" of "),
         fg(format!("{}{est}", fmt::tokens(v.window))),
         dim("   autocompact "),
-        fg(fmt::tokens(v.threshold)),
+        fg(format!(
+            "{}{}",
+            v.threshold_mark(),
+            fmt::tokens(v.threshold)
+        )),
         dim("   "),
         seg(
-            fmt::tokens(v.threshold.saturating_sub(v.size)),
+            format!(
+                "{}{}",
+                v.threshold_mark(),
+                fmt::tokens(v.threshold.saturating_sub(v.size))
+            ),
             level_tone(light(c, "context").map(|l| l.level).unwrap_or(Level::Quiet)),
         ),
         dim(" left"),

@@ -147,6 +147,19 @@ impl Panel for Context {
                 dim,
             ));
         }
+        // Where the threshold came from, when it is not the model's own
+        // window: `autocompact ≈367k (auto, estimate)`.
+        if v.threshold_source != crate::metrics::context::ThresholdSource::ModelWindow {
+            footer.push(Span::styled(
+                format!(
+                    "  autocompact {}{} ({})",
+                    v.threshold_mark(),
+                    fmt::tokens(v.threshold),
+                    v.threshold_source.label()
+                ),
+                dim,
+            ));
+        }
         if let Some((per_turn, approx)) = state.harness_per_turn() {
             footer.push(Span::styled(
                 format!(
