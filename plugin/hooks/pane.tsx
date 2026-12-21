@@ -1374,7 +1374,9 @@ function noteMeasure($: EngineInterface, e: SessionMeasureInput): void {
   clockNow($)
     .then((at) => {
       apply($, { type: 'usage', usage, at });
-      notifyResets($, usage, at);
+      // Notifications belong to the open pane (plugin/README.md): a measure
+      // taken while it is closed books no reset and cancels none.
+      if (model.open) notifyResets($, usage, at);
     })
     .catch((err: unknown) => $.ui.log(`cctop: session.measure failed: ${String(err)}`));
 }

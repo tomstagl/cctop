@@ -102,7 +102,7 @@ const repo = join(__dirname, '..', '..', '..');
 const idle = JSON.parse(readFileSync(join(repo, 'tests', 'pane', 'fixtures', 'coach-idle.json'), 'utf8')) as { nudge: Record<string, unknown> };
 const nowCoach = (cls: string, fired: number) => ({ ...idle, nudge: { ...idle.nudge, class: cls, id: 'A47', line1: '▸ Rate limit (session)', fired_at_ms: fired } });
 
-async function boot(coach: unknown, env: Record<string, string>, usage?: SessionUsage) {
+async function boot(coach: unknown, env: Record<string, string>, usage?: SessionUsage, open = true) {
   const script: Record<string, ProcessRunResult> = {
     'cctop --version': ok('cctop 0.2.0\n'),
     'cctop query --help': ok(HELP),
@@ -116,9 +116,11 @@ async function boot(coach: unknown, env: Record<string, string>, usage?: Session
   register(on, {});
   await dispatch('session.start', { cwd: '/home/user/project', surface: 'terminal', isInteractive: true }, () => ({ cwd: '/home/user/project' }));
   await settle();
-  await dispatch('command.run', { command: 'cctop-pane', args: 'coach', origin: { kind: 'composer' } });
-  await settle();
-  await settle();
+  if (open) {
+    await dispatch('command.run', { command: 'cctop-pane', args: 'coach', origin: { kind: 'composer' } });
+    await settle();
+    await settle();
+  }
   return { $, dispatch };
 }
 
@@ -190,6 +192,27 @@ test('a new resets_at replaces the booking; below 90 % cancels it and takes the 
   second.$.clock.tick(4 * 3600_000);
   await settle();
   assert.deepEqual(second.$.ui.notifies, []);
+});
+
+// plugin/README.md: notifications are sent only while the pane is open. A
+// measure arrives whether the pane is open or not (#73); one taken while it
+// is closed, or before it was ever opened, books no reset.
+test('a measure at 90 % while the pane is closed or never opened books no reset', async () => {
+  const at = Date.UTC(2026, 8, 12, 15, 0, 0);
+  const never = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at), false);
+  await turn(never.dispatch, never.$);
+  never.$.clock.tick(4 * 3600_000);
+  await settle();
+  assert.deepEqual(never.$.ui.notifies, [], 'never opened: nothing');
+  const closed = await boot(nowCoach('LATER', 1), NOTIFY, rl(40, at));
+  await turn(closed.dispatch, closed.$);
+  await closed.dispatch('command.run', { command: 'cctop-pane', args: 'close', origin: { kind: 'composer' } });
+  await settle();
+  closed.$.session.scripted.usage = rl(93, at);
+  await turn(closed.dispatch, closed.$);
+  closed.$.clock.tick(4 * 3600_000);
+  await settle();
+  assert.deepEqual(closed.$.ui.notifies, [], 'closed: nothing');
 });
 
 test('a fired reset is forgotten: the new window below 90 % takes nothing back', () => {
