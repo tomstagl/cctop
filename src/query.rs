@@ -813,9 +813,32 @@ pub fn take_advice(state: &mut State) {
     state.advice_view.has_occupant = engine.occupant.is_some();
 }
 
+/// Every verb [`answer`] knows. A verb answers only when it is here, so the
+/// tests that read this list (`tests/clock_steps.rs` compares every verb 10 s
+/// apart, `clock::FIELDS` may name only these) cannot miss a new one.
+pub const VERBS: [&str; 14] = [
+    "summary",
+    "ledger",
+    "dashboard",
+    "overview",
+    "coach",
+    "tools",
+    "files",
+    "agents",
+    "advice",
+    "events",
+    "prefix",
+    "sources",
+    "lineage",
+    "baseline",
+];
+
 /// What a verb without arguments answers. The overview shows the chain's cost
 /// only when its ancestors were read ([`State::refresh_lineage`]).
 pub fn answer(state: &State, verb: &str, max_turns: usize) -> Result<Value, String> {
+    if !VERBS.contains(&verb) {
+        return Err(format!("{verb}: no such verb in this cctop version"));
+    }
     Ok(match verb {
         "summary" => summary(state),
         "ledger" => ledger_json(state, None),
@@ -831,7 +854,7 @@ pub fn answer(state: &State, verb: &str, max_turns: usize) -> Result<Value, Stri
         "lineage" => lineage(state),
         "events" => events(state, None),
         "baseline" => baseline(state.baseline.as_ref()),
-        _ => return Err(format!("{verb}: no such verb in this cctop version")),
+        _ => unreachable!("{verb} is in VERBS but has no answer"),
     })
 }
 
@@ -1045,6 +1068,17 @@ mod tests {
                 .as_path(),
         );
         s
+    }
+
+    /// Every listed verb has an answer, and nothing else answers.
+    #[test]
+    fn every_listed_verb_answers_and_no_other() {
+        let s = state();
+        for verb in VERBS {
+            assert!(answer(&s, verb, 20).is_ok(), "{verb}");
+        }
+        assert!(answer(&s, "round", 20).is_err());
+        assert!(answer(&s, "nope", 20).is_err());
     }
 
     /// `summary.clock` and the epoch moments beside the ages (#72).

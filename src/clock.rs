@@ -685,22 +685,7 @@ mod tests {
 
     #[test]
     fn fields_are_well_formed() {
-        const VERBS: [&str; 14] = [
-            "summary",
-            "ledger",
-            "dashboard",
-            "overview",
-            "coach",
-            "tools",
-            "files",
-            "agents",
-            "advice",
-            "events",
-            "prefix",
-            "sources",
-            "lineage",
-            "baseline",
-        ];
+        use crate::query::VERBS;
         for (i, f) in FIELDS.iter().enumerate() {
             assert!(VERBS.contains(&f.verb), "{f:?}");
             let segs: Vec<&str> = f.path.split('.').collect();

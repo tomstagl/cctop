@@ -18,9 +18,6 @@ use std::sync::OnceLock;
 use cctop::clock::{self, Step};
 use serde_json::Value;
 
-const VERBS: &str =
-    "summary,ledger,dashboard,overview,coach,tools,files,agents,advice,events,prefix,sources,lineage,baseline";
-
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
@@ -117,7 +114,8 @@ fn moments() -> Vec<Moment> {
 
 /// `cctop query round` over every verb at `clock`, as bytes.
 fn round(m: &Moment, clock: i64) -> Vec<u8> {
-    round_of(m, clock, VERBS)
+    // Every verb `cctop query` answers: a new one is compared from the start.
+    round_of(m, clock, &cctop::query::VERBS.join(","))
 }
 
 /// `cctop query round` over `verbs` at `clock`, as bytes.
