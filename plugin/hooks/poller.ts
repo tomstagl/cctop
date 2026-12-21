@@ -273,6 +273,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}: ${result.stderr.trim()}`);
       const round = JSON.parse(result.stdout) as { answers: QueryData; errors: Partial<Record<QueryVerb, string>> };
       const answers: QueryData = {};
+      const answered: QueryVerb[] = [];
       let ok = false;
       for (const verb of verbs) {
         if (!(verb in round.answers)) {
@@ -284,9 +285,10 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         failing.delete(verb);
         if (seq < (applied.get(verb) ?? 0)) continue;
         applied.set(verb, seq);
+        answered.push(verb);
         answers[verb] = round.answers[verb];
       }
-      dispatch({ type: 'round', answers });
+      dispatch({ type: 'round', answers, answered });
       failing.delete('round');
       return ok;
     } catch (err) {

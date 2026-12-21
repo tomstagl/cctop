@@ -10,6 +10,7 @@ import {
   breakdownDue,
   HIDDEN_STATUS,
   initialModel,
+  needsRender,
   outcomeText,
   overviewShown,
   reduce,
@@ -286,7 +287,9 @@ function stopRenderTimer(): void {
 function replaceModel($: EngineInterface, next: Model): void {
   const before = model;
   model = next;
-  if (model.open || model.actOpen) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  // Only a change the pane draws asks for a render (#73): a tick's time, a
+  // usage read with the same figures or a toast's key change nothing on screen.
+  if ((model.open || model.actOpen) && needsRender(before, model)) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
   if (model.query.coach !== before.query.coach) coachChanged($);
   if (model.query.coach !== before.query.coach || model.query.summary !== before.query.summary) placeNotes($, model.query.coach !== before.query.coach, model.query.summary !== before.query.summary);
   if (model.queryAt !== before.queryAt) checkFilled($);
@@ -1326,7 +1329,7 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
 // is a no-op the second time round.
 function paneClosed($: EngineInterface): void {
   if (!model.open) return;
-  model = { ...model, open: false, visibility: 'unknown' };
+  model = { ...model, open: false, visibility: 'unknown', hiddenBy: null, lastRoundMs: null };
   poller?.stop();
   stopUsageTimer();
   stopRenderTimer();

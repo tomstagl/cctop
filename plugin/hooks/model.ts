@@ -141,6 +141,12 @@ export type Model = {
    * problems in one line (the marker's `selfCheck`); null before it ran. */
   selfCheck: string | null;
   visibility: Visibility;
+  /** Why the pane counts as hidden: no render came after an invalidate (`render`,
+   * the /diff panel), or `$.ui.panes()` lists it as not shown or not placed
+   * (`panes`); null while it is not hidden. */
+  hiddenBy: 'render' | 'panes' | null;
+  /** How long the last full poller round took (ms); null before one. */
+  lastRoundMs: number | null;
   /** When the engine last asked for the pane's tree; null before the first render. */
   renderedAt: number | null;
   /** `e.props.bodyColumns` of the last render: cells across the body. */
@@ -209,7 +215,9 @@ export type Action =
   | { type: 'query'; verb: QueryVerb; data: unknown }
   // A verb's query failed (a non-zero exit, unparsable JSON, its entry in a round's `errors`).
   | { type: 'query.failed'; verb: QueryVerb; error: string }
-  | { type: 'round'; answers: QueryData }
+  // One round's answers: `answers` holds the verbs whose answer changed,
+  // `answered` every verb that answered (its error, if any, is cleared).
+  | { type: 'round'; answers: QueryData; answered: readonly QueryVerb[] }
   // One poller tick ended; `ok` when a verb it called answered.
   | { type: 'tick'; at: number; ok: boolean }
   | { type: 'stale'; stale: boolean }
@@ -279,6 +287,8 @@ export function initialModel(): Model {
     loadedAt: null,
     selfCheck: null,
     visibility: 'unknown',
+    hiddenBy: null,
+    lastRoundMs: null,
     renderedAt: null,
     bodyColumns: null,
     viewportColumns: null,
@@ -381,6 +391,8 @@ export function reduce(model: Model, action: Action): Model {
     case 'session.compact':
       return { ...model, compactions: model.compactions + 1 };
     case 'usage':
+      // The same figures again: only when they were read moves.
+      if (model.usage !== null && JSON.stringify(model.usage) === JSON.stringify(action.usage)) return { ...model, usageAt: action.at };
       return { ...model, usage: action.usage, usageAt: action.at };
     case 'breakdown.read':
       return { ...model, lastBreakdownAt: action.at };
@@ -439,8 +451,13 @@ export function reduce(model: Model, action: Action): Model {
       return { ...model, verbs: action.verbs, isRoundSupported: action.isRoundSupported };
     case 'query':
       return { ...model, query: { ...model.query, [action.verb]: action.data }, queryErrors: without(model.queryErrors, [action.verb]) };
-    case 'round':
-      return { ...model, query: { ...model.query, ...action.answers }, queryErrors: without(model.queryErrors, Object.keys(action.answers) as QueryVerb[]) };
+    case 'round': {
+      const changed = Object.keys(action.answers) as QueryVerb[];
+      const queryErrors = without(model.queryErrors, [...changed, ...action.answered]);
+      // Nothing new and no error to clear: the same model, so nothing is drawn again.
+      if (changed.length === 0 && queryErrors === model.queryErrors) return model;
+      return { ...model, query: changed.length === 0 ? model.query : { ...model.query, ...action.answers }, queryErrors };
+    }
     case 'query.failed':
       return model.queryErrors[action.verb] === action.error ? model : { ...model, queryErrors: { ...model.queryErrors, [action.verb]: action.error } };
     case 'tick':
@@ -490,6 +507,70 @@ export function reduce(model: Model, action: Action): Model {
     case 'agents.viewed':
       return model.viewedAgent === action.id ? model : { ...model, viewedAgent: action.id };
   }
+}
+
+/**
+ * Every key of the Model, labelled: `drawn` when a view, the footer or the
+ * view bar reads it (a change needs a render), `books` when only the
+ * module's own bookkeeping does (the marker, timers, the debounce). A new
+ * key does not compile until it is labelled here; when unsure, `drawn`.
+ */
+export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
+  charts: 'drawn',
+  usage: 'drawn',
+  usageAt: 'books',
+  lastBreakdownAt: 'books',
+  modelName: 'drawn',
+  turn: 'drawn',
+  tools: 'drawn',
+  compactions: 'drawn',
+  binary: 'drawn',
+  sessionId: 'drawn',
+  sessionFacts: 'drawn',
+  agentLimits: 'drawn',
+  query: 'drawn',
+  queryAt: 'books',
+  queryErrors: 'drawn',
+  verbs: 'drawn',
+  isRoundSupported: 'drawn',
+  view: 'drawn',
+  open: 'drawn',
+  openedAt: 'books',
+  stale: 'drawn',
+  placement: 'drawn',
+  version: 'drawn',
+  lastTree: 'books',
+  loadedAt: 'books',
+  selfCheck: 'books',
+  visibility: 'books',
+  hiddenBy: 'books',
+  lastRoundMs: 'books',
+  renderedAt: 'books',
+  bodyColumns: 'drawn',
+  viewportColumns: 'drawn',
+  contextHistory: 'drawn',
+  coachLight: 'drawn',
+  coachNext: 'drawn',
+  coachFilled: 'drawn',
+  coachToasted: 'books',
+  coachToastTurn: 'books',
+  actOpen: 'drawn',
+  actSel: 'drawn',
+  actNote: 'drawn',
+  body: 'drawn',
+  keys: 'drawn',
+  readouts: 'drawn',
+  openRun: 'drawn',
+  liveAgents: 'drawn',
+  viewedAgent: 'drawn',
+};
+
+const DRAWN_KEYS = (Object.keys(MODEL_KEYS) as (keyof Model)[]).filter((key) => MODEL_KEYS[key] === 'drawn');
+
+/** Whether going from `before` to `after` changed anything the pane draws: a drawn key holding another value. */
+export function needsRender(before: Model, after: Model): boolean {
+  if (before === after) return false;
+  return DRAWN_KEYS.some((key) => before[key] !== after[key]);
 }
 
 /** Whether a turn of the main loop is under way: one this load saw start, or one it joined in the middle. */
