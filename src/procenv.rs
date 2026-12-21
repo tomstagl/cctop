@@ -2,6 +2,8 @@
 //! change how Claude Code behaves (autocompact overrides, the cache TTL
 //! source, reminders). Read from `ps eww` on macOS and `/proc/<pid>/environ`
 //! on Linux; only allowlisted keys are kept, and secrets are never read.
+//! Of the command line only the value after `--autocompact` is read
+//! ([`flag_of`]).
 
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -52,6 +54,48 @@ pub fn env_of(pid: u32) -> BTreeMap<String, String> {
     filter(text.split_whitespace().map(str::to_string))
 }
 
+/// The value of `flag` (`--x v` or `--x=v`; the last one wins) in a
+/// process's arguments; `None` when it is absent or has no value.
+pub fn flag_value(args: &[String], flag: &str) -> Option<String> {
+    let prefix = format!("{flag}=");
+    let mut found = None;
+    for (i, arg) in args.iter().enumerate() {
+        if let Some(v) = arg.strip_prefix(&prefix) {
+            found = Some(v.to_string());
+        } else if arg == flag {
+            found = args
+                .get(i + 1)
+                .filter(|v| !v.starts_with('-'))
+                .map(|v| v.to_string());
+        }
+    }
+    found.filter(|v| !v.is_empty())
+}
+
+/// The value of `flag` on the command line of process `pid`, from
+/// `/proc/<pid>/cmdline` on Linux and `ps -ww -o args=` elsewhere. Only that
+/// value leaves this function: the rest of the command line is dropped
+/// unread, because an argument can be a prompt (read-only, no prose).
+pub fn flag_of(pid: u32, flag: &str) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(bytes) = std::fs::read(format!("/proc/{pid}/cmdline")) {
+            let args: Vec<String> = bytes
+                .split(|b| *b == 0)
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .collect();
+            return flag_value(&args, flag);
+        }
+    }
+    let out = Command::new("ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let args: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+    flag_value(&args, flag)
+}
+
 /// Keep only the allowlisted `KEY=VALUE` pairs.
 pub fn filter(pairs: impl Iterator<Item = String>) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -95,5 +139,30 @@ mod tests {
         assert!(own
             .keys()
             .all(|k| KEYS.contains(&k.as_str()) || PRESENCE_ONLY.contains(&k.as_str())));
+    }
+
+    #[test]
+    fn only_the_value_after_the_flag_is_kept() {
+        let a = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            flag_value(
+                &a(&["claude", "--autocompact", "500k", "fix", "the", "bug"]),
+                "--autocompact"
+            ),
+            Some("500k".into())
+        );
+        assert_eq!(
+            flag_value(&a(&["claude", "--autocompact=1M"]), "--autocompact"),
+            Some("1M".into())
+        );
+        assert_eq!(
+            flag_value(&a(&["claude", "--resume"]), "--autocompact"),
+            None
+        );
+        assert_eq!(
+            flag_value(&a(&["claude", "--autocompact"]), "--autocompact"),
+            None,
+            "no value"
+        );
     }
 }

@@ -2911,9 +2911,10 @@ impl State {
         }
     }
 
-    /// Read the autocompact overrides for a live session: settings.json and
-    /// the claude process environment; price the enabled plugins with the
-    /// catalog cache.
+    /// Read the autocompact overrides for a live session: the project's
+    /// `.claude/settings.local.json` and `.claude/settings.json`, the user's
+    /// settings.json, the claude process environment and its
+    /// `--autocompact`; price the enabled plugins with the catalog cache.
     pub fn load_autocompact(&mut self) {
         let settings = crate::install::read_settings(&crate::install::settings_path());
         let catalog = std::env::var_os("HOME").and_then(|h| {
@@ -2928,10 +2929,24 @@ impl State {
         if let Some(pid) = self.session.pid {
             self.claude_env = crate::procenv::env_of(pid);
         }
+        // The project's files over the user's (managed settings are not
+        // read); a missing file reads as `{}`, which sets nothing.
+        let project = |name: &str| {
+            if self.session.cwd.as_os_str().is_empty() {
+                serde_json::json!({})
+            } else {
+                crate::install::read_settings(&self.session.cwd.join(".claude").join(name))
+            }
+        };
+        let (local, shared) = (project("settings.local.json"), project("settings.json"));
+        let flag = self
+            .session
+            .pid
+            .and_then(|p| crate::procenv::flag_of(p, "--autocompact"));
         self.autocompact = crate::metrics::context::AutocompactConfig::from_sources(
-            &[&settings],
+            &[&local, &shared, &settings],
             &self.claude_env,
-            None,
+            flag.as_deref(),
         );
         self.allow_rules = settings
             .get("permissions")
