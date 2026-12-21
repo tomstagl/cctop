@@ -6,7 +6,7 @@ import type { RenderElement, RenderNode } from 'claude-code';
 import { fakeElements, textOf } from './harness';
 import { body, frameTitles, isBorder, renderToText } from './render';
 import { fixture } from './fixture';
-import { initialModel, reduce, type Action, type Binary, type Model, type QueryVerb, type View } from '../../plugin/hooks/model';
+import { failedVerbs, initialModel, reduce, type Action, type Binary, type Model, type QueryVerb, type View } from '../../plugin/hooks/model';
 import { NEEDS_BINARY } from '../../plugin/hooks/views/overview';
 import { renderView } from '../../plugin/hooks/views/index';
 import { renderTools } from '../../plugin/hooks/views/tools';
@@ -474,6 +474,18 @@ test('a verb that failed before its first answer: its view says so, not that the
   // With an earlier answer the view keeps it; the footer names the failure.
   const kept = reduce(build(), { type: 'query.failed', verb: 'files', error: 'exit 1: boom' });
   has(rows('files', kept, 80), /fc57f7\.rs\s+R×1/);
+});
+
+test('a failed verb that is no longer asked for leaves the footer', () => {
+  // Branch review, finding 7: the Overview's query failed once, then Coach
+  // showed "overview: query failed" until the Overview answered again.
+  const shown: Model = { ...build(), open: true, view: 'overview', placement: 'dock' };
+  const failed = reduce(shown, { type: 'query.failed', verb: 'overview', error: 'exit 1: boom' });
+  assert.deepEqual(failedVerbs(failed).map((f) => f.verb), ['overview']);
+  assert.deepEqual(failedVerbs({ ...failed, view: 'coach' }), []);
+  // A verb every view polls stays named wherever it is.
+  const tools = reduce({ ...failed, view: 'coach' }, { type: 'query.failed', verb: 'tools', error: 'exit 1: boom' });
+  assert.deepEqual(failedVerbs(tools).map((f) => f.verb), ['tools']);
 });
 
 test('events: kinds carry the TUI colours', () => {

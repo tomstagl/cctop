@@ -542,11 +542,14 @@ function without(errors: Partial<Record<QueryVerb, string>>, verbs: readonly Que
   return out;
 }
 
-/** The verbs whose last query failed, in poll order, each with the first line of its error. */
+/** The verbs whose last query failed and that are still asked for, in poll order, each with the first line of its error. */
 export function failedVerbs(model: Model): { verb: QueryVerb; error: string }[] {
   return QUERY_VERBS.flatMap((verb) => {
     const error = model.queryErrors[verb];
-    return error === undefined ? [] : [{ verb, error: error.split('\n')[0] ?? '' }];
+    // A verb read only while its view shows is not asked for elsewhere: its
+    // failure is not this view's.
+    const asked = !SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model);
+    return error === undefined || !asked ? [] : [{ verb, error: error.split('\n')[0] ?? '' }];
   });
 }
 
