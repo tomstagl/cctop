@@ -122,7 +122,7 @@ impl Panel for Tokens {
         }
         let any_agents = breakdown.is_some_and(|b| b.any_agents);
         let any_team = breakdown.is_some_and(|b| b.team.is_some());
-        let rates = cost::rates(&state.agg, state.cost.pricing(), state.clock_ms());
+        let rates = cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
         if let Some(h) = rates.usd_per_hour {
             // The rate is the main transcript's: agents have no turn, and
             // a team's burn rate is a follow-up (team PRD §11).

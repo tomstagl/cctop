@@ -545,7 +545,7 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
     let now = if points.is_empty() {
         0.0
     } else {
-        minutes(state.clock_ms()).max(points.last().map_or(0.0, |p| p.x))
+        minutes(state.minute_ms()).max(points.last().map_or(0.0, |p| p.x))
     };
     // `now` on the axis only when the session has spent something.
     let points_now = (!points.is_empty()).then_some(now);
@@ -1052,7 +1052,8 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
     if any_drop {
         legend_rows.push(legend(Role::Warn, "thinking dropped"));
     }
-    // The countdown while the cache is warm.
+    // The countdown while the cache is warm, in sixtieths of its TTL
+    // (src/clock.rs): the bar moves only at a step.
     let ttl = state.cache_ttl_ms();
     let (bar, note) = match (state.cache_clock(), state.cache_warm()) {
         (Some(k), Some((true, _))) if k.remaining_ms > 0 && pt.first_call_turn.is_some() => {
@@ -1061,6 +1062,7 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             } else {
                 &verdict::CACHE_COUNTDOWN_5M
             }) as i64;
+            let shown = crate::clock::countdown_ms(k.remaining_ms, ttl);
             let mut bar = ChartSpec::new(
                 Kind::Progress,
                 axis(0.0, ttl as f64, "ms"),
@@ -1068,12 +1070,8 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             );
             bar.series.push(Series {
                 name: "warm".into(),
-                role: if k.remaining_ms <= band {
-                    Role::Warn
-                } else {
-                    Role::Ok
-                },
-                points: vec![point(k.remaining_ms as f64, 1.0)],
+                role: if shown <= band { Role::Warn } else { Role::Ok },
+                points: vec![point(shown as f64, 1.0)],
             });
             (
                 Some(bar.finish()),
@@ -1280,6 +1278,103 @@ mod tests {
     fn fixture(name: &str) -> State {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
         crate::load::state_from(&path, crate::ui::state::SessionInfo::from_fixture(&path))
+    }
+
+    /// A fixture's first `lines` lines read at the clock `t`, settled as the
+    /// binary settles it under `CCTOP_FAKE_NOW` (#72).
+    fn settled_at(name: &str, lines: usize, t: i64) -> State {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        let mut s = crate::load::state_from_prefix(
+            &path,
+            crate::ui::state::SessionInfo::from_fixture(&path),
+            lines,
+        );
+        s.clock_override = true;
+        s.set_clock(t);
+        s
+    }
+
+    fn line_ms(name: &str, lines: usize) -> i64 {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        crate::load::state_from_prefix(
+            &path,
+            crate::ui::state::SessionInfo::from_fixture(&path),
+            lines,
+        )
+        .last_line_at_ms
+        .unwrap()
+    }
+
+    const MIN: i64 = crate::clock::MINUTE_MS;
+
+    /// Fixture B at 214 lines runs a turn (the clock steps by the second);
+    /// the spend chart still holds within a minute and ends on it (#72).
+    #[test]
+    fn the_spend_chart_holds_within_a_minute_while_a_turn_runs() {
+        let b = "fixtures/session-b.jsonl";
+        let t = crate::clock::floor(line_ms(b, 214), MIN) + 80_000;
+        let s = settled_at(b, 214, t);
+        assert_eq!(crate::clock::step_ms(&s), Some(1_000));
+        let one = build(&s);
+        let two = build(&settled_at(b, 214, t + 10_000));
+        assert_eq!(chart(&one, "spend"), chart(&two, "spend"));
+        let t0 = s.agg.turns[0]
+            .started_at
+            .as_deref()
+            .and_then(parse_ts_ms)
+            .unwrap();
+        let x = (crate::clock::floor(t, MIN) - t0) as f64 / 60_000.0;
+        assert_eq!(chart(&one, "spend").axis[0].x, x);
+    }
+
+    #[test]
+    fn the_spend_chart_moves_at_the_minute() {
+        let b = "fixtures/session-b.jsonl";
+        let t = crate::clock::floor(line_ms(b, 214), MIN) + 80_000;
+        let one = build(&settled_at(b, 214, t));
+        let two = build(&settled_at(b, 214, t + 40_000));
+        let (one, two) = (chart(&one, "spend"), chart(&two, "spend"));
+        assert!(one.spec.x.to != two.spec.x.to || one.axis[0].x != two.axis[0].x);
+    }
+
+    fn bar_x(o: &Overview) -> f64 {
+        chart(o, "cache").bar.as_ref().unwrap().series[0].points[0].x
+    }
+
+    /// Fixture R has a 5-minute cache: its bar moves in 5-second steps; a
+    /// 1-hour cache's in minutes.
+    #[test]
+    fn the_cache_bar_moves_in_sixtieths_of_its_ttl() {
+        let r = "fixtures/session-r.jsonl";
+        let last = line_ms(r, usize::MAX);
+        let one = build(&settled_at(r, usize::MAX, last + 30_000));
+        let two = build(&settled_at(r, usize::MAX, last + 32_000));
+        assert_eq!(
+            crate::clock::floor(last + 30_000, 5_000),
+            crate::clock::floor(last + 32_000, 5_000),
+            "the two clocks must share a step"
+        );
+        assert_eq!(chart(&one, "cache").bar, chart(&two, "cache").bar);
+        assert_eq!(bar_x(&one) % 5_000.0, 0.0, "{}", bar_x(&one));
+        let three = build(&settled_at(r, usize::MAX, last + 37_000));
+        assert_ne!(chart(&one, "cache").bar, chart(&three, "cache").bar);
+        let b = fixture("fixtures/session-b.jsonl");
+        assert_eq!(bar_x(&build(&b)) % 60_000.0, 0.0, "{}", bar_x(&build(&b)));
+    }
+
+    #[test]
+    fn rates_read_the_minute() {
+        let b = "fixtures/session-b.jsonl";
+        let t = crate::clock::floor(line_ms(b, 214), MIN) + 80_000;
+        let (one, two) = (settled_at(b, 214, t), settled_at(b, 214, t + 10_000));
+        let rates = |s: &State| {
+            let r = crate::metrics::cost::rates(&s.agg, s.cost.pricing(), s.minute_ms());
+            (r.usd_per_hour, r.input_tokens_per_min)
+        };
+        assert_eq!(rates(&one), rates(&two));
+        let (a, b) = (crate::query::summary(&one), crate::query::summary(&two));
+        assert_eq!(a["burn_rate"], b["burn_rate"]);
+        assert_eq!(a["input_rate"], b["input_rate"]);
     }
 
     fn chart<'a>(o: &'a Overview, id: &str) -> &'a Chart {

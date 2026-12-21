@@ -789,7 +789,7 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
         None => cell('3', "cache", vec![fg("cache "), dim("—")], None),
     };
     // 4 · cost: the session's whole spend and the burn rate.
-    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), now);
+    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
     let cost = match state.cost_breakdown() {
         Some(b) => cell(
             '4',
@@ -1202,7 +1202,7 @@ pub fn budget_text(
 /// The budget text for a state: burn from the trailing-window rate.
 pub fn budget_line(state: &State) -> Option<(String, f64, Option<String>)> {
     let (used, total, _) = state.budget_usd?;
-    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.clock_ms());
+    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
     let burn = rates.usd_per_hour.map(|h| h / 3_600_000.0);
     Some(budget_text(used, total, burn))
 }
@@ -1421,7 +1421,6 @@ fn body_cache(state: &State, c: &Coach) -> Body {
 /// The cost body: the spend with its provenance, the token mix as bars,
 /// the rates, who spent it.
 fn body_cost(state: &State) -> Body {
-    let now = state.clock_ms();
     let u = state.agg.total;
     let mut rows: Vec<Line> = Vec::new();
     match state.cost_breakdown() {
@@ -1485,7 +1484,7 @@ fn body_cost(state: &State) -> Body {
         rows.push(l);
     }
     rows.push(Vec::new());
-    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), now);
+    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
     let mut line: Line = Vec::new();
     match u.cache_hit_ratio() {
         Some(r) => {

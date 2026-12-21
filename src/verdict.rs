@@ -714,7 +714,8 @@ pub struct SpendFacts {
 
 impl SpendFacts {
     pub fn of(state: &State) -> SpendFacts {
-        let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.clock_ms());
+        let rates =
+            crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
         SpendFacts {
             total: state.cost_combined().map(|c| c.usd),
             per_min: rates.usd_per_hour.map(|h| h / 60.0),

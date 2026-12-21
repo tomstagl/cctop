@@ -81,7 +81,7 @@ pub fn summary(state: &State) -> Value {
 fn summary_object(state: &State) -> Value {
     let ctx = state.context();
     let u = state.agg.total;
-    let rates = cost::rates(&state.agg, state.cost.pricing(), state.clock_ms());
+    let rates = cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
     let cost_v = match state.cost.current() {
         Some(c) => m(c.usd, "USD", "cost", c.approx),
         None => missing("no priced model or cost-state yet"),
