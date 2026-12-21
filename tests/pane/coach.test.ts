@@ -176,7 +176,9 @@ test('every moment parses; the state line and the light rows are the object\'s s
     assert.ok(norm(rows.join(' ')).endsWith(c.footer), `${name}: the footer`);
   }
   const waiting = coachOf(moment('waiting'))!;
-  assert.equal(waiting.stateLine, '◆ WAITING 4:00 · Claude asked a question');
+  // Four minutes after the line, but waiting the shown clock moves by the
+  // minute (src/clock.rs): the age reads from the whole minute before.
+  assert.equal(waiting.stateLine, '◆ WAITING 3:12 · Claude asked a question');
   assert.ok(waiting.footer.startsWith('spent so far ') && waiting.footer.endsWith(' at API prices'), waiting.footer);
   const cold = coachOf(moment('cold'))!;
   assert.equal(cold.lights[1].text, 'cold · 193k re-write');

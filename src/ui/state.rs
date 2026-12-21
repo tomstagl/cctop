@@ -1876,7 +1876,7 @@ impl State {
             self.limits_series_5h = series_5h.to_vec();
             let ex = crate::metrics::limits::exhaustion(
                 &self.limits_series_5h,
-                s.at_ms.max(self.now_ms),
+                s.at_ms.max(self.clock_ms()),
             );
             // The projection extends the last half hour's slope; whether you
             // usually work at that hour says whether it will happen.

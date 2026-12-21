@@ -81,7 +81,7 @@
         {
           "role": "fg",
           "text": "now",
-          "x": 85.19055
+          "x": 84.60721666666667
         }
       ],
       "fallback_cells": {
@@ -95,7 +95,7 @@
       "readouts": [
         {
           "text": "now · priced turns $0.48 · Claude Code's own count $25.37",
-          "x": 85.19055
+          "x": 84.60721666666667
         }
       ],
       "spec": {
@@ -124,7 +124,7 @@
         "thresholds": [],
         "x": {
           "from": 0.0,
-          "to": 85.19055,
+          "to": 84.60721666666667,
           "unit": "min"
         },
         "y": {

@@ -13,7 +13,7 @@ use crate::ui::state::{SessionInfo, State};
 fn fresh_state(prev: &State, info: SessionInfo) -> State {
     let mut s = State::new(crate::metrics::Pricing::load());
     s.session = info;
-    s.now_ms = crate::app::now_ms();
+    s.set_clock(crate::app::now_ms());
     s.view = prev.view;
     s.tokens_include_agents = prev.tokens_include_agents;
     s.baseline = prev.baseline.clone();

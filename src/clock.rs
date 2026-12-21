@@ -39,8 +39,92 @@ pub struct Field {
     pub step: Step,
 }
 
-/// Every answer field that moves with the clock.
-pub const FIELDS: &[Field] = &[];
+/// Every answer field that moves with the clock. `tests/clock_steps.rs`
+/// fails on a difference anywhere else between two answers 10 s apart. A
+/// path enters only when its value is computed from the clock.
+#[rustfmt::skip]
+pub const FIELDS: &[Field] = &[
+    // summary: the ages and countdowns, and the clock they were read at.
+    Field { verb: "summary", path: "current_turn_elapsed.value", step: Step::Clock },
+    Field { verb: "summary", path: "cache.expires_in.value", step: Step::Clock },
+    Field { verb: "summary", path: "cache.warm.value", step: Step::Clock },
+    Field { verb: "summary", path: "clock.now_ms", step: Step::Clock },
+    Field { verb: "summary", path: "clock.step_ms", step: Step::Clock },
+    // summary: rates over the last 15 minutes, read at the minute.
+    Field { verb: "summary", path: "burn_rate.value", step: Step::Minute },
+    Field { verb: "summary", path: "input_rate.value", step: Step::Minute },
+    // ledger: the open turn's duration counts to the clock.
+    Field { verb: "ledger", path: "*.duration.value", step: Step::Clock },
+    // dashboard: the header's times, the cells, act line and bodies that
+    // print ages, countdowns and rates.
+    Field { verb: "dashboard", path: "header.line", step: Step::Clock },
+    Field { verb: "dashboard", path: "header.elapsed", step: Step::Clock },
+    Field { verb: "dashboard", path: "header.phase.elapsed", step: Step::Clock },
+    Field { verb: "dashboard", path: "header.phase.tokens.*", step: Step::Clock },
+    Field { verb: "dashboard", path: "cells.*.**", step: Step::Clock },
+    Field { verb: "dashboard", path: "act.**", step: Step::Clock },
+    Field { verb: "dashboard", path: "lines.*", step: Step::Clock },
+    Field { verb: "dashboard", path: "composition_note", step: Step::Clock },
+    Field { verb: "dashboard", path: "bodies.cache.rows.**", step: Step::Clock },
+    Field { verb: "dashboard", path: "bodies.cost.rows.**", step: Step::Clock },
+    Field { verb: "dashboard", path: "bodies.work.rows.**", step: Step::Clock },
+    Field { verb: "dashboard", path: "bodies.tools.rows.**", step: Step::Clock },
+    Field { verb: "dashboard", path: "bodies.advisor.rows.**", step: Step::Clock },
+    Field { verb: "dashboard", path: "bodies.events.rows.**", step: Step::Clock },
+    Field { verb: "dashboard", path: "bodies.limits.rows.**", step: Step::Clock },
+    // coach: the state line's age, the lights' countdowns and ages, and a
+    // nudge or next step whose words carry an age (an ended fixture's engine
+    // fires anew at every call, at the clock).
+    Field { verb: "coach", path: "state.line", step: Step::Clock },
+    Field { verb: "coach", path: "state.tokens.*", step: Step::Clock },
+    Field { verb: "coach", path: "lights.*.number", step: Step::Clock },
+    Field { verb: "coach", path: "lights.*.figure", step: Step::Clock },
+    Field { verb: "coach", path: "lights.*.text", step: Step::Clock },
+    Field { verb: "coach", path: "lights.*.alt", step: Step::Clock },
+    Field { verb: "coach", path: "lights.*.lines.*", step: Step::Clock },
+    Field { verb: "coach", path: "lights.*.level", step: Step::Clock },
+    Field { verb: "coach", path: "lights.*.glyph", step: Step::Clock },
+    Field { verb: "coach", path: "lines.*", step: Step::Clock },
+    Field { verb: "coach", path: "nudge.fired_at_ms", step: Step::Clock },
+    Field { verb: "coach", path: "nudge.headline", step: Step::Clock },
+    Field { verb: "coach", path: "nudge.line1", step: Step::Clock },
+    Field { verb: "coach", path: "nudge.line2", step: Step::Clock },
+    Field { verb: "coach", path: "nudge.saving", step: Step::Clock },
+    Field { verb: "coach", path: "nudge.body", step: Step::Clock },
+    Field { verb: "coach", path: "nudge.evidence.**", step: Step::Clock },
+    Field { verb: "coach", path: "nudge.action", step: Step::Clock },
+    Field { verb: "coach", path: "next.headline", step: Step::Clock },
+    Field { verb: "coach", path: "next.body", step: Step::Clock },
+    Field { verb: "coach", path: "next.row", step: Step::Clock },
+    Field { verb: "coach", path: "next_row", step: Step::Clock },
+    // advice: the same rules' words, and when they fired.
+    Field { verb: "advice", path: "primary.fired_at_ms", step: Step::Clock },
+    Field { verb: "advice", path: "primary.headline", step: Step::Clock },
+    Field { verb: "advice", path: "primary.saving", step: Step::Clock },
+    Field { verb: "advice", path: "primary.body", step: Step::Clock },
+    Field { verb: "advice", path: "primary.evidence.**", step: Step::Clock },
+    Field { verb: "advice", path: "primary.action", step: Step::Clock },
+    Field { verb: "advice", path: "items.*.headline", step: Step::Clock },
+    Field { verb: "advice", path: "items.*.saving", step: Step::Clock },
+    Field { verb: "advice", path: "items.*.body", step: Step::Clock },
+    Field { verb: "advice", path: "items.*.evidence.**", step: Step::Clock },
+    Field { verb: "advice", path: "items.*.action", step: Step::Clock },
+    Field { verb: "advice", path: "next.headline", step: Step::Clock },
+    Field { verb: "advice", path: "next.body", step: Step::Clock },
+    // agents: a running agent's or teammate's time, a live run's detail.
+    Field { verb: "agents", path: "agents.*.elapsed.value", step: Step::Clock },
+    Field { verb: "agents", path: "teammates.*.elapsed.value", step: Step::Clock },
+    Field { verb: "agents", path: "workflows.*.detail.*", step: Step::Clock },
+    Field { verb: "agents", path: "workflows.*.detail_narrow.*", step: Step::Clock },
+    // overview: the notes that say how long ago and how long left.
+    Field { verb: "overview", path: "charts.context.note", step: Step::Clock },
+    Field { verb: "overview", path: "charts.cache.note", step: Step::Clock },
+    // overview: the spend chart ends on the minute.
+    Field { verb: "overview", path: "charts.spend.**", step: Step::Minute },
+    // overview: the cache bar moves in sixtieths of its TTL.
+    Field { verb: "overview", path: "charts.cache.bar.**", step: Step::Countdown },
+    Field { verb: "overview", path: "charts.cache.bar_fallback_cells.**", step: Step::Countdown },
+];
 
 /// No one is waited for, and a turn of the main session runs or the
 /// registry says it is busy.

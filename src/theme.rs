@@ -836,11 +836,13 @@ mod fixture_w_snapshots {
         app.caps = crate::theme::Caps::full();
         crate::attach::attach_headless(&mut app, &path, SessionInfo::from_fixture(&path));
         app.set_theme("default-dark");
-        app.state.now_ms = include_str!("../fixtures/session-w-live.now")
-            .trim()
-            .parse()
-            .unwrap();
         app.state.clock_override = true;
+        app.state.set_clock(
+            include_str!("../fixtures/session-w-live.now")
+                .trim()
+                .parse()
+                .unwrap(),
+        );
         // The pane reads the query, which counts the agents in the spend.
         app.state.tokens_include_agents = true;
         app

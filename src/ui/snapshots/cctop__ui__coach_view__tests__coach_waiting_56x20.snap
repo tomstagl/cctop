@@ -3,12 +3,12 @@ source: src/ui/coach_view.rs
 expression: "render_to_string(&app, 56, 20)"
 ---
 ╭coach ─ session-b ─────────────────── opus-5 · turn 6 ╮
-│ ◆ WAITING 4:00 · Claude asked a question             │
+│ ◆ WAITING 4:12 · Claude asked a question             │
 ├──────────────────────────────────────────────────────┤
 │ ◐ context  193k ▇▇▁▁▁▁▁▁▁▁ 19% · ≈$.11/call          │
-│ ○ cache    warm 56m (1h) ≈                           │
+│ ○ cache    warm 55m (1h) ≈                           │
 │ ○ limits   — no status line                          │
-│ ◐ rework   1 correction · edits 3 ✓ none 25m         │
+│ ◐ rework   1 correction · edits 3 ✓ none 26m         │
 ├──────────────────────────────────────────────────────┤
 │ ▸ 2 corrections in a row (refusal, then Esc)         │
 │   Esc Esc → restore turn 5, restate with the constr… │
@@ -21,4 +21,4 @@ expression: "render_to_string(&app, 56, 20)"
 │ next     waiting → when the slot frees · ◆ WAITING … │
 │ snoozed  —                                           │
 ╰──────────────────────────────────────────────────────╯
- Claude is waiting on you (a question) for 4:00
+ Claude is waiting on you (a question) for 4:12

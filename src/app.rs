@@ -1155,7 +1155,7 @@ pub fn run_tui(mut app: App) -> std::io::Result<()> {
             dirty = true;
         }
         if dirty {
-            app.state.now_ms = now_ms();
+            app.state.set_clock(now_ms());
             app.evaluate_alerts();
         }
         // Then input, waiting at most until the next render is due.
@@ -1178,7 +1178,7 @@ pub fn run_tui(mut app: App) -> std::io::Result<()> {
         }
         // Clock-driven values (elapsed, toasts) change every tick.
         if dirty || last_render.elapsed() >= tick {
-            app.state.now_ms = now_ms();
+            app.state.set_clock(now_ms());
             app.hot_reload_theme();
             app.tick();
             term.draw(|f| app.draw(f))?;

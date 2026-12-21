@@ -274,8 +274,10 @@ impl Session {
     fn complete(&mut self, mut state: State) -> State {
         let transcript = self.transcript.clone();
         let session_dir = transcript.with_extension("");
-        state.now_ms = crate::app::now_ms();
+        // The override first: whether the clock moves decides its step
+        // (src/clock.rs), and the collectors below read the shown clock.
         state.clock_override = std::env::var_os("CCTOP_FAKE_NOW").is_some();
+        state.set_clock(crate::app::now_ms());
         state.merge_agents(&self.agents.read(&session_dir));
         state.workflow_journals = crate::agents::workflow_journals(&session_dir.join("subagents"));
         self.workflow_records = crate::workflow_runs::read_records(
@@ -347,6 +349,9 @@ impl Session {
                     spawn_detached("baseline-refresh")
                 });
         }
+        // Settled again: the end of the session, the hooks and the status
+        // line can change whether someone is waited for, and so the step.
+        state.set_clock(state.now_ms);
         state
     }
 }

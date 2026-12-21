@@ -656,7 +656,14 @@ mod tests {
         );
         if plus > 0 {
             app.state.clock_override = true;
-            app.state.now_ms = app.state.last_line_at_ms.unwrap() + plus * 1000;
+            // The first whole minute at or after the moment: idle or waiting,
+            // the shown clock moves by the minute (src/clock.rs), and a
+            // clock floored before the moment would show an earlier one.
+            let at = app.state.last_line_at_ms.unwrap() + plus * 1000;
+            let at = at
+                + (crate::clock::MINUTE_MS - at.rem_euclid(crate::clock::MINUTE_MS))
+                    % crate::clock::MINUTE_MS;
+            app.state.set_clock(at);
             app.tick();
         }
         app.set_theme("default-dark");
@@ -792,7 +799,7 @@ mod tests {
             app.handle_key(k);
         }
         let out = render_to_string(&app, 56, 20);
-        assert!(out.contains("WAITING 4:00"), "{out}");
+        assert!(out.contains("WAITING 4:12"), "{out}");
         assert!(out.contains("queued #1"), "{out}");
         assert_eq!(app.state.coach_ui.peek, 1);
         // 1 opens the context light's detail in the slot area; 1 again closes it.

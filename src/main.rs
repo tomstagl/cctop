@@ -599,7 +599,7 @@ fn run(args: RunArgs) {
         Box::new(|line, state: &mut State| state.apply(line)),
     );
     app.desktop_notify = notify;
-    app.state.now_ms = app::now_ms();
+    app.state.set_clock(app::now_ms());
     // Preferences and terminal capabilities.
     let mut config = cctop::config::Config::load();
     if let Some(v) = view {

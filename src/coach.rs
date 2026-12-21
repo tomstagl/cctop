@@ -1598,7 +1598,7 @@ mod tests {
             let mut s = crate::load::state_from_prefix(&path, info, *lines);
             if *plus > 0 {
                 s.clock_override = true;
-                s.now_ms = s.last_line_at_ms.unwrap() + plus * 1000;
+                s.set_clock(s.last_line_at_ms.unwrap() + plus * 1000);
             }
             let e = Engine::for_state(&s);
             let c = snapshot(&s, &e);
