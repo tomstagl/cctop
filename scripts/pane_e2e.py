@@ -7,6 +7,7 @@
     scripts/pane_e2e.py shot out/ --cols 140        # one screen: out/pane.txt, .ansi, .html (and .png with Chrome)
     scripts/pane_e2e.py autocompact                 # Claude Code's own order of auto-compact sources (no pane)
     scripts/pane_e2e.py autocompact --only env      # the cases whose name contains "env"
+    scripts/pane_e2e.py steady --seconds 80         # a live fixture on the real clock: the answers hold within a minute
     options: --tree DIR (another checkout), --bin FILE (another binary)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`). It
@@ -41,11 +42,13 @@ CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "goog
 class Pane:
     """One Claude Code with the pane docked. Use as a context manager."""
 
-    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True):
+    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True, live=False):
         """`settings` is merged into Claude Code's settings.json, `args` go on its
         command line; with `pane=False` it stops once the plugin is loaded:
-        no `/cctop-pane`, no queries."""
-        self.tree, self.cols, self.rows, self.pane = Path(tree), cols, rows, pane
+        no `/cctop-pane`, no queries. With `live=True` the fixture reads as a
+        live session on the real clock and every `query round` answer is kept
+        in `answers/`, named by the second it was asked."""
+        self.tree, self.cols, self.rows, self.pane, self.live = Path(tree), cols, rows, pane, live
         self.dir = Path(tempfile.mkdtemp(prefix="cctop-e2e-"))
         self.socket = self.dir.name
         self.log = self.dir / "debug.log"
@@ -70,11 +73,20 @@ class Pane:
             config["pluginPanes"] = {"dockColumns": dock}
         (self.dir / "config/.claude.json").write_text(json.dumps(config))
         stand_in = self.dir / "bin/cctop"
+        # bash 3.2 on macOS: no $EPOCHREALTIME, so an answer is named by its second.
+        keep = ""
+        if self.live:
+            (self.dir / "answers").mkdir()
+            keep = (
+                'if [ "${args[0]}" = query ] && [ "${args[1]}" = round ]; then\n'
+                '  f=$(mktemp "%s/answers/$(date +%%s)-XXXXXX")\n'
+                '  "%s" "${args[@]}" > "$f"; s=$?\n  cat "$f"\n  exit $s\nfi\n' % (self.dir, binary)
+            )
         stand_in.write_text(
-            "#!/bin/bash\nargs=()\n"
+            "#!/bin/bash\n" + ("export CCTOP_FIXTURE_LIVE=1\n" if self.live else "") + "args=()\n"
             'while [ $# -gt 0 ]; do if [ "$1" = --session ]; then args+=(--session "%s"); shift 2; '
             'else args+=("$1"); shift; fi; done\n'
-            'echo "${args[*]}" >> "%s/calls.log"\nexec "%s" "${args[@]}"\n' % (self.session, self.dir, binary)
+            'echo "${args[*]}" >> "%s/calls.log"\n' % (self.session, self.dir) + keep + 'exec "%s" "${args[@]}"\n' % binary
         )
         stand_in.chmod(0o755)
         # Run once now: macOS scans a new program on its first start, which takes
@@ -355,6 +367,54 @@ def check_layout(tree, binary, cols, charts, session, dock):
     return problems
 
 
+def answers_of(folder):
+    """The kept `query round` answers: `(second asked, bytes)`, oldest first."""
+    files = sorted(Path(folder).iterdir(), key=lambda f: (int(f.name.split("-")[0]), f.stat().st_mtime_ns))
+    return [(int(f.name.split("-")[0]), f.read_bytes()) for f in files]
+
+
+def moved(one, two):
+    """The `verb.key` paths whose value differs between two rounds."""
+    try:
+        a, b = json.loads(one).get("answers", {}), json.loads(two).get("answers", {})
+    except ValueError:
+        return ["(not JSON)"]
+    out = []
+    for verb in sorted(set(a) | set(b)):
+        x, y = a.get(verb), b.get(verb)
+        if x == y:
+            continue
+        if isinstance(x, dict) and isinstance(y, dict):
+            out += [f"{verb}.{k}" for k in sorted(set(x) | set(y)) if x.get(k) != y.get(k)]
+        else:
+            out.append(verb)
+    return out
+
+
+def check_steady(tree, binary, session, seconds):
+    """One pane on a live fixture for `seconds`: answers asked in the same
+    wall-clock minute (neither within 2 s of its edge) are byte-identical."""
+    problems = []
+    with Pane(tree, binary, 140, 50, session, {"CCTOP_PANE_CHARTS": "cells"}, live=True) as pane:
+        time.sleep(seconds)
+        kept = answers_of(pane.dir / "answers")
+        broken = pane.broken()
+    same, across = 0, []
+    for (t1, one), (t2, two) in zip(kept, kept[1:]):
+        inside = t1 // 60 == t2 // 60 and all(2 <= t % 60 <= 57 for t in (t1, t2))
+        if inside:
+            same += 1
+            if one != two:
+                problems.append(f"asked at :{t1 % 60:02} and :{t2 % 60:02} of one minute, the answers differ: {', '.join(moved(one, two)) or 'bytes only'}")
+        elif t1 // 60 != t2 // 60:
+            across.append(f"{time.strftime('%H:%M:%S', time.localtime(t1))} → {time.strftime('%H:%M:%S', time.localtime(t2))}: {', '.join(moved(one, two)) or 'nothing'}")
+    if same < 3:
+        problems.append(f"only {same} pairs of answers inside one minute ({len(kept)} answers kept): the check proves nothing")
+    if broken:
+        problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    return f"{len(kept)} answers, {same} pairs inside a minute", across, problems
+
+
 # Claude Code's model page: the variable over `--autocompact` over the settings;
 # in one file `modelSettings.<model>.autoCompactWindow` over `autoCompactWindow`;
 # "auto" is a choice; the variable below 100K reads as 100K. Each case:
@@ -398,7 +458,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -407,6 +467,7 @@ def main():
     p.add_argument("--rows", type=int, default=50)
     p.add_argument("--session")
     p.add_argument("--charts", choices=["auto", "cells", "image"], default="cells")
+    p.add_argument("--seconds", type=int, default=80)
     a = p.parse_args()
     binary = a.bin or Path(a.tree) / "target/release/cctop"
     if not os.access(binary, os.X_OK):
@@ -420,6 +481,13 @@ def main():
                     pane.shot(Path(a.out) / view.lower())
         print(a.out)
         return
+    if a.what == "steady":
+        session = a.session or Path(a.tree) / "fixtures/session-a.jsonl"
+        said, across, problems = check_steady(a.tree, binary, session, a.seconds)
+        print(f"{'FAIL' if problems else 'ok  '} steady, {Path(session).name}: {said}" + "".join(f"\n       {x}" for x in problems))
+        for line in across:
+            print(f"       across a minute {line}")
+        sys.exit(1 if problems else 0)
     if a.what == "autocompact":
         # One Claude Code at a time: each case is a fresh start.
         failed = False
