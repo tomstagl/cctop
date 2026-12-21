@@ -1130,6 +1130,12 @@ mod tests {
         for (tool, command, kept) in [
             ("Bash", "gh api repos/x -f body=SECRET", Some("gh api")),
             ("Bash", "curl --token=SECRET https://x", Some("curl")),
+            // An assignment before the name is never the name (#68 review).
+            ("Bash", "GITHUB_TOKEN=ghp_SECRET gh pr list", Some("gh pr")),
+            ("Bash", "A=1 TOKEN=SECRET make check", Some("make check")),
+            ("Bash", r#"TOKEN="SECRET x" gh pr view"#, Some("gh pr")),
+            ("Bash", r#"TOKEN="SECRET x gh"#, Some("")),
+            ("Bash", "TOKEN=SECRET", Some("")),
             ("Bash", "", Some("")),
             ("PowerShell", "Get-Item SECRET", None),
         ] {
