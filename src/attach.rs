@@ -202,6 +202,15 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     if app.state.session.pid.is_some() {
         app.state.load_autocompact();
         app.state.load_hooks_missing();
+        // `/autocompact <size>` saves to the settings and applies at once;
+        // `cctop query` and the pane read them on every load, the TUI here.
+        let mut read_at = Instant::now();
+        app.tick_hooks.push(Box::new(move |state: &mut State| {
+            if read_at.elapsed() >= Duration::from_secs(5) {
+                read_at = Instant::now();
+                state.refresh_autocompact();
+            }
+        }));
     }
     // `~/.claude/usage-data`: Claude Code's own analysis, at attach and
     // whenever `/insights` writes a new file.

@@ -2997,6 +2997,28 @@ impl State {
             (self.claude_env, self.autocompact_flag) =
                 crate::procenv::env_and_flag(pid, "--autocompact");
         }
+        self.autocompact_from(&settings);
+        self.allow_rules = settings
+            .get("permissions")
+            .and_then(|p| p.get("allow"))
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.as_str().map(str::to_string))
+            .collect();
+    }
+
+    /// The auto-compact window from the settings files again, with the
+    /// claude process's variables and flag as last read: `/autocompact
+    /// <size>` saves to the settings and applies to the running session,
+    /// so the TUI calls this every few seconds; the process is not asked
+    /// again (its environment and arguments do not change).
+    pub fn refresh_autocompact(&mut self) {
+        let settings = crate::install::read_settings(&crate::install::settings_path());
+        self.autocompact_from(&settings);
+    }
+
+    fn autocompact_from(&mut self, settings: &serde_json::Value) {
         // The project's files over the user's (managed settings are not
         // read); a missing file reads as `{}`, which sets nothing.
         let project = |name: &str| {
@@ -3008,18 +3030,10 @@ impl State {
         };
         let (local, shared) = (project("settings.local.json"), project("settings.json"));
         self.autocompact = crate::metrics::context::AutocompactConfig::from_sources(
-            &[&local, &shared, &settings],
+            &[&local, &shared, settings],
             &self.claude_env,
             self.autocompact_flag.as_deref(),
         );
-        self.allow_rules = settings
-            .get("permissions")
-            .and_then(|p| p.get("allow"))
-            .and_then(|a| a.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|r| r.as_str().map(str::to_string))
-            .collect();
     }
 
     /// Context-window view for the current model.
@@ -3798,6 +3812,32 @@ mod tests {
             ThresholdSource::Configured(WindowSource::ModelSettings)
         );
         assert_eq!(s.context().threshold, 367_000);
+    }
+
+    #[test]
+    fn a_window_saved_mid_session_is_read_again_without_the_process() {
+        // `/autocompact <size>` saves to the settings and applies at once:
+        // re-reading the files (not the claude process) picks it up (#95).
+        let (at, mut s) = state_at("session-r", "2.1.353");
+        s.session.cwd = at.dir.clone();
+        let file = at.dir.join(".claude").join("settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let set = |n: u64| {
+            std::fs::write(&file, format!(r#"{{"autoCompactWindow":{n}}}"#)).unwrap();
+        };
+        s.autocompact_flag = Some("600k".into());
+        set(400_000);
+        s.refresh_autocompact();
+        assert_eq!(s.context().threshold, 567_000, "the flag beats the files");
+        s.autocompact_flag = None;
+        s.refresh_autocompact();
+        assert_eq!(s.context().threshold, 367_000);
+        set(1_000_000);
+        s.refresh_autocompact();
+        assert_eq!(
+            (s.context().threshold, s.context().threshold_source),
+            (967_000, ThresholdSource::Configured(WindowSource::Settings))
+        );
     }
 
     #[test]
