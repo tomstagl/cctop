@@ -140,6 +140,9 @@ pub struct PhaseCell {
     /// The turn's elapsed time, `—` before the first turn: the header's
     /// phase cell is `● WORKING 52:11`.
     pub elapsed: String,
+    /// The epoch ms the current turn started, which `elapsed` counts from
+    /// while it runs (#72); `null` before the first turn.
+    pub started_at_ms: Option<i64>,
     /// The state line's tokens after the word (the act line reads them
     /// when there is no nudge).
     pub tokens: Vec<String>,
@@ -152,6 +155,9 @@ pub struct Header {
     pub version: String,
     pub turn: usize,
     pub elapsed: String,
+    /// The epoch ms the session started, which `elapsed` counts from (#72);
+    /// `null` when unknown.
+    pub started_at_ms: Option<i64>,
     pub cwd: String,
     pub pr: Option<u64>,
     /// `<member>@<team>` when the attached session is itself a teammate
@@ -457,16 +463,14 @@ pub fn snapshot(state: &State, engine: &Engine) -> Dashboard {
 
 fn header(state: &State, c: &Coach) -> Header {
     let s = &state.session;
-    let elapsed = match (
-        s.started_at_ms.or(state.agg.turns.first().and_then(|t| {
-            t.started_at
-                .as_deref()
-                .and_then(crate::metrics::cost::parse_ts_ms)
-        })),
-        state.clock_ms(),
-    ) {
-        (Some(start), now) => fmt::duration_ms(now - start),
-        _ => "—".into(),
+    let started_at_ms = s.started_at_ms.or(state.agg.turns.first().and_then(|t| {
+        t.started_at
+            .as_deref()
+            .and_then(crate::metrics::cost::parse_ts_ms)
+    }));
+    let elapsed = match started_at_ms {
+        Some(start) => fmt::duration_ms(state.clock_ms() - start),
+        None => "—".into(),
     };
     let word = c.state.kind.trim_start_matches("◆ ").to_string();
     let glyph = if c.state.kind.starts_with('◆') {
@@ -523,6 +527,7 @@ fn header(state: &State, c: &Coach) -> Header {
         version: s.version.clone(),
         turn: c.turn,
         elapsed,
+        started_at_ms,
         cwd,
         pr,
         team,
@@ -536,6 +541,11 @@ fn header(state: &State, c: &Coach) -> Header {
                 .and_then(|t| t.elapsed_ms(state.clock_ms()))
                 .map(fmt::duration_ms)
                 .unwrap_or_else(|| "—".into()),
+            started_at_ms: state.agg.current_turn().and_then(|t| {
+                t.started_at
+                    .as_deref()
+                    .and_then(crate::metrics::cost::parse_ts_ms)
+            }),
             tokens: c.state.tokens.clone(),
         },
         hooks: (!state.hooks_missing.is_empty())
@@ -2113,6 +2123,33 @@ mod tests {
             remote_session_id: Some("r-1".into()),
             ..Default::default()
         }
+    }
+
+    /// The header names the starts of the two times it shows (#72).
+    #[test]
+    fn the_header_carries_the_starts_of_its_times() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let b = "fixtures/session-b.jsonl";
+        let s = settled_at(b, 214, line_ms(b, 214) + 20_000);
+        let d = snapshot(&s, &Engine::for_state(&s));
+        let ts = |t: &crate::metrics::usage::Turn| {
+            t.started_at
+                .as_deref()
+                .and_then(crate::metrics::cost::parse_ts_ms)
+        };
+        let start = s.session.started_at_ms.or(ts(&s.agg.turns[0]));
+        assert!(start.is_some());
+        assert_eq!(d.header.started_at_ms, start);
+        assert_eq!(
+            fmt::duration_ms(s.clock_ms() - start.unwrap()),
+            d.header.elapsed
+        );
+        let current = s.agg.current_turn().unwrap();
+        assert_eq!(d.header.phase.started_at_ms, ts(current));
+        assert_eq!(
+            fmt::duration_ms(s.clock_ms() - ts(current).unwrap()),
+            d.header.phase.elapsed
+        );
     }
 
     #[test]

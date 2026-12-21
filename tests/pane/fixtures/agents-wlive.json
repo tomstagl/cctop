@@ -23,6 +23,7 @@
       "launched_turn": null,
       "model": "claude-fable-5-1",
       "returned_tokens": null,
+      "started_at_ms": 1789230584808,
       "state": "done",
       "status": null,
       "tokens": {
@@ -58,6 +59,7 @@
       "launched_turn": null,
       "model": "claude-fable-5-1",
       "returned_tokens": null,
+      "started_at_ms": 1789229983358,
       "state": "done",
       "status": null,
       "tokens": {
@@ -93,6 +95,7 @@
       "launched_turn": null,
       "model": "claude-fable-5-1",
       "returned_tokens": null,
+      "started_at_ms": 1789228166569,
       "state": "done",
       "status": null,
       "tokens": {
@@ -128,6 +131,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233260134,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -173,6 +177,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233244994,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -218,6 +223,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233254971,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -263,6 +269,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233247541,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -308,6 +315,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233249958,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -353,6 +361,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233256257,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -398,6 +407,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233255876,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -443,6 +453,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233250019,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -488,6 +499,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233253703,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -533,6 +545,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233250353,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -578,6 +591,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233256642,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -623,6 +637,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233263269,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -668,6 +683,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233255909,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -713,6 +729,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233257777,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -758,6 +775,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233247094,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -803,6 +821,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233245740,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -848,6 +867,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233252169,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -893,6 +913,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233259526,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -938,6 +959,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233261692,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -983,6 +1005,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233260284,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1028,6 +1051,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233259702,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1073,6 +1097,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233239743,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1118,6 +1143,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233261740,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1163,6 +1189,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233249692,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1208,6 +1235,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233262120,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1253,6 +1281,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233245265,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1298,6 +1327,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233250173,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1343,6 +1373,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233252081,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1388,6 +1419,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233244002,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1433,6 +1465,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233251812,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1478,6 +1511,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233252026,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1523,6 +1557,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233261098,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1568,6 +1603,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233262150,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1613,6 +1649,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233240305,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1658,6 +1695,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233244767,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1703,6 +1741,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233256682,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1748,6 +1787,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233242885,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1793,6 +1833,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233238045,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1838,6 +1879,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233257827,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1883,6 +1925,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233253980,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1928,6 +1971,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233248193,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -1973,6 +2017,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233258519,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2018,6 +2063,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233262353,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2063,6 +2109,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233253994,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2108,6 +2155,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233247278,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2153,6 +2201,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233255949,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2198,6 +2247,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233253948,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2243,6 +2293,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233258209,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2288,6 +2339,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233260063,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2333,6 +2385,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233241965,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2378,6 +2431,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233246718,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2423,6 +2477,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233252172,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2468,6 +2523,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233259256,
       "state": "failed",
       "status": null,
       "tokens": {
@@ -2513,6 +2569,7 @@
       "launched_turn": null,
       "model": "",
       "returned_tokens": null,
+      "started_at_ms": 1789233257822,
       "state": "failed",
       "status": null,
       "tokens": {

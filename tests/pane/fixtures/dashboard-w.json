@@ -2709,11 +2709,13 @@
     "phase": {
       "elapsed": "0:00",
       "glyph": "●",
+      "started_at_ms": 1789290377136,
       "tokens": [],
       "word": "EXPLORING"
     },
     "pr": null,
     "session": "session-w",
+    "started_at_ms": 1789228163567,
     "turn": 1,
     "version": "2.1.269"
   },

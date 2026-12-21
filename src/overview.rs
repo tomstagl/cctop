@@ -73,6 +73,10 @@ pub struct Chart {
     /// The same for `bar`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bar_fallback_cells: Option<Raster>,
+    /// The epoch ms the bar counts down to (the cache chart while warm),
+    /// beside the countdown in `note` (#72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<i64>,
 }
 
 /// Cells as the pane's Raster element takes them: `cells` is the base64 of
@@ -452,6 +456,7 @@ fn context(state: &State) -> Chart {
         bar_legend,
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        until_ms: None,
     }
 }
 
@@ -694,6 +699,7 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        until_ms: None,
     }
 }
 
@@ -948,6 +954,7 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        until_ms: None,
     }
 }
 
@@ -1084,6 +1091,7 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         }
         _ => (None, None),
     };
+    let until = bar.as_ref().and(state.cache_expires_at_ms());
     Chart {
         id: "cache",
         title: "Prompt cache",
@@ -1103,6 +1111,7 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        until_ms: until,
     }
 }
 
@@ -1264,6 +1273,7 @@ fn tool_calls(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        until_ms: None,
     }
 }
 
@@ -1280,30 +1290,7 @@ mod tests {
         crate::load::state_from(&path, crate::ui::state::SessionInfo::from_fixture(&path))
     }
 
-    /// A fixture's first `lines` lines read at the clock `t`, settled as the
-    /// binary settles it under `CCTOP_FAKE_NOW` (#72).
-    fn settled_at(name: &str, lines: usize, t: i64) -> State {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
-        let mut s = crate::load::state_from_prefix(
-            &path,
-            crate::ui::state::SessionInfo::from_fixture(&path),
-            lines,
-        );
-        s.clock_override = true;
-        s.set_clock(t);
-        s
-    }
-
-    fn line_ms(name: &str, lines: usize) -> i64 {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
-        crate::load::state_from_prefix(
-            &path,
-            crate::ui::state::SessionInfo::from_fixture(&path),
-            lines,
-        )
-        .last_line_at_ms
-        .unwrap()
-    }
+    use crate::clock::tests_support::{line_ms, settled_at};
 
     const MIN: i64 = crate::clock::MINUTE_MS;
 
@@ -1360,6 +1347,27 @@ mod tests {
         assert_ne!(chart(&one, "cache").bar, chart(&three, "cache").bar);
         let b = fixture("fixtures/session-b.jsonl");
         assert_eq!(bar_x(&build(&b)) % 60_000.0, 0.0, "{}", bar_x(&build(&b)));
+    }
+
+    /// The cache chart names the moment its bar counts down to.
+    #[test]
+    fn the_cache_chart_carries_its_expiry() {
+        let r = "fixtures/session-r.jsonl";
+        let last = line_ms(r, usize::MAX);
+        let s = settled_at(r, usize::MAX, last + 30_000);
+        let o = build(&s);
+        assert!(chart(&o, "cache").bar.is_some());
+        assert_eq!(chart(&o, "cache").until_ms, s.cache_expires_at_ms());
+        assert_eq!(
+            serde_json::to_value(chart(&o, "cache")).unwrap()["until_ms"],
+            crate::query::summary(&s)["cache"]["expires_at_ms"]
+        );
+        let cold = build(&settled_at(r, usize::MAX, last + 400_000));
+        assert!(chart(&cold, "cache").bar.is_none());
+        let json = serde_json::to_value(chart(&cold, "cache")).unwrap();
+        assert!(json.get("until_ms").is_none(), "{json}");
+        let json = serde_json::to_value(chart(&o, "spend")).unwrap();
+        assert!(json.get("until_ms").is_none(), "{json}");
     }
 
     #[test]

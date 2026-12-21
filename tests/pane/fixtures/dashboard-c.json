@@ -2705,11 +2705,13 @@
     "phase": {
       "elapsed": "0:00",
       "glyph": "●",
+      "started_at_ms": 1788376526073,
       "tokens": [],
       "word": "COMMITTING"
     },
     "pr": null,
     "session": "session-c",
+    "started_at_ms": 1788375595356,
     "turn": 6,
     "version": "2.1.258"
   },

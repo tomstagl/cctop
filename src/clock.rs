@@ -116,6 +116,40 @@ pub fn field(verb: &str, path: &str) -> Option<&'static Field> {
         .find(|f| f.verb == verb && matches(f.path, path))
 }
 
+/// Fixtures read at a clock, settled as the binary settles them under
+/// `CCTOP_FAKE_NOW`.
+#[cfg(test)]
+pub mod tests_support {
+    use crate::ui::State;
+
+    fn read(name: &str, lines: usize) -> State {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        crate::load::state_from_prefix(
+            &path,
+            crate::ui::state::SessionInfo::from_fixture(&path),
+            lines,
+        )
+    }
+
+    /// A fixture's first `lines` lines read at the clock `t`.
+    pub fn settled_at(name: &str, lines: usize, t: i64) -> State {
+        let mut s = read(name, lines);
+        s.clock_override = true;
+        s.set_clock(t);
+        s
+    }
+
+    /// The epoch ms of a fixture's line `lines` (its last one with `usize::MAX`).
+    pub fn line_ms(name: &str, lines: usize) -> i64 {
+        read(name, lines).last_line_at_ms.unwrap()
+    }
+
+    /// The fixture as a dead session (its clock frozen at its last line).
+    pub fn dead(name: &str) -> State {
+        read(name, usize::MAX)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -91,6 +91,7 @@
   "state": {
     "kind": "EXPLORING",
     "line": "EXPLORING · silent 1h24",
+    "since_ms": 1789228196245,
     "tokens": [
       "silent 1h24"
     ]

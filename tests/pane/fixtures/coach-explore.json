@@ -34,7 +34,8 @@
       "number": "59m",
       "source": "transcript",
       "text": "warm 59m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789398672613
     },
     {
       "alt": null,
@@ -91,6 +92,7 @@
   "state": {
     "kind": "EXPLORING",
     "line": "EXPLORING · 14 calls · silent 4:32 · +6.3k ctx",
+    "since_ms": 1789394800309,
     "tokens": [
       "14 calls",
       "silent 4:32",

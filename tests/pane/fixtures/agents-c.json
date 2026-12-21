@@ -28,6 +28,7 @@
         "unit": "tokens",
         "value": 41
       },
+      "started_at_ms": 1788376373696,
       "state": "failed",
       "status": {
         "approx": false,
@@ -83,6 +84,7 @@
         "unit": "tokens",
         "value": 517
       },
+      "started_at_ms": 1788375838464,
       "state": "done",
       "status": {
         "approx": false,

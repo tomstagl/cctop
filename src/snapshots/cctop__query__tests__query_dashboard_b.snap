@@ -2779,6 +2779,7 @@ expression: "serde_json::to_string_pretty(&d).unwrap()"
     "phase": {
       "elapsed": "8h 40m",
       "glyph": "●",
+      "started_at_ms": 1789397296648,
       "tokens": [
         "4 calls",
         "silent 3:09",
@@ -2789,6 +2790,7 @@ expression: "serde_json::to_string_pretty(&d).unwrap()"
     },
     "pr": 121,
     "session": "session-b",
+    "started_at_ms": 1789394570597,
     "turn": 6,
     "version": "2.1.270"
   },

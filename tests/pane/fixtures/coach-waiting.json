@@ -34,7 +34,8 @@
       "number": "56m",
       "source": "transcript",
       "text": "warm 56m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789400987982
     },
     {
       "alt": null,
@@ -148,6 +149,7 @@
   "state": {
     "kind": "◆ WAITING",
     "line": "◆ WAITING 4:00 · Claude asked a question",
+    "since_ms": 1789397387982,
     "tokens": [
       "4:00",
       "Claude asked a question"

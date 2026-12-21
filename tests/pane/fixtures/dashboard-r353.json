@@ -2831,6 +2831,7 @@
     "phase": {
       "elapsed": "0:21",
       "glyph": "◆",
+      "started_at_ms": 1793363425912,
       "tokens": [
         "0:00",
         "Claude asked, no reply yet"
@@ -2839,6 +2840,7 @@
     },
     "pr": 1241,
     "session": "session-r",
+    "started_at_ms": 1792869727278,
     "turn": 7,
     "version": "2.1.353"
   },

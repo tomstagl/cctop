@@ -34,7 +34,8 @@
       "number": "59m",
       "source": "transcript",
       "text": "warm 59m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1788380099951
     },
     {
       "alt": null,

@@ -34,7 +34,8 @@
       "number": "50m",
       "source": "transcript",
       "text": "warm 50m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1787828881094
     },
     {
       "alt": null,
@@ -143,6 +144,7 @@
   "state": {
     "kind": "IDLE",
     "line": "IDLE 0s",
+    "since_ms": 1787825847564,
     "tokens": [
       "0s"
     ]

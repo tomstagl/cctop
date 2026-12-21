@@ -74,6 +74,7 @@
       "name": "diff-pane-research",
       "path": "fixtures/session-d/teammates/85424f6c-500e-5993-641b-0a66d897a888.jsonl",
       "session_id": "85424f6c-500e-5993-641b-0a66d897a888",
+      "started_at_ms": 1789224163124,
       "state": "ended",
       "status": "ended",
       "tokens": {
@@ -123,6 +124,7 @@
       "name": "diff-pane-research-2",
       "path": "fixtures/session-d/teammates/0e5bc00a-9c6a-de1c-b514-55f31642e084.jsonl",
       "session_id": "0e5bc00a-9c6a-de1c-b514-55f31642e084",
+      "started_at_ms": 1789225440122,
       "state": "active",
       "status": null,
       "tokens": {
@@ -156,6 +158,7 @@
       "name": "diff-pane-research-3",
       "path": null,
       "session_id": null,
+      "started_at_ms": null,
       "state": "missing",
       "status": "no transcript",
       "tokens": null,

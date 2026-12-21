@@ -102,6 +102,7 @@ expression: "serde_json::to_string_pretty(&summary(&s)).unwrap()"
   },
   "cache": {
     "expected_rebuilds": null,
+    "expires_at_ms": 1787828881094,
     "expires_in": {
       "approx": true,
       "metric_id": "cache_expires_in",
@@ -139,6 +140,10 @@ expression: "serde_json::to_string_pretty(&summary(&s)).unwrap()"
       "unit": "bool",
       "value": true
     }
+  },
+  "clock": {
+    "now_ms": 1787825847564,
+    "step_ms": null
   },
   "context": {
     "compactions": {
@@ -235,6 +240,7 @@ expression: "serde_json::to_string_pretty(&summary(&s)).unwrap()"
     "unit": "ms",
     "value": 1194956
   },
+  "current_turn_started_at_ms": 1787824652608,
   "hooks_installed": false,
   "hooks_missing": [],
   "input_rate": {

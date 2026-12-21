@@ -502,6 +502,7 @@
         }
       },
       "title": "Prompt cache",
+      "until_ms": 1793363747118,
       "verdict": {
         "level": "good",
         "metric_id": "verdict_cache",

@@ -66,6 +66,7 @@
   "burn_rate": null,
   "cache": {
     "expected_rebuilds": null,
+    "expires_at_ms": 1789228496241,
     "expires_in": {
       "approx": true,
       "metric_id": "cache_expires_in",
@@ -103,6 +104,10 @@
       "unit": "bool",
       "value": false
     }
+  },
+  "clock": {
+    "now_ms": 1789233275000,
+    "step_ms": 1000
   },
   "context": {
     "compactions": {
@@ -193,6 +198,7 @@
     "unit": "ms",
     "value": 5111433
   },
+  "current_turn_started_at_ms": 1789228163567,
   "hooks_installed": false,
   "hooks_missing": [],
   "input_rate": {

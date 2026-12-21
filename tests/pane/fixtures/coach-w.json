@@ -34,7 +34,8 @@
       "number": "13m",
       "source": "transcript",
       "text": "warm 13m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789291176727
     },
     {
       "alt": null,

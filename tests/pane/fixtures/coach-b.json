@@ -34,7 +34,8 @@
       "number": "59m",
       "source": "transcript",
       "text": "warm 59m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789432121823
     },
     {
       "alt": null,
@@ -122,6 +123,7 @@
   "state": {
     "kind": "COMMITTING",
     "line": "COMMITTING · 4 calls · silent 3:09 · ▸ steer window…",
+    "since_ms": 1789428336352,
     "tokens": [
       "4 calls",
       "silent 3:09",

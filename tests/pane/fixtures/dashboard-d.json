@@ -2797,6 +2797,7 @@
     "phase": {
       "elapsed": "3:15",
       "glyph": "●",
+      "started_at_ms": 1789225289949,
       "tokens": [
         "2 calls",
         "silent 3:00",
@@ -2807,6 +2808,7 @@
     },
     "pr": null,
     "session": "session-d",
+    "started_at_ms": 1789222633899,
     "turn": 8,
     "version": "2.1.269"
   },

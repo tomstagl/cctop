@@ -58,6 +58,10 @@ pub struct Light {
     pub approx: bool,
     /// The three-line detail the light's digit opens.
     pub lines: Vec<String>,
+    /// The epoch ms the light counts down to (the cache light while warm),
+    /// beside the countdown in `number` and `text` (#72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<i64>,
 }
 
 impl Light {
@@ -170,6 +174,10 @@ pub struct StateLine {
     pub line: String,
     /// The tokens after the phase word, unjoined.
     pub tokens: Vec<String>,
+    /// The epoch ms the line's age counts from: waiting since, silent
+    /// since, idle since the turn's last line (#72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -636,6 +644,7 @@ pub fn context_light(state: &State) -> Light {
     }
     Light {
         id: "context",
+        until_ms: None,
         level,
         glyph: level.glyph(),
         number: if size == 0 {
@@ -784,6 +793,10 @@ pub fn cache_light(state: &State) -> Light {
     ));
     Light {
         id: "cache",
+        until_ms: state
+            .cache_clock()
+            .filter(|c| c.remaining_ms > 0)
+            .and(state.cache_expires_at_ms()),
         level,
         glyph: level.glyph(),
         number,
@@ -816,6 +829,7 @@ pub fn limits_light(state: &State) -> Light {
         };
         return Light {
             id: "limits",
+            until_ms: None,
             level,
             glyph: level.glyph(),
             number: "—".into(),
@@ -899,6 +913,7 @@ pub fn limits_light(state: &State) -> Light {
     }
     Light {
         id: "limits",
+        until_ms: None,
         level,
         glyph: level.glyph(),
         number: format!("{:.0}%", l.five_hour_pct),
@@ -1110,6 +1125,7 @@ pub fn rework_light(state: &State) -> Light {
     });
     Light {
         id: "rework",
+        until_ms: None,
         level,
         glyph: level.glyph(),
         number,
@@ -1128,6 +1144,7 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
     let now = state.clock_ms();
     let turn = state.agg.current_turn();
     let mut tokens: Vec<String> = Vec::new();
+    let mut since_ms = None;
     let kind: String;
     if mode == SessionMode::Loop {
         let fed = state.agg.turns.iter().filter(|t| t.hook_blocked).count();
@@ -1151,6 +1168,7 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
         tokens.push(format!("stop hook re-fed prompt {fed}× (~{avg} tok each)"));
     } else if let Some(w) = state.waiting() {
         kind = "◆ WAITING".into();
+        since_ms = Some(w.since_ms);
         tokens.push(short_duration(now - w.since_ms));
         tokens.push(match w.kind {
             WaitingKind::Permission => "permission prompt open".into(),
@@ -1218,6 +1236,7 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
             .filter_map(crate::metrics::cost::parse_ts_ms)
             .max();
             if let Some(s) = silent_since.filter(|s| now - s >= 60_000) {
+                since_ms = Some(s);
                 tokens.push(format!("silent {}", short_duration(now - s)));
             }
             if t.silent_reminders > 0 {
@@ -1238,6 +1257,7 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
                 .as_deref()
                 .and_then(crate::metrics::cost::parse_ts_ms)
             {
+                since_ms = Some(end);
                 tokens.push(ago(now - end));
             }
         }
@@ -1267,6 +1287,7 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
         kind,
         line: cut(&line),
         tokens,
+        since_ms,
     }
 }
 
@@ -1531,6 +1552,35 @@ mod tests {
     /// The six moments of fixture B, as `scripts/pane-fixtures.sh` emits
     /// them for the pane: the object the binary computes now must be the
     /// object on disk, line for line, so both surfaces draw the same text.
+    /// The cache light names the moment it counts down to, the state line
+    /// the moment its age counts from (#72).
+    #[test]
+    fn the_cache_light_and_the_state_line_carry_their_moments() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let b = "fixtures/session-b.jsonl";
+        let coach = |s: &State| snapshot(s, &Engine::for_state(s));
+        let s = settled_at(b, 738, line_ms(b, 738) + 240_000);
+        let c = coach(&s);
+        assert_eq!(c.lights[1].id, "cache");
+        assert!(s.cache_expires_at_ms().is_some());
+        assert_eq!(c.lights[1].until_ms, s.cache_expires_at_ms());
+        let json = serde_json::to_value(&c).unwrap();
+        assert!(json["lights"][0].get("until_ms").is_none(), "{json}");
+        let s = settled_at(b, 788, line_ms(b, 788) + 240_000);
+        let c = coach(&s);
+        assert!(c.state.kind.contains("WAITING"), "{}", c.state.line);
+        assert_eq!(c.state.since_ms, s.waiting().map(|w| w.since_ms));
+        let s = settled_at(b, 214, line_ms(b, 214) + 240_000);
+        let c = coach(&s);
+        let silent = c.state.tokens.iter().find(|t| t.starts_with("silent "));
+        assert!(silent.is_some(), "{:?}", c.state.tokens);
+        let since = c.state.since_ms.unwrap();
+        assert_eq!(
+            silent.unwrap(),
+            &format!("silent {}", short_duration(s.clock_ms() - since))
+        );
+    }
+
     #[test]
     fn fixture_b_moments_match_the_pane_fixtures() {
         const MOMENTS: &[(&str, usize, i64)] = &[

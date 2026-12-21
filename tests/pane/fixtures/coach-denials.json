@@ -34,7 +34,8 @@
       "number": "1h00",
       "source": "transcript",
       "text": "warm 1h00 (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789400802074
     },
     {
       "alt": null,
@@ -143,6 +144,7 @@
   "state": {
     "kind": "PLANNING",
     "line": "PLANNING · 5 calls · silent 13m · ▸ steer window · …",
+    "since_ms": 1789396407497,
     "tokens": [
       "5 calls",
       "silent 13m",

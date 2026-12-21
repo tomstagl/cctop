@@ -2877,6 +2877,7 @@
     "phase": {
       "elapsed": "19:54",
       "glyph": "○",
+      "started_at_ms": 1787824652608,
       "tokens": [
         "0s"
       ],
@@ -2884,6 +2885,7 @@
     },
     "pr": null,
     "session": "session-a",
+    "started_at_ms": 1787822686093,
     "turn": 14,
     "version": "2.1.247"
   },

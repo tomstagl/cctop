@@ -34,7 +34,8 @@
       "number": "59m",
       "source": "transcript",
       "text": "warm 59m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789229083501
     },
     {
       "alt": null,
@@ -143,6 +144,7 @@
   "state": {
     "kind": "DELEGATING",
     "line": "DELEGATING · 2 calls · silent 3:00 · ▸ steer window…",
+    "since_ms": 1789225305612,
     "tokens": [
       "2 calls",
       "silent 3:00",

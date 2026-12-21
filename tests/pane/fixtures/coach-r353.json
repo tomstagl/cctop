@@ -34,7 +34,8 @@
       "number": "4:59",
       "source": "transcript",
       "text": "warm 4:59 (5m) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1793363747118
     },
     {
       "alt": null,
@@ -122,6 +123,7 @@
   "state": {
     "kind": "◆ WAITING",
     "line": "◆ WAITING 0:00 · Claude asked, no reply yet",
+    "since_ms": 1793363447182,
     "tokens": [
       "0:00",
       "Claude asked, no reply yet"

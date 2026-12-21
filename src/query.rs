@@ -106,7 +106,7 @@ fn summary_object(state: &State) -> Value {
         None => missing(INSTALL_HINT),
     };
     let current = state.agg.current_turn();
-    json!({
+    let mut v = json!({
         "session": {
             "name": state.session.name,
             "session_id": state.session.session_id,
@@ -201,7 +201,15 @@ fn summary_object(state: &State) -> Value {
             }),
             None => missing("run cctop with --otlp and export telemetry (cctop install --otel)"),
         },
-    })
+    });
+    // The clock the ages above were read at (src/clock.rs) and the moment
+    // the current turn's elapsed time counts from (#72).
+    v["clock"] = json!({"now_ms": state.clock_ms(), "step_ms": crate::clock::step_ms(state)});
+    v["current_turn_started_at_ms"] = current
+        .and_then(|t| t.started_at.as_deref())
+        .and_then(cost::parse_ts_ms)
+        .into();
+    v
 }
 
 /// What the status line carries beyond the numbers: the workspace (the
@@ -268,6 +276,7 @@ pub fn cache_object(state: &State) -> Value {
         "warm": state.cache_warm().map(|(w, a)| m(w, "bool", "cache_warm", a)),
         "ttl": m(ttl, "enum", "cache_ttl", !c.from_shim),
         "expires_in": clock.map(|k| m(k.remaining_ms, "ms", "cache_expires_in", k.approx)),
+        "expires_at_ms": state.cache_expires_at_ms(),
         "recache_tokens_if_cold": if c.from_shim { m(c.recache_tokens_if_cold, "tokens", "cache_recache_if_cold", false) } else { m(state.context().size, "tokens", "cache_recache_if_cold", true) },
         "misses": if c.from_shim { m(c.misses, "count", "cache_misses", false) } else { missing(INSTALL_HINT) },
         "expected_rebuilds": c.from_shim.then_some(c.expected_rebuilds),
@@ -478,6 +487,7 @@ pub fn agents(state: &State) -> Value {
                 "state": format!("{:?}", r.state).to_lowercase(),
                 "status": r.status.as_ref().map(|s| json!({"value": s.as_str(), "unit": "enum", "metric_id": "agent_status", "approx": false})),
                 "elapsed": r.elapsed_ms.map(|e| m(e, "ms", "agent_state", false)),
+                "started_at_ms": r.started_at,
                 "tokens": m(r.tokens, "tokens", "agent_tokens", false),
                 "cost": CostValue::new(r.cost, "agent_cost"),
                 "returned_tokens": r.returned_tokens.map(|t| m(t, "tokens", "agent_returned", true)),
@@ -643,6 +653,7 @@ fn teammate_json(r: &crate::agent_ledger::TeammateRow) -> Value {
         "path": r.path,
         "state": r.state,
         "elapsed": r.elapsed_ms.map(|e| m(e, "ms", "teammate_state", false)),
+        "started_at_ms": r.started_at,
         "context": r.path.is_some().then(|| m(r.context, "tokens", "teammate_context", false)),
         "tokens": r.path.is_some().then(|| m(r.tokens, "tokens", "teammate_tokens", false)),
         "cost": r.cost.map(|c| CostValue::new(c, "teammate_cost")),
@@ -1030,6 +1041,65 @@ mod tests {
                 .as_path(),
         );
         s
+    }
+
+    /// `summary.clock` and the epoch moments beside the ages (#72).
+    #[test]
+    fn summary_carries_the_clock_and_the_moments_beside_its_ages() {
+        use crate::clock::tests_support::{dead, line_ms, settled_at};
+        let int = |v: &Value| v.as_i64().unwrap_or_else(|| panic!("{v}"));
+        let r = "fixtures/session-r.jsonl";
+        let v = summary(&settled_at(r, usize::MAX, line_ms(r, usize::MAX) + 30_000));
+        assert_eq!(v["clock"]["step_ms"], 5000);
+        assert_eq!(
+            int(&v["cache"]["expires_at_ms"]) - int(&v["clock"]["now_ms"]),
+            int(&v["cache"]["expires_in"]["value"])
+        );
+        let b = "fixtures/session-b.jsonl";
+        let v = summary(&settled_at(b, 214, line_ms(b, 214) + 20_000));
+        assert_eq!(v["clock"]["step_ms"], 1000);
+        assert_eq!(
+            int(&v["current_turn_started_at_ms"]) + int(&v["current_turn_elapsed"]["value"]),
+            int(&v["clock"]["now_ms"])
+        );
+        let s = dead(b);
+        let v = summary(&s);
+        assert!(v["clock"]["step_ms"].is_null(), "{}", v["clock"]);
+        assert_eq!(int(&v["clock"]["now_ms"]), s.last_line_at_ms.unwrap());
+    }
+
+    /// Every agent and teammate row names its start beside its elapsed time.
+    #[test]
+    fn agent_rows_carry_their_start() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let int = |v: &Value| v.as_i64().unwrap_or_else(|| panic!("{v}"));
+        let mut running = 0;
+        for name in [
+            "fixtures/session-d.jsonl",
+            "fixtures/session-c.jsonl",
+            "fixtures/session-w.jsonl",
+        ] {
+            let s = settled_at(name, usize::MAX, line_ms(name, usize::MAX) + 20_000);
+            let now = s.clock_ms();
+            let v = agents(&s);
+            let rows = v["agents"]
+                .as_array()
+                .into_iter()
+                .chain(v["teammates"].as_array())
+                .flatten();
+            for row in rows {
+                if row["elapsed"].is_null() {
+                    continue;
+                }
+                let start = int(&row["started_at_ms"]);
+                let elapsed = int(&row["elapsed"]["value"]);
+                assert!(start + elapsed <= now, "{name}: {row}");
+                if start + elapsed == now {
+                    running += 1;
+                }
+            }
+        }
+        assert!(running > 0, "no running row to check against the clock");
     }
 
     #[test]
