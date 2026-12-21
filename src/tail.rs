@@ -99,6 +99,23 @@ pub struct Reader {
     partial: Vec<u8>,
     /// Device and inode of the file first read.
     file: Option<(u64, u64)>,
+    /// Its first bytes as read, up to [`HEAD_BYTES`]: a file rewritten in
+    /// place keeps its inode, but not these.
+    head: Vec<u8>,
+}
+
+/// How much of a file's start tells it from another one: a transcript's
+/// first line holds its session id and first timestamp.
+const HEAD_BYTES: usize = 4096;
+
+/// The first `n` bytes of `file`, or fewer when it is shorter.
+fn head_of(file: &mut File, n: usize) -> Vec<u8> {
+    use std::io::Read;
+    let mut out = Vec::with_capacity(n);
+    if file.seek(SeekFrom::Start(0)).is_ok() {
+        let _ = file.take(n as u64).read_to_end(&mut out);
+    }
+    out
 }
 
 impl Reader {
@@ -108,12 +125,20 @@ impl Reader {
             offset: 0,
             partial: Vec::new(),
             file: None,
+            head: Vec::new(),
         }
     }
 
-    /// Whether another file took the place of the one being read.
+    /// Whether another file took the place of the one being read. Only the
+    /// inode, so it costs no open: a file rewritten in place is found by the
+    /// next [`Reader::read`], which then rewinds.
     pub fn is_replaced(&self) -> bool {
         self.file.is_some() && file_id(std::fs::metadata(&self.path)) != self.file
+    }
+
+    /// Whether `file` starts with the bytes read from it so far.
+    fn same_head(&self, file: &mut File) -> bool {
+        self.head.is_empty() || head_of(file, self.head.len()) == self.head
     }
 
     /// Whether the file has something this reader did not read yet.
@@ -131,15 +156,21 @@ impl Reader {
         let meta = file.metadata();
         let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
         self.file = self.file.or(file_id(meta));
-        if len < self.offset {
+        if len < self.offset || !self.same_head(&mut file) {
             self.offset = 0;
             self.partial.clear();
+            self.head.clear();
             return Err(Rewound);
         }
         if len == self.offset || file.seek(SeekFrom::Start(self.offset)).is_err() {
             return Ok(());
         }
-        self.offset += read_lines(&mut BufReader::new(file), &mut self.partial, each);
+        let mut input = BufReader::new(file);
+        self.offset += read_lines(&mut input, &mut self.partial, each);
+        let want = (self.offset as usize).min(HEAD_BYTES);
+        if self.head.len() < want {
+            self.head = head_of(input.get_mut(), want);
+        }
         Ok(())
     }
 }
@@ -339,6 +370,34 @@ mod tests {
         std::fs::write(path.with_extension("new"), line(5)).unwrap();
         std::fs::rename(path.with_extension("new"), &path).unwrap();
         assert!(r.is_replaced());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_rewritten_in_place_with_more_is_read_from_the_start() {
+        // Same inode, longer than what was read: never read on into the
+        // middle of the new content (`cctop mcp` keeps its Reader, #70).
+        let path = temp("reader-rewrite");
+        let mut r = Reader::new(&path);
+        std::fs::write(&path, format!("{}\n{}\n", line(1), line(2))).unwrap();
+        assert_eq!(read(&mut r).unwrap(), ["1", "2"]);
+        let other = (5..9).map(|n| line(n) + "\n").collect::<String>();
+        std::fs::write(&path, &other).unwrap(); // O_TRUNC, the inode stays
+        assert_eq!(read(&mut r), Err(Rewound), "another file's first bytes");
+        assert_eq!(read(&mut r).unwrap(), ["5", "6", "7", "8"]);
+        // The same length, too (the tailer missed this before).
+        let same = other.replace("\"5", "\"0");
+        assert_eq!(same.len(), other.len());
+        std::fs::write(&path, &same).unwrap();
+        assert_eq!(read(&mut r), Err(Rewound));
+        assert_eq!(read(&mut r).unwrap(), ["0", "6", "7", "8"]);
+        // An append is not a rewrite.
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        f.write_all(format!("{}\n", line(9)).as_bytes()).unwrap();
+        assert_eq!(read(&mut r).unwrap(), ["9"]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

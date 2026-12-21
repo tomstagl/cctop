@@ -561,6 +561,11 @@ pub(crate) mod tests {
         fs::rename(dir.join("next"), &path).unwrap();
         assert_eq!(kept.state(&target).unwrap().lines_seen, 3);
         assert_eq!(loads() - before, 3);
+        // Rewritten in place, same inode, longer than what was read: read
+        // again, never on from the old offset into the new content.
+        fs::write(&path, [line(5), line(6), line(7), line(8)].concat()).unwrap();
+        assert_eq!(kept.state(&target).unwrap().lines_seen, 4);
+        assert_eq!(loads() - before, 4);
         let _ = fs::remove_dir_all(&dir);
     }
 
