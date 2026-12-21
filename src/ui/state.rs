@@ -2152,6 +2152,14 @@ impl State {
     /// ([`State::clock_from_ms`]). Production sets the clock only through
     /// this.
     pub fn set_clock(&mut self, now_ms: i64) {
+        // What was shown before, while the wall clock and the lines read
+        // only moved forward: a line read late restarts the grid before
+        // the clock already shown, which must not go back (a turn timer
+        // `1:11 → 1:10`).
+        let before = self
+            .shown_clock
+            .filter(|c| c.at <= now_ms && c.seen <= self.lines_seen)
+            .map(|c| c.shown);
         self.now_ms = now_ms;
         self.shown_clock = None;
         let exact = self.exact_clock_ms();
@@ -2159,12 +2167,13 @@ impl State {
         // end, which the lines still to come can move.
         self.shown_clock = crate::clock::step_ms(self).map(|step| {
             let from = self.clock_from_ms();
+            let shown = crate::clock::stepped(exact, from, step);
             ShownClock {
                 at: now_ms,
                 seen: self.lines_seen,
                 step,
                 from,
-                shown: crate::clock::stepped(exact, from, step),
+                shown: before.map_or(shown, |b| shown.max(b.min(exact))),
             }
         });
     }

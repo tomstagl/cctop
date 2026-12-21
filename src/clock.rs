@@ -699,4 +699,42 @@ mod tests {
             assert!(!FIELDS[..i].contains(f), "twice: {f:?}");
         }
     }
+
+    #[test]
+    fn the_shown_clock_never_steps_back_when_a_line_is_read_late() {
+        // The TUI ticks 900 ms after a line was written but before it read
+        // it, then reads it: the grid restarts at that line, but the clock
+        // it showed stays (branch review, finding 4: `1:11 → 1:10` on
+        // fixture R line 153).
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-r.jsonl");
+        let lines = crate::transcript::parse_file(&path).unwrap();
+        let mut s = State::new(Pricing::bundled());
+        s.clock_override = true;
+        let (mut last, mut wall, mut checked) = (i64::MIN, i64::MIN, 0);
+        for (n, l) in lines.iter().enumerate().take(420) {
+            let mut next = s.clone();
+            next.apply(l);
+            let Some(at) = next.last_line_at_ms.filter(|_| n >= 150) else {
+                s = next;
+                continue;
+            };
+            // The wall clock never goes back, whatever the lines say.
+            wall = wall.max(at + 900);
+            s.set_clock(wall);
+            let before = s.clock_ms();
+            s.apply(l);
+            s.set_clock(wall);
+            let after = s.clock_ms();
+            assert!(
+                before >= last && after >= before,
+                "line {}: {last} → {before} → {after}",
+                n + 1
+            );
+            assert!(after <= wall);
+            last = after;
+            checked += 1;
+        }
+        assert!(checked > 250, "{checked}");
+    }
 }
