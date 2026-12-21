@@ -878,11 +878,15 @@ impl AutocompactConfig {
     ) -> AutocompactConfig {
         let mut c = AutocompactConfig::default();
         let mut from_settings = false;
+        // The file of highest precedence that sets it decides.
+        let enabled = settings
+            .iter()
+            .find_map(|s| s.get("autoCompactEnabled")?.as_bool());
+        if enabled == Some(false) {
+            c.disabled = true;
+            from_settings = true;
+        }
         for s in settings {
-            if s.get("autoCompactEnabled").and_then(|v| v.as_bool()) == Some(false) {
-                c.disabled = true;
-                from_settings = true;
-            }
             let by_model: Vec<(String, Size)> = s
                 .get("modelSettings")
                 .and_then(|v| v.as_object())
@@ -1778,6 +1782,20 @@ mod band_tests {
             None,
         );
         assert!(cfg.disabled);
+        // The file of highest precedence that sets the key decides, as
+        // Claude Code merges settings: a local `true` beats a user `false`.
+        let on = serde_json::json!({"autoCompactEnabled": true});
+        let off = serde_json::json!({"autoCompactEnabled": false});
+        let none = serde_json::json!({});
+        for (files, disabled) in [
+            (vec![&on, &off], false),
+            (vec![&none, &on, &off], false),
+            (vec![&off, &on], true),
+            (vec![&none, &off], true),
+        ] {
+            let cfg = AutocompactConfig::from_sources(&files, &BTreeMap::new(), None);
+            assert_eq!(cfg.disabled, disabled, "{files:?}");
+        }
     }
 
     #[test]
