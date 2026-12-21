@@ -65,12 +65,6 @@ pub const NEVER: &[&str] = &[
     "FileChanged",
 ];
 
-/// How much of a command its row shows.
-const COMMAND_CHARS: usize = 60;
-/// A suggested permission rule longer than this is a whole command, not a
-/// shape worth allowing; the coach then builds the rule from the prefix.
-const RULE_CHARS: usize = 60;
-
 pub const HOOK_COMMAND: &str = "cctop hook";
 /// Spool files untouched for longer than this are deleted by the daily
 /// [`crate::spool_sweep`].
@@ -178,7 +172,6 @@ fn kept(event: &str) -> &'static [&'static str] {
 fn clipped(event: &str) -> &'static [(&'static str, usize)] {
     match event {
         "PostToolUseFailure" | "StopFailure" => &[("error", 60)],
-        "PermissionDenied" => &[("reason", 60)],
         "Notification" => &[("message", 80)],
         _ => &[],
     }
@@ -236,12 +229,6 @@ fn facts(event: &str, tool_name: Option<&str>, raw: &Map<String, Value>) -> Map<
             if let Some(suggested) = suggested {
                 let rules = suggested.iter().filter_map(added_rules).collect();
                 out.insert("permission_suggestions".into(), Value::Array(rules));
-            }
-        }
-        "PreSkillShellCommand" => {
-            if let Some(cmd) = command() {
-                let cmd = clip(cmd, COMMAND_CHARS);
-                out.insert("tool_input".into(), json!({ "command": cmd }));
             }
         }
         "Notification" => {
@@ -317,23 +304,16 @@ fn measure(key: &str, raw: &Map<String, Value>, out: &mut Map<String, Value>) {
     }
 }
 
-/// A background task, its texts cut to what the task list shows. The command
-/// stands in when there is no description.
+/// A background task without its texts: its description and command are
+/// the model's and can hold a command line (Thomas, 2026-12-21).
 fn background_task(task: &Value) -> Value {
-    let mut out = scalars(task, &["id", "type", "status"]);
-    if let Some(d) = task.get("description") {
-        let d = clip(d.as_str().unwrap_or_default(), 60);
-        out.insert("description".into(), d.into());
-    } else if let Some(cmd) = task.get("command").and_then(Value::as_str) {
-        out.insert("command".into(), clip(cmd, COMMAND_CHARS).into());
-    }
-    Value::Object(out)
+    Value::Object(scalars(task, &["id", "type", "status"]))
 }
 
-/// The rules an `addRules` suggestion would add: the coach offers them as they
-/// are, so each stays whole or, when it is too long, goes as a whole. Without
-/// its content it would allow the tool for everything. `None` for every other
-/// suggestion.
+/// The rules an `addRules` suggestion would add that have no content: a rule's
+/// content is a command line, so it is not kept, and a rule without it would
+/// allow the tool for everything, so it goes as a whole and the coach builds
+/// one from the command's shape. `None` for every other suggestion.
 fn added_rules(suggestion: &Value) -> Option<Value> {
     let rules = suggestion.get("rules")?.as_array()?;
     if suggestion.get("type")?.as_str()? != "addRules" {
@@ -341,18 +321,13 @@ fn added_rules(suggestion: &Value) -> Option<Value> {
     }
     let rule = |r: &Value| {
         let mut out = Map::new();
-        for key in ["toolName", "ruleContent"] {
-            if let Some(v) = r.get(key).filter(|v| v.is_string()) {
-                out.insert(key.into(), v.clone());
-            }
+        if let Some(v) = r.get("toolName").filter(|v| v.is_string()) {
+            out.insert("toolName".into(), v.clone());
         }
         Value::Object(out)
     };
-    let short = |r: &&Value| {
-        let content = r.get("ruleContent").and_then(Value::as_str);
-        content.is_none_or(|c| c.chars().count() <= RULE_CHARS)
-    };
-    let rules: Vec<Value> = rules.iter().filter(short).map(rule).collect();
+    let bare = |r: &&Value| r.get("ruleContent").is_none();
+    let rules: Vec<Value> = rules.iter().filter(bare).map(rule).collect();
     Some(json!({ "type": "addRules", "rules": rules }))
 }
 
@@ -890,15 +865,7 @@ mod tests {
             "tool_input":{"command":"c".repeat(500),"description":"SECRET-DESC"}
         })).unwrap();
         assert!(!line(&ev).contains("SECRET"));
-        assert_eq!(
-            ev.payload["tool_input"]["command"]
-                .as_str()
-                .unwrap()
-                .chars()
-                .count(),
-            60
-        );
-        assert_eq!(ev.payload["tool_input"].as_object().unwrap().len(), 1);
+        assert!(ev.payload.get("tool_input").is_none());
         assert_eq!(ev.payload["command_name"], "review");
         for (name, extra) in [
             (
@@ -965,8 +932,10 @@ mod tests {
             false
         );
         let task = &ev.payload["background_tasks"][0];
-        assert_eq!(task["description"], "builds");
-        assert!(task.get("command").is_none());
+        assert_eq!(
+            task,
+            &serde_json::json!({"id": "b1", "type": "shell", "status": "running"})
+        );
         let ev = HookEvent::from_stdin(1, serde_json::json!({
             "session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Agent","tool_use_id":"t","tool_input":{"prompt":"go","subagent_type":"Explore"},"tool_response":{"content":"long text","resolvedModel":"claude-haiku-4-5-20251001","totalToolUseCount":9,"usage":{"input_tokens":1},"toolStats":{"Read":4}}
         })).unwrap();
@@ -982,8 +951,8 @@ mod tests {
         })).unwrap();
         assert_eq!(ev.payload["command"], "gh api");
         assert_eq!(
-            ev.payload["permission_suggestions"][0]["rules"][0]["ruleContent"],
-            "gh api:*"
+            ev.payload["permission_suggestions"],
+            serde_json::json!([{"type": "addRules", "rules": []}])
         );
         assert_eq!(EVENTS.len(), 29);
     }
@@ -1082,7 +1051,6 @@ mod tests {
         for (event, key, max) in [
             ("PostToolUseFailure", "error", 60),
             ("StopFailure", "error", 60),
-            ("PermissionDenied", "reason", 60),
             ("Notification", "message", 80),
         ] {
             let long = "é".repeat(500);
@@ -1153,28 +1121,34 @@ mod tests {
     }
 
     #[test]
-    fn a_shown_command_is_kept_as_long_as_its_row() {
-        let long = "é".repeat(500);
-        let row = clip(&long, 60);
+    fn no_denial_reason_task_text_or_skill_command_is_kept() {
+        // Thomas, 2026-12-21: these carry commands and classifier text.
+        let p = payload(serde_json::json!({
+            "session_id": "s", "hook_event_name": "PermissionDenied", "tool_name": "Bash",
+            "reason": "SECRET classifier text"
+        }));
+        assert!(p.get("reason").is_none());
         let p = payload(serde_json::json!({
             "session_id": "s", "hook_event_name": "PreSkillShellCommand",
-            "tool_input": {"command": long}
+            "command_name": "review", "tool_input": {"command": "curl -H SECRET"}
         }));
-        assert_eq!(p["tool_input"]["command"], row.as_str());
+        assert!(p.get("tool_input").is_none());
+        assert_eq!(p["command_name"], "review");
         let p = payload(serde_json::json!({
             "session_id": "s", "hook_event_name": "Stop",
             "background_tasks": [
-                {"id": "a", "command": long},
-                {"id": "b", "command": long, "description": "build"}
+                {"id": "a", "type": "shell", "status": "running", "command": "SECRET"},
+                {"id": "b", "command": "SECRET", "description": "SECRET build"}
             ]
         }));
-        assert_eq!(p["background_tasks"][0]["command"], row.as_str());
-        // The description is shown, so nothing reads this command.
-        assert!(p["background_tasks"][1].get("command").is_none());
+        assert_eq!(
+            p["background_tasks"],
+            serde_json::json!([{"id": "a", "type": "shell", "status": "running"}, {"id": "b"}])
+        );
     }
 
     #[test]
-    fn a_suggested_rule_is_kept_whole_or_not_at_all() {
+    fn a_suggested_rule_with_content_is_never_kept() {
         let rule = |content: &str| {
             let p = payload(serde_json::json!({
                 "session_id": "s", "hook_event_name": "PermissionRequest", "tool_name": "Bash",
@@ -1184,11 +1158,47 @@ mod tests {
             }));
             p["permission_suggestions"][0]["rules"].clone()
         };
-        let short = "x".repeat(RULE_CHARS);
-        assert_eq!(rule(&short)[0]["ruleContent"], short.as_str());
-        // Without its content it would read as a bare `Bash`, which allows all.
-        let long = "x".repeat(RULE_CHARS + 1);
-        assert_eq!(rule(&long), serde_json::json!([{"toolName": "Read"}]));
+        // Without its content it would read as a bare `Bash`, which allows
+        // all: the whole rule goes, and the coach builds one from the shape.
+        assert_eq!(rule("gh api:*"), serde_json::json!([{"toolName": "Read"}]));
+        assert_eq!(rule(""), serde_json::json!([{"toolName": "Read"}]));
+    }
+
+    /// `ev` without what the cleaning drops on purpose (Thomas, 2026-12-21):
+    /// a denial's reason, a skill's command, a task's texts, a suggested rule
+    /// with content. Everything else must answer the same once cleaned.
+    fn dropped_on_purpose(mut ev: HookEvent) -> HookEvent {
+        let p = ev.payload.as_object_mut().unwrap();
+        match ev.event.as_str() {
+            "PermissionDenied" => drop(p.remove("reason")),
+            "PreSkillShellCommand" => drop(p.remove("tool_input")),
+            "Stop" => {
+                for t in p
+                    .get_mut("background_tasks")
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                {
+                    let t = t.as_object_mut().unwrap();
+                    t.remove("description");
+                    t.remove("command");
+                }
+            }
+            "PermissionRequest" => {
+                for s in p
+                    .get_mut("permission_suggestions")
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(rules) = s.get_mut("rules").and_then(Value::as_array_mut) {
+                        rules.retain(|r| r.get("ruleContent").is_none());
+                    }
+                }
+            }
+            _ => {}
+        }
+        ev
     }
 
     /// One event of every kind as v0.11.0 wrote it, from `t0` on: the payload
@@ -1290,7 +1300,11 @@ mod tests {
                 }
                 let t0 = s.last_line_at_ms.unwrap();
                 for ev in old_events(t0) {
-                    s.apply_hook(&if clean { ev.cleaned() } else { ev });
+                    s.apply_hook(&if clean {
+                        ev.cleaned()
+                    } else {
+                        dropped_on_purpose(ev)
+                    });
                 }
                 s.now_ms = t0 + 60_000;
                 s.refresh_tasks(Vec::new());
