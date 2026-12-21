@@ -188,13 +188,15 @@ impl Ages {
     }
 
     /// The rules' spoken form (`45 seconds`, `4 minutes`); by the minute,
-    /// `less than a minute` and `1 minute` under 90 s.
+    /// `less than a minute`, then whole minutes floored as [`Ages::short`]
+    /// floors them, so one countdown reads one time on a card.
     pub fn spoken(self, ms: i64) -> String {
         let s = ms.max(0) / 1000;
         match s {
-            _ if !self.minutes || s >= 90 => crate::advisor::rules::spoken(ms),
+            _ if !self.minutes || s >= 3600 => crate::advisor::rules::spoken(ms),
             0..=59 => "less than a minute".to_string(),
-            _ => "1 minute".to_string(),
+            60..=119 => "1 minute".to_string(),
+            _ => format!("{} minutes", s / 60),
         }
     }
 
@@ -633,6 +635,22 @@ mod tests {
         assert_eq!(m.spoken(45_000), "less than a minute");
         assert_eq!(m.spoken(75_000), "1 minute");
         assert_eq!(m.spoken(240_000), "4 minutes");
+        // One countdown, one time: by the minute the spoken form floors as
+        // the short one does, so a card never says `cold in 4m` above
+        // `stays warm for 5 minutes` (4:58 left).
+        for ms in [298_000, 119_999, 3_599_000] {
+            let whole = m.short(ms).trim_end_matches('m').to_string();
+            assert!(
+                m.spoken(ms).starts_with(&format!("{whole} minute")),
+                "{ms}: {}",
+                m.spoken(ms)
+            );
+        }
+        assert_eq!(
+            s.spoken(298_000),
+            "5 minutes",
+            "read exact, it still rounds"
+        );
     }
 
     /// Seconds while the clock moves in seconds or 5 s, or is read exact;
