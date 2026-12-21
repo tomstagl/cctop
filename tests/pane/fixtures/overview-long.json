@@ -2656,10 +2656,10 @@
       },
       "title": "Context window",
       "verdict": {
-        "level": "watch",
+        "level": "act",
         "metric_id": "verdict_context",
-        "text": "170k of 1M: inside the last 20k before Claude Code compacts on its own.",
-        "todo": "Do: /compact at the next break, not mid-task."
+        "text": "170k of 1M: past the point where Claude Code compacts on its own.",
+        "todo": "Do: /compact now with a focus, or write a hand-off note and /clear."
       }
     },
     {

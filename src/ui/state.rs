@@ -2298,9 +2298,13 @@ impl State {
         aw
     }
 
-    /// The three bands of the context gauge for the current window.
+    /// The three bands of the context gauge, at the threshold
+    /// [`State::context`] shows: a learned one or the one Claude Code
+    /// reports moves the threshold and the warn band with it, so the coach
+    /// light, the gauge, the footer and the alerts agree with the threshold
+    /// line. The precompute point stays the configured window's.
     pub fn bands(&self) -> crate::metrics::context::Bands {
-        crate::metrics::context::bands(self.model_window(), self.auto_window(), &self.autocompact)
+        self.context_and_bands().1
     }
 
     /// First turn after the last context boundary (1 when none).
@@ -3016,29 +3020,37 @@ impl State {
 
     /// Context-window view for the current model.
     pub fn context(&self) -> crate::metrics::ContextView {
+        self.context_and_bands().0
+    }
+
+    /// The view and the bands from one threshold: learned from a
+    /// compaction, else the one Claude Code reports, else the bands' own
+    /// for the auto-compact window in force.
+    fn context_and_bands(&self) -> (crate::metrics::ContextView, crate::metrics::context::Bands) {
+        use crate::metrics::context::{autocompact_warn, bands, view, ThresholdSource};
         let learned = self
             .model()
             .and_then(|m| self.learned_thresholds.get(m).copied());
-        let mut v = crate::metrics::context::view(
+        let mut v = view(
             &self.agg,
             self.context_window_exact,
             self.context_size_exact,
             learned,
         );
-        if v.threshold_learned {
-            return v;
+        let aw = self.auto_window();
+        let mut b = bands(self.model_window(), aw, &self.autocompact);
+        if !v.threshold_learned {
+            if let Some(t) = self.reported_threshold() {
+                v.threshold = t;
+                v.threshold_source = ThresholdSource::Reported;
+            } else {
+                v.threshold = b.threshold;
+                v.threshold_source = aw.source;
+            }
         }
-        if let Some(t) = self.reported_threshold() {
-            v.threshold = t;
-            v.threshold_source = crate::metrics::context::ThresholdSource::Reported;
-        } else {
-            let aw = self.auto_window();
-            v.threshold =
-                crate::metrics::context::bands(self.model_window(), aw, &self.autocompact)
-                    .threshold;
-            v.threshold_source = aw.source;
-        }
-        v
+        b.threshold = v.threshold;
+        b.warn_at = autocompact_warn(v.threshold);
+        (v, b)
     }
 
     /// Show `msg` in the footer for [`TOAST_MS`].
@@ -3578,6 +3590,37 @@ mod tests {
             (s.context().threshold, s.context().threshold_source),
             (567_672, ThresholdSource::Learned)
         );
+    }
+
+    #[test]
+    fn the_bands_follow_the_threshold_the_context_view_shows() {
+        // Fixture R: Sonnet 5.5, 148k, cctop's own default 367k on 2.1.353.
+        let (_a, mut s) = state_at("session-r", "2.1.353");
+        assert_eq!(
+            crate::coach::context_light(&s).level,
+            crate::coach::Level::Quiet
+        );
+        let last = s.agg.calls.last().unwrap().at_ms.unwrap();
+        // Claude Code reports 160k: 148k is inside its warn band.
+        s.apply_context_spool(spool_with(last + 1, 160_000));
+        assert_eq!(s.context().threshold, 160_000);
+        let b = s.bands();
+        assert_eq!((b.threshold, b.warn_at), (160_000, 140_000));
+        assert_eq!(b.band(148_000), crate::metrics::context::Band::Warn);
+        assert_eq!(
+            crate::coach::context_light(&s).level,
+            crate::coach::Level::Act
+        );
+        // ... and 967k: the bands do not keep the 367k default.
+        s.apply_context_spool(spool_with(last + 1, 967_000));
+        let b = s.bands();
+        assert_eq!((b.threshold, b.warn_at), (967_000, 947_000));
+        assert_eq!(b.footer(148_000), "84% until auto-compact");
+        // A learned threshold: fixture B auto-compacted at 567,672.
+        let (_b, s) = state_at("session-b", "2.1.353");
+        assert_eq!(s.context().threshold, 567_672);
+        let b = s.bands();
+        assert_eq!((b.threshold, b.warn_at), (567_672, 547_672));
     }
 
     #[test]

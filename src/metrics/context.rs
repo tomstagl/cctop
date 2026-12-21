@@ -995,6 +995,11 @@ impl AutocompactConfig {
     }
 }
 
+/// Where Claude Code's footer turns to "Context low": `threshold − 20 000`.
+pub fn autocompact_warn(threshold: u64) -> u64 {
+    threshold.saturating_sub(autocompact::WARN_TOKENS)
+}
+
 /// The three bands of the context gauge and where they start, in tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bands {
@@ -1029,7 +1034,7 @@ pub fn bands(window: u64, auto: AutoWindow, cfg: &AutocompactConfig) -> Bands {
     Bands {
         effective_window: effective,
         threshold,
-        warn_at: threshold.saturating_sub(autocompact::WARN_TOKENS),
+        warn_at: autocompact_warn(threshold),
         block_at: window.saturating_sub(autocompact::BLOCK_TOKENS),
         precompute_at: (auto.window as f64 * autocompact::PRECOMPUTE_RATIO) as u64,
         disabled: cfg.disabled,
