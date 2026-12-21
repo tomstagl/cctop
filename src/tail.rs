@@ -37,6 +37,8 @@ pub static TEST_TAILERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub struct Tailer {
     rx: mpsc::UnboundedReceiver<Line>,
     stop: Arc<AtomicBool>,
+    /// Set before the lines of a rewound file come again from its start.
+    rewound: Arc<AtomicBool>,
     path: PathBuf,
 }
 
@@ -47,16 +49,23 @@ impl Tailer {
         let path = path.as_ref().to_path_buf();
         let (tx, rx) = mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let rewound = Arc::new(AtomicBool::new(false));
         let worker = Worker {
             path: path.clone(),
             tx,
             stop: stop.clone(),
+            rewound: rewound.clone(),
         };
         std::thread::Builder::new()
             .name(format!("tail:{}", path.display()))
             .spawn(move || worker.run())?;
         LIVE.fetch_add(1, Ordering::Relaxed);
-        Ok(Tailer { rx, stop, path })
+        Ok(Tailer {
+            rx,
+            stop,
+            rewound,
+            path,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -75,6 +84,15 @@ impl Tailer {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the file was rewound (shrunk or rewritten in place) since
+    /// the last call: the lines given out after it start again from the
+    /// file's first one, so what was applied before must be dropped. Set
+    /// before those lines are sent, so a line received after it is seen
+    /// here.
+    pub fn take_rewound(&self) -> bool {
+        self.rewound.swap(false, Ordering::AcqRel)
     }
 }
 
@@ -165,12 +183,17 @@ impl Reader {
         if len == self.offset || file.seek(SeekFrom::Start(self.offset)).is_err() {
             return Ok(());
         }
-        let mut input = BufReader::new(file);
-        self.offset += read_lines(&mut input, &mut self.partial, each);
-        let want = (self.offset as usize).min(HEAD_BYTES);
+        // The head first, from what was on disk when the file was opened
+        // (appends never change those bytes), so a rewrite during the read
+        // cannot pair another file's head with this offset.
+        let want = (len as usize).min(HEAD_BYTES);
         if self.head.len() < want {
-            self.head = head_of(input.get_mut(), want);
+            self.head = head_of(&mut file, want);
+            if file.seek(SeekFrom::Start(self.offset)).is_err() {
+                return Ok(());
+            }
         }
+        self.offset += read_lines(&mut BufReader::new(file), &mut self.partial, each);
         Ok(())
     }
 }
@@ -208,6 +231,7 @@ struct Worker {
     path: PathBuf,
     tx: mpsc::UnboundedSender<Line>,
     stop: Arc<AtomicBool>,
+    rewound: Arc<AtomicBool>,
 }
 
 impl Worker {
@@ -249,6 +273,7 @@ impl Worker {
                 Ok(()) if is_receiver_gone => return,
                 Ok(()) => {}
                 Err(Rewound) => {
+                    self.rewound.store(true, Ordering::Release);
                     // The inode may have changed; re-arm the file watch and
                     // read the new content right away.
                     if let Some(w) = watcher.as_mut() {
@@ -418,6 +443,27 @@ mod tests {
         .unwrap();
         assert_eq!(seen, 2);
         assert_eq!(read(&mut r).unwrap(), ["3"]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_rewound_file_is_said_before_its_lines_come_again() {
+        // The lines come again from the start; whoever applied the first
+        // ones must start over, so the tailer says so (fix review, 3).
+        let _one = TEST_TAILERS.lock().unwrap_or_else(|e| e.into_inner());
+        let path = temp("rewound");
+        std::fs::write(&path, format!("{}\n{}\n", line(1), line(2))).unwrap();
+        let mut t = Tailer::open(&path).unwrap();
+        next(&mut t).await;
+        next(&mut t).await;
+        assert!(!t.take_rewound());
+        std::fs::write(&path, format!("{}\n{}\n{}\n", line(5), line(6), line(7))).unwrap();
+        match next(&mut t).await {
+            Line::QueueOperation(q) => assert_eq!(q.timestamp.unwrap(), "5"),
+            other => panic!("{other:?}"),
+        }
+        assert!(t.take_rewound(), "said before its first line");
+        assert!(!t.take_rewound(), "said once");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

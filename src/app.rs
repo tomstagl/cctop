@@ -449,6 +449,31 @@ impl App {
     }
 
     /// Feed one transcript line; buffered while paused.
+    /// Apply what the sources have now; true when anything came. A source
+    /// whose file was rewound (rewritten in place, or shorter) sends it
+    /// again from its start: the session is then attached afresh, and its
+    /// new tailer reads the file from the start into a fresh state.
+    pub fn pull_lines(&mut self) -> bool {
+        let mut batch = Vec::new();
+        let mut rewound = false;
+        for s in self.sources.iter_mut() {
+            batch.extend(s.drain());
+            rewound |= s.rewound();
+        }
+        if rewound {
+            if let Some(transcript) = self.state.transcript.clone() {
+                let info = self.state.session.clone();
+                crate::attach::attach(self, &transcript, info, true);
+                return true;
+            }
+        }
+        let any = !batch.is_empty();
+        for line in batch {
+            self.feed(line);
+        }
+        any
+    }
+
     pub fn feed(&mut self, line: Line) {
         if self.state.paused {
             self.buffered.push(line);
@@ -1123,6 +1148,11 @@ impl Drop for TerminalGuard {
 pub trait LineSource {
     /// Drain everything available right now.
     fn drain(&mut self) -> Vec<Line>;
+    /// Whether the file was rewound since the last call: what was applied
+    /// from it no longer holds.
+    fn rewound(&mut self) -> bool {
+        false
+    }
 }
 
 impl LineSource for crate::tail::Tailer {
@@ -1132,6 +1162,10 @@ impl LineSource for crate::tail::Tailer {
             v.push(l);
         }
         v
+    }
+
+    fn rewound(&mut self) -> bool {
+        self.take_rewound()
     }
 }
 
@@ -1146,14 +1180,7 @@ pub fn run_tui(mut app: App) -> std::io::Result<()> {
     while !app.quit {
         let tick = Duration::from_millis(app.refresh_ms);
         // Data first.
-        let mut batch = Vec::new();
-        for s in app.sources.iter_mut() {
-            batch.extend(s.drain());
-        }
-        for line in batch {
-            app.feed(line);
-            dirty = true;
-        }
+        dirty |= app.pull_lines();
         if dirty {
             app.state.set_clock(now_ms());
             app.evaluate_alerts();
@@ -1218,6 +1245,57 @@ pub fn draw_once<B: Backend>(term: &mut Terminal<B>, app: &App) -> std::io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lines and, once, a rewind.
+    struct Rewinding(Vec<Line>, bool);
+    impl LineSource for Rewinding {
+        fn drain(&mut self) -> Vec<Line> {
+            std::mem::take(&mut self.0)
+        }
+        fn rewound(&mut self) -> bool {
+            std::mem::take(&mut self.1)
+        }
+    }
+
+    #[test]
+    fn a_rewound_transcript_is_read_again_into_a_fresh_state() {
+        // Fix review, 3: the tailer sends a rewritten file again from its
+        // start; applied onto the old state every line counted twice.
+        let dir = std::env::temp_dir().join(format!("cctop-app-rewound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let line = |n: usize| format!("{{\"type\":\"custom-title\",\"customTitle\":\"{n}\"}}");
+        std::fs::write(&path, format!("{}\n", line(1))).unwrap();
+        let mut app = App::new(Vec::new(), Box::new(|l, st: &mut State| st.apply(l)));
+        crate::attach::attach_headless(
+            &mut app,
+            &path,
+            crate::ui::state::SessionInfo::from_fixture(&path),
+        );
+        let again = (0..3)
+            .map(|n| Line::parse(&line(n)).unwrap())
+            .collect::<Vec<_>>();
+        let base = app.state.lines_seen;
+        app.sources = vec![Box::new(Rewinding(again.clone(), false))];
+        assert!(app.pull_lines());
+        assert!(app.state.lines_seen > base);
+        app.sources = vec![Box::new(Rewinding(again, true))];
+        app.state.view = crate::ui::state::View::Coach;
+        assert!(app.pull_lines());
+        assert_eq!(
+            app.state.lines_seen, 0,
+            "a fresh state, not the lines twice"
+        );
+        assert_eq!(
+            app.state.view,
+            crate::ui::state::View::Coach,
+            "preferences kept"
+        );
+        assert_eq!(app.state.transcript.as_deref(), Some(path.as_path()));
+        assert_eq!(app.sources.len(), 1, "a new tailer reads it from the start");
+        app.sources.clear();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     struct Stub {
         id: PanelId,
