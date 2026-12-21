@@ -122,9 +122,11 @@ from `cctop query`.
 The pane does no work nobody sees. It runs one `cctop query round` every 2 s
 while a turn runs and every 10 s while idle, waiting longer after a slow round
 (four times its length, at most a minute); an answer that did not change is
-not drawn again, and ages it prints itself read whole minutes while idle, like
-the binary's. The engine's figures come with Claude Code's own measure events
-and one read per main step, not on a timer. Hidden (behind `/diff`, behind
+not drawn again, and ages it prints itself read whole minutes while idle or
+waiting on you, like the binary's. The engine's figures come with Claude Code's
+own measure events and one read per main step, not on a timer. While a turn is
+busy and the pane is shown it redraws once a second, so the turn's elapsed time
+moves; that redraw reads nothing. Hidden (behind `/diff`, behind
 another pane's tab, or not placed) it stops polling: one round of the coach
 and the summary when a turn ends, so toasts and notifications still come, and
 a full round the moment it is shown again. Its marker keeps a 10 s heartbeat
