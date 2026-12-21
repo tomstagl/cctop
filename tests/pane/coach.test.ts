@@ -177,8 +177,9 @@ test('every moment parses; the state line and the light rows are the object\'s s
   }
   const waiting = coachOf(moment('waiting'))!;
   // Four minutes after the line: waiting, the shown clock moves by the
-  // minute, counted from the start of the wait (src/clock.rs).
-  assert.equal(waiting.stateLine, '◆ WAITING 4:00 · Claude asked a question');
+  // minute, counted from the start of the wait, and the age prints whole
+  // minutes (src/clock.rs).
+  assert.equal(waiting.stateLine, '◆ WAITING 4m · Claude asked a question');
   assert.ok(waiting.footer.startsWith('spent so far ') && waiting.footer.endsWith(' at API prices'), waiting.footer);
   const cold = coachOf(moment('cold'))!;
   assert.equal(cold.lights[1].text, 'cold · 193k re-write');

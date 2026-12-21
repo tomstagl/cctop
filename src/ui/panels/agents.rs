@@ -156,7 +156,7 @@ impl Panel for Agents {
                     Some(p) => format!("p95 {}", fmt::short_ms(p)),
                     None => String::new(),
                 },
-                Some(at) => format!("idle {}", fmt::duration_ms(now - at)),
+                Some(at) => format!("idle {}", state.ages().long(now - at)),
                 None => format!("idle {}", fmt::duration_ms(m.elapsed_s as i64 * 1000)),
             };
             let restarts = if m.restarts > 0 {
@@ -227,7 +227,7 @@ impl Panel for Agents {
 
         // Background tasks.
         for t in &state.tasks {
-            let elapsed = fmt::duration_ms(now - t.started_at_ms);
+            let elapsed = state.ages().long(now - t.started_at_ms);
             let status = t
                 .status
                 .as_deref()

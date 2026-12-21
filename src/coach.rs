@@ -682,6 +682,7 @@ pub fn context_light(state: &State) -> Light {
 }
 
 pub fn cache_light(state: &State) -> Light {
+    let ages = state.ages();
     let ttl_ms = state.cache_ttl_ms();
     let ttl = if ttl_ms >= 3_600_000 { "1h" } else { "5m" };
     let rewrite = if state.cache.from_shim && state.cache.recache_tokens_if_cold > 0 {
@@ -710,18 +711,18 @@ pub fn cache_light(state: &State) -> Light {
                 };
                 (
                     level,
-                    short_duration(left),
+                    ages.short(left),
                     Some((left / 60_000) as f64),
                     "m",
-                    format!("cold in {} ({ttl}){approx}", short_duration(left)),
+                    format!("cold in {} ({ttl}){approx}", ages.short(left)),
                 )
             } else {
                 (
                     Level::Quiet,
-                    short_duration(left),
+                    ages.short(left),
                     Some((left / 60_000) as f64),
                     "m",
-                    format!("warm {} ({ttl}){approx}", short_duration(left)),
+                    format!("warm {} ({ttl}){approx}", ages.short(left)),
                 )
             }
         }
@@ -816,6 +817,7 @@ pub fn cache_light(state: &State) -> Light {
 
 pub fn limits_light(state: &State) -> Light {
     let now = state.clock_ms();
+    let ages = state.ages();
     let hit = state.rate_limit_hit();
     let spend = state
         .status_facts
@@ -861,7 +863,7 @@ pub fn limits_light(state: &State) -> Light {
         "5h {:.0}%{}",
         l.five_hour_pct,
         l.five_hour_resets_at_ms
-            .map(|r| format!(" · ↻ {}", short_duration(r - now)))
+            .map(|r| format!(" · ↻ {}", ages.short(r - now)))
             .unwrap_or_default()
     )];
     if l.seven_day_pct >= 60.0 {
@@ -877,19 +879,15 @@ pub fn limits_light(state: &State) -> Light {
         "7d {:.0} %{} · other sessions {}",
         l.seven_day_pct,
         l.seven_day_resets_at_ms
-            .map(|r| format!(" ↻ {}", short_duration(r - now)))
+            .map(|r| format!(" ↻ {}", ages.short(r - now)))
             .unwrap_or_default(),
         state.other_live_sessions
     )];
     lines.push(match l.exhaustion_ms {
-        Some(ex) if before_reset => format!(
-            "exhausted in {} — before the reset",
-            short_duration(ex - now)
-        ),
-        Some(ex) => format!(
-            "exhausted in {} — after the reset",
-            short_duration(ex - now)
-        ),
+        Some(ex) if before_reset => {
+            format!("exhausted in {} — before the reset", ages.short(ex - now))
+        }
+        Some(ex) => format!("exhausted in {} — after the reset", ages.short(ex - now)),
         None => "no exhaustion fit yet".into(),
     });
     let ran = state.agents.len();
@@ -973,6 +971,7 @@ fn corrections(state: &State) -> usize {
 
 pub fn rework_light(state: &State) -> Light {
     let now = state.clock_ms();
+    let ages = state.ages();
     let edits = state.edits_since_check();
     let check = state.last_check();
     // The first source edit since the last check, for the "unverified" age.
@@ -1056,22 +1055,22 @@ pub fn rework_light(state: &State) -> Light {
     }
     let check_cell = match &check {
         Some((cmd, ok, at)) if since_check > i64::MIN && edits == 0 => {
-            format!("✓ {} {} ago", fmt::clip(cmd, 12), ago(now - *at))
+            format!("✓ {} {} ago", fmt::clip(cmd, 12), ages.ago(now - *at))
                 .replace("✓ ", if *ok { "✓ " } else { "✗ " })
         }
-        _ if edits > 0 => format!("✓ none {}", ago(unverified_ms)),
+        _ if edits > 0 => format!("✓ none {}", ages.ago(unverified_ms)),
         _ => "✓ none".to_string(),
     };
     parts.push(format!("edits {edits} {check_cell}"));
     match (state.uncommitted, state.last_commit()) {
         (_, Some((at, _, _))) if commit_unchecked => {
-            parts.push(format!("commit {} unchecked", ago(now - at)));
+            parts.push(format!("commit {} unchecked", ages.ago(now - at)));
         }
         (Some((_, _, 0)), Some((at, _, _))) => {
-            parts.push(format!("clean · commit {}", ago(now - at)));
+            parts.push(format!("clean · commit {}", ages.ago(now - at)));
         }
         (Some((a, d, n)), _) if n > 0 => parts.push(format!("+{a}/−{d}")),
-        (None, Some((at, _, _))) => parts.push(format!("commit {}", ago(now - at))),
+        (None, Some((at, _, _))) => parts.push(format!("commit {}", ages.ago(now - at))),
         _ => {}
     }
     let issues = fails + corrections + blocked;
@@ -1095,7 +1094,7 @@ pub fn rework_light(state: &State) -> Light {
         Some((cmd, ok, at)) => format!(
             "last check `{cmd}` {} {} ago",
             if *ok { "ok" } else { "failed" },
-            ago(now - *at)
+            ages.ago(now - *at)
         ),
         None => "no check yet this session".into(),
     }];
@@ -1142,6 +1141,7 @@ pub fn rework_light(state: &State) -> Light {
 /// The state line: phase word, then the tokens the person reads next.
 pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
     let now = state.clock_ms();
+    let ages = state.ages();
     let turn = state.agg.current_turn();
     let mut tokens: Vec<String> = Vec::new();
     let mut since_ms = None;
@@ -1169,14 +1169,14 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
     } else if let Some(w) = state.waiting() {
         kind = "◆ WAITING".into();
         since_ms = Some(w.since_ms);
-        tokens.push(short_duration(now - w.since_ms));
+        tokens.push(ages.short(now - w.since_ms));
         tokens.push(match w.kind {
             WaitingKind::Permission => "permission prompt open".into(),
             WaitingKind::Question => "Claude asked a question".into(),
             WaitingKind::Notification => "Claude needs your input".into(),
             WaitingKind::Asked => "Claude asked, no reply yet".into(),
             WaitingKind::Elicitation => {
-                let lead = format!("◆ WAITING {} · ", short_duration(now - w.since_ms));
+                let lead = format!("◆ WAITING {} · ", ages.short(now - w.since_ms));
                 elicitation_ask(state, &lead)
             }
         });
@@ -1237,7 +1237,7 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
             .max();
             if let Some(s) = silent_since.filter(|s| now - s >= 60_000) {
                 since_ms = Some(s);
-                tokens.push(format!("silent {}", short_duration(now - s)));
+                tokens.push(format!("silent {}", ages.short(now - s)));
             }
             if t.silent_reminders > 0 {
                 tokens.push(format!("nudged {}×", t.silent_reminders));
@@ -1258,7 +1258,7 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
                 .and_then(crate::metrics::cost::parse_ts_ms)
             {
                 since_ms = Some(end);
-                tokens.push(ago(now - end));
+                tokens.push(ages.ago(now - end));
             }
         }
         if let Some((cmd, ok, at)) = state.last_check() {
@@ -1266,11 +1266,11 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
                 "{} {} {} ago",
                 fmt::clip(&cmd, 14),
                 if ok { "ok" } else { "failed" },
-                ago(now - at)
+                ages.ago(now - at)
             ));
         }
         if let Some((at, _, _)) = state.last_commit() {
-            tokens.push(format!("committed {} ago", ago(now - at)));
+            tokens.push(format!("committed {} ago", ages.ago(now - at)));
         }
     }
     let line = if tokens.is_empty() {
@@ -1578,6 +1578,69 @@ mod tests {
         assert_eq!(
             silent.unwrap(),
             &format!("silent {}", short_duration(s.clock_ms() - since))
+        );
+    }
+
+    /// A seconds figure in a text: `0:12`, `8s`, `45 seconds`.
+    fn seconds_in(text: &str) -> Vec<String> {
+        let re = regex::Regex::new(r"(^|[^\d.:])(\d+:\d\d|\d+s|\d+ seconds?)\b").unwrap();
+        re.captures_iter(text).map(|c| c[2].to_string()).collect()
+    }
+
+    /// Idle or waiting, the clock moves by the minute and every age reads
+    /// whole minutes of its own: never seconds that stand still for a
+    /// minute (#72 review).
+    #[test]
+    fn idle_and_waiting_ages_read_whole_minutes() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let b = "fixtures/session-b.jsonl";
+        let at = |lines: usize, plus_s: i64| {
+            let s = settled_at(b, lines, line_ms(b, lines) + plus_s * 1000);
+            assert_eq!(crate::clock::step_ms(&s), Some(crate::clock::MINUTE_MS));
+            let c = snapshot(&s, &Engine::for_state(&s));
+            let mut texts = vec![c.state.line.clone()];
+            for l in &c.lights {
+                texts.push(l.text.clone());
+                texts.extend(l.lines.iter().cloned());
+            }
+            if let Some(n) = &c.nudge {
+                texts.extend([n.full.headline.clone(), n.full.body.clone()]);
+                texts.extend([n.line1.clone(), n.line2.clone(), n.saving.clone()]);
+                texts.extend(n.full.evidence.iter().cloned());
+            }
+            for t in &texts {
+                assert!(seconds_in(t).is_empty(), "{lines} +{plus_s}s: {t}");
+            }
+            c
+        };
+        for (plus, lead) in [
+            (5, "IDLE <1m · "),
+            (50, "IDLE <1m · "),
+            (65, "IDLE 1m · "),
+            (905, "IDLE 15m · "),
+        ] {
+            let line = at(738, plus).state.line;
+            assert!(line.starts_with(lead), "+{plus}s: {line}");
+        }
+        for (plus, lead) in [
+            (5, "◆ WAITING <1m · "),
+            (65, "◆ WAITING 1m · "),
+            (240, "◆ WAITING 4m · "),
+        ] {
+            let line = at(788, plus).state.line;
+            assert!(line.starts_with(lead), "+{plus}s: {line}");
+        }
+        let waiting = at(788, 240);
+        let nudge = waiting.nudge.unwrap();
+        assert!(
+            nudge.full.headline.starts_with("◆ WAITING 4m · "),
+            "{}",
+            nudge.full.headline
+        );
+        assert_eq!(nudge.saving, "~4m/turn");
+        assert_eq!(
+            seconds_in("WAITING 0:12 · ok 8s ago · 1.4s"),
+            ["0:12", "8s"]
         );
     }
 

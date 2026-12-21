@@ -2219,6 +2219,27 @@ impl State {
             .map_or_else(|| self.exact_clock_ms(), |c| c.shown)
     }
 
+    /// How ages and countdowns read at [`State::clock_ms`] print: whole
+    /// minutes while the settled clock moves by the minute, else seconds.
+    pub fn ages(&self) -> crate::clock::Ages {
+        crate::clock::Ages {
+            minutes: self
+                .settled()
+                .is_some_and(|c| c.step >= crate::clock::MINUTE_MS),
+        }
+    }
+
+    /// A turn's elapsed time as text: its duration once it ended, else its
+    /// age at [`State::clock_ms`] in the unit of [`State::ages`].
+    pub fn turn_elapsed_text(&self, t: &crate::metrics::usage::Turn) -> Option<String> {
+        let ms = t.elapsed_ms(self.clock_ms())?;
+        Some(if t.duration_ms.is_some() || t.ended_at.is_some() {
+            crate::ui::fmt::duration_ms(ms)
+        } else {
+            self.ages().long(ms)
+        })
+    }
+
     /// "Now" for charts and rates: once settled and moving, the clock in
     /// whole minutes from the same moment as the shown clock, so they move
     /// only at a minute or with new data.

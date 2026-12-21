@@ -724,7 +724,7 @@ impl Rule for IdleMcp {
                     .get(server.trim_start_matches("mcp:"))
                     .copied()
                     .unwrap_or(0);
-                a.headline = format!("{server} idle for {}", fmt::duration_ms(idle_ms));
+                a.headline = format!("{server} idle for {}", state.ages().long(idle_ms));
                 a.evidence = format!(
                     "{count} tool schemas ≈ {} tokens in every request{}",
                     fmt::tokens(tokens),
@@ -740,7 +740,7 @@ impl Rule for IdleMcp {
                 a.action_kind = ActionKind::Slash;
                 a.saving = Saving::Tokens(tokens);
                 a.hole("server", super::ident(&server));
-                a.hole("idle", spoken(idle_ms));
+                a.hole("idle", state.ages().spoken(idle_ms));
                 a.hole("count", super::count(count, "tool schema", "tool schemas"));
                 a.hole("tokens", fmt::tokens(tokens));
                 a.hole(
@@ -2692,7 +2692,7 @@ impl Rule for CacheCountdown {
         if one_hour && idle_ms < 60_000 && state.waiting().is_none() {
             return None;
         }
-        let left = crate::coach::short_duration(clock.remaining_ms);
+        let left = state.ages().short(clock.remaining_ms);
         let warm = super::usd(state, rewrite, super::PriceKind::CacheRead);
         let cold = super::usd(state, rewrite, super::PriceKind::CacheWrite);
         let mut a = Advice::new("A19", "cache-countdown", Urgency::Now);
@@ -2725,7 +2725,7 @@ impl Rule for CacheCountdown {
                 .unwrap_or_default()
         };
         a.hole("tokens", fmt::tokens(rewrite));
-        a.hole("left", spoken(clock.remaining_ms));
+        a.hole("left", state.ages().spoken(clock.remaining_ms));
         a.hole("warm", clause(warm));
         a.hole("cold", clause(cold));
         Some(a)
@@ -2817,7 +2817,7 @@ impl Rule for SwitchWindow {
         let left = state
             .cache_clock()
             .filter(|c| c.remaining_ms > 0)
-            .map(|c| crate::coach::short_duration(c.remaining_ms));
+            .map(|c| state.ages().short(c.remaining_ms));
         a.headline = format!(
             "Switch re-reads {} uncached{}",
             fmt::tokens(tokens),
@@ -2864,7 +2864,7 @@ impl Rule for SwitchWindow {
             state
                 .cache_clock()
                 .filter(|c| c.remaining_ms > 0)
-                .map(|c| format!(" (in {})", spoken(c.remaining_ms)))
+                .map(|c| format!(" (in {})", state.ages().spoken(c.remaining_ms)))
                 .unwrap_or_default(),
         );
         Some(a)
@@ -3220,7 +3220,7 @@ impl Rule for ColdResume {
         let mut a = Advice::new("A30", "cold-resume", Urgency::Next);
         a.headline = format!(
             "Idle {} · cache cold · next msg re-writes {}",
-            fmt::duration_ms(idle),
+            state.ages().long(idle),
             fmt::tokens(rewrite)
         );
         a.evidence = format!(
@@ -3252,7 +3252,7 @@ impl Rule for ColdResume {
         if !primary {
             a.variant = "resume";
         }
-        a.hole("idle", spoken(idle));
+        a.hole("idle", state.ages().spoken(idle));
         a.hole(
             "ttl",
             if state.cache_ttl_ms() >= 3_600_000 {

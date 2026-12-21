@@ -795,7 +795,7 @@ mod tests {
             app.handle_key(k);
         }
         let out = render_to_string(&app, 56, 20);
-        assert!(out.contains("WAITING 4:00"), "{out}");
+        assert!(out.contains("WAITING 4m"), "{out}");
         assert!(out.contains("queued #1"), "{out}");
         assert_eq!(app.state.coach_ui.peek, 1);
         // 1 opens the context light's detail in the slot area; 1 again closes it.

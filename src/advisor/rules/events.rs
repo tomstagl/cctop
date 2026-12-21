@@ -307,7 +307,7 @@ impl Rule for LongForeground {
             } else {
                 "A shell command".to_string()
             },
-            fmt::duration_ms(ms)
+            state.ages().long(ms)
         );
         a.evidence = "a foreground Bash call longer than a minute; Claude waited for it".into();
         a.action =
@@ -327,7 +327,7 @@ impl Rule for LongForeground {
                 format!("The command `{shape}`")
             },
         );
-        a.hole("duration", spoken(ms));
+        a.hole("duration", state.ages().spoken(ms));
         Some(a)
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
@@ -402,7 +402,7 @@ impl Rule for RateLimitPacing {
         a.evidence = format!(
             "{:.0} % used, exhausted in {}{}",
             l.five_hour_pct,
-            fmt::duration_ms(ex - state.clock_ms()),
+            state.ages().long(ex - state.clock_ms()),
             if l.exhaustion_in_active_hours == Some(false) {
                 " · past your usual hours"
             } else {

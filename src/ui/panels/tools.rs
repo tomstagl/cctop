@@ -168,7 +168,7 @@ impl Panel for Tools {
                 "▶now".to_string()
             } else {
                 t.last_call_at
-                    .map(|at| fmt::duration_ms(now - at))
+                    .map(|at| state.ages().long(now - at))
                     .unwrap_or_else(|| "—".into())
             };
             let err_style = match t.errors {
@@ -321,7 +321,7 @@ impl Panel for Tools {
         for c in calls {
             let ago = c
                 .started_at
-                .map(|s| fmt::duration_ms(now - s))
+                .map(|s| state.ages().long(now - s))
                 .unwrap_or_else(|| "—".into());
             let dur = if c.is_running() {
                 "▶now".to_string()

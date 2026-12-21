@@ -125,15 +125,15 @@
     "fired_at_ms": 1789397627982,
     "fix_prompt": null,
     "foot": "goes away when you reply",
-    "headline": "◆ WAITING 4:00 · Claude asked a question",
+    "headline": "◆ WAITING 4m · Claude asked a question",
     "id": "A41",
-    "line1": "▸ ◆ WAITING 4:00 · Claude asked a question",
+    "line1": "▸ ◆ WAITING 4m · Claude asked a question",
     "line2": "  reply now · a one-word answer unblocks the task",
     "line3": "  NOW · fired at call 1 · +3 queued (n)",
     "name": "Claude is waiting for you",
     "queued": 3,
     "retires_on": "your reply",
-    "saving": "~4:00/turn",
+    "saving": "~4m/turn",
     "since_turn": 6
   },
   "nudges_this_hour": 1,
@@ -148,10 +148,10 @@
   "start_line": null,
   "state": {
     "kind": "◆ WAITING",
-    "line": "◆ WAITING 4:00 · Claude asked a question",
+    "line": "◆ WAITING 4m · Claude asked a question",
     "since_ms": 1789397387982,
     "tokens": [
-      "4:00",
+      "4m",
       "Claude asked a question"
     ]
   },

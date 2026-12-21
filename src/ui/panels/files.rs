@@ -129,7 +129,7 @@ impl Panel for FilesPanel {
                 format!(
                     " · last commit {} {} ago / {edits} edit{} ago",
                     fmt::clip(&sha, 7),
-                    fmt::duration_ms(state.clock_ms() - at),
+                    state.ages().long(state.clock_ms() - at),
                     if edits == 1 { "" } else { "s" }
                 ),
                 dim,

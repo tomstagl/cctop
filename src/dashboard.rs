@@ -332,7 +332,7 @@ pub fn composition_note(state: &State) -> Option<String> {
         format!(
             "{}, {} ago",
             c.source,
-            coach::ago(state.clock_ms().saturating_sub(at))
+            state.ages().ago(state.clock_ms().saturating_sub(at))
         )
     } else {
         c.source.to_string()
@@ -469,7 +469,7 @@ fn header(state: &State, c: &Coach) -> Header {
             .and_then(crate::metrics::cost::parse_ts_ms)
     }));
     let elapsed = match started_at_ms {
-        Some(start) => fmt::duration_ms(state.clock_ms() - start),
+        Some(start) => state.ages().long(state.clock_ms() - start),
         None => "—".into(),
     };
     let word = c.state.kind.trim_start_matches("◆ ").to_string();
@@ -538,8 +538,7 @@ fn header(state: &State, c: &Coach) -> Header {
             elapsed: state
                 .agg
                 .current_turn()
-                .and_then(|t| t.elapsed_ms(state.clock_ms()))
-                .map(fmt::duration_ms)
+                .and_then(|t| state.turn_elapsed_text(t))
                 .unwrap_or_else(|| "—".into()),
             started_at_ms: state.agg.current_turn().and_then(|t| {
                 t.started_at
@@ -735,7 +734,7 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
                 ),
             ],
             l.five_hour_resets_at_ms
-                .map(|r| vec![fg(format!("↻ {}", coach::short_duration(r - now)))]),
+                .map(|r| vec![fg(format!("↻ {}", state.ages().short(r - now)))]),
         ),
         None => match budget_line(state) {
             // A `--max-budget-usd` session has no status line: the budget is
@@ -782,7 +781,7 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
                 seg(
                     format!(
                         "{}{}",
-                        coach::short_duration(k.remaining_ms),
+                        state.ages().short(k.remaining_ms),
                         if k.approx { "≈" } else { "" }
                     ),
                     Tone::Ok,
@@ -822,7 +821,7 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
                 "{} {} {}",
                 if ok { "✓" } else { "✗" },
                 fmt::clip(&cmd, 10),
-                coach::short_duration(now - at)
+                state.ages().short(now - at)
             ),
             if ok { Tone::Ok } else { Tone::Crit },
         )],
@@ -871,7 +870,7 @@ fn act(state: &State, c: &Coach) -> Act {
     // A wait pre-empts everything: the person is what the session waits on.
     if let Some(w) = state.waiting() {
         use crate::ui::state::WaitingKind;
-        let since = coach::short_duration(state.clock_ms() - w.since_ms);
+        let since = state.ages().short(state.clock_ms() - w.since_ms);
         let what = match w.kind {
             WaitingKind::Permission => "permission prompt open".to_string(),
             WaitingKind::Question => "Claude asked a question".to_string(),
@@ -1242,27 +1241,27 @@ fn body_limits(state: &State, c: &Coach) -> Body {
                 "5 hours",
                 l.five_hour_pct,
                 l.five_hour_resets_at_ms
-                    .map(|r| format!("resets {}", coach::short_duration(r - now)))
+                    .map(|r| format!("resets {}", state.ages().short(r - now)))
                     .unwrap_or_default(),
             ));
             rows.push(meter(
                 "7 days",
                 l.seven_day_pct,
                 l.seven_day_resets_at_ms
-                    .map(|r| format!("resets {}", coach::short_duration(r - now)))
+                    .map(|r| format!("resets {}", state.ages().short(r - now)))
                     .unwrap_or_default(),
             ));
             match (l.exhaustion_ms, l.five_hour_resets_at_ms) {
                 (Some(ex), Some(reset)) if ex < reset => rows.push(vec![seg(
                     format!(
                         "  exhausted in {} — before the reset",
-                        coach::short_duration(ex - now)
+                        state.ages().short(ex - now)
                     ),
                     Tone::Warn,
                 )]),
                 (Some(ex), _) => rows.push(vec![dim(format!(
                     "  exhausted in {}",
-                    coach::short_duration(ex - now)
+                    state.ages().short(ex - now)
                 ))]),
                 _ => {}
             }
@@ -1366,7 +1365,7 @@ fn body_cache(state: &State, c: &Coach) -> Body {
     rows.push(match state.cache_clock() {
         Some(k) if k.remaining_ms > 0 => vec![
             seg("  warm ", Tone::Ok),
-            seg(coach::short_duration(k.remaining_ms), Tone::Ok),
+            seg(state.ages().short(k.remaining_ms), Tone::Ok),
             dim(format!("{} left of a ", if k.approx { " ≈" } else { "" })),
             fg(ttl),
             dim(" entry"),
@@ -1608,7 +1607,7 @@ fn body_work(state: &State, c: &Coach) -> Body {
             dim(format!(
                 "  {} {} ago  ·  {edits} edit{} since",
                 if ok { "passed" } else { "failed" },
-                coach::short_duration(now - at),
+                state.ages().short(now - at),
                 plural(edits, "", "s")
             )),
         ],
@@ -1683,12 +1682,12 @@ fn body_work(state: &State, c: &Coach) -> Body {
         ))),
         (Some(_), Some((at, _, _))) => git.push(dim(format!(
             "   nothing uncommitted · commit {} ago",
-            coach::short_duration(now - at)
+            state.ages().short(now - at)
         ))),
         (Some(_), None) => git.push(dim("   nothing uncommitted")),
         (None, Some((at, _, _))) => git.push(dim(format!(
             "   commit {} ago",
-            coach::short_duration(now - at)
+            state.ages().short(now - at)
         ))),
         (None, None) => {}
     }
@@ -1791,7 +1790,7 @@ fn body_tools(state: &State) -> Body {
             &mut l,
             62,
             t.last_call_at
-                .map(|at| coach::short_duration(now - at))
+                .map(|at| state.ages().short(now - at))
                 .unwrap_or_else(|| "—".into()),
             Tone::Dim,
         );
@@ -1824,7 +1823,7 @@ fn body_tools(state: &State) -> Body {
             fmt::clip(&c.input_summary, 24)
         )));
         totals.push(seg(
-            format!("  {}", fmt::duration_ms(now - c.started_at.unwrap_or(now))),
+            format!("  {}", state.ages().long(now - c.started_at.unwrap_or(now))),
             Tone::Bold,
         ));
     }

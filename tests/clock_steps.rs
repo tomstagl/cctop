@@ -457,3 +457,45 @@ fn chart_specs_hold_between_steps() {
         "the spend chart moved across no minute: the check proves nothing"
     );
 }
+
+/// The seconds figures in a text: `0:12`, `8s`, `45 seconds` (a
+/// duration's `1.4s` too: data that never moves with the clock).
+fn seconds_in(text: &str) -> Vec<String> {
+    let re = regex::Regex::new(r"(^|[^\d.:])(\d+:\d\d|\d+s|\d+ seconds?)\b").unwrap();
+    re.captures_iter(text).map(|c| c[2].to_string()).collect()
+}
+
+/// While the clock moves by the minute, ages and countdowns print whole
+/// minutes (#72: "minutes while idle"): across a minute, a text may move,
+/// but never a seconds figure in it, which would stand still for a minute
+/// and then jump.
+#[test]
+fn ages_print_whole_minutes_while_the_clock_moves_by_the_minute() {
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    for p in across() {
+        let m = &p.moment.name;
+        if step_of(&p.json.0) != Some(60_000) || step_of(&p.json.1) != Some(60_000) {
+            continue;
+        }
+        if crossed_expiry(p) {
+            continue;
+        }
+        seen += 1;
+        for (verb, path, a, b) in diff(&p.json.0, &p.json.1) {
+            // The events body's time of day (`10:22`) moves by the minute.
+            if verb == "dashboard" && clock::matches("bodies.events.rows.*.1.text", &path) {
+                continue;
+            }
+            if seconds_in(&a) != seconds_in(&b) {
+                bad.push((m.clone(), verb, path, a, b));
+            }
+        }
+    }
+    assert!(seen >= 3, "only {seen} moments moved by the minute");
+    assert!(
+        bad.is_empty(),
+        "idle, these texts print seconds that move with the clock:\n{}",
+        report(&bad)
+    );
+}

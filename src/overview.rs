@@ -1085,7 +1085,7 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
                 Some(format!(
                     "stays warm {}{}",
                     if k.approx { "≈ " } else { "" },
-                    spoken(k.remaining_ms)
+                    state.ages().spoken(k.remaining_ms)
                 )),
             )
         }

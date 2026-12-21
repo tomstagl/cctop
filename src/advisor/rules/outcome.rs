@@ -8,7 +8,7 @@
 //! interrupt marker, an API-error line, a git operation — never a keyword
 //! in prompt text.
 
-use super::{count, phrase, spoken, PriceKind};
+use super::{count, phrase, PriceKind};
 use crate::advisor::{ActionKind, Advice, Rule, Saving, Ttl, Urgency, Words};
 use crate::phase::{BashClass, ToolClass};
 use crate::tools::Call;
@@ -419,7 +419,7 @@ impl Rule for VerifyGap {
         a.evidence = format!(
             "{} edits since the last check · {} · {} calls",
             edits.len(),
-            fmt::duration_ms(now - first),
+            state.ages().long(now - first),
             calls_since
         );
         a.action = format!("queue: 'run {test}, fix failures' or /goal");
@@ -432,7 +432,7 @@ impl Rule for VerifyGap {
             "files",
             count(files.len().max(1), "source file", "source files"),
         );
-        a.hole("ago", spoken(now - first));
+        a.hole("ago", state.ages().spoken(now - first));
         a.hole("edits", count(edits.len(), "edit", "edits"));
         a.hole("calls", calls_since.to_string());
         a.hole("test", test.clone());
@@ -1058,14 +1058,15 @@ impl Rule for WaitingOnYou {
             WaitingKind::Elicitation => format!("MCP {server} is asking you"),
         };
         let mut a = Advice::new("A41", "waiting", Urgency::Now);
-        a.headline = format!("◆ WAITING {} · {what}", crate::coach::short_duration(since));
+        let ages = state.ages();
+        a.headline = format!("◆ WAITING {} · {what}", ages.short(since));
         let cache = state
             .cache_clock()
             .filter(|c| c.remaining_ms > 0 && c.remaining_ms < 600_000);
         a.action = match cache {
             Some(c) => format!(
                 "reply now · cache warm {} · cold restart ≈{}",
-                crate::coach::short_duration(c.remaining_ms),
+                ages.short(c.remaining_ms),
                 fmt::tokens(state.context().size)
             ),
             None => "reply now · a one-word answer unblocks the task".into(),
@@ -1075,7 +1076,11 @@ impl Rule for WaitingOnYou {
         } else {
             "or /btw <question> if you need a detail first".into()
         };
-        a.saving = Saving::Seconds((since / 1000) as u64);
+        a.saving = if ages.minutes {
+            Saving::Minutes((since / 60_000) as u64)
+        } else {
+            Saving::Seconds((since / 1000) as u64)
+        };
         a.retires_on = "your reply";
         a.hole(
             "what",
@@ -1092,14 +1097,14 @@ impl Rule for WaitingOnYou {
             )
             .replace("{server}", &server),
         );
-        a.hole("since", spoken(since));
+        a.hole("since", ages.spoken(since));
         a.hole(
             "cache",
             cache
                 .map(|c| {
                     format!(
                         " The cache stays warm for {} more; after that, the reply writes {} tokens again.",
-                        spoken(c.remaining_ms),
+                        ages.spoken(c.remaining_ms),
                         fmt::tokens(state.context().size)
                     )
                 })
@@ -1701,7 +1706,7 @@ impl Rule for TurnDied {
                             fmt::clock_hhmm(r),
                             // Whole minutes down, as the headline's
                             // `short_duration`: one card, one time.
-                            spoken(match (r - now).max(0) {
+                            state.ages().spoken(match (r - now).max(0) {
                                 left if left >= 90_000 => left - left % 60_000,
                                 left => left,
                             })
@@ -1714,7 +1719,7 @@ impl Rule for TurnDied {
                     Some(r) => format!(
                         "{lead} · resets {} (in {})",
                         fmt::clock_hhmm(r),
-                        crate::coach::short_duration(r - now)
+                        state.ages().short(r - now)
                     ),
                     None => lead,
                 },

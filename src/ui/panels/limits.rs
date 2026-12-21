@@ -46,7 +46,7 @@ impl Panel for LimitsPanel {
                     format!(
                         " · resets {} (in {})",
                         fmt::clock_hhmm(r),
-                        fmt::duration_ms(r - now)
+                        state.ages().long(r - now)
                     ),
                     dim,
                 ));
@@ -92,7 +92,7 @@ impl Panel for LimitsPanel {
             ));
             if let Some(r) = resets {
                 spans.push(Span::styled(
-                    format!("  ↺ {}", fmt::duration_ms(r - now)),
+                    format!("  ↺ {}", state.ages().long(r - now)),
                     dim,
                 ));
             }
@@ -104,7 +104,7 @@ impl Panel for LimitsPanel {
         match crate::metrics::limits::exhaustion(&state.limits_series_5h, now) {
             Some(ex) => {
                 l2.push(Span::styled(
-                    format!("at this rate: exhausted in {}", fmt::duration_ms(ex - now)),
+                    format!("at this rate: exhausted in {}", state.ages().long(ex - now)),
                     dim,
                 ));
                 match l.five_hour_resets_at_ms {
@@ -161,7 +161,7 @@ impl Panel for LimitsPanel {
                         name.as_str()
                     };
                     let since = if *since > 0 {
-                        format!(" {}", fmt::duration_ms(now - since))
+                        format!(" {}", state.ages().long(now - since))
                     } else {
                         String::new()
                     };

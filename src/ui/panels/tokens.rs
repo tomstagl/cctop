@@ -285,7 +285,7 @@ impl Panel for Tokens {
                 let mark = if k.approx { "≈" } else { "" };
                 if k.remaining_ms > 0 {
                     l9.push(Span::styled(
-                        format!("{mark}warm {}", fmt::duration_ms(k.remaining_ms)),
+                        format!("{mark}warm {}", state.ages().long(k.remaining_ms)),
                         state.theme.ok(),
                     ));
                 } else {

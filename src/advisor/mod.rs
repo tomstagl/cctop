@@ -30,6 +30,9 @@ pub enum Saving {
     OneOff(u64),
     /// Wall-clock seconds saved per remaining turn.
     Seconds(u64),
+    /// The same in whole minutes: a wait read while the clock moves by
+    /// the minute (src/clock.rs).
+    Minutes(u64),
     /// Avoids a hard stop (rate limit, lost context); ranked above tokens.
     Avoids,
 }
@@ -44,6 +47,7 @@ impl Saving {
             Saving::Avoids => u64::MAX,
             // A second of waiting ≈ 2k tokens of value, so the two compare.
             Saving::Seconds(s) => s.saturating_mul(2_000).saturating_mul(n),
+            Saving::Minutes(m) => m.saturating_mul(120_000).saturating_mul(n),
             Saving::Tokens(t) => t.saturating_mul(n),
             Saving::OneOff(t) => t,
         }
@@ -56,6 +60,10 @@ impl Saving {
             Saving::Seconds(s) => {
                 format!("~{}/turn", crate::ui::fmt::duration_ms(s as i64 * 1000))
             }
+            Saving::Minutes(m) => format!(
+                "~{}/turn",
+                crate::clock::Ages::MINUTES.long(m as i64 * 60_000)
+            ),
             Saving::Avoids => "avoids a hard stop".into(),
         }
     }

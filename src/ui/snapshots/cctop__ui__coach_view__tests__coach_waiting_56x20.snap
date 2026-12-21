@@ -3,7 +3,7 @@ source: src/ui/coach_view.rs
 expression: "render_to_string(&app, 56, 20)"
 ---
 ╭coach ─ session-b ─────────────────── opus-5 · turn 6 ╮
-│ ◆ WAITING 4:00 · Claude asked a question             │
+│ ◆ WAITING 4m · Claude asked a question               │
 ├──────────────────────────────────────────────────────┤
 │ ◐ context  193k ▇▇▁▁▁▁▁▁▁▁ 19% · ≈$.11/call          │
 │ ○ cache    warm 56m (1h) ≈                           │

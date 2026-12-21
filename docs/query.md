@@ -56,8 +56,13 @@ due, so a reader that compares answers redraws only then (#72). One rule
   before it (an expired cache reads cold from its expiry on);
 - an ended session read without `CCTOP_FAKE_NOW` keeps its clock at its last line.
 
-Formatted texts keep their formats (`3:12`, `55m`, `4m ago`) and move only at
-these steps. Charts and rates move at most once a minute: the spend chart's
+Formatted texts keep their formats while the clock moves in seconds or 5 s
+(`3:12`, `8s ago`, `45 seconds`). While it moves by the minute (idle,
+waiting, a warm 1-hour cache), every age and countdown read at it prints
+whole minutes: `<1m`, `4m`, `4m ago`, `less than a minute`, `4 minutes`
+(an hour and more already print minutes: `2h10`, `1h 12m`), so no text
+shows seconds that stand still for a minute. Durations that are data (a
+finished turn, a tool's run time) keep their seconds. Charts and rates move at most once a minute: the spend chart's
 axis and forecast end on a whole minute of that clock, `burn_rate` and `input_rate` are
 read at it. The cache bar (`overview` `charts[cache].bar`) counts down in
 sixtieths of its TTL, rounded up: 5 s for the 5-minute cache, a minute for

@@ -157,6 +157,61 @@ pub fn step_ms(state: &State) -> Option<i64> {
     Some(MINUTE_MS)
 }
 
+/// How an age or countdown read at the shown clock prints (#72): in
+/// seconds only while the clock moves in steps under a minute (busy, a warm
+/// 5-minute cache) or is read exact; in whole minutes while it moves by the
+/// minute, so no text shows seconds that stand still for a minute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ages {
+    pub minutes: bool,
+}
+
+impl Ages {
+    pub const SECONDS: Ages = Ages { minutes: false };
+    pub const MINUTES: Ages = Ages { minutes: true };
+
+    /// `coach::short_duration`'s form: `4:12`, `41m`, `2h10`.
+    pub fn short(self, ms: i64) -> String {
+        self.in_minutes(ms)
+            .unwrap_or_else(|| crate::coach::short_duration(ms))
+    }
+
+    /// `coach::ago`'s form: `8s`, `41m`, `2h10`.
+    pub fn ago(self, ms: i64) -> String {
+        self.in_minutes(ms).unwrap_or_else(|| crate::coach::ago(ms))
+    }
+
+    /// `fmt::duration_ms`'s form: `0:48`, `41m` by the minute, `2h 10m`.
+    pub fn long(self, ms: i64) -> String {
+        self.in_minutes(ms)
+            .unwrap_or_else(|| crate::ui::fmt::duration_ms(ms))
+    }
+
+    /// The rules' spoken form (`45 seconds`, `4 minutes`); by the minute,
+    /// `less than a minute` and `1 minute` under 90 s.
+    pub fn spoken(self, ms: i64) -> String {
+        let s = ms.max(0) / 1000;
+        match s {
+            _ if !self.minutes || s >= 90 => crate::advisor::rules::spoken(ms),
+            0..=59 => "less than a minute".to_string(),
+            _ => "1 minute".to_string(),
+        }
+    }
+
+    /// Under an hour by the minute: `<1m`, `4m`. Every form agrees there;
+    /// from an hour on they already print whole minutes.
+    fn in_minutes(self, ms: i64) -> Option<String> {
+        let s = ms.max(0) / 1000;
+        (self.minutes && s < 3600).then(|| {
+            if s < 60 {
+                "<1m".to_string()
+            } else {
+                format!("{}m", s / 60)
+            }
+        })
+    }
+}
+
 /// `ms` floored to a multiple of `step` on the epoch grid.
 pub fn floor(ms: i64, step: i64) -> i64 {
     ms - ms.rem_euclid(step)
@@ -551,6 +606,53 @@ mod tests {
         let left = s.cache_clock().unwrap().remaining_ms;
         assert_eq!(s.cache_expires_at_ms().unwrap() - s.clock_ms(), left);
         assert_eq!(State::new(Pricing::bundled()).cache_expires_at_ms(), None);
+    }
+
+    #[test]
+    fn ages_print_seconds_or_whole_minutes() {
+        let (s, m) = (Ages::SECONDS, Ages::MINUTES);
+        for (ms, short, ago, long) in [
+            (0, "<1m", "<1m", "<1m"),
+            (8_000, "<1m", "<1m", "<1m"),
+            (59_999, "<1m", "<1m", "<1m"),
+            (60_000, "1m", "1m", "1m"),
+            (252_000, "4m", "4m", "4m"),
+            (2_460_000, "41m", "41m", "41m"),
+            (7_800_000, "2h10", "2h10", "2h 10m"),
+        ] {
+            assert_eq!(m.short(ms), short, "{ms}");
+            assert_eq!(m.ago(ms), ago, "{ms}");
+            assert_eq!(m.long(ms), long, "{ms}");
+        }
+        assert_eq!(s.short(252_000), "4:12");
+        assert_eq!(s.ago(8_000), "8s");
+        assert_eq!(s.long(48_000), "0:48");
+        assert_eq!(s.long(7_800_000), "2h 10m");
+        assert_eq!(m.short(-5_000), "<1m");
+        assert_eq!(s.spoken(45_000), "45 seconds");
+        assert_eq!(m.spoken(45_000), "less than a minute");
+        assert_eq!(m.spoken(75_000), "1 minute");
+        assert_eq!(m.spoken(240_000), "4 minutes");
+    }
+
+    /// Seconds while the clock moves in seconds or 5 s, or is read exact;
+    /// whole minutes while it moves by the minute (#72 review).
+    #[test]
+    fn a_state_prints_ages_in_the_unit_of_its_step() {
+        let mut s = idle();
+        s.now_ms = T;
+        assert_eq!(s.ages(), Ages::SECONDS, "read exact");
+        s.set_clock(T);
+        assert_eq!(s.ages(), Ages::MINUTES);
+        let mut s = running();
+        s.set_clock(T);
+        assert_eq!(s.ages(), Ages::SECONDS);
+        let (mut s, t0) = cached(false);
+        s.set_clock(t0 + 30_000);
+        assert_eq!(s.ages(), Ages::SECONDS);
+        let (mut s, t0) = cached(true);
+        s.set_clock(t0 + 30_000);
+        assert_eq!(s.ages(), Ages::MINUTES);
     }
 
     #[test]

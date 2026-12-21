@@ -542,6 +542,8 @@ pub struct TeammateRow {
     /// `(human, machine)`.
     pub turns: (usize, usize),
     pub waste: Option<team::Waste>,
+    /// How its idle age prints (the clock it was read at, src/clock.rs).
+    pub ages: crate::clock::Ages,
 }
 
 impl TeammateRow {
@@ -553,7 +555,7 @@ impl TeammateRow {
                 reason: team::WasteReason::Idle,
                 idle_ms: Some(ms),
                 ..
-            }) => Some(format!("idle {}", crate::coach::short_duration(ms))),
+            }) => Some(format!("idle {}", self.ages.short(ms))),
             Some(team::Waste {
                 reason: team::WasteReason::Errored,
                 ..
@@ -599,6 +601,7 @@ pub fn teammate_row(state: &State, team: &team::Team, m: &team::Teammate) -> Tea
         cost: m.cost(),
         turns: m.turns(),
         waste: m.waste(now, alive),
+        ages: state.ages(),
     }
 }
 
