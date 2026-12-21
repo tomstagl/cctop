@@ -35,6 +35,8 @@ export const MIN_DOCK_COLUMNS = 110;
 export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'] as const;
 /** Verbs a tick skips while a turn runs: they change at turn boundaries, the ticks between turns read them. */
 export const IDLE_ONLY_VERBS: readonly QueryVerb[] = ['advice'];
+/** The one round a hidden pane runs when a main turn ends (#73): the coach's toasts and notifications and the placed transcript rows come from these. */
+export const HIDDEN_VERBS: readonly QueryVerb[] = ['coach', 'summary'];
 /** Verbs read only while the pane shows them: the overview's charts are drawn for body 1 of the Overview alone. */
 export const SHOWN_ONLY_VERBS: readonly QueryVerb[] = ['overview'];
 export type QueryVerb = (typeof QUERY_VERBS)[number];

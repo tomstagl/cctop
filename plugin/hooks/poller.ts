@@ -37,8 +37,17 @@ export type Poller = {
   /** Arms the timer for the current cadence and runs a first tick; a no-op while running. */
   start(): void;
   stop(): void;
-  /** One round of queries; resolves at once when a round is already in flight. */
-  tick(): Promise<void>;
+  /**
+   * One round of queries; resolves at once when a round is already in
+   * flight. With `verbs`, a round of those alone (the hidden pane's turn-end
+   * round): it writes no marker and does not count as the pane's tick.
+   */
+  tick(verbs?: readonly QueryVerb[]): Promise<void>;
+  /** Stops the timer while the pane is not shown; answers in flight still apply, and a `tick(verbs)` still runs. */
+  pause(): void;
+  /** The pane is shown again: one full round now, the timer re-armed, stale judged from here. A no-op unless paused. */
+  resume(): void;
+  paused(): boolean;
   /**
    * A round now, for an event that changed what the pane shows (a Stop).
    * While one is in flight, exactly one follow-up round runs after it; a
@@ -181,6 +190,8 @@ export function verbArgs(verb: QueryVerb, model: Model): string[] {
 
 export function createPoller($: PollerEngine, getModel: () => Model, setModel: (model: Model) => void): Poller {
   let active = false;
+  // The pane is open but not shown: no timer, no full round.
+  let isPaused = false;
   let timer: Timer | null = null;
   let timerMs = 0;
   let inflight: Promise<void> | null = null;
@@ -212,7 +223,10 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   const updateStale = async (): Promise<void> => {
     const now = await $.clock.now();
     const model = getModel();
-    dispatch({ type: 'stale', stale: now - (model.queryAt ?? startedAt) > staleAfter(pollInterval(model, model.lastRoundMs)) });
+    // From the last answer, or from a later start, rotation or resume: a pane
+    // shown again is not stale for the time it was hidden.
+    const since = Math.max(model.queryAt ?? startedAt, startedAt);
+    dispatch({ type: 'stale', stale: now - since > staleAfter(pollInterval(model, model.lastRoundMs)) });
   };
 
   const readVerbs = async (): Promise<readonly QueryVerb[] | null> => {
@@ -373,7 +387,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     return rotated;
   };
 
-  const round = async (): Promise<void> => {
+  const round = async (only?: readonly QueryVerb[]): Promise<void> => {
     await sync();
     const sessionId = getModel().sessionId;
     if (sessionId === null || getModel().binary !== 'present') return;
@@ -389,7 +403,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         // A tick during a turn is the coach's: the slow verbs wait for its end.
         !(running && IDLE_ONLY_VERBS.includes(verb)) &&
         // The overview's charts are read only while body 1 shows them.
-        (!SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model)),
+        (!SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model)) &&
+        (only === undefined || only.includes(verb)),
     );
     // A tick counts when a verb answered: a verb that failed is named on
     // its own, and the pane is stale only once none answers. The round is
@@ -404,6 +419,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       }
     }
     if (generation !== gen) return;
+    // A subset round is not the pane's tick: no timing, no marker, no stale.
+    if (only !== undefined) return;
     const ended = await $.clock.now();
     dispatch({ type: 'round.timed', ms: Math.max(0, ended - began) });
     dispatch({ type: 'tick', at: ended, ok });
@@ -416,6 +433,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     start() {
       if (active) return;
       active = true;
+      isPaused = false;
       // The first answers after a start are the open's baseline (placed
       // rows, toasts): applied even when their text is the same.
       lastText.clear();
@@ -432,19 +450,20 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     },
     stop() {
       active = false;
+      isPaused = false;
       generation += 1;
       timer?.cancel();
       timer = null;
     },
-    tick() {
+    tick(verbs) {
       if (inflight !== null) return Promise.resolve();
-      inflight = round()
+      inflight = round(verbs)
         .catch((err: unknown) => $.ui.log(`cctop: poll failed: ${err instanceof Error ? err.message : String(err)}`))
         .finally(() => {
           inflight = null;
           if (followUp) {
             followUp = false;
-            if (active) void poller.tick();
+            if (active && !isPaused) void poller.tick();
           }
         });
       return inflight;
@@ -455,12 +474,33 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       await query(verb, model.sessionId);
     },
     pollNow() {
-      if (!active) return;
+      if (!active || isPaused) return;
       if (inflight !== null) followUp = true;
       else void poller.tick();
     },
+    pause() {
+      if (!active || isPaused) return;
+      isPaused = true;
+      followUp = false;
+      timer?.cancel();
+      timer = null;
+    },
+    resume() {
+      if (!active || !isPaused) return;
+      isPaused = false;
+      poller.reschedule();
+      void $.clock
+        .now()
+        .then((now) => {
+          startedAt = now;
+          // A round in flight (the turn end's) is followed by a full one.
+          poller.pollNow();
+        })
+        .catch((err: unknown) => $.ui.log(`cctop: poll failed: ${err instanceof Error ? err.message : String(err)}`));
+    },
+    paused: () => isPaused,
     reschedule() {
-      if (!active) return;
+      if (!active || isPaused) return;
       const ms = pollInterval(getModel(), getModel().lastRoundMs);
       if (timer !== null && timerMs === ms) return;
       timer?.cancel();

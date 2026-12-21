@@ -49,6 +49,7 @@ import type {
   UiCopyArgs,
   UiCopyResult,
   UiNotifyResult,
+  UiPane,
   UiViewResult,
 } from 'claude-code';
 
@@ -216,6 +217,10 @@ export type FakeExtras = {
     closes: PaneCloseArgs[];
     /** Pane ids open right now. */
     openIds: Set<string>;
+    /** What `$.ui.panes()` answers when set; otherwise each open id, shown as `shown()` says and placed. */
+    panesAnswer: UiPane[] | null;
+    /** Whether the surface shows the open panes: `fakeOn` with a surface answers `!surface.hidden` (the /diff panel takes the dock as a tab in front). */
+    shown: () => boolean;
     /** `onPress` of every Button drawn, by key; `press(key)` runs one. */
     presses: Map<string, () => void>;
     press: (key: string) => void;
@@ -355,6 +360,11 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
       opens,
       closes,
       openIds,
+      panesAnswer: null as UiPane[] | null,
+      shown: () => true,
+      panes: async (): Promise<readonly UiPane[]> =>
+        engine.ui.panesAnswer?.map((p) => ({ ...p })) ??
+        [...openIds].map((id) => ({ id, title: id, isShown: engine.ui.shown(), isFocused: false, isPlaced: true })),
       presses,
       press: (key: string) => {
         const fn = presses.get(key);
@@ -647,6 +657,7 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
   const registrations: Registration[] = [];
   const surface = opts.surface;
   if (surface !== undefined) {
+    $.ui.shown = () => !surface.hidden;
     $.ui.renderListeners.push(() => {
       if (surface.hidden) return;
       // The engine draws on its next frame, after the invalidating hook ran.

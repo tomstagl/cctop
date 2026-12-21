@@ -9,6 +9,7 @@ import {
   BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
   HIDDEN_STATUS,
+  HIDDEN_VERBS,
   initialModel,
   needsRender,
   outcomeText,
@@ -66,6 +67,14 @@ export const OPEN_SETTLE_MS = 800;
 // as hidden (the /diff panel took the dock after the open) and the status
 // line under the prompt says so.
 export const HIDDEN_AFTER_MS = 2000;
+// While the pane is open, hidden or not: how often the heartbeat runs. It
+// reads `$.ui.panes()` (a pane behind another tab, or waiting undrawn, is
+// hidden; one shown again resumes) and probes a quiet visible pane.
+export const HEARTBEAT_MS = 10_000;
+// A visible pane that has asked for no render this long gets one probe
+// invalidate, so the hidden watch never runs dry now that unchanged answers
+// draw nothing (#73). An unchanged tree sends no byte to the terminal.
+export const VISIBILITY_PROBE_MS = 60_000;
 // How long after a render that drew the first Image its probe blit waits:
 // the tree is mounted at the surface's next frame, after the hook returned.
 export const PROBE_AFTER_MS = 200;
@@ -133,6 +142,8 @@ let renderPending = false;
 // Visibility watch: the timer that calls the pane hidden when an invalidate
 // draws no render, and the resolvers of opens waiting for their first render.
 let hiddenTimer: Timer | null = null;
+// The open pane's heartbeat (HEARTBEAT_MS).
+let heartbeatTimer: Timer | null = null;
 // The one deferred spool write a skipped breakdown read leaves behind.
 let breakdownTimer: Timer | null = null;
 let renderWaiters: (() => void)[] = [];
@@ -178,7 +189,7 @@ function watchForRender($: EngineInterface): void {
   hiddenTimer?.cancel();
   hiddenTimer = $.clock.after(HIDDEN_AFTER_MS, () => {
     hiddenTimer = null;
-    markHidden($);
+    markHidden($, 'render');
   });
 }
 
@@ -187,14 +198,76 @@ function stopHiddenTimer(): void {
   hiddenTimer = null;
 }
 
-// The pane is open but the engine draws it nowhere: pin the status line
-// (once per transition) and tell the marker.
-function markHidden($: EngineInterface): void {
-  if (!model.open || model.visibility === 'hidden') return;
-  model = reduce(model, { type: 'visibility', visibility: 'hidden' });
-  $.ui.status(HIDDEN_STATUS);
-  statusPinned = true;
+// The pane is open but the engine draws it nowhere: the poller pauses (no
+// process nobody sees, #73) and the marker says so. Hidden by a missing
+// render (the /diff panel) pins the status line, once per transition; hidden
+// by `$.ui.panes()` (a tab behind another, a pane waiting undrawn) pins
+// none, the /diff wording being wrong there.
+function markHidden($: EngineInterface, by: 'render' | 'panes'): void {
+  if (!model.open) return;
+  if (model.visibility === 'hidden') {
+    // `$.ui.panes()` saying so outranks a missing render: its "shown" again
+    // resumes the pane even if Claude Code asks for no tree on the way back.
+    if (by === 'panes' && model.hiddenBy !== 'panes') model = { ...model, hiddenBy: 'panes' };
+    return;
+  }
+  model = { ...reduce(model, { type: 'visibility', visibility: 'hidden' }), hiddenBy: by };
+  if (by === 'render') {
+    $.ui.status(HIDDEN_STATUS);
+    statusPinned = true;
+  }
+  poller?.pause();
   updateMarker($);
+}
+
+// The pane is shown again: the poller runs one full round at once and its
+// timer again, so fresh figures arrive within one round.
+function unhide($: EngineInterface): void {
+  model = { ...model, hiddenBy: null };
+  unpinStatus($);
+  poller?.resume();
+  updateMarker($);
+}
+
+// Every HEARTBEAT_MS while the pane is open: where `$.ui.panes()` says the
+// pane stands, then the probe of a quiet visible pane.
+function heartbeat($: EngineInterface): void {
+  $.ui
+    .panes()
+    .then((panes) => {
+      // Not listed: closed under us, which `ui.close` handles.
+      const pane = panes.find((p) => p.id === PANE_ID);
+      if (!model.open || pane === undefined) return;
+      if (!pane.isShown || !pane.isPlaced) markHidden($, 'panes');
+      else if (model.hiddenBy === 'panes') {
+        model = reduce(model, { type: 'visibility', visibility: 'visible' });
+        unhide($);
+      } else if (model.hiddenBy === 'render') {
+        // Listed as shown, yet no render came: a host whose panes() does not
+        // know the /diff panel. One invalidate asks; a render resumes it.
+        return invalidateNow($);
+      }
+      return probeVisibility($);
+    })
+    .catch((err: unknown) => $.ui.log(`cctop: ui.panes failed: ${String(err)}`));
+}
+
+// One invalidate for a visible pane that asked for none in a minute: its
+// render, or the watch running out without one, says whether it is drawn.
+async function probeVisibility($: EngineInterface): Promise<void> {
+  if (!model.open || model.visibility === 'hidden') return;
+  const now = await clockNow($);
+  if (invalidatedAt === null || now - invalidatedAt >= VISIBILITY_PROBE_MS) invalidateAt($, now);
+}
+
+function startHeartbeat($: EngineInterface): void {
+  if (heartbeatTimer !== null) return;
+  heartbeatTimer = $.clock.every(HEARTBEAT_MS, () => heartbeat($));
+}
+
+function stopHeartbeat(): void {
+  heartbeatTimer?.cancel();
+  heartbeatTimer = null;
 }
 
 function unpinStatus($: EngineInterface): void {
@@ -206,7 +279,8 @@ function unpinStatus($: EngineInterface): void {
 // A render arrived: the pane is drawn, here and this wide. Settles every
 // open waiting on it and lifts the hidden status if it was pinned.
 function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): void {
-  const wasHidden = model.visibility === 'hidden';
+  // Hidden, or reopened while hidden (the visibility is `unknown` then).
+  const wasHidden = model.visibility === 'hidden' || model.hiddenBy !== null;
   const before = model;
   model = reduce(model, {
     type: 'render',
@@ -229,7 +303,7 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   const waiters = renderWaiters;
   renderWaiters = [];
   for (const resolve of waiters) resolve();
-  if (wasHidden) updateMarker($);
+  if (wasHidden) unhide($);
 }
 
 // Resolves on the next render of the pane, or after OPEN_SETTLE_MS without
@@ -245,7 +319,7 @@ function awaitRender($: EngineInterface): Promise<void> {
       resolve();
     };
     const timer = $.clock.after(OPEN_SETTLE_MS, () => {
-      markHidden($);
+      markHidden($, 'render');
       done();
     });
     renderWaiters.push(done);
@@ -727,7 +801,17 @@ function noteState($: EngineInterface, status: TurnState): void {
   apply($, { type: 'session.state', status });
   followState();
   if (status === 'waiting' || (status === 'idle' && joined)) poller?.pollNow();
-  if (status === 'idle') placeNotes($, false, false);
+  if (status === 'idle') {
+    placeNotes($, false, false);
+    turnEndedHidden();
+  }
+}
+
+// A main turn ended while the pane is hidden (its poller paused): one round
+// of the coach and the summary, so toasts, notifications and placed rows
+// still come at the turn's end. Nothing while idle, and nothing closed.
+function turnEndedHidden(): void {
+  if (model.open && model.visibility === 'hidden' && poller?.paused() === true) void poller.tick(HIDDEN_VERBS);
 }
 
 // The poll cadence, as the turn state now asks.
@@ -1328,6 +1412,7 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     // usage read next.
     await poller?.sync();
     if (model.binary === 'present') poller?.start();
+    startHeartbeat($);
     readUsage($);
     updateMarker($);
   }
@@ -1346,6 +1431,7 @@ function paneClosed($: EngineInterface): void {
   if (!model.open) return;
   model = { ...model, open: false, visibility: 'unknown', hiddenBy: null, lastRoundMs: null };
   poller?.stop();
+  stopHeartbeat();
   stopRenderTimer();
   stopHiddenTimer();
   stopChartTimers();
@@ -1508,6 +1594,7 @@ const BAR_LEAD = 'cctop';
 
 export const register: Register = (on) => {
   model = initialModel();
+  stopHeartbeat();
   stopRenderTimer();
   stopHiddenTimer();
   breakdownTimer?.cancel();
@@ -1592,6 +1679,8 @@ export const register: Register = (on) => {
     apply($, { type: 'turn.complete', at: await clockNow($), durationMs: e.durationMs, reason: e.reason });
     placeNotes($, false, false);
     followState();
+    // Where Claude Code has `session.state`, its idle is the turn's end.
+    if (!model.turn.isStateReported) turnEndedHidden();
     // The turn's figures come by `session.measure`, raised after it.
     const result = await next(e);
     void writeBreakdown($);
