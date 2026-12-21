@@ -353,7 +353,7 @@ tr:target td{background:var(--spot-soft)}
 <dt>What it means</dt><dd>A forecast of when the session's history gets summarised — and how much detail that summary will drop.</dd>
 <dt class="act">What to do</dt><dd>If this is low and you're mid-task, write a short hand-off note now rather than after the compaction happens.</dd>
 <dt>Advisor</dt><dd class="meta"><a href="advisor.html#A42">A42 Natural boundary</a> · <a href="advisor.html#A23">A23 Cost of continuing</a></dd>
-<dt>Measured</dt><dd class="meta">turns · from the transcript · the status line (after cctop install) · ≈ until the first compaction has been seen · <a href="../metrics.html#turns_until_compaction">how</a></dd>
+<dt>Measured</dt><dd class="meta">turns · from the transcript · the status line (after cctop install) · ≈ while Claude Code's default window applies, until a compaction or Claude Code's own figure is seen · <a href="../metrics.html#turns_until_compaction">how</a></dd>
 </dl></article>
 <article class="entry" id="context_anatomy">
 <div class="mg">
@@ -382,7 +382,7 @@ tr:target td{background:var(--spot-soft)}
 <div class="mg">
 <h3>Context band</h3>
 </div><dl>
-<dt>What it means</dt><dd>ok below threshold − 20 000 · warn inside that band (Claude Code's footer turns to "Context low") · blocked at the threshold or window − 3 000; the footer text is Claude Code's own (<code>N% until auto-compact</code>, <code>N% context used</code> when autocompact is off); precompute armed at 80 % of the window</dd>
+<dt>What it means</dt><dd>ok below threshold − 20 000 · warn inside that band (Claude Code's footer turns to "Context low") · blocked at the threshold or window − 3 000; the footer text is Claude Code's own (<code>N% until auto-compact</code>, <code>N% context used</code> when autocompact is off); precompute armed at 80 % of the auto-compact window</dd>
 <dt>Measured</dt><dd class="meta">enum · from the transcript · the status line (after cctop install) · D12 · exact · <a href="../metrics.html#context_band">how</a></dd>
 </dl></article>
 <article class="entry" id="compactions">

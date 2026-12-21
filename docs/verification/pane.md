@@ -990,6 +990,20 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+61. **Auto-compact is expected where Claude Code compacts** (#95).
+    Setup: a logged-in session on Claude Code 2.1.334 or later, on a current
+    1M model (Opus 5.5, Sonnet 5.5, Haiku 5.5 or a Fable model), no
+    `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, no `--autocompact`, no saved size
+    (`/autocompact` says auto). Open `/cctop-pane`, work one turn.
+    Run `/autocompact` and `/context`; note the window and the buffer. Read
+    `cctop query coach --session <id>`: the context light's `threshold` line.
+    Expected: the threshold is window − buffer (≈367k at 400K) and the pane,
+    the TUI (`cctop run`) and the query show the same figure; with the pane's
+    breakdown written, without `≈`. Then `/autocompact 1M`, one more turn:
+    967k everywhere.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

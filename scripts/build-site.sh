@@ -96,7 +96,7 @@ EXACT = {
     "≈ without OTel": "≈ unless OpenTelemetry is on",
     "est when computed from the transcript alone": "≈ when read from the transcript alone",
     "est without the status-line shim": "≈ until cctop install",
-    "est until a compaction has been observed": "≈ until the first compaction has been seen",
+    "≈ while Claude Code's default window applies; est until a compaction or Claude Code's own figure": "≈ while Claude Code's default window applies, until a compaction or Claude Code's own figure is seen",
 }
 md = pathlib.Path("docs/metrics.md").read_text().splitlines()
 # a formula may name another reading by its identifier; spell it out
