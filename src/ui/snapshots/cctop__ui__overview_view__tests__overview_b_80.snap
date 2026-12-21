@@ -3,7 +3,7 @@ source: src/ui/overview_view.rs
 expression: text(&lines)
 ---
  Context window  142k of 1M · 14 %                         per /context, 2m ago
- Good  Plenty of room: 857k free.
+ Good  Plenty of room: 425k before Claude Code compacts on its own.
 
  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
  ■ system + tools 41k  ■ memory + skills 4.8k  ■ conversation 42k  free 877k

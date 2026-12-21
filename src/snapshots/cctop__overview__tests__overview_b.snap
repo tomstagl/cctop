@@ -11,7 +11,7 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
       "figure": "142k of 1M · 14 %",
       "verdict": {
         "level": "good",
-        "text": "Plenty of room: 857k free.",
+        "text": "Plenty of room: 425k before Claude Code compacts on its own.",
         "todo": null,
         "metric_id": "verdict_context"
       },

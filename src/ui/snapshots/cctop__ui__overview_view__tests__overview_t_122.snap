@@ -3,7 +3,7 @@ source: src/ui/overview_view.rs
 expression: text(&lines)
 ---
  Context window  134k of 1M · 13 %
- Good  Plenty of room: 865k free.
+ Good  Plenty of room: 240k before Claude Code compacts on its own.
 
                                                                                                         auto-compact 375k
  1M

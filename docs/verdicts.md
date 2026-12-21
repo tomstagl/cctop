@@ -43,6 +43,7 @@ One row per level and sentence shape, produced by the code from made-up facts (s
 | context | Good | no turn yet | Nothing in the window yet: the first turn sets its size. | — |
 | context | Good | plenty of room, forecast trusted, near enough to plan | Plenty of room: about 25 more turns before Claude Code compacts on its own. | Do: /compact when you finish this task, not mid-way. |
 | context | Good | plenty of room, no forecast yet | Plenty of room: 880k free. | — |
+| context | Good | plenty of room, compacts early (auto 400K) | Plenty of room: ≈219k before Claude Code compacts on its own. | — |
 | context | Good | plenty of room, MCP small, conversation dominates | Plenty of room: 880k free. MCP tools take 6.0k (1 %), which is fine. Nearly all of it is your conversation. | — |
 | context | Watch | turns left within the watch band | About 12 more turns before Claude Code compacts on its own. | Do: /compact at the next break, not mid-task. |
 | context | Watch | window large | 350k in the window: every call re-reads all of it. | Do: when this task is done, write a hand-off note and /clear. |

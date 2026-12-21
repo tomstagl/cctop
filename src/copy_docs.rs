@@ -231,6 +231,8 @@ fn examples() -> Vec<Row> {
         light: Level::Act,
         mcp_tokens: None,
         messages_share: None,
+        threshold_mark: "",
+        compacts_early: false,
     };
     v.push(row(
         "context",
@@ -246,6 +248,16 @@ fn examples() -> Vec<Row> {
         "context",
         "plenty of room, no forecast yet",
         context_from(&ctx(120_000, None)),
+    ));
+    v.push(row(
+        "context",
+        "plenty of room, compacts early (auto 400K)",
+        context_from(&ContextFacts {
+            threshold: 367_000,
+            threshold_mark: "≈",
+            compacts_early: true,
+            ..ctx(148_000, None)
+        }),
     ));
     v.push(row(
         "context",

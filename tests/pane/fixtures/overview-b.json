@@ -252,7 +252,7 @@
       "verdict": {
         "level": "good",
         "metric_id": "verdict_context",
-        "text": "Plenty of room: 857k free.",
+        "text": "Plenty of room: 425k before Claude Code compacts on its own.",
         "todo": null
       }
     },

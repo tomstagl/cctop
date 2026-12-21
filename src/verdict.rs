@@ -459,6 +459,12 @@ pub struct ContextFacts {
     pub mcp_tokens: Option<u64>,
     /// Messages ÷ the used window, per the same capture.
     pub messages_share: Option<f64>,
+    /// `≈` when the threshold is cctop's estimate of Claude Code's default.
+    pub threshold_mark: &'static str,
+    /// Autocompact is on and fires well before the window is full (a 400K
+    /// auto-compact window on a 1M model, a learned or configured
+    /// threshold): the room is counted to the threshold, not the window.
+    pub compacts_early: bool,
 }
 
 impl ContextFacts {
@@ -490,6 +496,9 @@ impl ContextFacts {
                 let u = used(&c.categories);
                 (u > 0).then(|| by("Messages").unwrap_or(0) as f64 / u as f64)
             }),
+            threshold_mark: v.threshold_mark(),
+            compacts_early: v.threshold < autocompact::threshold(v.window)
+                && !state.bands().disabled,
         }
     }
 }
@@ -617,6 +626,11 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
                 Some(n) => format!(
                     "{lead}: about {} before Claude Code compacts on its own.",
                     turns_word(n)
+                ),
+                None if f.compacts_early => format!(
+                    "{lead}: {}{} before Claude Code compacts on its own.",
+                    f.threshold_mark,
+                    fmt::tokens(f.threshold.saturating_sub(f.size))
                 ),
                 None => format!(
                     "{lead}: {} free.",
@@ -1506,6 +1520,8 @@ mod tests {
             light: Level::Act,
             mcp_tokens: Some(10_000),
             messages_share: Some(0.9),
+            threshold_mark: "",
+            compacts_early: false,
         }
     }
 
@@ -1523,6 +1539,27 @@ mod tests {
             v.todo.as_deref(),
             Some("Do: /compact when you finish this task, not mid-way.")
         );
+    }
+
+    #[test]
+    fn room_is_counted_to_an_early_threshold() {
+        let mut f = ctx();
+        f.size = 148_000;
+        f.threshold = 367_000;
+        f.turns_left = None;
+        f.light = Level::Good;
+        f.mcp_tokens = None;
+        f.messages_share = None;
+        f.threshold_mark = "≈";
+        f.compacts_early = true;
+        assert_eq!(
+            context_from(&f).text,
+            "Plenty of room: ≈219k before Claude Code compacts on its own."
+        );
+        f.compacts_early = false;
+        f.threshold_mark = "";
+        f.threshold = 967_000;
+        assert_eq!(context_from(&f).text, "Plenty of room: 852k free.");
     }
 
     /// Far from autocompact, Good offers no Do; the coach's light caps the
