@@ -71,9 +71,24 @@ export const QUERY_TIMEOUT_MS = 5000;
 /** For `query round`: one load of the session and, for the overview, one of its parent. */
 export const ROUND_TIMEOUT_MS = 20000;
 
-/** How often to poll: every 2 s while the session is busy, every 10 s idle or waiting on the person. */
-export function pollInterval(model: Model): number {
-  return model.turn.state === 'busy' ? BUSY_POLL_MS : IDLE_POLL_MS;
+/** A round takes at most about this share of the wall clock: the interval is at least this many times the last round's duration. */
+export const SLOW_FACTOR = 4;
+/** The longest interval a slow round stretches the poll to. */
+export const MAX_POLL_MS = 60_000;
+
+/**
+ * How often to poll: every 2 s while the session is busy, every 10 s idle or
+ * waiting on the person, and at least SLOW_FACTOR times the last full round's
+ * duration (a slow machine, a large session), up to a minute.
+ */
+export function pollInterval(model: Model, lastRoundMs?: number | null): number {
+  const base = model.turn.state === 'busy' ? BUSY_POLL_MS : IDLE_POLL_MS;
+  return Math.min(MAX_POLL_MS, Math.max(base, SLOW_FACTOR * (lastRoundMs ?? 0)));
+}
+
+/** When the pane turns stale with no answer: 30 s, or three intervals once a slow round stretched them. */
+export function staleAfter(intervalMs: number): number {
+  return Math.max(STALE_AFTER_MS, 3 * intervalMs);
 }
 
 // The `Commands:` block of `cctop query --help`: one verb per line up to the
@@ -196,7 +211,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
 
   const updateStale = async (): Promise<void> => {
     const now = await $.clock.now();
-    dispatch({ type: 'stale', stale: now - (getModel().queryAt ?? startedAt) > STALE_AFTER_MS });
+    const model = getModel();
+    dispatch({ type: 'stale', stale: now - (model.queryAt ?? startedAt) > staleAfter(pollInterval(model, model.lastRoundMs)) });
   };
 
   const readVerbs = async (): Promise<readonly QueryVerb[] | null> => {
@@ -376,7 +392,9 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         (!SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model)),
     );
     // A tick counts when a verb answered: a verb that failed is named on
-    // its own, and the pane is stale only once none answers.
+    // its own, and the pane is stale only once none answers. The round is
+    // timed: a slow one stretches the interval.
+    const began = await $.clock.now();
     let ok = false;
     if (wanted.length > 0 && model.isRoundSupported) ok = await queryRound(wanted, sessionId);
     else {
@@ -386,7 +404,10 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       }
     }
     if (generation !== gen) return;
-    dispatch({ type: 'tick', at: await $.clock.now(), ok });
+    const ended = await $.clock.now();
+    dispatch({ type: 'round.timed', ms: Math.max(0, ended - began) });
+    dispatch({ type: 'tick', at: ended, ok });
+    poller.reschedule();
     await updateStale();
     await writeMarker($, getModel());
   };
@@ -440,7 +461,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     },
     reschedule() {
       if (!active) return;
-      const ms = pollInterval(getModel());
+      const ms = pollInterval(getModel(), getModel().lastRoundMs);
       if (timer !== null && timerMs === ms) return;
       timer?.cancel();
       timerMs = ms;

@@ -218,6 +218,8 @@ export type Action =
   // One round's answers: `answers` holds the verbs whose answer changed,
   // `answered` every verb that answered (its error, if any, is cleared).
   | { type: 'round'; answers: QueryData; answered: readonly QueryVerb[] }
+  // How long the last full round took: a slow one stretches the poll interval.
+  | { type: 'round.timed'; ms: number }
   // One poller tick ended; `ok` when a verb it called answered.
   | { type: 'tick'; at: number; ok: boolean }
   | { type: 'stale'; stale: boolean }
@@ -460,6 +462,8 @@ export function reduce(model: Model, action: Action): Model {
     }
     case 'query.failed':
       return model.queryErrors[action.verb] === action.error ? model : { ...model, queryErrors: { ...model.queryErrors, [action.verb]: action.error } };
+    case 'round.timed':
+      return model.lastRoundMs === action.ms ? model : { ...model, lastRoundMs: action.ms };
     case 'tick':
       return action.ok ? { ...model, queryAt: action.at } : model;
     case 'stale':

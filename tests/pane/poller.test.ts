@@ -7,7 +7,7 @@ const SURFACE = { columns: 160, bodyColumns: 72 };
 import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
 import { failedBeforeAnswer, initialModel, needsRender, reduce, QUERY_VERBS, type Model } from '../../plugin/hooks/model';
-import { createPoller, hasRound, parseQueryVerbs, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
+import { createPoller, hasRound, parseQueryVerbs, pollInterval, staleAfter, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
 import { register } from '../../plugin/hooks/pane';
 
 const T0 = Date.UTC(2026, 8, 12, 12, 0, 0);
@@ -949,5 +949,69 @@ test('the first answers after a restart are applied again, even unchanged: they 
   await settle();
   assert.notEqual(model().query.coach, before, 'a new object, so the open takes it as its baseline');
   assert.deepEqual(model().query.coach, before);
+  poller.stop();
+});
+
+// Issue #73: a round that took long waits longer before the next, so the
+// binary takes at most about a quarter of the wall clock.
+test('pollInterval: a slow round stretches the interval, capped at a minute', () => {
+  const idleModel = reduce(initialModel(), { type: 'binary', binary: 'present' });
+  const busyModel = reduce(idleModel, { type: 'turn.start', at: T0 });
+  assert.equal(pollInterval(busyModel), 2000);
+  assert.equal(pollInterval(busyModel, 0), 2000);
+  assert.equal(pollInterval(busyModel, 3000), 12000);
+  assert.equal(pollInterval(idleModel, 2000), 10000);
+  assert.equal(pollInterval(idleModel, 20000), 60000);
+  assert.equal(pollInterval(idleModel, null), 10000);
+  assert.equal(staleAfter(2000), 30000);
+  assert.equal(staleAfter(60000), 180000);
+});
+
+test('a round that took 3 s while busy: the next tick is 12 s later, a fast one brings 2 s back', async () => {
+  const busyVerbs = POLLED.filter((v) => v !== 'advice');
+  const { $, poller, busy, advance } = bootPoller(roundScripts());
+  // A slow round answers when the test says so; a fast one at once.
+  let slow = true;
+  let release: () => void = () => {};
+  $.process.script[roundKey(busyVerbs)] = () =>
+    slow ? new Promise<ProcessRunResult>((resolve) => (release = () => resolve(roundAnswer(busyVerbs)))) : Promise.resolve(roundAnswer(busyVerbs));
+  await busy();
+  poller.start();
+  await settle();
+  const rounds = () => queries($).filter((argv) => argv[2] === 'round').length;
+  await advance(3000);
+  release();
+  await settle();
+  await settle();
+  assert.equal(rounds(), 1, 'one round in 3 s: the 2 s tick found it running');
+  await advance(11_000);
+  assert.equal(rounds(), 1, 'nothing for 12 s after a 3 s round');
+  await advance(1000);
+  assert.equal(rounds(), 2);
+  // This one is fast: the busy 2 s are back.
+  slow = false;
+  release();
+  await settle();
+  await settle();
+  await advance(2000);
+  assert.equal(rounds(), 3);
+  await advance(2000);
+  assert.equal(rounds(), 4);
+  poller.stop();
+});
+
+test('stale waits three intervals once the interval is stretched', async () => {
+  const scripts = roundScripts();
+  scripts[roundKey(POLLED)] = () => new Promise<ProcessRunResult>(() => {});
+  const from: Model = { ...reduce(initialModel(), { type: 'binary', binary: 'present' }), lastRoundMs: 15_000 };
+  const { poller, model, advance } = bootPoller(scripts, from);
+  poller.start();
+  await settle();
+  await advance(45_000, 5000);
+  assert.equal(model().stale, false, 'not after 30 s: the interval is a minute');
+  await advance(135_000, 5000);
+  assert.equal(model().stale, false, 'exactly three intervals is not older');
+  await advance(60_000, 5000);
+  assert.equal(model().stale, true);
   poller.stop();
 });
