@@ -287,6 +287,30 @@ mod tests {
         assert_eq!(countdown_ms(61_000, 3_600_000), 120_000);
     }
 
+    /// A clock settled before the lines were read (a new attach) must not
+    /// outlive them: an ended session then reads its end, not the wall clock.
+    #[test]
+    fn a_clock_settled_before_the_lines_lapses_when_they_arrive() {
+        let mut s = State::new(Pricing::bundled());
+        s.session.alive = false;
+        s.set_clock(T);
+        for l in [
+            prompt("2026-01-01T00:00:00Z"),
+            answer("2026-01-01T00:00:03Z", false),
+        ] {
+            s.apply(&l);
+        }
+        s.session.ended_at_ms = s.last_line_at_ms;
+        assert_eq!(s.clock_ms(), s.last_line_at_ms.unwrap());
+        let mut s = State::new(Pricing::bundled());
+        s.clock_override = true;
+        s.set_clock(T);
+        s.apply(&prompt("2026-01-01T00:00:00Z"));
+        assert_eq!(s.clock_ms(), T, "the exact clock until settled again");
+        s.set_clock(T);
+        assert_eq!(s.clock_ms(), T - T % 1_000);
+    }
+
     #[test]
     fn a_direct_write_reads_the_exact_clock() {
         let mut s = idle();

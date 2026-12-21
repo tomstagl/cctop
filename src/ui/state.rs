@@ -564,10 +564,11 @@ pub struct State {
     /// `now_ms` is the clock even for a dead session (`CCTOP_FAKE_NOW`):
     /// renders of a fixture at a chosen moment.
     pub clock_override: bool,
-    /// The clock `set_clock` settled: the `now_ms` it was settled for and the
-    /// clock shown (src/clock.rs). Read only while `now_ms` is unchanged, so a
-    /// direct write to `now_ms` reads the exact clock.
-    pub shown_clock: Option<(i64, i64)>,
+    /// The clock `set_clock` settled: the `now_ms` and `lines_seen` it was
+    /// settled for and the clock shown (src/clock.rs). Read only while both
+    /// are unchanged, so a direct write to `now_ms`, or lines read since,
+    /// read the exact clock until it is settled again.
+    pub shown_clock: Option<(i64, usize, i64)>,
     /// Footer replacement: message and the epoch ms it expires.
     pub toast: Option<(String, i64)>,
     /// Updates are buffered, not applied.
@@ -2136,11 +2137,12 @@ impl State {
         self.now_ms = now_ms;
         self.shown_clock = None;
         let exact = self.exact_clock_ms();
-        let shown = match crate::clock::step_ms(self) {
-            Some(step) => self.not_before_newest_line(crate::clock::floor(exact, step)),
-            None => exact,
-        };
-        self.shown_clock = Some((now_ms, shown));
+        // A clock that stands still is never settled: it is the session's
+        // end, which the lines still to come can move.
+        self.shown_clock = crate::clock::step_ms(self).map(|step| {
+            let shown = self.not_before_newest_line(crate::clock::floor(exact, step));
+            (now_ms, self.lines_seen, shown)
+        });
     }
 
     /// A floored clock, but never before the newest transcript line already
@@ -2169,11 +2171,12 @@ impl State {
         }
     }
 
-    /// Whether `set_clock` settled the clock for the current `now_ms`.
+    /// The shown clock, when `set_clock` settled it for the current `now_ms`
+    /// and no line was read since.
     fn settled(&self) -> Option<i64> {
         self.shown_clock
-            .filter(|(at, _)| *at == self.now_ms)
-            .map(|(_, shown)| shown)
+            .filter(|(at, seen, _)| *at == self.now_ms && *seen == self.lines_seen)
+            .map(|(_, _, shown)| shown)
     }
 
     /// "Now" for elapsed-time arithmetic: the shown clock `set_clock`
@@ -2187,7 +2190,7 @@ impl State {
     /// at a minute or with new data.
     pub fn minute_ms(&self) -> i64 {
         let exact = self.exact_clock_ms();
-        if self.settled().is_some() && self.clock_moves() {
+        if self.settled().is_some() {
             self.not_before_newest_line(crate::clock::floor(exact, crate::clock::MINUTE_MS))
         } else {
             exact
