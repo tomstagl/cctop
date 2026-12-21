@@ -2137,10 +2137,21 @@ impl State {
         self.shown_clock = None;
         let exact = self.exact_clock_ms();
         let shown = match crate::clock::step_ms(self) {
-            Some(step) => crate::clock::floor(exact, step),
+            Some(step) => self.not_before_newest_line(crate::clock::floor(exact, step)),
             None => exact,
         };
         self.shown_clock = Some((now_ms, shown));
+    }
+
+    /// A floored clock, but never before the newest transcript line already
+    /// read (nor after the exact clock): an age or countdown never counts
+    /// from before data the surfaces show.
+    fn not_before_newest_line(&self, floored: i64) -> i64 {
+        let exact = self.exact_clock_ms();
+        match self.last_line_at_ms {
+            Some(newest) => floored.max(newest.min(exact)),
+            None => floored,
+        }
     }
 
     /// Whether the clock moves: a live session, or a fixture read at a
@@ -2172,11 +2183,12 @@ impl State {
     }
 
     /// "Now" for charts and rates: the clock floored to a whole minute once
-    /// settled and moving, so they never move faster than a minute.
+    /// settled and moving (never before the newest line), so they move only
+    /// at a minute or with new data.
     pub fn minute_ms(&self) -> i64 {
         let exact = self.exact_clock_ms();
         if self.settled().is_some() && self.clock_moves() {
-            crate::clock::floor(exact, crate::clock::MINUTE_MS)
+            self.not_before_newest_line(crate::clock::floor(exact, crate::clock::MINUTE_MS))
         } else {
             exact
         }

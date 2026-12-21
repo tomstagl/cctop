@@ -270,6 +270,30 @@ mod tests {
         assert_eq!(s.clock_ms(), T - T % 1_000);
     }
 
+    /// A floored clock never falls behind a line already read: a turn that
+    /// ended at :45 on an hour cache must not count down more than the TTL,
+    /// and rates must not drop the turn whose activity lies after the minute.
+    #[test]
+    fn the_shown_clock_never_falls_behind_the_newest_line() {
+        let (mut s, t0) = cached(true);
+        let last = s.last_line_at_ms.unwrap();
+        assert!(last.rem_euclid(MINUTE_MS) != 0);
+        s.set_clock(last + 2_000);
+        assert_eq!(step_ms(&s), Some(MINUTE_MS));
+        assert_eq!(s.clock_ms(), last);
+        assert_eq!(s.minute_ms(), last);
+        assert!(s.cache_clock().unwrap().remaining_ms <= s.cache_ttl_ms());
+        let next = floor(last, MINUTE_MS) + MINUTE_MS;
+        s.set_clock(next + 2_000);
+        assert_eq!(s.clock_ms(), next);
+        assert_eq!(s.minute_ms(), next);
+        // Never ahead of the exact clock either (a point in time read
+        // before its newest line).
+        s.set_clock(t0 - 10_000);
+        assert!(s.clock_ms() <= t0 - 10_000);
+        assert!(s.minute_ms() <= t0 - 10_000);
+    }
+
     #[test]
     fn the_cache_expiry_is_the_moment_the_countdown_reaches() {
         let (mut s, t0) = cached(false);
