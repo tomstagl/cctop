@@ -1466,6 +1466,8 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     // The id first, so a `/clear` since the last look does not wipe the
     // usage read next.
     await poller?.sync();
+    // Closed while the id was read: nothing starts on a closed pane.
+    if (!model.open) return 'cctop pane closed';
     if (model.binary === 'present') startPoller();
     startHeartbeat($);
     followClock($);

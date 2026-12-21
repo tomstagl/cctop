@@ -291,3 +291,31 @@ test('a pane hidden before the binary answered starts its poller paused', async 
   }
   assert.ok(queries() - before >= 1, 'polls once shown again');
 });
+
+// A close that lands while the open waits on the session id (`sync`): the
+// open must not go on to start the poller, the heartbeat and a usage read
+// on a pane that is closed. Nothing runs after; the marker says closed.
+test('a close during the open leaves no poller, heartbeat or clock behind', async () => {
+  const p = await boot();
+  await p.dispatch('ui.close', { id: 'cctop', origin: 'person' }, () => ({}));
+  await settle();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const id = p.$.session.id.bind(p.$.session);
+  p.$.session.id = (async () => {
+    await gate;
+    return id();
+  }) as typeof p.$.session.id;
+  const opened = p.dispatch('command.run', { command: 'cctop-pane', args: 'tools', origin: 'person' });
+  for (let i = 0; i < 5; i++) await settle();
+  await p.dispatch('ui.close', { id: 'cctop', origin: 'person' }, () => ({}));
+  await settle();
+  release();
+  await p.advance(1000);
+  await opened;
+  const before = p.queries().length;
+  await p.advance(30_000);
+  assert.equal(p.queries().length, before, 'no round after the close');
+  assert.equal(p.$.clock.pending(), 0, 'no timer left');
+  assert.equal(p.marker()?.open, false);
+});
