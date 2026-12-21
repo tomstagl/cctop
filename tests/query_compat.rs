@@ -238,3 +238,120 @@ fn the_help_lists_every_verb_the_previous_plugin_polls() {
         );
     }
 }
+
+/// `tests/query_compat.shapes`: every (verb, path, JSON type) an answer of
+/// plugin 0.13.0's binary had, over every fixture and pinned argv.
+const SHAPES: &str = "tests/query_compat.shapes";
+const SHAPES_HEAD: &str = "# Every `<verb> <path> <type>` of a `cctop query` answer plugin 0.13.0's binary printed (tests/query_compat.rs).\n\
+# A field here stays, with its type; new ones are free. CCTOP_SHAPES_UPDATE=1 cargo test --test query_compat rewrites it, only when a field goes on purpose.\n";
+
+/// The JSON type of a value as the shapes name it.
+fn kind(v: &serde_json::Value) -> &'static str {
+    match v {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "bool",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
+}
+
+/// One line per node of an answer: `<verb> <path> <type>`, the root as `$`,
+/// keys joined by dots and every array index as `*`.
+fn shapes(
+    verb: &str,
+    path: &str,
+    v: &serde_json::Value,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    let here = if path.is_empty() { "$" } else { path };
+    out.insert(format!("{verb} {here} {}", kind(v)));
+    let join = |seg: &str| {
+        if path.is_empty() {
+            seg.to_string()
+        } else {
+            format!("{path}.{seg}")
+        }
+    };
+    match v {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                shapes(verb, &join("*"), item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (key, item) in map {
+                shapes(verb, &join(key), item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The shapes of this binary's answers, over every fixture and pinned argv.
+fn all_shapes() -> std::collections::BTreeSet<String> {
+    let all = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    std::thread::scope(|s| {
+        for fixture in fixtures() {
+            let all = &all;
+            s.spawn(move || {
+                let home = Home::new(&format!("shapes-{}", fixture.trim_end_matches(".jsonl")));
+                let now = std::fs::read_to_string(
+                    root()
+                        .join("fixtures")
+                        .join(fixture.replace(".jsonl", ".now")),
+                )
+                .map(|s| s.trim().to_string())
+                .unwrap_or_else(|_| FAKE_NOW.to_string());
+                let mut mine = std::collections::BTreeSet::new();
+                for (_, argv) in calls(&fixture) {
+                    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+                    let v: serde_json::Value =
+                        serde_json::from_slice(&home.query(&argv, &now)).unwrap();
+                    shapes(argv[0], "", &v, &mut mine);
+                }
+                all.lock().unwrap().extend(mine);
+            });
+        }
+    });
+    all.into_inner().unwrap()
+}
+
+/// Every (verb, path, JSON type) an answer of plugin 0.13.0's binary had is
+/// still there with the same type (`tests/query_compat.shapes`), so a reader of
+/// an older release finds each field it reads; new keys are free. A field that
+/// was `null` there may now hold a value. `CCTOP_SHAPES_UPDATE=1` rewrites the
+/// file, only when a field is removed on purpose.
+#[test]
+fn old_fields_are_still_there() {
+    let now = all_shapes();
+    let path = root().join(SHAPES);
+    if std::env::var_os("CCTOP_SHAPES_UPDATE").is_some() {
+        let mut text = SHAPES_HEAD.to_string();
+        for line in &now {
+            text.push_str(line);
+            text.push('\n');
+        }
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let text = std::fs::read_to_string(&path).unwrap();
+    let typed: std::collections::BTreeSet<&str> = now
+        .iter()
+        .filter_map(|l| l.rsplit_once(' ').map(|(head, _)| head))
+        .collect();
+    let missing: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .filter(|l| !now.contains(*l))
+        .filter(|l| match l.rsplit_once(' ') {
+            Some((head, "null")) => !typed.contains(head),
+            _ => true,
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a field plugin 0.13.0 reads is gone or changed type: {missing:#?}"
+    );
+}
