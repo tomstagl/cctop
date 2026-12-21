@@ -713,7 +713,52 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
     return (await run(0, e)) as R;
   }
 
-  return { on, dispatch, registrations, $ };
+  // A streaming event (`turn.step`) through its hooks, as Claude Code runs it:
+  // each hook is an async generator, `next(e)` the stream of everything
+  // beneath (with `.result`), the innermost one yielding `chunks` and
+  // returning `result`. Drains the outermost stream; returns what left it.
+  async function dispatchStream<R = unknown>(event: string, e: unknown, chunks: unknown[], result: unknown): Promise<{ yielded: unknown[]; result: R }> {
+    const chain = registrations.filter((r) => selects(r.event, event) && matches(r.matcher, e));
+    type Stream = AsyncGenerator<unknown, unknown> & { result: Promise<unknown> };
+    // `done` hears the result the moment the stream returns it.
+    const stream = (body: AsyncGenerator<unknown, unknown>, fallback: () => unknown, done: (v: unknown) => void): Stream => {
+      let resolve: (v: unknown) => void = () => {};
+      const settled = new Promise<unknown>((r) => (resolve = r));
+      const wrapped = (async function* () {
+        const v = yield* body;
+        // A hook that returns nothing lets its last `next(e)`'s result stand.
+        const out = v === undefined ? fallback() : v;
+        done(out);
+        resolve(out);
+        return out;
+      })();
+      return Object.assign(wrapped, { result: settled });
+    };
+    const run = (i: number, input: unknown, done: (v: unknown) => void): Stream => {
+      if (i >= chain.length) {
+        const core = (async function* () {
+          for (const c of chunks) yield c;
+          return result;
+        })();
+        return stream(core, () => result, done);
+      }
+      const reg = chain[i];
+      let last: unknown;
+      const inner = (e2: unknown): Stream => run(i + 1, e2, (v) => (last = v));
+      const body = reg.handler($, input, makeNext(event, inner as never)) as AsyncGenerator<unknown, unknown>;
+      return stream(body, () => last, done);
+    };
+    const outer = run(0, e, () => undefined);
+    const yielded: unknown[] = [];
+    let step = await outer.next();
+    while (!step.done) {
+      yielded.push(step.value);
+      step = await outer.next();
+    }
+    return { yielded, result: step.value as R };
+  }
+
+  return { on, dispatch, dispatchStream, registrations, $ };
 }
 
 // A `ui.render` event for the `Pane` component, as the terminal surface sends

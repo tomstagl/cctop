@@ -79,7 +79,7 @@ for (const reported of [false, true]) {
     assert.equal(p.lists(), lists + 2, 'the agent list is read at both');
     const usage = p.usage();
     assert.equal(await p.rounds(), 5, 'a round every 2 s');
-    assert.equal(p.usage(), usage + 10, 'the usage timer runs on');
+    assert.equal(p.usage(), usage, 'no usage timer: the reads follow the main steps (#73)');
 
     await p.turnComplete();
     if (reported) await p.state('idle');

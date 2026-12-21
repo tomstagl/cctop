@@ -112,7 +112,7 @@ function boot(usage?: SessionUsage) {
     else reads.breakdowns.push(args.breakdown);
     return real(args);
   };
-  const { on, dispatch } = fakeOn($, { surface: SURFACE });
+  const { on, dispatch, dispatchStream } = fakeOn($, { surface: SURFACE });
   register(on, {});
   const start = () =>
     dispatch('session.start', { cwd: '/home/user/project', surface: 'terminal', isInteractive: true }, () => ({
@@ -128,15 +128,21 @@ function boot(usage?: SessionUsage) {
   const toolCall = (name: string, core: () => ToolCallResult | Promise<ToolCallResult>) =>
     dispatch<ToolCallResult>('tool.call', { tool: name, tool_use_id: `${name}-1`, command: 'true' }, core);
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-  return { $, dispatch, reads, start, turnStart, turnComplete, toolCall, settle };
+  // One main model request of the turn, its response streamed and in.
+  const step = (index: number) =>
+    dispatchStream('turn.step', { turnId: 't1', index, model: 'claude-sonnet-5', messageCount: 2 }, [], { turnId: 't1', index, text: '', toolUses: [] });
+  return { $, dispatch, reads, start, turnStart, turnComplete, toolCall, step, settle };
 }
 
-test('usage is read once on open and once after turn.complete, and every second while busy', async () => {
-  const { $, dispatch, reads, start, turnStart, turnComplete, settle } = boot();
+test('usage is read once on open and once per main step; no timer, and nothing at turn.complete', async () => {
+  const { $, dispatch, reads, start, turnStart, turnComplete, step, settle } = boot();
   await start();
   await settle();
   assert.equal(reads.count, 0, 'nothing is read while the pane is closed');
   assert.equal($.clock.pending(), 0, 'no timer armed while idle');
+  await step(0);
+  await settle();
+  assert.equal(reads.count, 0, 'a step reads nothing while the pane is closed');
 
   await dispatch('command.run', { command: 'cctop-pane', args: '', origin: 'person' });
   await settle();
@@ -145,23 +151,26 @@ test('usage is read once on open and once after turn.complete, and every second 
   // surface's frame answers it (which stands the hidden watch down).
   $.clock.tick(1000);
   await settle();
-  assert.equal($.clock.pending(), 0, 'no timer armed while idle and open');
+  const idle = $.clock.pending();
 
   await turnStart();
   assert.equal(reads.count, 1, 'turn.start reads nothing itself');
   await settle();
-  assert.equal($.clock.pending(), 1, 'the usage timer is armed for the turn');
+  assert.equal($.clock.pending(), idle, 'no usage timer is armed for the turn (#73)');
   $.clock.tick(3000);
   await settle();
-  assert.equal(reads.count, 4, 'one read per second while busy');
+  assert.equal(reads.count, 1, 'no reads on a timer while busy');
+  await step(0);
+  await step(1);
+  await settle();
+  assert.equal(reads.count, 3, 'one read after each main step');
 
   await turnComplete();
   await settle();
-  assert.equal(reads.count, 5, 'one read after turn.complete');
+  assert.equal(reads.count, 3, 'nothing read at turn.complete: session.measure brings the figures');
   $.clock.tick(5000);
   await settle();
-  assert.equal(reads.count, 5, 'no reads once idle');
-  assert.equal($.clock.pending(), 0, 'the timer is cancelled at turn end');
+  assert.equal(reads.count, 3, 'no reads once idle');
 });
 
 test('hooks pass every result through unchanged', async () => {

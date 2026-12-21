@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { SessionUsage } from 'claude-code';
-import { fixture } from './fixture';
+import type { ProcessRunResult, RenderElement, SessionUsage } from 'claude-code';
+import { fakeEngine, fakeOn, paneRender } from './harness';
+import { renderToText } from './render';
+import { QUERY_FIXTURES, fixture } from './fixture';
 import { MODEL_KEYS, initialModel, needsRender, reduce, type Model } from '../../plugin/hooks/model';
+import { register } from '../../plugin/hooks/pane';
 
 // Issue #73: the pane asks for a render only when something it draws changed.
 const T0 = Date.UTC(2026, 11, 21, 12, 0, 0);
@@ -56,4 +59,113 @@ test('reduce: usage with the same figures changes only usageAt', () => {
 
   const moved = reduce(m2, { type: 'usage', usage: { ...same, context: { tokens: 2000, window: 200_000 } }, at: T0 + 6000 });
   assert.equal(needsRender(m2, moved), true);
+});
+
+// Through the hooks: the pane open, docked, the binary present (single verbs).
+const SESSION = 'fake-session';
+const MARKER = `/home/user/.cctop/pane/${SESSION}.json`;
+const HELP = `Commands:\n${['summary', 'tools', 'files', 'agents', 'advice', 'events'].map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n`;
+const ok = (stdout: string): ProcessRunResult => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false });
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+async function bootOpen() {
+  const process: Record<string, ProcessRunResult> = { 'cctop --version': ok('cctop 0.12.0\n'), 'cctop query --help': ok(HELP) };
+  for (const verb of QUERY_FIXTURES) process[`cctop query ${verb} --session ${SESSION} --surface pane`] = ok(JSON.stringify(fixture(verb)));
+  const $ = fakeEngine({ now: T0, env: { HOME: '/home/user' }, process });
+  const { on, dispatch, dispatchStream } = fakeOn($, { surface: { columns: 160, bodyColumns: 72 } });
+  register(on, {});
+  // Plain reads only: the spool's `{ breakdown }` read after a turn is not one.
+  let reads = 0;
+  const usage = $.session.usage.bind($.session);
+  $.session.usage = ((options?: unknown) => {
+    if (options === undefined) reads += 1;
+    return usage(options as never);
+  }) as typeof $.session.usage;
+  await dispatch('session.start', { cwd: '/home/user/project', surface: 'terminal', isInteractive: true }, () => ({ cwd: '/home/user/project' }));
+  await settle();
+  await dispatch('command.run', { command: 'cctop-pane', args: '', origin: 'person' });
+  await settle();
+  $.clock.tick(1000);
+  await settle();
+  const turnStart = () => dispatch('turn.start', { text: 'hi', turnId: 't1' }, () => ({ turnId: 't1' }));
+  const step = (index: number, agentId?: string, text = 'secret words of the model') =>
+    dispatchStream<Record<string, unknown>>(
+      'turn.step',
+      { turnId: 't1', index, model: 'claude-sonnet-5', messageCount: 3, ...(agentId === undefined ? {} : { agentId }) },
+      [{ kind: 'text', index: 0, text }, { kind: 'engine', ref: 7 }],
+      { turnId: 't1', index, text, toolUses: [] },
+    );
+  const measure = (context: { tokens: number; window: number }) =>
+    dispatch('session.measure', { context, rateLimits: [], changed: ['context'] }, () => ({ changed: ['context'] }));
+  const render = async (placement: 'dock' | 'inline' = 'dock') =>
+    renderToText(await dispatch<RenderElement>('ui.render', paneRender('cctop', 160, { placement, bodyColumns: 72 })), 72);
+  return { $, dispatch, turnStart, step, measure, render, reads: () => reads };
+}
+
+test('busy for 10 s reads usage once per main step, not once a second', async () => {
+  const { $, turnStart, step, reads } = await bootOpen();
+  const opened = reads();
+  assert.ok(opened >= 1, 'the open reads usage once');
+  await turnStart();
+  for (let i = 0; i < 10; i++) {
+    $.clock.tick(1000);
+    await settle();
+  }
+  assert.equal(reads(), opened, 'no reads on a timer while busy');
+  for (let i = 0; i < 3; i++) {
+    await step(i);
+    await settle();
+  }
+  assert.equal(reads(), opened + 3, 'one read per main step');
+});
+
+test("a subagent's step reads nothing", async () => {
+  const { turnStart, step, reads } = await bootOpen();
+  await turnStart();
+  const before = reads();
+  await step(0, 'agent-1');
+  await settle();
+  assert.equal(reads(), before);
+});
+
+test("a step's stream passes through untouched and nothing keeps its text", async () => {
+  const { $, dispatch, turnStart, step } = await bootOpen();
+  await turnStart();
+  const out = await step(0);
+  assert.deepEqual(out.yielded, [{ kind: 'text', index: 0, text: 'secret words of the model' }, { kind: 'engine', ref: 7 }]);
+  assert.deepEqual(out.result, { turnId: 't1', index: 0, text: 'secret words of the model', toolUses: [] });
+  await settle();
+  assert.ok(!($.fs.files.get(MARKER) ?? '').includes('secret'), 'the marker');
+  for (const view of ['coach', 'overview', 'tools', 'agents', 'files', 'events', 'advisor']) {
+    await dispatch('command.run', { command: 'cctop-pane', args: view, origin: 'person' });
+    await settle();
+    const rows = renderToText(await dispatch<RenderElement>('ui.render', paneRender('cctop', 160, { bodyColumns: 72 })), 72);
+    assert.ok(!rows.join('\n').includes('secret'), view);
+  }
+});
+
+test('session.measure applies the figures without a read, and the same figures draw nothing', async () => {
+  const { $, measure, render, reads } = await bootOpen();
+  const before = reads();
+  await measure({ tokens: 1000, window: 200_000 });
+  await settle();
+  const rows = await render('inline');
+  assert.ok(rows.some((r) => r.includes('context 1k / 200k')), JSON.stringify(rows));
+  assert.equal(reads(), before, 'pushed, not read');
+  $.clock.tick(5000);
+  await settle();
+  const invalidates = $.ui.invalidates['ui.render'] ?? 0;
+  await measure({ tokens: 1000, window: 200_000 });
+  await settle();
+  $.clock.tick(1000);
+  await settle();
+  assert.equal($.ui.invalidates['ui.render'] ?? 0, invalidates, 'the same figures ask for no render');
+});
+
+test('no usage timer is ever armed', async () => {
+  const { $, turnStart } = await bootOpen();
+  const pending = $.clock.pending();
+  await turnStart();
+  await settle();
+  assert.equal($.clock.pending(), pending, "the poller's timer is replaced, nothing is added");
 });

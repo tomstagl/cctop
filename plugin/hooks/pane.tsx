@@ -4,7 +4,7 @@
 // the engine's own events (model.ts) and, when the binary is installed, from
 // `cctop query` through the poller (poller.ts). The views (views/*.tsx) draw
 // the model; the Overview is the default.
-import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
+import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, SessionMeasureInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
 import {
   BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
@@ -54,7 +54,6 @@ const PANE_BACKGROUND = 'transparent';
 // $.command.register of that name (PRD open question 1, resolved 2026-09-12).
 // The skill stays the fallback path for builds without function hooks.
 const COMMAND = 'cctop-pane';
-const USAGE_POLL_MS = 1000;
 const VERSION_TIMEOUT_MS = 3000;
 // The least gap between two `$.ui.invalidate("ui.render")` calls: at most
 // four a second, the engine folds further (ten a second).
@@ -91,10 +90,11 @@ const MANIFEST = '.claude-plugin/plugin.json';
 // environment, and `register` resets it). The helpers that take `$` are
 // top-level functions: the validator refuses `$` handed to a closure.
 let model: Model = initialModel();
-// `$.session.usage()` is read from this timer alone while a turn runs, and
-// once after session.start and turn.complete: never inside a hook's own
+// Usage comes from the engine's own events (#73): `session.measure` pushes
+// the figures after each main turn and on a moved rate limit, and one
+// `$.session.usage()` read follows each main `turn.step` while the pane is
+// shown; one read more on open and after `/clear`. Never inside a hook's own
 // path before `next(e)`, so the pane costs the turn nothing.
-let usageTimer: Timer | null = null;
 // Whether this session's failed breakdown read or spool write is logged
 // already: once per session, and never retried in a loop (the next turn
 // simply tries again).
@@ -711,7 +711,7 @@ function clearResetTimers(): void {
 // and a round runs at once (turn.complete may not follow an interrupt).
 function noteStop($: EngineInterface): void {
   apply($, { type: 'turn.stop', at: Date.now() });
-  followState($);
+  followState();
   poller?.pollNow();
 }
 
@@ -725,15 +725,13 @@ function noteState($: EngineInterface, status: TurnState): void {
   // Joined holds until the first idle, through a prompt that waited.
   const joined = model.turn.isJoined && model.turn.state !== 'idle';
   apply($, { type: 'session.state', status });
-  followState($);
+  followState();
   if (status === 'waiting' || (status === 'idle' && joined)) poller?.pollNow();
   if (status === 'idle') placeNotes($, false, false);
 }
 
-// The usage timer and the poll cadence, as the turn state now asks.
-function followState($: EngineInterface): void {
-  if (model.open && model.turn.state === 'busy') startUsageTimer($);
-  else stopUsageTimer();
+// The poll cadence, as the turn state now asks.
+function followState(): void {
   poller?.reschedule();
 }
 
@@ -1262,20 +1260,34 @@ function readModelName($: EngineInterface): void {
     .catch((err: unknown) => $.ui.log(`cctop: session.model failed: ${String(err)}`));
 }
 
-function stopUsageTimer(): void {
-  usageTimer?.cancel();
-  usageTimer = null;
+// A main step's response is in: the figures moved (context, cost, the
+// cache), and one read brings them while the pane is shown. The step itself
+// is never read: it can carry the model's words.
+function noteStep($: EngineInterface): void {
+  if (model.open && model.visibility !== 'hidden') readUsage($);
 }
 
-function startUsageTimer($: EngineInterface): void {
-  if (usageTimer !== null) return;
-  usageTimer = $.clock.every(USAGE_POLL_MS, () => {
-    if (model.turn.state !== 'busy') {
-      stopUsageTimer();
-      return;
-    }
-    readUsage($);
-  });
+// `session.measure`: the figures `$.session.usage()` would answer, pushed
+// after each main turn and on a moved rate limit; free, so taken whether the
+// pane is open or not. Applied onto the last reading, each figure the event
+// carries replacing its own (`startedAt` stays; `promptCache`, which 2.1.332
+// does not send, is taken when present), so a read and a measure of the same
+// moment are equal and the same figures change nothing drawn.
+function noteMeasure($: EngineInterface, e: SessionMeasureInput): void {
+  const usage: SessionUsage = {
+    ...(model.usage ?? { startedAt: 0 }),
+    context: { ...e.context },
+    rateLimits: e.rateLimits.map((l) => ({ ...l })),
+  };
+  if (e.cost !== undefined) usage.cost = { ...e.cost };
+  const cache = (e as { promptCache?: object }).promptCache;
+  if (cache !== undefined) (usage as { promptCache?: object }).promptCache = { ...cache };
+  clockNow($)
+    .then((at) => {
+      apply($, { type: 'usage', usage, at });
+      notifyResets($, usage, at);
+    })
+    .catch((err: unknown) => $.ui.log(`cctop: session.measure failed: ${String(err)}`));
 }
 
 // Remembers `{ open, view }` so the next session.start can reopen the pane
@@ -1316,7 +1328,6 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     // usage read next.
     await poller?.sync();
     if (model.binary === 'present') poller?.start();
-    if (model.turn.state === 'busy') startUsageTimer($);
     readUsage($);
     updateMarker($);
   }
@@ -1335,7 +1346,6 @@ function paneClosed($: EngineInterface): void {
   if (!model.open) return;
   model = { ...model, open: false, visibility: 'unknown', hiddenBy: null, lastRoundMs: null };
   poller?.stop();
-  stopUsageTimer();
   stopRenderTimer();
   stopHiddenTimer();
   stopChartTimers();
@@ -1498,7 +1508,6 @@ const BAR_LEAD = 'cctop';
 
 export const register: Register = (on) => {
   model = initialModel();
-  stopUsageTimer();
   stopRenderTimer();
   stopHiddenTimer();
   breakdownTimer?.cancel();
@@ -1566,7 +1575,7 @@ export const register: Register = (on) => {
     }
     apply($, { type: 'turn.start', at: await clockNow($) });
     void readAgents($);
-    followState($);
+    followState();
     followSession($);
     return next(e);
   }).catch(($, e, next) => {
@@ -1582,9 +1591,9 @@ export const register: Register = (on) => {
     }
     apply($, { type: 'turn.complete', at: await clockNow($), durationMs: e.durationMs, reason: e.reason });
     placeNotes($, false, false);
-    followState($);
+    followState();
+    // The turn's figures come by `session.measure`, raised after it.
     const result = await next(e);
-    if (model.open) readUsage($);
     void writeBreakdown($);
     void readAgentLimits($);
     void readAgents($);
@@ -1612,6 +1621,28 @@ export const register: Register = (on) => {
   }).catch(($, e, next) => {
     $.ui.log(`cctop: session.state failed: ${next.error.message ?? next.error.kind}`);
     return next(e);
+  });
+
+  // The engine's measurement: the usage figures pushed, observed and passed on.
+  on('session.measure', ($, e, next) => {
+    noteMeasure($, e);
+    return next(e);
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: session.measure failed: ${next.error.message ?? next.error.kind}`);
+    return next(e);
+  });
+
+  // Each model request of a turn: the stream passes through untouched and
+  // unread (it carries the model's words); once a main step's response is
+  // in, its figures are read. A subagent's step reads nothing.
+  on('turn.step', async function* ($, e, next) {
+    const result = yield* next(e);
+    if (e.agentId === undefined) noteStep($);
+    return result;
+  }).catch(async function* ($, e, next) {
+    $.ui.log(`cctop: turn.step failed: ${next.error.message ?? next.error.kind}`);
+    // Nothing beneath has run: pass it on. Otherwise its result stands.
+    if (!next.called) return yield* next(e);
   });
 
   on('session.compact', async ($, e, next) => {

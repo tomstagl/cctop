@@ -142,7 +142,7 @@ for (const origin of ['plugin', 'person', 'unload'] as Origin[]) {
     $.clock.tick(1000);
     await turnStart();
     await settle();
-    assert.equal($.clock.pending(), 2, 'usage timer and poller timer while open and busy');
+    assert.equal($.clock.pending(), 1, 'the poller timer while open and busy: no usage timer (#73)');
     const polled = queries().length;
     assert.ok(polled > 0);
     const before = $.process.calls.length;
@@ -177,10 +177,12 @@ test('a close of another pane is not ours', async () => {
   await settle();
   $.clock.tick(1000);
   await turnStart();
+  await settle();
+  const pending = $.clock.pending();
   await close('person', 'other');
   await settle();
   assert.deepEqual(stored($), { open: true, view: 'overview' });
-  assert.equal($.clock.pending(), 1, 'the usage timer keeps running');
+  assert.equal($.clock.pending(), pending, "our pane's timers keep running");
 });
 
 test('store round-trip: an interactive session.start reopens the pane on the saved view after the binary check', async () => {
