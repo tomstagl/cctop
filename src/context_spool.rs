@@ -54,6 +54,10 @@ struct Spool {
     categories: Vec<Category>,
     #[serde(default, deserialize_with = "count_opt")]
     autocompact_threshold: Option<u64>,
+    /// `false` when Claude Code will not compact on its own: its threshold
+    /// is then not where anything happens.
+    #[serde(default)]
+    is_autocompact_enabled: Option<bool>,
     #[serde(default)]
     mcp_tools: Vec<Tool>,
     skills: Option<Skills>,
@@ -106,7 +110,9 @@ pub fn parse(text: &str) -> Option<SpoolCapture> {
         free_tokens: sum("free"),
         autocompact_buffer: sum("buffer"),
         autocompact_window: None,
-        autocompact_threshold: s.autocompact_threshold,
+        autocompact_threshold: s
+            .autocompact_threshold
+            .filter(|_| s.is_autocompact_enabled != Some(false)),
         mcp_tools: Some((
             s.mcp_tools.len() as u64,
             s.mcp_tools.iter().map(|t| t.tokens).sum(),
@@ -227,6 +233,22 @@ mod tests {
         assert_eq!(s.capture.autocompact_window, None);
         assert_eq!(s.capture.autocompact_threshold, None);
         assert_eq!(s.capture.free_tokens, None);
+    }
+
+    #[test]
+    fn no_threshold_when_claude_code_says_auto_compact_is_off() {
+        // Turned off where cctop cannot see it (`/config`): the figure is
+        // not where Claude Code compacts, so it is not passed on (#95).
+        let off = SPOOL.replace(
+            "\"is_autocompact_enabled\":true",
+            "\"is_autocompact_enabled\":false",
+        );
+        assert_eq!(parse(&off).unwrap().capture.autocompact_threshold, None);
+        let unsaid = SPOOL.replace("\"is_autocompact_enabled\":true,", "");
+        assert_eq!(
+            parse(&unsaid).unwrap().capture.autocompact_threshold,
+            Some(967_000)
+        );
     }
 
     #[test]
