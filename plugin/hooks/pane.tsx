@@ -710,12 +710,15 @@ function noteStop($: EngineInterface): void {
 
 // `session.state`: the one source for busy, waiting and idle where Claude
 // Code has it. A prompt that waits on the person is read at once, since the
-// cadence drops to the idle one; at idle, a note held back by a turn this
-// load did not see start is placed.
+// cadence drops to the idle one, and so is the end of a busy this load did
+// not see start (the first open's own command): its rounds left out the
+// advice. At idle, a note held back by a turn this load did not see start
+// is placed.
 function noteState($: EngineInterface, status: TurnState): void {
+  const joined = model.turn.isJoined && model.turn.state === 'busy';
   apply($, { type: 'session.state', status });
   followState($);
-  if (status === 'waiting') poller?.pollNow();
+  if (status === 'waiting' || (status === 'idle' && joined)) poller?.pollNow();
   if (status === 'idle') placeNotes($, false, false);
 }
 

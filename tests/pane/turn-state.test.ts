@@ -188,6 +188,21 @@ test('a Stop ends the turn and its clock; the session stays busy until session.s
   assert.equal(await p.rounds(), 1);
 });
 
+test('the first open after a load reads the advice once the session is idle, not 10 s later', async () => {
+  // Branch review, finding 8: the opening command makes the session busy
+  // before any turn was seen, so the first round skips the advice; idle
+  // then only restarted the 10 s timer.
+  const p = boot();
+  await p.start();
+  await settle();
+  const before = p.polls('advice');
+  await p.state('busy');
+  await p.open();
+  await p.state('idle');
+  await settle();
+  assert.equal(p.polls('advice'), before + 1, 'the advice at once');
+});
+
 test('opening the pane between turns reads every verb at once, though the command itself makes the session busy for a moment', async () => {
   const p = boot();
   await p.start();
