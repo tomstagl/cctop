@@ -553,9 +553,11 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   const want = (): Want => {
     const model = getModel();
     // An engine that draws gets the width its charts are drawn at, and the cell for pictures (#77).
-    const draws = model.engineDraws && model.bodyColumns !== null && model.bodyColumns <= 1024;
+    const verbs = wantedVerbs(model);
+    // Only the overview has charts: another view asks for no drawing (a width change there computes nothing).
+    const draws = model.engineDraws && verbs.includes('overview') && model.bodyColumns !== null && model.bodyColumns <= 1024;
     return {
-      verbs: wantedVerbs(model),
+      verbs,
       maxTurns: model.bodyColumns === null ? null : maxTurnsFor(model.bodyColumns),
       busy: model.turn.state === 'busy',
       shown: !isPaused,

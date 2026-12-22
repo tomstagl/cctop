@@ -313,7 +313,7 @@ function chartsBoot(env: Record<string, string>, opts: { children?: Boot['childr
     for (const verb of CHART_VERBS.filter((v) => v !== 'overview')) out[verb] = fixture(verb === 'dashboard' ? 'dashboard-b' : (verb as (typeof QUERY_FIXTURES)[number]));
     return out;
   };
-  return { $, surface, advance, render, open, child, wants, hello, round, answers };
+  return { $, surface, dispatch, advance, render, open, child, wants, hello, round, answers };
 }
 
 const chartNodes = (tree: unknown, type: string): { props?: Record<string, unknown> }[] => {
@@ -352,6 +352,20 @@ test('with an engine that draws, the want carries the width and, for pictures, t
   old.hello(undefined);
   await old.advance(1);
   assert.equal(old.wants().at(-1)?.columns, null, 'an engine that does not draw is asked for no drawing');
+});
+
+test('the want carries no width while the overview is not shown', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  assert.equal(b.wants().at(-1)?.columns, BODY);
+  await b.dispatch('command.run', { command: 'cctop-pane', args: 'coach', origin: 'person' });
+  for (let i = 0; i < 4; i++) await settle();
+  await b.advance(5000);
+  const last = b.wants().at(-1);
+  assert.ok(!(last?.verbs as string[]).includes('overview'), 'the overview is not asked');
+  assert.equal(last?.columns, null, 'nor its width');
 });
 
 test('engine cells: the pane mounts the engine\'s cells and calls no wasm', async () => {
