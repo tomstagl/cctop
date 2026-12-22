@@ -27,6 +27,9 @@ pub const SLOW_FACTOR: u32 = 4;
 pub const MAX_GAP_MS: u64 = 60_000;
 /// A beat (a round without answers) after this long without a line.
 pub const BEAT_MS: u64 = 10_000;
+/// The largest cell side a want may give, in pixels: what charts.wasm takes.
+pub const CELL_PX_MAX: u32 = 64;
+
 /// No input line for this long ends the engine: its pane is gone.
 pub const LEASE_MS: u64 = 60_000;
 
@@ -89,9 +92,15 @@ pub fn parse_control(line: &str) -> Result<Control, String> {
     let v: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
     let o = v.as_object().ok_or("not an object")?;
     if let Some(w) = o.get("want") {
-        return serde_json::from_value(w.clone())
-            .map(Control::Want)
-            .map_err(|e| format!("want: {e}"));
+        let want: Want = serde_json::from_value(w.clone()).map_err(|e| format!("want: {e}"))?;
+        // The cell the wasm takes (1..=64 pixels a side): any other is no cell to draw at.
+        if want
+            .cell
+            .is_some_and(|c| !(1..=CELL_PX_MAX).contains(&c.w) || !(1..=CELL_PX_MAX).contains(&c.h))
+        {
+            return Err("want: cell out of 1..=64".into());
+        }
+        return Ok(Control::Want(want));
     }
     if let Some(p) = o.get("poll") {
         let p: PollBody = serde_json::from_value(p.clone()).map_err(|e| format!("poll: {e}"))?;
@@ -1054,6 +1063,23 @@ mod tests {
 
     fn has_drawn(v: &Value) -> bool {
         v.to_string().contains("\"drawn\"") || v.to_string().contains("\"bar_drawn\"")
+    }
+
+    #[test]
+    fn a_want_with_a_cell_the_wasm_would_refuse_is_ignored() {
+        for cell in [
+            r#"{"w":0,"h":32}"#,
+            r#"{"w":16,"h":0}"#,
+            r#"{"w":65,"h":32}"#,
+            r#"{"w":16,"h":65}"#,
+        ] {
+            let line = format!(
+                r#"{{"want":{{"verbs":["overview"],"maxTurns":20,"busy":false,"shown":true,"columns":122,"cell":{cell}}}}}"#
+            );
+            assert!(parse_control(&line).is_err(), "{cell} taken");
+        }
+        let line = r#"{"want":{"verbs":["overview"],"maxTurns":20,"busy":false,"shown":true,"columns":122,"cell":{"w":64,"h":1}}}"#;
+        assert!(matches!(parse_control(line), Ok(Control::Want(_))));
     }
 
     #[test]
