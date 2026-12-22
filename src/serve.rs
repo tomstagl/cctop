@@ -362,8 +362,11 @@ impl Answers {
         draw: Option<Draw>,
     ) -> Result<Round, String> {
         let wants_overview = verbs.iter().any(|v| v == "overview");
-        // Not wanted: what was sent is forgotten, so wanting it again sends it.
-        self.set_drawing(draw.filter(|_| wants_overview));
+        // A round of other verbs (a snooze's poll) leaves the drawing as it
+        // is; the overview no longer wanted is `keep_only`'s to forget.
+        if wants_overview {
+            self.set_drawing(draw);
+        }
         let (kept, target) = (&mut self.kept, &self.target);
         let drawing = self.draw.as_mut().map(|(_, d)| d);
         let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1190,10 +1193,24 @@ mod tests {
         assert_eq!(r.pictures.len(), n);
         assert!(r.answers.contains_key("overview"));
         // Not wanted, then wanted again: in full too.
-        a.round(&["summary".to_string()], 20, Some((122, None, 0)))
-            .unwrap();
+        a.keep_only(&["summary".to_string()]);
+        a.round(&["summary".to_string()], 20, None).unwrap();
         let r = a.round(&overview_only(), 20, Some((122, None, 0))).unwrap();
         assert_eq!(r.pictures.len(), n);
+    }
+
+    #[test]
+    fn a_poll_of_other_verbs_keeps_what_was_drawn() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        let draw = Some((122, None, 0));
+        let mut both = overview_only();
+        both.push("coach".to_string());
+        assert!(!a.round(&both, 20, draw).unwrap().pictures.is_empty());
+        // A snooze's poll asks the coach alone; the overview is still wanted.
+        a.forget(Some(&["coach".to_string()]));
+        a.round(&["coach".to_string()], 20, draw).unwrap();
+        let r = a.round(&both, 20, draw).unwrap();
+        assert!(r.pictures.is_empty(), "redrawn: {:?}", r.pictures.keys());
     }
 
     #[test]
