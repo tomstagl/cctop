@@ -179,7 +179,7 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 
 - FR-1: Every coach rule must have a plain-language name, and the coach object must carry full-length body, fix prompt, actions and foot.
 - FR-2: Every overview chart must carry a verdict computed by fixed rules from structural facts.
-- FR-3: Charts must render from one Rust crate: cells natively and in wasm, pictures in wasm only.
+- FR-3: Charts must render from one Rust crate: cells natively and in wasm; pictures natively in the `cctop` engine, and in wasm only when no engine runs.
 - FR-4: The pane must choose picture or cells by override, then config, then multiplexers, then the terminal allowlist; a probe only inside tmux.
 - FR-5: No picture may contain text; labels are terminal cells.
 - FR-6: Fill must never send, and the pane must never act on the session (no `$.turn.abort`).

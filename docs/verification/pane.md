@@ -1141,6 +1141,17 @@ hooks are off or before its module is accepted.
     polls, 43 MB peak (`scripts/pane_e2e.py memory` measures it again).
     Figures in `docs/serve.md`.
 
+69. **Charts come from the engine** (#77).
+    Setup: kitty or Ghostty, and Terminal.app; each with
+    `CCTOP_PANE_TRACE=1` set before `claude` starts and `/cctop-pane
+    overview` open. Resize the window a few times, then let one turn run.
+    Expected: the charts look as before (pictures in kitty and Ghostty,
+    cells in Terminal.app), follow each resize, and change after the turn;
+    every `cctop: charts pass` line in `~/.claude/debug/latest` says
+    `wasm=0`.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

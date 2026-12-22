@@ -29,27 +29,64 @@ From the engine:
 
 | line | when |
 |---|---|
-| `{"kind":"hello","schema":1,"version":"0.12.0","verbs":[…]}` | at once, before any load |
-| `{"kind":"round","seq":n,"ms":t,"answers":{verb: answer},"errors":{verb: text},"answered":[verb, …]}` | an answer changed, an error appeared or cleared, a `poll`, or a beat |
+| `{"kind":"hello","schema":1,"version":"0.12.0","verbs":[…],"draws":["cells","png"]}` | at once, before any load |
+| `{"kind":"round","seq":n,"ms":t,"answers":{verb: answer},"errors":{verb: text},"answered":[verb, …],"pictures":{key: drawing or null},"drawnFor":{"columns":n,"cell":c}}` | an answer or a picture changed, an error appeared or cleared, a `poll`, or a beat |
 | `{"kind":"failed","seq":n,"ms":t,"error":"…"}` | the session cannot be loaded (it keeps trying at its cadence) |
 
 `answers` holds only the verbs whose answer differs from the one last sent;
 `answered` names every verb that answered in this round. `ms` is how long the
 round took. A beat is a `round` with no answers, sent when nothing else was
 for 10 s while the pane is shown, so the pane knows the engine is there.
+`draws` says the engine draws the overview's charts (see Charts below); an
+engine without it does not, and its rounds carry no `pictures`.
 
 From the pane:
 
 | line | meaning |
 |---|---|
-| `{"want":{"verbs":[…],"maxTurns":n,"busy":b,"shown":s}}` | what to compute and how often; sent when any of it changed |
+| `{"want":{"verbs":[…],"maxTurns":n,"busy":b,"shown":s,"columns":n or null,"cell":{"w":px,"h":px} or null,"frames":n}}` | what to compute and how often, and what to draw; sent when any of it changed |
 | `{"poll":{"verbs":[…] or null,"fresh":b}}` | compute now (null: every wanted verb); `fresh` forgets what was sent, so those verbs come in full |
 | `{"lease":true}` | every heartbeat (10 s), shown or hidden |
 
-These are verbs, numbers and booleans: no session text goes through what
+These are verbs, numbers and booleans (and a cell's pixels): no session text goes through what
 other mods can see. The session key goes on argv, as it does for
 `cctop query`. A line the engine cannot read is logged by its length (never
 its text) and counts as a lease.
+
+## Charts
+
+With `columns` in the want (the pane's body width; null or absent: none),
+the engine draws every chart of the overview at the box the pane gives it at
+that width, the same boxes `cctop query overview --columns N` draws at
+(`src/pane_draw.rs`, pinned against the pane's own `pictureJobs` and
+`imagePlan` by `tests/pane/fixtures/pane-boxes.json`). With `cell` (the
+cell's pixels, sent only when the pane draws pictures) the boxes the pane's
+image plan picks come as PNGs at that cell, the rest as cells; without it
+every box comes as cells. A chart is drawn again only when its spec, its box
+or the cell moved.
+
+The drawings travel beside the answer, never in it: the overview answer from
+the engine carries no `drawn` or `bar_drawn`, so a new drawing does not make
+the overview's text differ. A round's `pictures` holds only the keys
+(`chart-<id>`, `chart-<id>-bar`) whose drawing differs from the one last
+sent: `{key, cols, rows, cells}` (base64 of little-endian u32 triplets, as
+the pane's Raster takes them) or `{key, cols, rows, png, cell}`; `null` when
+the box is gone. `drawnFor` is the `{columns, cell}` they were drawn for;
+the pane draws nothing new until it matches its own width and cell, and the
+bundled `charts.wasm` draws only a box the engine did not draw, or every box
+when no engine that `draws` runs.
+
+`frames` (0 to 8; the pane sends 0 until #80) asks for in-between frames:
+a cells drawing that changed while its box and its shape (kind, series, x
+values, markers) held then carries `frames`, the `n - 1` cells between the
+old and the new one, `y` and the y axis eased linearly. The last step is
+`cells` itself.
+
+The engine's PNGs are deflated harder than the wasm's (`encode_png_small`:
+the Balanced level without filters, the fast one when the data does not
+compress): on fixture B at 16 × 32 px a cell, 557,273 B → 12,648 B at 140
+columns and 744,832 B → 13,074 B at 190, 4.2 and 5.4 ms against 2.6 and 3.4
+ms (release build).
 
 ## When it computes
 
