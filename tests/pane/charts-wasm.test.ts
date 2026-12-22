@@ -126,7 +126,7 @@ test('native and wasm cells are identical for every chart fixture', () => {
   type Spec = { kind: string };
   type Pin = {
     overviews: { charts: { id: string; spec: Spec; bar?: Spec }[] }[];
-    entries: { fixture: string; columns: number; overview: number; boxes: { key: string; cols: number; rows: number; sha256: string }[] }[];
+    entries: { fixture: string; columns: number; overview: number; boxes: { key: string; cols: number; rows: number; sha256: string; sha256_light: string }[] }[];
   };
   const pin: Pin = JSON.parse(readFileSync(join(root, 'tests', 'pane', 'fixtures', 'pane-boxes.json'), 'utf8'));
   let compared = 0;
@@ -140,6 +140,8 @@ test('native and wasm cells are identical for every chart fixture', () => {
       assert.ok(spec, `${e.fixture} at ${e.columns}: ${b.key} has no spec`);
       const text = ascii(render({ name: b.key, cols: b.cols, rows: b.rows, spec }, 1, 1));
       assert.equal(sha(text), b.sha256, `${e.fixture} at ${e.columns}: ${b.key} at ${b.cols} x ${b.rows}`);
+      const light = ascii(render({ name: b.key, cols: b.cols, rows: b.rows, spec }, 1, 3));
+      assert.equal(sha(light), b.sha256_light, `${e.fixture} at ${e.columns}: ${b.key} in the light palette`);
       compared += 1;
     }
   }

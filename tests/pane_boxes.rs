@@ -1,7 +1,8 @@
 //! The pane's chart boxes as Rust computes them (#77), pinned in
 //! `tests/pane/fixtures/pane-boxes.json`: for each fixture and pane width, the
 //! overview the pane reads (an index into `overviews`), every box `cctop_tui::pane_draw::boxes` gives
-//! its charts, the hash of the native cells drawn at that box, and the
+//! its charts, the hash of the native cells drawn at that box in the dark and
+//! the light palette, and the
 //! pictures `pane_draw::plan` picks for three cell sizes. A node test
 //! (`tests/pane/pane-boxes.test.ts`) compares the boxes and plans with the
 //! pane's own `pictureJobs` and `imagePlan`, and the cells with the wasm's.
@@ -9,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cctop::overview::{build_with, Options, Raster};
+use cctop::overview::{build_with, Options, Palette, Raster};
 use cctop::pane_draw::{boxes, plan, CellPx};
 use cctop::ui::overview_view::max_turns;
 use serde_json::{json, Value};
@@ -95,6 +96,7 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
                     max_turns: max_turns(columns),
                     chain_usd: state.chain_usd(),
                     fallback_cells: false,
+                    palette: Palette::Dark,
                 },
             );
             let b = boxes(&o, columns);
@@ -119,7 +121,8 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
                         "rows": x.rows,
                         "widest": x.widest,
                         "cells_only": x.cells_only,
-                        "sha256": sha(&Raster::of(spec, x.cols, x.rows).cells),
+                        "sha256": sha(&Raster::of(spec, x.cols, x.rows, Palette::Dark).cells),
+                        "sha256_light": sha(&Raster::of(spec, x.cols, x.rows, Palette::Light).cells),
                     })
                 })
                 .collect();

@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 pub use crate::load::Target;
+use crate::overview::Palette;
 use crate::pane_draw::{CellPx, PaneDraw, MAX_FRAMES};
 
 /// How often the loop looks at the transcript and its parent.
@@ -36,7 +37,8 @@ pub const LEASE_MS: u64 = 60_000;
 /// What the pane wants: the verbs, the overview's turns, and whether a turn
 /// runs and the pane is shown; from a pane that takes the charts drawn
 /// (#77), its body width, the cell's pixels for pictures (none: cells) and
-/// how many in-between frames a changed chart brings (#80).
+/// how many in-between frames a changed chart brings (#80); and the palette
+/// its charts are drawn in.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct Want {
     pub verbs: Vec<String>,
@@ -50,6 +52,9 @@ pub struct Want {
     pub cell: Option<CellPx>,
     #[serde(default)]
     pub frames: u8,
+    /// The background the pane sits on (#78).
+    #[serde(default)]
+    pub palette: Palette,
 }
 
 impl Want {
@@ -255,7 +260,7 @@ pub struct Round {
     /// The overview's charts drawn at the pane's boxes, only those whose
     /// drawing changed since they were last sent; `null` for a box gone (#77).
     pub pictures: Map<String, Value>,
-    /// What the pictures were drawn for, `{columns, cell}`: only when asked.
+    /// What the pictures were drawn for, `{columns, cell, palette}`: only when asked.
     pub drawn_for: Option<Value>,
     /// An error appeared or went away since the last round of these verbs.
     errors_moved: bool,
@@ -292,8 +297,9 @@ pub struct Answers {
     sent: HashMap<String, String>,
     /// Each verb's error as last seen.
     errors: HashMap<String, Value>,
-    /// The charts' drawing, for the width, cell and frames it was made for.
-    draw: Option<(Draw, PaneDraw)>,
+    /// The charts' drawing, for the width, cell, frames and palette it was
+    /// made for.
+    draw: Option<((Draw, Palette), PaneDraw)>,
     /// Each picture as last sent, compact.
     pictures_sent: HashMap<String, String>,
 }
@@ -310,13 +316,16 @@ impl Answers {
         }
     }
 
-    /// The drawing for `want`: kept while its width, cell and frames hold;
-    /// a new one forgets what was sent, so every picture comes again.
-    fn set_drawing(&mut self, want: Option<Draw>) {
+    /// The drawing for `want`: kept while its width, cell, frames and palette
+    /// hold; a new one forgets what was sent, so every picture comes again.
+    fn set_drawing(&mut self, want: Option<(Draw, Palette)>) {
         if self.draw.as_ref().map(|(d, _)| *d) == want {
             return;
         }
-        self.draw = want.map(|w| (w, PaneDraw::new(w.0, w.1, w.2)));
+        self.draw = want.map(|w| {
+            let ((columns, cell, frames), palette) = w;
+            (w, PaneDraw::new(columns, cell, frames, palette))
+        });
         self.pictures_sent.clear();
     }
 
@@ -358,18 +367,20 @@ impl Answers {
     ///
     /// With `draw` (#77) the overview's charts are drawn at the pane's boxes
     /// and sent in `pictures` apart from the answer, each only when its
-    /// drawing changed.
+    /// drawing changed. `palette` is what they, and the overview's own cells,
+    /// are drawn in.
     pub fn round(
         &mut self,
         verbs: &[String],
         max_turns: usize,
         draw: Option<Draw>,
+        palette: Palette,
     ) -> Result<Round, String> {
         let wants_overview = verbs.iter().any(|v| v == "overview");
         // A round of other verbs (a snooze's poll) leaves the drawing as it
         // is; the overview no longer wanted is `keep_only`'s to forget.
         if wants_overview {
-            self.set_drawing(draw);
+            self.set_drawing(draw.map(|d| (d, palette)));
         }
         let (kept, target) = (&mut self.kept, &self.target);
         let drawing = self.draw.as_mut().map(|(_, d)| d);
@@ -377,7 +388,7 @@ impl Answers {
             let mut state = kept.state(target).map_err(|e| e.to_string())?;
             crate::query::take_advice(&mut state);
             Ok::<_, String>(crate::query::answer_round_drawn(
-                &mut state, verbs, max_turns, drawing,
+                &mut state, verbs, max_turns, palette, drawing,
             ))
         }));
         let value = match loaded {
@@ -391,8 +402,8 @@ impl Answers {
         let mut round = Round::default();
         let mut value = value;
         if let Some((d, _)) = self.draw.as_ref().filter(|_| wants_overview) {
-            let (columns, cell, _) = *d;
-            round.drawn_for = Some(json!({"columns": columns, "cell": cell}));
+            let ((columns, cell, _), palette) = *d;
+            round.drawn_for = Some(json!({"columns": columns, "cell": cell, "palette": palette}));
             if let Some(overview) = value["answers"].get_mut("overview") {
                 let mut overview = std::mem::take(overview);
                 self.pictures(&mut overview, &mut round);
@@ -544,7 +555,8 @@ impl<W: std::io::Write> Engine<W> {
         let start = self.now();
         let seen = self.answers.transcript().and_then(stamp);
         let draw = self.want.as_ref().and_then(Want::draw);
-        let result = self.answers.round(verbs, self.max_turns(), draw);
+        let palette = self.want.as_ref().map(|w| w.palette).unwrap_or_default();
+        let result = self.answers.round(verbs, self.max_turns(), draw, palette);
         let took = self.now().saturating_sub(start);
         self.schedule.computed(start, took);
         self.seen = seen_after(seen, self.answers.transcript().and_then(stamp));
@@ -603,6 +615,7 @@ impl<W: std::io::Write> Engine<W> {
                     b.verbs != want.verbs
                         || b.max_turns != want.max_turns
                         || b.draw() != want.draw()
+                        || b.palette != want.palette
                         || !b.shown
                 });
                 // Always answered: the pane waits for it (its charts at a
@@ -800,6 +813,7 @@ mod tests {
                 columns: None,
                 cell: None,
                 frames: 0,
+                palette: Palette::Dark,
             })
         };
         e.control(want(400)).unwrap();
@@ -828,11 +842,11 @@ mod tests {
     #[test]
     fn the_first_round_sends_every_verb_and_the_next_none() {
         let mut a = fixture("fixtures/session-b.jsonl");
-        let r = a.round(&all(), 50, None).unwrap();
+        let r = a.round(&all(), 50, None, Palette::Dark).unwrap();
         assert_eq!(r.answers.len(), 14, "{:?}", r.errors);
         assert_eq!(r.answered.len(), 14);
         assert!(r.is_news());
-        let r = a.round(&all(), 50, None).unwrap();
+        let r = a.round(&all(), 50, None, Palette::Dark).unwrap();
         assert!(r.answers.is_empty(), "{:?}", keys(&r));
         assert_eq!(r.answered.len(), 14);
         assert!(!r.is_news());
@@ -846,35 +860,44 @@ mod tests {
     #[test]
     fn a_new_max_turns_sends_the_overview_alone() {
         let mut a = fixture("fixtures/session-b.jsonl");
-        a.round(&all(), 50, None).unwrap();
+        a.round(&all(), 50, None, Palette::Dark).unwrap();
         // Fixture B has more than three turns.
-        let r = a.round(&all(), 3, None).unwrap();
+        let r = a.round(&all(), 3, None, Palette::Dark).unwrap();
         assert_eq!(keys(&r), ["overview"]);
     }
 
     #[test]
     fn forget_and_keep_only_resend() {
         let mut a = fixture("fixtures/session-b.jsonl");
-        a.round(&all(), 50, None).unwrap();
+        a.round(&all(), 50, None, Palette::Dark).unwrap();
         a.forget(Some(&["coach".to_string()]));
-        assert_eq!(keys(&a.round(&all(), 50, None).unwrap()), ["coach"]);
+        assert_eq!(
+            keys(&a.round(&all(), 50, None, Palette::Dark).unwrap()),
+            ["coach"]
+        );
         a.keep_only(&["summary".to_string()]);
         let r = a
-            .round(&["summary".into(), "coach".into()], 50, None)
+            .round(&["summary".into(), "coach".into()], 50, None, Palette::Dark)
             .unwrap();
         assert_eq!(keys(&r), ["coach"]);
         a.forget(None);
-        assert_eq!(a.round(&all(), 50, None).unwrap().answers.len(), 14);
+        assert_eq!(
+            a.round(&all(), 50, None, Palette::Dark)
+                .unwrap()
+                .answers
+                .len(),
+            14
+        );
     }
 
     #[test]
     fn an_unknown_verb_is_an_error_not_a_panic() {
         let mut a = fixture("fixtures/session-b.jsonl");
-        let r = a.round(&["nope".into()], 50, None).unwrap();
+        let r = a.round(&["nope".into()], 50, None, Palette::Dark).unwrap();
         assert!(r.errors["nope"].as_str().unwrap().contains("no such verb"));
         assert!(r.answered.is_empty());
         assert!(r.is_news());
-        let r = a.round(&["nope".into()], 50, None).unwrap();
+        let r = a.round(&["nope".into()], 50, None, Palette::Dark).unwrap();
         assert!(r.errors.contains_key("nope"));
         assert!(!r.is_news(), "the same error again is no news");
     }
@@ -883,7 +906,8 @@ mod tests {
     fn answers_name_their_transcript() {
         let mut a = fixture("fixtures/session-b.jsonl");
         assert_eq!(a.transcript(), None);
-        a.round(&["summary".into()], 50, None).unwrap();
+        a.round(&["summary".into()], 50, None, Palette::Dark)
+            .unwrap();
         assert!(a
             .transcript()
             .unwrap()
@@ -904,6 +928,7 @@ mod tests {
                 columns: None,
                 cell: None,
                 frames: 0,
+                palette: Palette::Dark,
             }))
         );
         assert_eq!(
@@ -1120,7 +1145,9 @@ mod tests {
     #[test]
     fn a_drawn_round_moves_drawings_into_pictures_and_keeps_them_out_of_the_answer() {
         let mut a = fixture("fixtures/session-b.jsonl");
-        let r = a.round(&overview_only(), 20, Some((122, None, 0))).unwrap();
+        let r = a
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
+            .unwrap();
         assert!(
             !has_drawn(&r.answers["overview"]),
             "drawn left in the answer"
@@ -1136,9 +1163,15 @@ mod tests {
             assert_eq!(v["key"], k.as_str());
             assert!(v["cells"].is_string() && v.get("png").is_none(), "{k}");
         }
-        assert_eq!(r.drawn_for, Some(json!({"columns": 122, "cell": null})));
+        assert_eq!(
+            r.drawn_for,
+            Some(json!({"columns": 122, "cell": null, "palette": "dark"}))
+        );
         let m = r.to_message(1, 2);
-        assert_eq!(m["drawnFor"], json!({"columns": 122, "cell": null}));
+        assert_eq!(
+            m["drawnFor"],
+            json!({"columns": 122, "cell": null, "palette": "dark"})
+        );
         assert_eq!(m["pictures"].as_object().unwrap().len(), r.pictures.len());
         assert!(r.is_news());
     }
@@ -1146,8 +1179,12 @@ mod tests {
     #[test]
     fn only_changed_pictures_are_sent_and_a_gone_box_is_null() {
         let mut a = fixture("fixtures/session-b.jsonl");
-        let first = a.round(&overview_only(), 20, Some((122, None, 0))).unwrap();
-        let r = a.round(&overview_only(), 20, Some((122, None, 0))).unwrap();
+        let first = a
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
+            .unwrap();
+        let r = a
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
+            .unwrap();
         assert!(r.pictures.is_empty(), "{:?}", r.pictures.keys());
         assert!(!r.answers.contains_key("overview"));
         assert!(!r.is_news());
@@ -1157,13 +1194,17 @@ mod tests {
             .is_empty());
         // A box gone since: `null`, and forgotten.
         a.pictures_sent.insert("chart-gone".into(), "{}".into());
-        let r = a.round(&overview_only(), 20, Some((122, None, 0))).unwrap();
+        let r = a
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
+            .unwrap();
         assert_eq!(r.pictures.len(), 1, "{:?}", r.pictures.keys());
         assert_eq!(r.pictures["chart-gone"], Value::Null);
         // One drawing that changed is sent alone.
         let context = first.pictures["chart-context"].to_string();
         a.pictures_sent.insert("chart-context".into(), "{}".into());
-        let r = a.round(&overview_only(), 20, Some((122, None, 0))).unwrap();
+        let r = a
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
+            .unwrap();
         assert_eq!(r.pictures.keys().collect::<Vec<_>>(), ["chart-context"]);
         assert_eq!(r.pictures["chart-context"].to_string(), context);
     }
@@ -1172,36 +1213,105 @@ mod tests {
     fn a_new_width_or_cell_sends_every_picture_again() {
         let mut a = fixture("fixtures/session-b.jsonl");
         let n = a
-            .round(&overview_only(), 20, Some((122, None, 0)))
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
             .unwrap()
             .pictures
             .len();
-        let r = a.round(&overview_only(), 20, Some((123, None, 0))).unwrap();
-        assert_eq!(r.pictures.len(), n);
-        assert_eq!(r.drawn_for, Some(json!({"columns": 123, "cell": null})));
         let r = a
-            .round(&overview_only(), 20, Some((123, Some(CELL), 0)))
+            .round(&overview_only(), 20, Some((123, None, 0)), Palette::Dark)
+            .unwrap();
+        assert_eq!(r.pictures.len(), n);
+        assert_eq!(
+            r.drawn_for,
+            Some(json!({"columns": 123, "cell": null, "palette": "dark"}))
+        );
+        let r = a
+            .round(
+                &overview_only(),
+                20,
+                Some((123, Some(CELL), 0)),
+                Palette::Dark,
+            )
             .unwrap();
         assert_eq!(r.pictures.len(), n, "the cells-only boxes too");
         assert!(r.pictures.values().any(|v| v["png"].is_string()));
     }
 
     #[test]
+    fn a_new_palette_sends_every_picture_again() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        let draw = Some((122, None, 0));
+        let dark = a.round(&overview_only(), 20, draw, Palette::Dark).unwrap();
+        let light = a.round(&overview_only(), 20, draw, Palette::Light).unwrap();
+        assert_eq!(light.pictures.len(), dark.pictures.len());
+        assert_eq!(light.drawn_for.as_ref().unwrap()["palette"], "light");
+        for (key, d) in &light.pictures {
+            assert_eq!(d["palette"], "light", "{key}");
+            assert_ne!(d["cells"], dark.pictures[key]["cells"], "{key}");
+        }
+        let again = a.round(&overview_only(), 20, draw, Palette::Light).unwrap();
+        assert!(!again.is_news());
+    }
+
+    #[test]
+    fn a_new_palette_is_answered_at_once() {
+        let mut e = engine(fixture("fixtures/session-a.jsonl"));
+        for (columns, palette) in [
+            (Some(122), "dark"),
+            (Some(122), "light"),
+            // Without a width too: the overview's own cells follow it.
+            (None, "light"),
+            (None, "dark"),
+        ] {
+            let line = json!({"want": {"verbs": ["overview"], "maxTurns": 20, "busy": false,
+                "shown": true, "columns": columns, "palette": palette}});
+            e.control(parse_control(&line.to_string()).unwrap())
+                .unwrap();
+        }
+        let lines = sent(&e);
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[1]["drawnFor"]["palette"], "light");
+        assert!(lines[3]["answers"]["overview"].is_object());
+    }
+
+    #[test]
+    fn parse_control_reads_the_palette() {
+        let want = |palette: &str| {
+            let line = format!(
+                r#"{{"want":{{"verbs":[],"maxTurns":20,"busy":false,"shown":true{palette}}}}}"#
+            );
+            match parse_control(&line) {
+                Ok(Control::Want(w)) => Some(w.palette),
+                _ => None,
+            }
+        };
+        assert_eq!(want(r#","palette":"light""#), Some(Palette::Light));
+        assert_eq!(want(r#","palette":"dark""#), Some(Palette::Dark));
+        assert_eq!(want(""), Some(Palette::Dark), "a pane that says nothing");
+        assert_eq!(want(r#","palette":"blue""#), None);
+    }
+
+    #[test]
     fn fresh_overview_sends_every_picture_in_full() {
         let mut a = fixture("fixtures/session-b.jsonl");
         let n = a
-            .round(&overview_only(), 20, Some((122, None, 0)))
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
             .unwrap()
             .pictures
             .len();
         a.forget(Some(&["overview".to_string()]));
-        let r = a.round(&overview_only(), 20, Some((122, None, 0))).unwrap();
+        let r = a
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
+            .unwrap();
         assert_eq!(r.pictures.len(), n);
         assert!(r.answers.contains_key("overview"));
         // Not wanted, then wanted again: in full too.
         a.keep_only(&["summary".to_string()]);
-        a.round(&["summary".to_string()], 20, None).unwrap();
-        let r = a.round(&overview_only(), 20, Some((122, None, 0))).unwrap();
+        a.round(&["summary".to_string()], 20, None, Palette::Dark)
+            .unwrap();
+        let r = a
+            .round(&overview_only(), 20, Some((122, None, 0)), Palette::Dark)
+            .unwrap();
         assert_eq!(r.pictures.len(), n);
     }
 
@@ -1211,18 +1321,23 @@ mod tests {
         let draw = Some((122, None, 0));
         let mut both = overview_only();
         both.push("coach".to_string());
-        assert!(!a.round(&both, 20, draw).unwrap().pictures.is_empty());
+        assert!(!a
+            .round(&both, 20, draw, Palette::Dark)
+            .unwrap()
+            .pictures
+            .is_empty());
         // A snooze's poll asks the coach alone; the overview is still wanted.
         a.forget(Some(&["coach".to_string()]));
-        a.round(&["coach".to_string()], 20, draw).unwrap();
-        let r = a.round(&both, 20, draw).unwrap();
+        a.round(&["coach".to_string()], 20, draw, Palette::Dark)
+            .unwrap();
+        let r = a.round(&both, 20, draw, Palette::Dark).unwrap();
         assert!(r.pictures.is_empty(), "redrawn: {:?}", r.pictures.keys());
     }
 
     #[test]
     fn without_a_draw_a_round_has_no_pictures() {
         let mut a = fixture("fixtures/session-b.jsonl");
-        let r = a.round(&overview_only(), 20, None).unwrap();
+        let r = a.round(&overview_only(), 20, None, Palette::Dark).unwrap();
         assert!(r.pictures.is_empty() && r.drawn_for.is_none());
         let m = r.to_message(1, 0);
         assert!(m.get("pictures").is_none() && m.get("drawnFor").is_none());
@@ -1240,6 +1355,7 @@ mod tests {
                 columns: Some(columns),
                 cell: None,
                 frames: 0,
+                palette: Palette::Dark,
             })
         };
         e.control(want(122)).unwrap();
@@ -1260,6 +1376,7 @@ mod tests {
             max_turns: 20,
             chain_usd: None,
             fallback_cells: false,
+            palette: Palette::Dark,
         };
         let base = crate::overview::build_with(&state, &opts);
         let mut moved = base.clone();
@@ -1277,9 +1394,10 @@ mod tests {
             columns: Some(122),
             cell: None,
             frames: 4,
+            palette: Palette::Dark,
         };
         let (columns, cell, frames) = want.draw().unwrap();
-        let mut draw = PaneDraw::new(columns, cell, frames);
+        let mut draw = PaneDraw::new(columns, cell, frames, Palette::Dark);
         let mut a = fixture("fixtures/session-b.jsonl");
         let mut first = Round::default();
         let mut o = base.clone();

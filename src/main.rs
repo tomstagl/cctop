@@ -121,6 +121,10 @@ struct QueryArgs {
     /// ≥ 80, L1 at ≥ 40, L2 below; 80 when not given).
     #[arg(long, global = true, value_parser = clap::value_parser!(u16).range(1..=1024))]
     columns: Option<u16>,
+    /// The background the asker's charts sit on: the overview's cells are
+    /// drawn in the palette for it.
+    #[arg(long, global = true, default_value = "dark", value_parser = ["dark", "light"])]
+    palette: String,
 }
 
 #[derive(Subcommand, Debug, Clone)]
@@ -788,15 +792,20 @@ fn query(q: QueryArgs) {
         what => {
             let mut state = load_state_lines(&q.attach, q.lines);
             qy::take_advice(&mut state);
+            let palette = match q.palette.as_str() {
+                "light" => cctop::overview::Palette::Light,
+                _ => cctop::overview::Palette::Dark,
+            };
             let mut draw = q
                 .columns
-                .map(|c| cctop::pane_draw::PaneDraw::new(c, None, 0));
+                .map(|c| cctop::pane_draw::PaneDraw::new(c, None, 0, palette));
             match what {
                 QueryWhat::Round { verbs, max_turns } => {
                     let round = qy::answer_round_drawn(
                         &mut state,
                         verbs,
                         *max_turns as usize,
+                        palette,
                         draw.as_mut(),
                     );
                     // Not indented: the pane takes at most 4 MiB from a process.
@@ -812,7 +821,7 @@ fn query(q: QueryArgs) {
                 QueryWhat::Dashboard => qy::dashboard(&state),
                 QueryWhat::Overview { max_turns } => {
                     state.refresh_lineage();
-                    qy::overview_drawn(&state, *max_turns as usize, draw.as_mut())
+                    qy::overview_drawn(&state, *max_turns as usize, palette, draw.as_mut())
                 }
                 QueryWhat::Coach {
                     snooze,

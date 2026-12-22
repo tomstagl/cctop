@@ -11,7 +11,7 @@ import { imagePlan } from '../../plugin/hooks/charts';
 import { overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
 import { fixture } from './fixture';
 
-export type PinBox = { key: string; cols: number; rows: number; widest: number; cells_only: boolean; sha256: string };
+export type PinBox = { key: string; cols: number; rows: number; widest: number; cells_only: boolean; sha256: string; sha256_light: string };
 export type PinEntry = { fixture: string; columns: number; overview: number; boxes: PinBox[]; plan: Record<string, string[]> };
 export type Pin = { overviews: unknown[]; entries: PinEntry[] };
 
@@ -27,7 +27,7 @@ test('Rust gives every chart the box pictureJobs gives it, for every fixture and
   assert.ok(pin.entries.length >= 40);
   for (const e of pin.entries) {
     const got = jobsOf(e).map((job) => ({ key: job.key, cols: job.cols, rows: job.rows, widest: job.widest ?? job.cols, cells_only: job.cells }));
-    const want = e.boxes.map(({ sha256: _, ...rest }) => rest);
+    const want = e.boxes.map(({ sha256: _dark, sha256_light: _light, ...rest }) => rest);
     assert.deepEqual(got, want, `${e.fixture} at ${e.columns} columns`);
   }
 });

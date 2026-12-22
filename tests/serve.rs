@@ -805,7 +805,10 @@ fn the_engine_draws_what_query_round_columns_draws() {
     );
     want_drawn(&mut s, 122, Value::Null);
     let r = s.round(60.0);
-    assert_eq!(r["drawnFor"], json!({"columns": 122, "cell": null}));
+    assert_eq!(
+        r["drawnFor"],
+        json!({"columns": 122, "cell": null, "palette": "dark"})
+    );
     let overview = &r["answers"]["overview"];
     assert!(
         !overview.to_string().contains("\"drawn\""),

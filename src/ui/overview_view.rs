@@ -258,6 +258,7 @@ pub fn build(state: &State, width: u16) -> Overview {
             max_turns: max_turns(width),
             chain_usd: state.chain_usd(),
             fallback_cells: false,
+            palette: state.theme.palette(),
         },
     )
 }

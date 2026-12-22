@@ -7,7 +7,7 @@
 use serde::Serialize;
 
 pub use cctop_charts::{
-    Axis, Cell, ChartSpec, Forecast, Kind, Marker, Point, Role, Series, Threshold,
+    Axis, Cell, ChartSpec, Forecast, Kind, Marker, Palette, Point, Role, Series, Threshold,
 };
 
 use std::collections::BTreeMap;
@@ -99,8 +99,8 @@ pub struct Raster {
 }
 
 impl Raster {
-    /// `spec` drawn at `cols` × `rows`.
-    pub fn of(spec: &ChartSpec, cols: u16, rows: u16) -> Raster {
+    /// `spec` drawn at `cols` × `rows` in `palette`.
+    pub fn of(spec: &ChartSpec, cols: u16, rows: u16, palette: Palette) -> Raster {
         Raster {
             cols,
             rows,
@@ -108,16 +108,16 @@ impl Raster {
                 spec,
                 cols,
                 rows,
-                &cctop_charts::Theme::DARK,
+                cctop_charts::Theme::of(palette),
             )))
             .unwrap_or_default(),
         }
     }
 
     /// `spec` at its [`default_size`].
-    pub fn at_default(spec: &ChartSpec) -> Raster {
+    pub fn at_default(spec: &ChartSpec, palette: Palette) -> Raster {
         let (cols, rows) = default_size(spec);
-        Raster::of(spec, cols, rows)
+        Raster::of(spec, cols, rows, palette)
     }
 }
 
@@ -181,6 +181,8 @@ pub struct Options {
     /// Fill each chart's `fallback_cells` (what `cctop query overview`
     /// serves the pane); the TUI draws the cells itself and skips them.
     pub fallback_cells: bool,
+    /// The palette those cells are drawn in.
+    pub palette: Palette,
 }
 
 pub fn build(state: &State) -> Overview {
@@ -190,6 +192,7 @@ pub fn build(state: &State) -> Overview {
             max_turns: DEFAULT_MAX_TURNS,
             chain_usd: None,
             fallback_cells: true,
+            palette: Palette::Dark,
         },
     )
 }
@@ -212,8 +215,8 @@ pub fn build_with(state: &State, opts: &Options) -> Overview {
         tool_calls(state, &per_turn, label),
     ];
     for c in charts.iter_mut().filter(|_| opts.fallback_cells) {
-        c.fallback_cells = Raster::at_default(&c.spec);
-        c.bar_fallback_cells = c.bar.as_ref().map(Raster::at_default);
+        c.fallback_cells = Raster::at_default(&c.spec, opts.palette);
+        c.bar_fallback_cells = c.bar.as_ref().map(|b| Raster::at_default(b, opts.palette));
     }
     Overview {
         schema: 1,
@@ -1583,6 +1586,7 @@ mod tests {
                 max_turns: 40,
                 chain_usd: None,
                 fallback_cells: false,
+                palette: Palette::Dark,
             },
         );
         sane(&o);
@@ -1752,6 +1756,7 @@ mod tests {
                 max_turns: 1,
                 chain_usd: None,
                 fallback_cells: false,
+                palette: Palette::Dark,
             },
         );
         assert_eq!(chart(&o, "cache").label.as_deref(), Some("last 1 turn"));
@@ -1945,6 +1950,7 @@ mod tests {
                 max_turns: 50,
                 chain_usd: Some(99.0),
                 fallback_cells: false,
+                palette: Palette::Dark,
             },
         );
         let cache = chart(&o, "cache");

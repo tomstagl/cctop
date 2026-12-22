@@ -199,6 +199,41 @@ fn round_with_columns_answers_the_same_overview() {
     assert_eq!(round["answers"]["overview"], one);
 }
 
+/// #78: the palette is the drawings' alone; every word and number stays.
+#[test]
+fn palette_changes_the_cells_and_nothing_else() {
+    let args = ["overview", "--columns", "122", "--max-turns", TURNS_122];
+    let dark = query_at(&args);
+    let of = |p: &str| query_at(&[&args[..], &["--palette", p]].concat());
+    assert_eq!(of("dark"), dark);
+    let mut light = of("light");
+    let mut drawings = 0;
+    for (c, was) in light["charts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(dark["charts"].as_array().unwrap())
+    {
+        for field in ["fallback_cells", "bar_fallback_cells", "drawn", "bar_drawn"] {
+            if was.get(field).is_none() {
+                continue;
+            }
+            assert_ne!(c[field]["cells"], was[field]["cells"], "{field}");
+            c[field]["cells"] = was[field]["cells"].clone();
+            if field.ends_with("drawn") {
+                assert_eq!(c[field]["palette"], "light");
+                c[field]["palette"] = was[field]["palette"].clone();
+            }
+            drawings += 1;
+        }
+    }
+    assert!(drawings >= 12, "{drawings}");
+    assert_eq!(light, dark);
+    let round = query_at(&["round", "--verbs", "overview", "--palette", "light"]);
+    let alone = query_at(&["overview", "--palette", "light"]);
+    assert_eq!(round["answers"]["overview"], alone);
+}
+
 #[test]
 fn query_help_lists_columns() {
     let out = Command::new(env!("CARGO_BIN_EXE_cctop"))

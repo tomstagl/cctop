@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::overview::{Chart, ChartSpec, Overview, Raster};
+use crate::overview::{Chart, ChartSpec, Overview, Palette, Raster};
 use crate::ui::overview_view::{chart_size, countdown_width, dims, layout, COUNTDOWN, GUTTER};
 
 /// Below this many body columns every chart is one row of cells (the pane's `SPARKLINE`).
@@ -172,6 +172,9 @@ pub struct Drawn {
     pub key: String,
     pub cols: u16,
     pub rows: u16,
+    /// What it was drawn in: a pane on the other background draws it again.
+    #[serde(default)]
+    pub palette: Palette,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cells: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,7 +209,14 @@ fn same_shape(a: &ChartSpec, b: &ChartSpec) -> bool {
 /// (#80): every `y` and the y axis eased linearly, the rest of `after`; the
 /// last step is `after` itself, which is not among them. Empty when `n < 2`
 /// or the shapes differ ([`same_shape`]); `n` is at most [`MAX_FRAMES`].
-pub fn frames(before: &ChartSpec, after: &ChartSpec, cols: u16, rows: u16, n: u8) -> Vec<String> {
+pub fn frames(
+    before: &ChartSpec,
+    after: &ChartSpec,
+    cols: u16,
+    rows: u16,
+    n: u8,
+    palette: Palette,
+) -> Vec<String> {
     let n = n.min(MAX_FRAMES);
     if n < 2 || !same_shape(before, after) {
         return Vec::new();
@@ -222,7 +232,7 @@ pub fn frames(before: &ChartSpec, after: &ChartSpec, cols: u16, rows: u16, n: u8
                     p.y = ease(q.y, p.y, k);
                 }
             }
-            Raster::of(&s, cols, rows).cells
+            Raster::of(&s, cols, rows, palette).cells
         })
         .collect()
 }
@@ -239,13 +249,21 @@ struct Memo {
     drawn: Drawn,
 }
 
-/// `spec` drawn at `cols` × `rows`: a PNG at `png` pixels a cell (the
+/// `spec` drawn at `cols` × `rows` in `palette`: a PNG at `png` pixels a cell (the
 /// stronger compression, `encode_png_small`), else cells.
-fn drawn(key: &str, spec: &ChartSpec, cols: u16, rows: u16, png: Option<CellPx>) -> Drawn {
+fn drawn(
+    key: &str,
+    spec: &ChartSpec,
+    cols: u16,
+    rows: u16,
+    png: Option<CellPx>,
+    palette: Palette,
+) -> Drawn {
     let mut d = Drawn {
         key: key.to_string(),
         cols,
         rows,
+        palette,
         cells: None,
         png: None,
         cell: None,
@@ -254,12 +272,12 @@ fn drawn(key: &str, spec: &ChartSpec, cols: u16, rows: u16, png: Option<CellPx>)
     match png {
         Some(cell) => {
             let (w, h) = (cols as u32 * cell.w, rows as u32 * cell.h);
-            let rgba = cctop_charts::render_rgba(spec, w, h, &cctop_charts::Theme::DARK);
+            let rgba = cctop_charts::render_rgba(spec, w, h, cctop_charts::Theme::of(palette));
             let bytes = cctop_charts::encode_png_small(&rgba, w, h);
             d.png = Some(String::from_utf8(cctop_charts::base64(&bytes)).unwrap_or_default());
             d.cell = Some(cell);
         }
-        None => d.cells = Some(Raster::of(spec, cols, rows).cells),
+        None => d.cells = Some(Raster::of(spec, cols, rows, palette).cells),
     }
     d
 }
@@ -271,18 +289,21 @@ pub struct PaneDraw {
     columns: u16,
     cell: Option<CellPx>,
     frames: u8,
+    palette: Palette,
     memo: HashMap<String, Memo>,
     rendered: usize,
 }
 
 impl PaneDraw {
     /// For a pane `columns` wide; `cell` asks for pictures where the plan
-    /// lets them be (cells otherwise); `frames` for #80's in-between frames.
-    pub fn new(columns: u16, cell: Option<CellPx>, frames: u8) -> PaneDraw {
+    /// lets them be (cells otherwise); `frames` for #80's in-between frames;
+    /// `palette` for the background it sits on.
+    pub fn new(columns: u16, cell: Option<CellPx>, frames: u8, palette: Palette) -> PaneDraw {
         PaneDraw {
             columns,
             cell,
             frames,
+            palette,
             memo: HashMap::new(),
             rendered: 0,
         }
@@ -330,12 +351,12 @@ impl PaneDraw {
                 }
                 before => {
                     self.rendered += 1;
-                    let mut d = drawn(&b.key, spec, b.cols, b.rows, png);
+                    let mut d = drawn(&b.key, spec, b.cols, b.rows, png, self.palette);
                     // The motion of #80: cells that moved in a box that did not.
                     if let Some(m) = before.filter(|m| {
                         png.is_none() && m.png.is_none() && m.cols == b.cols && m.rows == b.rows
                     }) {
-                        d.frames = frames(&m.spec, spec, b.cols, b.rows, self.frames);
+                        d.frames = frames(&m.spec, spec, b.cols, b.rows, self.frames, self.palette);
                     }
                     Memo {
                         spec: spec.clone(),
@@ -377,6 +398,7 @@ mod tests {
                 max_turns: max_turns(columns),
                 chain_usd: None,
                 fallback_cells: false,
+                palette: Palette::Dark,
             },
         )
     }
@@ -448,7 +470,7 @@ mod tests {
     #[test]
     fn drawn_cells_are_render_cells_at_the_box() {
         let mut o = overview_at(122);
-        let mut d = PaneDraw::new(122, None, 0);
+        let mut d = PaneDraw::new(122, None, 0, Palette::Dark);
         d.draw(&mut o);
         let b = boxes(&o, 122);
         assert!(b.len() >= 6, "{b:?}");
@@ -464,7 +486,11 @@ mod tests {
             );
             assert_eq!(
                 drawn.cells.as_deref(),
-                Some(Raster::of(spec_of(&o, x), x.cols, x.rows).cells.as_str()),
+                Some(
+                    Raster::of(spec_of(&o, x), x.cols, x.rows, Palette::Dark)
+                        .cells
+                        .as_str()
+                ),
                 "{}",
                 x.key
             );
@@ -476,7 +502,7 @@ mod tests {
     fn an_unchanged_box_is_not_drawn_again() {
         let base = overview_at(122);
         let n = boxes(&base, 122).len();
-        let mut d = PaneDraw::new(122, None, 0);
+        let mut d = PaneDraw::new(122, None, 0, Palette::Dark);
         let mut o = base.clone();
         d.draw(&mut o);
         assert_eq!(d.rendered(), n);
@@ -493,6 +519,39 @@ mod tests {
         p[last].y += 1.0;
         d.draw(&mut o);
         assert_eq!(d.rendered(), 1);
+    }
+
+    /// #78: a pane on a light background gets the light cells and pictures.
+    #[test]
+    fn a_light_palette_draws_light_cells_and_pictures() {
+        let light = Palette::Light;
+        let mut o = overview_at(140);
+        PaneDraw::new(140, Some(CELL), 0, light).draw(&mut o);
+        let b = boxes(&o, 140);
+        let planned = plan(&b, Some(CELL));
+        assert!(!planned.is_empty() && planned.len() <= b.len());
+        for x in &b {
+            let c = &o.charts[x.chart];
+            let drawn = if x.bar { &c.bar_drawn } else { &c.drawn };
+            let drawn = drawn.as_ref().unwrap();
+            assert_eq!(drawn.palette, light, "{}", x.key);
+            let spec = spec_of(&o, x);
+            if let Some(png) = &drawn.png {
+                let (w, h) = (x.cols as u32 * CELL.w, x.rows as u32 * CELL.h);
+                let rgba = cctop_charts::render_rgba(spec, w, h, &cctop_charts::Theme::LIGHT);
+                let want = cctop_charts::encode_png_small(&rgba, w, h);
+                assert!(unbase64(png) == want, "{}", x.key);
+            }
+        }
+        PaneDraw::new(140, None, 0, light).draw(&mut o);
+        for x in &b {
+            let c = &o.charts[x.chart];
+            let drawn = if x.bar { &c.bar_drawn } else { &c.drawn };
+            let cells = drawn.as_ref().unwrap().cells.as_deref();
+            let of = |p| Raster::of(spec_of(&o, x), x.cols, x.rows, p).cells;
+            assert_eq!(cells, Some(of(light).as_str()), "{}", x.key);
+            assert_ne!(of(light), of(Palette::Dark), "{}", x.key);
+        }
     }
 
     /// The bytes of standard base64 (the crate encodes, the test decodes).
@@ -514,7 +573,7 @@ mod tests {
     #[test]
     fn a_planned_box_is_a_small_png_at_the_cell() {
         let mut o = overview_at(140);
-        let mut d = PaneDraw::new(140, Some(CELL), 0);
+        let mut d = PaneDraw::new(140, Some(CELL), 0, Palette::Dark);
         d.draw(&mut o);
         let b = boxes(&o, 140);
         let planned = plan(&b, Some(CELL));
@@ -571,7 +630,7 @@ mod tests {
     #[test]
     fn frames_ease_y_from_old_to_new() {
         let (before, after) = moved_context();
-        let f = frames(&before, &after, 98, 8, 4);
+        let f = frames(&before, &after, 98, 8, 4, Palette::Dark);
         assert_eq!(f.len(), 3);
         for (k, cells) in f.iter().enumerate() {
             let k = k + 1;
@@ -583,15 +642,19 @@ mod tests {
                     p.y = q.y + (p.y - q.y) * k as f64 / 4.0;
                 }
             }
-            assert_eq!(*cells, Raster::of(&s, 98, 8).cells, "frame {k}");
+            assert_eq!(
+                *cells,
+                Raster::of(&s, 98, 8, Palette::Dark).cells,
+                "frame {k}"
+            );
             assert_ne!(
                 *cells,
-                Raster::of(&after, 98, 8).cells,
+                Raster::of(&after, 98, 8, Palette::Dark).cells,
                 "frame {k} is the end"
             );
             assert_ne!(
                 *cells,
-                Raster::of(&before, 98, 8).cells,
+                Raster::of(&before, 98, 8, Palette::Dark).cells,
                 "frame {k} is the start"
             );
         }
@@ -605,13 +668,19 @@ mod tests {
             x: last.x + 1.0,
             ..last
         });
-        assert!(frames(&before, &after, 98, 8, 4).is_empty(), "a turn added");
+        assert!(
+            frames(&before, &after, 98, 8, 4, Palette::Dark).is_empty(),
+            "a turn added"
+        );
         let (before, mut after) = moved_context();
         after.kind = crate::overview::Kind::Bars;
-        assert!(frames(&before, &after, 98, 8, 4).is_empty(), "another kind");
+        assert!(
+            frames(&before, &after, 98, 8, 4, Palette::Dark).is_empty(),
+            "another kind"
+        );
         let (before, after) = moved_context();
         assert!(
-            frames(&before, &after, 98, 8, 1).is_empty(),
+            frames(&before, &after, 98, 8, 1, Palette::Dark).is_empty(),
             "one step is the end"
         );
     }
@@ -619,7 +688,7 @@ mod tests {
     #[test]
     fn frames_are_at_most_eight() {
         let (before, after) = moved_context();
-        assert_eq!(frames(&before, &after, 98, 8, 20).len(), 7);
+        assert_eq!(frames(&before, &after, 98, 8, 20, Palette::Dark).len(), 7);
     }
 
     #[test]
@@ -630,7 +699,7 @@ mod tests {
         let last = p.len() - 1;
         p[last].y *= 2.0;
         for (asked, want) in [(0u8, 0usize), (4, 3)] {
-            let mut d = PaneDraw::new(122, None, asked);
+            let mut d = PaneDraw::new(122, None, asked, Palette::Dark);
             d.draw(&mut base.clone());
             let mut o = moved.clone();
             d.draw(&mut o);
