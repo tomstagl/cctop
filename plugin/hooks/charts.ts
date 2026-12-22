@@ -45,8 +45,12 @@ const CELL_TERMINALS = ['Apple_Terminal', 'vscode'];
 
 const forced = (v: string | undefined): ChartsMode | null => (v === 'image' || v === 'cells' ? v : null);
 
-const isKitty = (env: ChartsEnv): boolean => env.kitty === true || env.term === 'xterm-kitty';
-const isGhostty = (env: ChartsEnv): boolean => env.termProgram === 'ghostty' || env.term === 'xterm-ghostty';
+// TERM is set by the terminal that runs, for its own children: it names that
+// terminal, also over SSH. KITTY_WINDOW_ID is inherited from a parent shell
+// (`zed .` from kitty), so it counts only where no TERM_PROGRAM names
+// another terminal; kitty sets no TERM_PROGRAM of its own.
+const pictureTerm = (env: ChartsEnv): boolean => env.term === 'xterm-kitty' || env.term === 'xterm-ghostty';
+const kittyByVariable = (env: ChartsEnv): boolean => env.kitty === true && (env.termProgram === undefined || env.termProgram === 'kitty');
 
 /**
  * An allowlist (#74): pictures only where the terminal is known to show
@@ -55,11 +59,12 @@ const isGhostty = (env: ChartsEnv): boolean => env.termProgram === 'ghostty' || 
  * passes on); zellij and screen, which pass the outer terminal's variables
  * on, are cells; tmux is cells unless kitty is outside (tmux rewrites
  * `TERM_PROGRAM`, so nothing else is recognised there), and there a denied
- * probe has the last word; then Terminal.app and VS Code, cells (their
- * `TERM_PROGRAM` names the terminal that runs, so a kitty variable or `TERM`
- * inherited from a parent shell, as in `code .` from kitty, does not beat
- * it); then kitty and Ghostty (by their variable or by `TERM`, which ssh
- * forwards), local iTerm2 while `itermPictures` is on, and everything else
+ * probe has the last word; then the terminal that runs, by what it sets for
+ * its own children: `TERM=xterm-kitty` or `xterm-ghostty` (also over SSH),
+ * pictures; Terminal.app and VS Code, cells; kitty's variable only where no
+ * `TERM_PROGRAM` names another terminal (it is inherited from a parent
+ * shell, as in `code .` or `zed .` from kitty); `TERM_PROGRAM=ghostty`,
+ * pictures; local iTerm2 while `itermPictures` is on; and everything else
  * cells, with nothing tried.
  */
 export function chartsChoice(env: ChartsEnv, probe: Probe, opts: { itermPictures?: boolean } = {}): ChartsChoice {
@@ -72,8 +77,9 @@ export function chartsChoice(env: ChartsEnv, probe: Probe, opts: { itermPictures
     if (env.kitty !== true) return { mode: 'cells', why: 'multiplexer' };
     return probe === 'denied' ? { mode: 'cells', why: 'probe' } : { mode: 'image', why: 'terminal' };
   }
+  if (pictureTerm(env)) return { mode: 'image', why: 'terminal' };
   if (env.termProgram !== undefined && CELL_TERMINALS.includes(env.termProgram)) return { mode: 'cells', why: 'terminal' };
-  if (isKitty(env) || isGhostty(env)) return { mode: 'image', why: 'terminal' };
+  if (kittyByVariable(env) || env.termProgram === 'ghostty') return { mode: 'image', why: 'terminal' };
   if (env.termProgram === 'iTerm.app') return { mode: (opts.itermPictures ?? ITERM_PICTURES) ? 'image' : 'cells', why: 'terminal' };
   return { mode: 'cells', why: 'unknown' };
 }

@@ -61,12 +61,19 @@ test('the allowlist: pictures only in kitty and Ghostty (and local iTerm2 until 
     ['Windows Terminal', { term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
     ['Terminal.app', { termProgram: 'Apple_Terminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
     ['VS Code', { termProgram: 'vscode', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
-    // TERM_PROGRAM names the terminal that runs; kitty's variable or TERM
-    // inherited from a parent shell (`code .` from kitty) does not beat it.
+    // TERM is set by the terminal that runs, for its own children (VS Code,
+    // Terminal.app, WezTerm, Zed and Warp set theirs), so it names that
+    // terminal; KITTY_WINDOW_ID and TERM_PROGRAM are inherited from a parent
+    // shell unless the terminal sets its own, so the kitty variable counts
+    // only where no TERM_PROGRAM says otherwise.
     ['VS Code started from kitty', { kitty: true, termProgram: 'vscode', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
     ['Terminal.app started from kitty', { kitty: true, termProgram: 'Apple_Terminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
-    ['VS Code with an inherited TERM=xterm-kitty', { termProgram: 'vscode', term: 'xterm-kitty' }, 'unknown', {}, 'cells', 'terminal'],
-    ['VS Code with an inherited TERM=xterm-ghostty', { termProgram: 'vscode', term: 'xterm-ghostty' }, 'unknown', {}, 'cells', 'terminal'],
+    ['WezTerm started from kitty', { kitty: true, termProgram: 'WezTerm', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
+    ['Zed started from kitty', { kitty: true, termProgram: 'zed', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
+    ['Warp started from kitty', { kitty: true, termProgram: 'WarpTerminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
+    ['kitty started from a Terminal.app shell', { kitty: true, termProgram: 'Apple_Terminal', term: 'xterm-kitty' }, 'unknown', {}, 'image', 'terminal'],
+    ['kitty started from a WezTerm shell', { kitty: true, termProgram: 'WezTerm', term: 'xterm-kitty' }, 'unknown', {}, 'image', 'terminal'],
+    ['kitty with TERM set to xterm-256color', { kitty: true, term: 'xterm-256color' }, 'unknown', {}, 'image', 'terminal'],
     ['Ghostty inside tmux', { termProgram: 'tmux', tmux: true, term: 'tmux-256color' }, 'unknown', {}, 'cells', 'multiplexer'],
     ['Ghostty inside a tmux that kept TERM_PROGRAM', { termProgram: 'ghostty', tmux: true }, 'unknown', {}, 'cells', 'multiplexer'],
     ['zellij in Ghostty', { zellij: true, termProgram: 'ghostty', term: 'xterm-ghostty' }, 'unknown', {}, 'cells', 'multiplexer'],

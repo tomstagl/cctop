@@ -68,8 +68,8 @@ for (const [path, heading] of READMES) {
     for (const name of named) {
       const env = CELL_NAMED[name]!;
       assert.equal(mode(env), 'cells', `${name} gets cells`);
-      // Terminal.app and VS Code say what they are: started from a kitty shell, the inherited variable changes nothing.
-      if (env.termProgram === 'Apple_Terminal' || env.termProgram === 'vscode') assert.equal(mode({ ...env, kitty: true }), 'cells', `${name} started from kitty gets cells`);
+      // A terminal that sets TERM_PROGRAM says what it is: started from a kitty shell, the inherited variable changes nothing.
+      if (env.termProgram !== undefined) assert.equal(mode({ ...env, kitty: true }), 'cells', `${name} started from kitty gets cells`);
       assert.equal(needsProbe({ env, probe: 'unknown', wasm: 'ok' }), false, `nothing is tried in ${name}`);
     }
     assert.match(text, /from the first frame/);
@@ -95,7 +95,7 @@ test('the PRD: US-006 decision order and FR-4 say what chartsChoice does', () =>
     '  1. `$.env.get("CCTOP_PANE_CHARTS")` = `image` | `cells`.',
     '  2. `[pane] charts` from `cctop query config`.',
     "  3. Multiplexers: `ZELLIJ` or `STY` set → cells (both pass the outer terminal's variables on). `TMUX` set → cells, unless `KITTY_WINDOW_ID` is set too → image.",
-    '  4. The terminal allowlist: Apple_Terminal or vscode → cells (`TERM_PROGRAM` names the terminal that runs, so it beats a kitty variable or `TERM` inherited from a parent shell, as in `code .` from kitty); kitty (`KITTY_WINDOW_ID`, or `TERM=xterm-kitty`) or Ghostty (`TERM_PROGRAM=ghostty`, or `TERM=xterm-ghostty`) → image; local iTerm2 (`TERM_PROGRAM=iTerm.app`) → image while `ITERM_PICTURES` is on. Unknown → cells; nothing is tried.',
+    '  4. The terminal allowlist, by what the terminal that runs sets for its children: `TERM=xterm-kitty` (kitty, also over SSH) or `TERM=xterm-ghostty` (Ghostty) → image; Apple_Terminal or vscode in `TERM_PROGRAM` → cells; `KITTY_WINDOW_ID` → image only where no `TERM_PROGRAM` names another terminal (a kitty variable inherited from a parent shell, as in `code .` or `zed .` from kitty, changes nothing); `TERM_PROGRAM=ghostty` → image; local iTerm2 (`TERM_PROGRAM=iTerm.app`) → image while `ITERM_PICTURES` is on. Unknown → cells; nothing is tried.',
     '  5. Inside tmux only, a 1-cell probe picture: a `{ deny }` naming the alt switches to cells.',
   ];
   for (const step of steps) assert.ok(us006.includes(`${step}\n`), `US-006 says: ${step}`);
@@ -113,8 +113,12 @@ test('the PRD: US-006 decision order and FR-4 say what chartsChoice does', () =>
   assert.deepEqual(why({ tmux: true }), { mode: 'cells', why: 'multiplexer' }, 'step 3, TMUX');
   assert.deepEqual(why({ tmux: true, kitty: true }), { mode: 'image', why: 'terminal' }, 'step 3, TMUX and KITTY_WINDOW_ID');
   for (const termProgram of ['Apple_Terminal', 'vscode']) {
-    assert.deepEqual(why({ termProgram, kitty: true, term: 'xterm-kitty' }), { mode: 'cells', why: 'terminal' }, `step 4, ${termProgram} beats kitty's variables`);
-    assert.deepEqual(why({ termProgram, term: 'xterm-ghostty' }), { mode: 'cells', why: 'terminal' }, `step 4, ${termProgram} beats TERM=xterm-ghostty`);
+    assert.deepEqual(why({ termProgram, kitty: true, term: 'xterm-256color' }), { mode: 'cells', why: 'terminal' }, `step 4, ${termProgram} beats an inherited KITTY_WINDOW_ID`);
+    assert.deepEqual(why({ termProgram, kitty: true, term: 'xterm-kitty' }), { mode: 'image', why: 'terminal' }, `step 4, TERM=xterm-kitty beats an inherited ${termProgram}`);
+    assert.deepEqual(why({ termProgram, term: 'xterm-ghostty' }), { mode: 'image', why: 'terminal' }, `step 4, TERM=xterm-ghostty beats an inherited ${termProgram}`);
+  }
+  for (const termProgram of ['WezTerm', 'zed', 'WarpTerminal']) {
+    assert.deepEqual(why({ termProgram, kitty: true, term: 'xterm-256color' }), { mode: 'cells', why: 'unknown' }, `step 4, ${termProgram} from kitty: the inherited variable changes nothing`);
   }
   assert.deepEqual(why({ kitty: true }), { mode: 'image', why: 'terminal' }, 'step 4, KITTY_WINDOW_ID');
   assert.deepEqual(why({ term: 'xterm-kitty' }), { mode: 'image', why: 'terminal' }, 'step 4, TERM=xterm-kitty');
