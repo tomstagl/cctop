@@ -326,6 +326,31 @@ session, `CCTOP_PANE_TRACE=1` on, every byte the pane writes counted.
   before #74 showed the same re-sends on iTerm2, and none in one kitty run
   whose renders bunched after the drag. That part is Claude Code's too.
 
+### 5.9 Colours, and what a plugin learns of the theme
+
+Read on Claude Code 2.1.354 in the harness, no login (#78): a probe plugin
+logged `$.config.list()` and drew 440 test colours.
+
+- **The theme row:** `$.config.list()` has a row `key: "theme"` with the
+  options `auto, dark, light, light-daltonized, dark-daltonized, light-ansi,
+  dark-ansi`. An unset theme reports `dark`; `auto` reports `"auto"`, never
+  what it resolved to, so a plugin cannot tell its side.
+- **A change:** `/theme` raises `config.set` with `key: "theme"`. Right after
+  `next(e)` the list still answers the old value; the result of `next(e)`
+  (`{ value: "light" }`) is the new one.
+- **`Raster` colours in truecolor** are kept to four bits a channel:
+  `round(v / 17) * 17`. `#5F87AF` arrives as `#6688AA`.
+- **`Raster` colours at 256** are the entry of the colour cube and the grey
+  ramp nearest to that rounded colour, the later of two as near (438 of 440;
+  the other two are near-neutral greys beside a tie).
+- **`Text` colours at 256** follow another formula, `round(v / 51)` a channel,
+  not rounded first: a swatch and its chart can land on two entries unless the
+  colour is chosen for both (`a_swatch_and_its_mark_share_a_256_entry` in
+  `crates/cctop-charts/src/theme.rs`).
+- **Which depth:** 256 for Terminal.app without `COLORTERM`, for a plain
+  `xterm-256color` and inside tmux; truecolor for iTerm2.
+- The eighth blocks `▁▂▃▄▅▆▇█▏▎▍▌▋▊▉` pass a `Raster` unchanged.
+
 ## 6. Config keys touched (`~/.claude.json` unless noted)
 
 | key | written by | read for |

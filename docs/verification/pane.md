@@ -771,7 +771,7 @@ hooks are off or before its module is accepted.
     docked 100 or more columns wide on the Overview; press cell 1 (or `1`).
     Expected: the context chart across the width, then spend beside cost
     per turn and the cache beside the tool calls, each chart smooth (a
-    picture, not half blocks) and sitting on whole cells: the axis labels,
+    picture, not cells) and sitting on whole cells: the axis labels,
     titles and verdicts line up with the picture's edges and no letter is
     inside a picture. `cctop pane status` prints `charts drawn as
     pictures (this terminal)`. While a turn runs, a chart that changes swaps in place
@@ -784,8 +784,8 @@ hooks are off or before its module is accepted.
     Setup: Terminal.app with SF Mono Regular 13 pt, character and line
     spacing 1, antialias on, bright-bold off; the pane docked on the
     Overview, body 1 open, as in item 47.
-    Expected: the same layout as item 47 with every chart in half blocks
-    (two pixels a row, POC 8's colours), the same labels and verdicts in
+    Expected: the same layout as item 47 with every chart in cells (eight
+    steps a row since #78), the same labels and verdicts in
     the same places; `cctop pane status` prints `charts drawn as cells
     (this terminal)`. Below 60 body columns each chart is one row of cells. The
     rows of each chart match what `cctop run` shows at the same width.
@@ -960,8 +960,8 @@ hooks are off or before its module is accepted.
     charts under the context chart stand side by side.
     Expected: the pane is never empty. Every chart is a smooth picture as
     long as the pane's body is at most 190 columns wide, also while the
-    session sits idle for ten minutes. In a wider one some may be half
-    blocks, and none changes between the two while nothing but values
+    session sits idle for ten minutes. In a wider one some may be cells,
+    and none changes between the two while nothing but values
     changes (a new turn or a new width may change one). Labels and values
     keep updating. No `cctop: render failed` line appears in the transcript.
     Claude Code version:
@@ -1161,6 +1161,49 @@ hooks are off or before its module is accepted.
     send per changed picture. A full redraw of the Overview cost Claude
     Code 0.072 s in cells and 0.073 s in pictures on the engine (0.237 s
     and 1.348 s before); figures in `docs/serve.md`.
+
+70. **Local iTerm2 draws cells, and pictures on request** (#78).
+    Setup: iTerm2 3.5+, not in tmux, `CCTOP_PANE_CHARTS` unset and no
+    `[pane] charts` in the config, a session of several turns with
+    `/cctop-pane` open on the Overview. Then the same with
+    `CCTOP_PANE_CHARTS=image`. Then `cctop run` beside it.
+    Expected: first cells: bars, areas and the countdown step in eighths of
+    a cell, with no seam or gap between the cells of one shape and none
+    between a full cell and the partial one on top of it; the checker (a
+    rebuild, a failed call, the reserve) and the stripes (a helper agent)
+    are told from a solid bar at a glance. `cctop pane status` says `charts
+    drawn as cells (this terminal)`. With the variable set, smooth pictures
+    in the same colours. `cctop run` draws the same cells in the same
+    colours.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness, not a
+    pass): `pictures --preset iterm-default` (`TERM_PROGRAM=iTerm.app`,
+    nothing else set): marker `cells`, `terminal`, 0 pictures on the wire;
+    `--preset iterm` (with the variable): marker `image`, `override`, 5
+    pictures at mount. Whether the font leaves seams is a person's check.
+
+71. **The charts on a light theme and in Terminal.app** (#78).
+    Setup: any terminal with the pane open on the Overview: `/theme`, a
+    light mode, then back to a dark one. Then `auto` on a light terminal.
+    Then Terminal.app: `echo $COLORTERM`, the pane, `cctop run`, and
+    `NO_COLOR=1 cctop run`; `cctop run` once with `default-light`.
+    Expected: the open pane's charts, key, view bar and context figure change
+    with the theme within a second, and stay readable on it. `auto` on a
+    light terminal shows the dark theme's colours (a known limit: Claude Code
+    says only `auto`). In Terminal.app the colours look right in the pane and
+    are the same in `cctop run`; note what `$COLORTERM` says. Under
+    `NO_COLOR` no colour at all, and every chart still reads: a rebuilt turn,
+    a turn without a call and a failed call have shapes of their own.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness, not a
+    pass): `scripts/pane_e2e.py theme`: in `dark` and `light`, at 256 colours
+    and in truecolor, every chart and key glyph has a colour of the palette
+    for that side; started with `auto` the pane is dark, and `/theme` to the
+    light mode turned the open pane light in under a second, with no wasm
+    call. `tests/tui_pty.rs`: `NO_COLOR` writes no colour and still draws
+    `█`, `▚` and `━`.
 
 ### Run notes (automated, 2026-09-14)
 
