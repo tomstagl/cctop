@@ -25,6 +25,17 @@ pub type Sink = Box<dyn FnMut(&Line, &mut State)>;
 /// costs a render that writes nothing, never a stale screen).
 pub type TickHook = Box<dyn FnMut(&mut State) -> bool>;
 
+/// What the clock can change on screen with no new data (#72's steps, the
+/// toast's expiry, the picker's ages): see [`App::frame_key`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameKey {
+    shown_ms: i64,
+    minute_ms: i64,
+    minutes: bool,
+    toast: Option<String>,
+    picker_s: Option<i64>,
+}
+
 pub const REFRESH_DEFAULT_MS: u64 = 250;
 pub const REFRESH_MIN_MS: u64 = 100;
 pub const REFRESH_MAX_MS: u64 = 2_000;
@@ -273,6 +284,21 @@ impl App {
         self.state.set_clock(now_ms());
         changed |= self.evaluate_alerts();
         changed
+    }
+
+    /// What the clock can change on screen with no new data: #72's steps
+    /// of the shown clock and the minute clock, the unit of ages, the
+    /// toast's expiry and the picker's ages. The loop draws when it moves.
+    pub fn frame_key(&self) -> FrameKey {
+        let s = &self.state;
+        FrameKey {
+            shown_ms: s.clock_ms(),
+            minute_ms: s.minute_ms(),
+            minutes: s.ages().minutes,
+            toast: s.toast_text().map(String::from),
+            // The picker prints ages from the wall clock, by the second.
+            picker_s: s.picker.is_some().then(|| s.now_ms.div_euclid(1000)),
+        }
     }
 
     /// Every tick hook, none skipped; true when any reported a change.
@@ -1670,16 +1696,94 @@ mod tests {
 
     #[test]
     fn evaluate_alerts_is_quiet_when_nothing_moves() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-a.jsonl");
-        let mut a = app();
-        crate::attach::attach_headless(
+        let mut a = attached("fixtures/session-a.jsonl", false);
+        assert!(a.state.lines_seen > 0);
+        let _ = a.evaluate_alerts();
+        assert!(!a.evaluate_alerts());
+    }
+
+    /// `fixture` attached headless, its session made live when `alive`.
+    fn attached(fixture: &str, alive: bool) -> App {
+        attached_at(fixture, usize::MAX, alive)
+    }
+
+    /// The first `lines` lines of `fixture`, attached headless.
+    fn attached_at(fixture: &str, lines: usize, alive: bool) -> App {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        let mut a = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        crate::attach::attach_headless_prefix(
             &mut a,
             &path,
             crate::ui::state::SessionInfo::from_fixture(&path),
+            lines,
         );
-        let _ = a.evaluate_alerts();
-        assert!(!a.evaluate_alerts());
+        a.state.session.alive = alive;
+        a
+    }
+
+    /// Fixture B at line 738, between turns (as in `tests/clock_steps.rs`),
+    /// two hours after that line: no turn runs and the cache is cold, so
+    /// the shown clock steps by the minute.
+    fn idle_b() -> (App, i64) {
+        let a = attached_at("fixtures/session-b.jsonl", 738, true);
+        let t0 = a.state.last_line_at_ms.unwrap() + 2 * 3_600_000;
+        (a, t0)
+    }
+
+    #[test]
+    fn an_idle_minute_has_one_frame_key() {
+        let (mut a, t0) = idle_b();
+        a.state.set_clock(t0 + 5_000);
+        let (key, frame) = (a.frame_key(), render_to_string(&a, 100, 40));
+        a.state.set_clock(t0 + 55_000);
+        assert_eq!(a.frame_key(), key);
+        assert_eq!(render_to_string(&a, 100, 40), frame);
+    }
+
+    #[test]
+    fn the_next_minute_moves_the_key() {
+        let (mut a, t0) = idle_b();
+        a.state.set_clock(t0 + 5_000);
+        let key = a.frame_key();
+        a.state.set_clock(t0 + 65_000);
+        assert_ne!(a.frame_key().shown_ms, key.shown_ms);
+    }
+
+    #[test]
+    fn a_toast_moves_the_key_when_it_expires() {
+        let (mut a, t0) = idle_b();
+        a.state.set_clock(t0);
+        a.state.set_toast("x");
+        a.state.set_clock(t0 + 1_000);
+        assert_eq!(a.frame_key().toast.as_deref(), Some("x"));
+        a.state.set_clock(t0 + 3_001);
+        assert_eq!(a.frame_key().toast, None);
+    }
+
+    #[test]
+    fn an_open_picker_moves_the_key_each_second() {
+        let (mut a, t0) = idle_b();
+        let t0 = t0 - t0.rem_euclid(1000); // on a whole second
+        a.state.picker = Some(Default::default());
+        a.state.set_clock(t0);
+        let key = a.frame_key();
+        a.state.set_clock(t0 + 400);
+        assert_eq!(a.frame_key(), key);
+        a.state.set_clock(t0 + 1_000);
+        assert_ne!(a.frame_key(), key);
+    }
+
+    #[test]
+    fn an_ended_session_has_one_key() {
+        let mut a = attached("fixtures/session-a.jsonl", false);
+        let now = a.state.last_line_at_ms.unwrap() + 3_600_000;
+        a.state.set_clock(now);
+        let key = a.frame_key();
+        a.state.set_clock(now + 600_000);
+        assert_eq!(a.frame_key(), key);
     }
 
     #[test]
