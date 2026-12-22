@@ -30,7 +30,7 @@ import {
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
-import { chartsDecision, drawPicture, imagePlan, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
+import { PROBE_KEY, PROBE_PNG, chartsDecision, drawPicture, imagePlan, needsProbe, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
@@ -122,7 +122,7 @@ let chartRenderer: ChartRenderer | null = null;
 // drawn again. `mounted` is what the last render drew under each key (a
 // blit needs the same kind and size mounted), `chartsTimer` the pending
 // refresh, `chartsBusy`/`chartsAgain` one refresh at a time with one more
-// after it, `probeTimer` the probe blit waiting for its Image to mount.
+// after it, `probeTimer` the probe blit waiting for the probe's Image to mount.
 let pictures = new Map<string, { hash: string; picture: Picture }>();
 let mounted = new Map<string, Picture>();
 let chartsTimer: Timer | null = null;
@@ -134,6 +134,8 @@ let probeTimer: Timer | null = null;
 let chartsQuery = false;
 // Probe blits sent this session that came back saying nothing of the terminal.
 let probeTries = 0;
+// Whether the last tree drew the probe's own 1-cell Image (PROBE_KEY).
+let probeMounted = false;
 const PROBE_TRIES = 5;
 // The query poller, built at session.start and run while the pane is open
 // and the binary is present.
@@ -586,18 +588,22 @@ function picturesForRender(): Pictures {
   };
 }
 
-// After a render that drew an Image while the terminal's answer is not known:
-// the probe blit (§5.3) once the Image is mounted, a moment after the tree.
+// Whether the pane still asks the terminal (inside tmux only, #74): its
+// 1-cell probe Image is drawn at the bottom of the docked pane while the
+// overview shows pictures, until the answer is in or PROBE_TRIES ran out.
+function probeShown(): boolean {
+  return model.charts !== null && needsProbe(model.charts) && probeTries < PROBE_TRIES && overviewShown(model);
+}
+
+// After a render that drew the probe's Image: the probe blit (§5.3) of the
+// same tiny source once it is mounted, a moment after the tree. A chart is
+// never sent twice for it.
 function probeAfterRender($: EngineInterface): void {
-  if (probeTimer !== null || probeTries >= PROBE_TRIES || model.charts === null || model.charts.probe !== 'unknown') return;
-  const first = [...mounted.entries()].find(([, p]) => p.kind === 'image');
-  if (first === undefined) return;
-  const [key, picture] = first;
-  if (picture.kind !== 'image') return;
+  if (probeTimer !== null || !probeMounted || !probeShown()) return;
   probeTimer = $.clock.after(PROBE_AFTER_MS, () => {
     probeTimer = null;
-    if (mounted.get(key) !== picture) return;
-    void probeCharts($, PANE_ID, key, picture.png);
+    if (!probeMounted || !probeShown()) return;
+    void probeCharts($, PANE_ID, PROBE_KEY, PROBE_PNG);
   });
 }
 
@@ -721,8 +727,8 @@ export function chartsRenderer(): ChartRenderer | null {
   return chartRenderer;
 }
 
-// The probe blit (§5.3): the first time a chart is drawn as an `Image`, the
-// same source is blitted once. A `deny` naming the alt means the terminal
+// The probe blit (§5.3): inside tmux, once the probe's own 1-cell `Image` is
+// mounted, its tiny source is blitted once. A `deny` naming the alt means the terminal
 // draws the alt, so the session is cells; `fix` (tmux's passthrough) goes to
 // the marker. A deny that says nothing of the terminal (not mounted yet, no
 // surface) leaves it unknown: a later render tries again, PROBE_TRIES times.
@@ -1543,6 +1549,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   }
   // Raster and Image are the terminal's: elsewhere body 1 draws blank boxes.
   const charts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender() } : undefined;
+  probeMounted = charts !== undefined && probeShown();
   return (
     <Box flexDirection="column">
       {viewBar($, el, columns)}
@@ -1559,6 +1566,11 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
           {verb}: {UNSUPPORTED}
         </Text>
       ))}
+      {charts && probeMounted && (
+        <Box>
+          <charts.el.Image key={PROBE_KEY} source={{ png: PROBE_PNG }} columns={1} rows={1} alt=" " />
+        </Box>
+      )}
     </Box>
   );
 }
@@ -1688,6 +1700,7 @@ export const register: Register = (on) => {
   chartsAgain = false;
   stopChartTimers();
   probeTries = 0;
+  probeMounted = false;
   chartsQuery = false;
 
   // The command is declared once the session is ready; session.start is

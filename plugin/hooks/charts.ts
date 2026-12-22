@@ -79,6 +79,12 @@ export function decideCharts(env: ChartsEnv, probe: Probe, opts: { itermPictures
   return chartsChoice(env, probe, opts).mode;
 }
 
+/** The probe's own `Image`: one cell at the bottom of the docked pane, never a chart. */
+export const PROBE_KEY = 'cctop-probe';
+
+/** A fully transparent 1 × 1 px PNG: what the probe draws and blits (92 bytes of base64). */
+export const PROBE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=';
+
 /** What `$.ui.blit` answered, as far as the probe reads it. */
 export type BlitAnswer = { deny?: string; fix?: string };
 

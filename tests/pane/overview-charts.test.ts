@@ -8,7 +8,7 @@ import { chartsRenderer, register } from '../../plugin/hooks/pane';
 import { initialModel, reduce } from '../../plugin/hooks/model';
 import { renderToText } from './render';
 import { fixture } from './fixture';
-import { IMAGE_MAX_CELLS, clipCells, drawPicture, fromBase64, imagePlan, toBase64, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture } from '../../plugin/hooks/charts';
+import { IMAGE_MAX_CELLS, PROBE_KEY, PROBE_PNG, clipCells, drawPicture, fromBase64, imagePlan, toBase64, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture } from '../../plugin/hooks/charts';
 import {
   PAIRS,
   SPARKLINE,
@@ -557,27 +557,54 @@ test('the pane draws only the charts whose spec changed, off the render hook, an
   assert.ok(!$.ui.logs.some((l) => l.includes('failed')), JSON.stringify($.ui.logs));
 });
 
-test('pictures in a picture terminal: Images, the first one probed once it is mounted', async () => {
+test('Ghostty: every chart mounted as an Image once, and no probe blit', async () => {
   const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' });
   await advance(1);
   await advance(1);
   const tree = await render();
-  const images = all(tree, 'Image');
-  assert.equal(images.length, pictureJobs(B(), 122).length);
-  assert.equal($.ui.blits.length, 0, 'the probe waits for the Image to mount');
-  await advance(200);
-  assert.equal($.ui.blits.length, 1, 'one probe blit');
-  const probe = $.ui.blits[0] as { key: string; source: { png: string } };
-  const first = images[0]!;
-  assert.equal(probe.key, first.props?.key, 'the first Image drawn');
-  assert.equal(probe.source.png, (first.props?.source as { png: string }).png);
+  assert.equal(all(tree, 'Image').length, pictureJobs(B(), 122).length);
+  assert.ok(!all(tree, 'Image').some((n) => n.props?.key === PROBE_KEY), 'no probe picture');
+  await advance(1000);
   await render();
-  await advance(400);
+  await advance(1000);
+  assert.equal($.ui.blits.length, 0, 'a known terminal is not asked: nothing is sent twice');
+});
+
+const KITTY_TMUX = { KITTY_WINDOW_ID: '1', TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux-1/default,1,0' };
+
+test('kitty in tmux: the probe is a 1-cell picture, never a chart', async () => {
+  const { $, advance, render } = await bootPane(KITTY_TMUX);
+  await advance(1);
+  await advance(1);
+  const tree = await render();
+  const probe = all(tree, 'Image').filter((n) => n.props?.key === PROBE_KEY);
+  assert.equal(probe.length, 1, 'one probe picture');
+  assert.deepEqual([probe[0]!.props?.columns, probe[0]!.props?.rows], [1, 1]);
+  assert.equal((probe[0]!.props?.source as { png: string }).png, PROBE_PNG);
+  assert.ok(PROBE_PNG.length < 120, String(PROBE_PNG.length));
+  assert.equal(all(tree, 'Image').length, pictureJobs(B(), 122).length + 1, 'the charts are pictures too');
+  assert.equal($.ui.blits.length, 0, 'the probe waits for its Image to mount');
+  await advance(200);
+  assert.deepEqual($.ui.blits, [{ requestId: 'cctop', key: PROBE_KEY, source: { png: PROBE_PNG } }]);
+  const after = await render();
+  assert.ok(!all(after, 'Image').some((n) => n.props?.key === PROBE_KEY), 'answered: the probe row is gone');
+  await advance(2000);
+  await render();
+  await advance(2000);
   assert.equal($.ui.blits.length, 1, 'probed once');
 });
 
+test('PROBE_PNG is a valid 1×1 PNG', () => {
+  const bytes = fromBase64(PROBE_PNG);
+  assert.ok(bytes !== null);
+  assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  assert.equal(String.fromCharCode(...bytes.subarray(12, 16)), 'IHDR');
+  assert.deepEqual([view.getUint32(16), view.getUint32(20)], [1, 1]);
+});
+
 test('a denied probe turns the session to cells: every picture drawn again as a Raster', async () => {
-  const { $, advance, render } = await bootPane({ KITTY_WINDOW_ID: '1', TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux-1/default,1,0' });
+  const { $, advance, render } = await bootPane(KITTY_TMUX);
   await advance(1);
   await advance(1);
   await render();
@@ -648,10 +675,10 @@ test('an update with the same boxes keeps every chart what it was, and swaps it 
 });
 
 test('a denied probe at a wide pane: all cells, and the charts that were cells are not drawn again', async () => {
-  const { $, advance, render } = await bootPane({ KITTY_WINDOW_ID: '1', TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux-1/default,1,0' }, CROWDED, 'overview', crowded());
+  const { $, advance, render } = await bootPane(KITTY_TMUX, CROWDED, 'overview', crowded());
   await advance(1);
   await advance(1);
-  const images = all(await render(), 'Image').length;
+  const images = all(await render(), 'Image').filter((n) => n.props?.key !== PROBE_KEY).length;
   const renders = chartsRenderer()!.renders;
   assert.ok(images > 0 && images < pictureJobs(overviewOf(crowded())!, CROWDED).length, String(images));
   Object.assign($.ui.blitAnswer, { deny: 'the Image draws its alt', fix: 'tmux-passthrough' });
@@ -691,18 +718,21 @@ test('a turn number pressed in the pane shows that turn\'s readout', async () =>
 });
 
 test('a probe denied for a reason that is not the alt keeps pictures and tries again on a later render', async () => {
-  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' });
+  const { $, advance, render } = await bootPane(KITTY_TMUX);
   await advance(1);
   await advance(1);
   await render();
   Object.assign($.ui.blitAnswer, { deny: 'nothing of this plugin is mounted there' });
   await advance(200);
   assert.equal($.ui.blits.length, 1);
+  assert.equal(($.ui.blits[0] as { key: string }).key, PROBE_KEY);
   let tree = await render();
   assert.ok(all(tree, 'Image').length > 0, 'still pictures');
+  assert.ok(all(tree, 'Image').some((n) => n.props?.key === PROBE_KEY), 'still asking');
   delete ($.ui.blitAnswer as { deny?: string }).deny;
   await advance(200);
   assert.equal($.ui.blits.length, 2, 'probed again after the next render');
+  assert.equal(($.ui.blits[1] as { key: string }).key, PROBE_KEY);
   tree = await render();
   await advance(400);
   assert.equal($.ui.blits.length, 2, 'the answer is in: no more probes');
