@@ -15,7 +15,8 @@ mod palette;
 mod raster;
 mod spec;
 mod theme;
-#[cfg(target_arch = "wasm32")]
+// The exports are wasm32 only; the drawing behind them is tested on the host too.
+#[cfg(any(target_arch = "wasm32", test))]
 mod wasm;
 pub use raster::encode_cells;
 

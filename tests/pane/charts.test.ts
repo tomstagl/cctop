@@ -279,14 +279,22 @@ async function realModule(): Promise<WebAssembly.Module> {
 
 test('the wrapper draws every chart kind as a PNG and as Raster cells through the real wasm', async () => {
   const renderer = await instantiateCharts(await realModule());
+  const ihdr = (png: string): [number, number] => {
+    const b = Buffer.from(png, 'base64');
+    const v = new DataView(b.buffer, b.byteOffset);
+    return [v.getUint32(16), v.getUint32(20)];
+  };
   for (const f of poc) {
-    const png = renderer.png(f.spec, f.cols, f.rows, 1);
+    const png = renderer.png(f.spec, f.cols, f.rows, DEFAULT_CELL);
     assert.ok(png !== null, `${f.name}: png`);
     assert.deepEqual([...Buffer.from(png, 'base64').slice(0, 4)], [0x89, 0x50, 0x4e, 0x47], f.name);
+    assert.deepEqual(ihdr(png), [f.cols * 16, f.rows * 32], `${f.name}: 16 × 32 px a cell`);
+    const narrow = renderer.png(f.spec, f.cols, f.rows, { w: 14, h: 32 });
+    assert.deepEqual(narrow === null ? null : ihdr(narrow), [f.cols * 14, f.rows * 32], `${f.name}: 14 × 32 px a cell`);
     const cells = renderer.cells(f.spec, f.cols, f.rows);
     assert.equal(cells?.length, f.cols * f.rows * 16, `${f.name}: cells`);
   }
-  assert.equal(renderer.png({ kind: 'not-a-chart' }, 10, 2, 1), null, 'an unknown kind is refused, not thrown');
+  assert.equal(renderer.png({ kind: 'not-a-chart' }, 10, 2, DEFAULT_CELL), null, 'an unknown kind is refused, not thrown');
 });
 
 const FALLBACK = { cols: 3, rows: 1, cells: 'AAAA' };

@@ -140,6 +140,8 @@ export function chartsMarker(info: ChartsInfo): Record<string, string> {
 // The wasm: `alloc(len) -> ptr`, `free(ptr, len)`, `render(kind, specPtr,
 // specLen, cols, rows, scale, mode) -> ptr` to `[u32 LE len][bytes]`, the
 // caller freeing `4 + len`. Mode 0 is a PNG, mode 1 the Raster `cells` prop.
+// `render_cell_px(kind, specPtr, specLen, cols, rows, cellW, cellH, mode)`
+// is `render` with the cell's pixels given: the pane's PNGs go through it.
 
 /** Chart kinds in the index order `render` takes: the names `spec.kind` carries. */
 export const CHART_KINDS = ['area_forecast', 'cumulative_forecast', 'bars', 'pills', 'heat', 'stacked_bar', 'progress'] as const;
@@ -149,6 +151,7 @@ type Exports = {
   alloc(len: number): number;
   free(ptr: number, len: number): void;
   render(kind: number, ptr: number, len: number, cols: number, rows: number, scale: number, mode: number): number;
+  render_cell_px(kind: number, ptr: number, len: number, cols: number, rows: number, cellW: number, cellH: number, mode: number): number;
 };
 
 // The runtime's built-ins, each looked up at the call: plugin code runs
@@ -201,8 +204,8 @@ function latin1(bytes: Uint8Array): string {
 export type ChartRenderer = {
   /** How many times `render` was called into the wasm: one per picture drawn. */
   readonly renders: number;
-  /** A PNG as base64, `cols * 8 * scale` by `rows * 16 * scale` pixels. */
-  png(spec: { kind: string }, cols: number, rows: number, scale: number): string | null;
+  /** A PNG as base64, `cols * cell.w` by `rows * cell.h` pixels. */
+  png(spec: { kind: string }, cols: number, rows: number, cell: CellPx): string | null;
   /** The Raster `cells` prop: base64 of u32 triplets. */
   cells(spec: { kind: string }, cols: number, rows: number): string | null;
 };
@@ -214,11 +217,13 @@ const encoder = (): { encode(s: string): Uint8Array } =>
 export async function instantiateCharts(module: WebAssembly.Module): Promise<ChartRenderer> {
   const instance = await WebAssembly.instantiate(module, {});
   const ex = instance.exports as unknown as Exports;
-  for (const name of ['memory', 'alloc', 'free', 'render'] as const) {
+  for (const name of ['memory', 'alloc', 'free', 'render', 'render_cell_px'] as const) {
     if (ex[name] === undefined) throw new Error(`charts.wasm has no export \`${name}\``);
   }
   let renders = 0;
-  const call = (spec: { kind: string }, cols: number, rows: number, scale: number, mode: number): Uint8Array | null => {
+  // One wasm call: `draw` gets the spec's pointer and length, the result is
+  // `[u32 LE len][bytes]`, both freed here.
+  const call = (spec: { kind: string }, draw: (kind: number, ptr: number, len: number) => number): Uint8Array | null => {
     const kind = (CHART_KINDS as readonly string[]).indexOf(spec.kind);
     if (kind < 0) return null;
     renders += 1;
@@ -227,7 +232,7 @@ export async function instantiateCharts(module: WebAssembly.Module): Promise<Cha
     new Uint8Array(ex.memory.buffer, sp, json.length).set(json);
     let out = 0;
     try {
-      out = ex.render(kind, sp, json.length, cols, rows, scale, mode);
+      out = draw(kind, sp, json.length);
     } finally {
       ex.free(sp, json.length);
     }
@@ -240,12 +245,12 @@ export async function instantiateCharts(module: WebAssembly.Module): Promise<Cha
     get renders() {
       return renders;
     },
-    png: (spec, cols, rows, scale) => {
-      const bytes = call(spec, cols, rows, scale, 0);
+    png: (spec, cols, rows, cell) => {
+      const bytes = call(spec, (kind, sp, len) => ex.render_cell_px(kind, sp, len, cols, rows, cell.w, cell.h, 0));
       return bytes === null ? null : toBase64(bytes);
     },
     cells: (spec, cols, rows) => {
-      const bytes = call(spec, cols, rows, 1, 1);
+      const bytes = call(spec, (kind, sp, len) => ex.render(kind, sp, len, cols, rows, 1, 1));
       return bytes === null ? null : latin1(bytes);
     },
   };
@@ -370,7 +375,7 @@ export function imagePlan(jobs: readonly PictureJob[], mode: ChartsMode): Readon
  */
 export function drawPicture(renderer: ChartRenderer | null, job: PictureJob, mode: ChartsMode): Picture | null {
   if (mode === 'image' && renderer !== null && fitsImage(job)) {
-    const png = renderer.png(job.spec, job.cols, job.rows, PNG_SCALE);
+    const png = renderer.png(job.spec, job.cols, job.rows, DEFAULT_CELL);
     if (png !== null) return { kind: 'image', png, cols: job.cols, rows: job.rows };
   }
   const cells = renderer?.cells(job.spec, job.cols, job.rows) ?? null;
