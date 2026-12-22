@@ -543,6 +543,8 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     if (!overviewShown(model)) return;
     // The cell's pixels first: every picture of this pass is drawn at them.
     const cell = await readCellPixels($);
+    // A resize began while the pixels were read: the settle draws, once.
+    if (resizeTimer !== null) return;
     const o = overviewOf(model.query.overview);
     const columns = model.bodyColumns;
     if (!overviewShown(model) || o === null || columns === null) return;

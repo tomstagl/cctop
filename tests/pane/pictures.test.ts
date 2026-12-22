@@ -319,6 +319,32 @@ test('a data change during a resize waits for the settle and is drawn with it', 
   assert.deepEqual([spend.props?.columns, spend.props?.rows], [job.cols, job.rows]);
 });
 
+test('a refresh already past its first step when a resize starts draws nothing: the settle draws once', async () => {
+  const { $, surface, advance, render } = await bootPane();
+  await render();
+  await advance(400);
+  const wasm = chartsRenderer()!;
+  $.process.script[OVERVIEW_ARGV(99)] = ok(JSON.stringify(nudged(5)));
+  // A data change starts a refresh, held where it reads the cell's pixels.
+  let release!: () => void;
+  $.state.hold = new Promise<void>((resolve) => (release = resolve));
+  const gets = $.state.gets.length;
+  await answer($, advance, nudged(5));
+  assert.ok($.state.gets.length > gets, 'the refresh is in flight');
+  const renders = wasm.renders;
+  // The drag starts, then the held read answers.
+  surface.bodyColumns = 99;
+  await render();
+  $.state.hold = null;
+  release();
+  await advance(RESIZE_SETTLE_MS - 10);
+  assert.equal(wasm.renders, renders, 'the refresh in flight draws nothing while the size moves');
+  await advance(20);
+  await advance(300);
+  const want = new Set([...moved(B(), 122, 99).map((j) => j.key), 'chart-spend', 'chart-cost_per_turn']);
+  assert.equal(wasm.renders, renders + want.size, 'one pass, after the settle, the change in it');
+});
+
 test('a render at the same width starts no settle', async () => {
   const { $, advance, render } = await bootPane();
   await render();

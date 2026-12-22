@@ -254,8 +254,8 @@ export type FakeExtras = {
   agent: { scripted: ScriptedAgentLimits; live: AgentInfo[] };
   command: { registered: CommandSpec[] };
   env: { values: Record<string, string> };
-  /** `$.state.get`: what it answers by `plugin/key` (unset is `undefined` at version 0), whether it rejects, and every `plugin/key` read. */
-  state: { values: Map<string, unknown>; fail: boolean; gets: string[] };
+  /** `$.state.get`: what it answers by `plugin/key` (unset is `undefined` at version 0), whether it rejects, every `plugin/key` read, and a gate every read waits on while set. */
+  state: { values: Map<string, unknown>; fail: boolean; gets: string[]; hold: Promise<void> | null };
 };
 
 export type FakeEngine = EngineInterface & FakeExtras;
@@ -569,8 +569,10 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
       values: stateValues,
       fail: false,
       gets: stateGets,
+      hold: null,
       get: (async (ref: { plugin: string; key: string }) => {
         stateGets.push(`${ref.plugin}/${ref.key}`);
+        if (engine.state.hold !== null) await engine.state.hold;
         if (engine.state.fail) throw new Error('fakeEngine: state.get failed');
         return { value: stateValues.get(`${ref.plugin}/${ref.key}`), version: 0 };
       }) as unknown as EngineInterface['state']['get'],
