@@ -227,13 +227,12 @@ fn exits_when_stdin_closes() {
 
 #[test]
 fn exits_when_stdout_breaks() {
-    use std::os::unix::process::ExitStatusExt;
     let home = Home::new("stdout");
     let mut c = home.cctop("");
     c.args(["serve", "--session", &path(&fixture("session-b.jsonl"))])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = c.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
@@ -249,10 +248,10 @@ fn exits_when_stdout_breaks() {
         lines: std::sync::mpsc::channel().1,
     };
     let status = s.ended(5.0).expect("it ended");
-    assert!(
-        status.success() || status.signal() == Some(libc::SIGPIPE),
-        "{status:?}"
-    );
+    // Fresh review of #76: an exit like every other, not death by SIGPIPE
+    // with nothing on stderr (docs/serve.md).
+    assert!(status.success(), "{status:?}");
+    assert!(s.stderr().contains("stdout broken"), "{}", s.stderr());
 }
 
 /// Kills the pid it holds at the end, when it is still there (the test started it).
@@ -489,6 +488,28 @@ fn the_lease_ends_a_silent_engine() {
     );
 }
 
+/// Fresh review of #76: the lease is judged from the end of a computation,
+/// not its start: leases sent while a long first round ran keep the engine.
+#[test]
+fn leases_sent_during_a_long_round_keep_the_engine() {
+    let home = Home::new("lease-long");
+    let session = path(&fixture("session-w.jsonl"));
+    let mut s = home.serve_with(&session, &[("CCTOP_SERVE_LEASE_MS", "150")]);
+    s.hello();
+    s.want(&VERBS, None, false, true);
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(40));
+        s.send(json!({"lease": true}));
+        assert!(
+            s.child.try_wait().unwrap().is_none(),
+            "ended at {:?}: {}",
+            t.elapsed(),
+            s.stderr()
+        );
+    }
+}
+
 fn fixtures() -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(fixture(""))
         .unwrap()
@@ -504,8 +525,13 @@ fn fixtures() -> Vec<PathBuf> {
 impl Home {
     /// What `cctop query <args>` prints for `session`, parsed.
     fn query(&self, args: &[&str], session: &str) -> Value {
+        self.query_with(args, session, &[])
+    }
+
+    fn query_with(&self, args: &[&str], session: &str, env: &[(&str, &str)]) -> Value {
         let out = self
             .cctop(session)
+            .envs(env.iter().copied())
             .arg("query")
             .args(args)
             .args(["--session", session])
@@ -525,7 +551,16 @@ fn every_verb_answers_what_cctop_query_prints_on_every_fixture() {
     let home = Home::new("equal");
     for file in fixtures() {
         let session = path(&file);
-        let mut s = home.serve(&session);
+        // One clock for both (fresh review of #76): read a moment apart, a
+        // value that moves by the minute could differ at its turn. A
+        // fixture's own `.now` wins (Home::cctop).
+        let has_now = file.with_extension("now").exists();
+        let env: &[(&str, &str)] = if has_now {
+            &[]
+        } else {
+            &[("CCTOP_FAKE_NOW", "1798761600000")]
+        };
+        let mut s = home.serve_with(&session, env);
         s.hello();
         s.want(&VERBS, None, false, true);
         let r = s.round(60.0);
@@ -533,18 +568,18 @@ fn every_verb_answers_what_cctop_query_prints_on_every_fixture() {
         for verb in VERBS {
             assert_eq!(
                 r["answers"][verb],
-                home.query(&[verb], &session),
+                home.query_with(&[verb], &session, env),
                 "{verb} of {session}"
             );
         }
         drop(s);
-        let mut s = home.serve(&session);
+        let mut s = home.serve_with(&session, env);
         s.hello();
         s.want(&VERBS, Some(12), false, true);
         let r = s.round(60.0);
         assert_eq!(
             r["answers"]["overview"],
-            home.query(&["overview", "--max-turns", "12"], &session),
+            home.query_with(&["overview", "--max-turns", "12"], &session, env),
             "overview at 12 turns of {session}"
         );
     }

@@ -171,8 +171,14 @@ impl Schedule {
     }
 
     pub fn computed(&mut self, started: Duration, took: Duration) {
+        // The first is the full load: the rounds after it read on, and
+        // only they say what one costs (#73's rule).
+        self.last_took = if self.last_start.is_some() {
+            took
+        } else {
+            Duration::ZERO
+        };
         self.last_start = Some(started);
-        self.last_took = took;
     }
 
     pub fn sent(&mut self, at: Duration) {
@@ -360,6 +366,15 @@ fn parent_pid() -> i32 {
 }
 
 /// A file's length and change time, to tell that it grew.
+/// What the engine counts as read after a round: the stamp before it when
+/// there is one, so lines appended during the round still count as growth.
+fn seen_after(
+    before: Option<(u64, std::time::SystemTime)>,
+    after: Option<(u64, std::time::SystemTime)>,
+) -> Option<(u64, std::time::SystemTime)> {
+    before.or(after)
+}
+
 fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.len(), m.modified().ok()?))
@@ -406,7 +421,7 @@ impl<W: std::io::Write> Engine<W> {
         let result = self.answers.round(verbs, self.max_turns());
         let took = self.now().saturating_sub(start);
         self.schedule.computed(start, took);
-        self.seen = self.answers.transcript().and_then(stamp).or(seen);
+        self.seen = seen_after(seen, self.answers.transcript().and_then(stamp));
         self.seq += 1;
         let took_ms = took.as_millis() as u64;
         match result {
@@ -548,8 +563,11 @@ pub fn run<W: std::io::Write>(
                 return Exit::StdinClosed
             }
             Ok(control) => {
+                let step = engine.control(control);
+                // From the end of what it computed: leases sent meanwhile
+                // wait in the channel.
                 last_input = engine.now();
-                engine.control(control)
+                step
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(()),
         };
@@ -734,9 +752,37 @@ mod tests {
         assert!(sc.due(s(1.0), true));
     }
 
+    /// Fresh review of #76: the first computation is the full load; its
+    /// length says nothing of the incremental ones after it, so the next
+    /// change after an open waits the least gap, not 4 x the load.
+    #[test]
+    fn the_cold_first_load_does_not_stretch_the_gap() {
+        let mut sc = Schedule::new();
+        sc.computed(Duration::ZERO, s(1.1));
+        assert_eq!(sc.gap(), ms(MIN_GAP_MS));
+        assert!(sc.due(s(1.0), true));
+        sc.computed(s(1.0), s(0.5));
+        assert_eq!(sc.gap(), s(2.0), "the next ones do");
+    }
+
+    /// Fresh review of #76: lines appended while a round runs (after its
+    /// read, before the stamp after it) count as growth.
+    #[test]
+    fn growth_during_a_computation_is_still_growth() {
+        let before = Some((10, std::time::SystemTime::UNIX_EPOCH));
+        let after = Some((20, std::time::SystemTime::UNIX_EPOCH));
+        assert_eq!(seen_after(before, after), before);
+        assert_eq!(
+            seen_after(None, after),
+            after,
+            "the first load has only the after"
+        );
+    }
+
     #[test]
     fn a_slow_computation_stretches_the_gap_to_at_most_a_minute() {
         let mut sc = Schedule::new();
+        sc.computed(Duration::ZERO, ms(50));
         sc.computed(Duration::ZERO, s(3.0));
         assert_eq!(sc.gap(), s(12.0));
         sc.computed(Duration::ZERO, s(20.0));

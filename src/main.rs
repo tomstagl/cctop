@@ -756,6 +756,12 @@ fn serve(a: ServeArgs) {
         session: Some(a.session),
         ..Default::default()
     };
+    // A broken stdout is an exit like the others (a write error, one line
+    // on stderr), not death by SIGPIPE, which main restores for `query`.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     let stdin = std::io::BufReader::new(std::io::stdin());
     let exit = cctop::serve::run(target, stdin, std::io::stdout().lock());
     eprintln!("cctop serve: {}", exit.reason());
