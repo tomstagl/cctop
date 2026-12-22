@@ -319,7 +319,16 @@ export type PictureJob = {
   cells: boolean;
   /** The query's cells at the spec's default size: what is drawn when the wasm is not there. */
   fallback?: RasterCells;
+  /** The chart as `cctop` drew it (`query --columns`, the engine's pictures, #77): taken without a wasm call when it is for this box. */
+  native?: Drawn;
 };
+
+/**
+ * A chart `cctop` drew at the pane's box (#77): `cells` for a Raster, or a
+ * `png` at `cell` pixels a cell for an Image; `frames` are the in-between
+ * cells for #80, which the pane does not draw yet.
+ */
+export type Drawn = { key: string; cols: number; rows: number; cells?: string; png?: string; cell?: CellPx; frames?: string[] };
 
 /** PNGs are drawn at twice an assumed 8 × 16 px cell (spec §3). */
 export const PNG_SCALE = 2;
@@ -396,12 +405,31 @@ export function imagePlan(jobs: readonly PictureJob[], mode: ChartsMode, cell: C
 }
 
 /**
- * The picture for one job: a PNG at `cell` in image mode (one wasm call) when the box
+ * The job's own drawing from `cctop` when it is for this box, mode and
+ * cell: an Image from its `png` (image mode, a box an Image takes, drawn at
+ * `cell`), else a Raster from its `cells`; null when it is for another box
+ * or mode, so the wasm draws it.
+ */
+export function nativePicture(job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL): Picture | null {
+  const n = job.native;
+  if (n === undefined || n.cols !== job.cols || n.rows !== job.rows) return null;
+  if (mode === 'image' && fitsImage(job)) {
+    if (n.png === undefined || n.cell === undefined || n.cell.w !== cell.w || n.cell.h !== cell.h) return null;
+    return { kind: 'image', png: n.png, cols: n.cols, rows: n.rows };
+  }
+  return n.cells === undefined ? null : { kind: 'raster', cells: n.cells, cols: n.cols, rows: n.rows };
+}
+
+/**
+ * The picture for one job: `cctop`'s own drawing when it is for this box
+ * (`nativePicture`, no wasm call), else a PNG at `cell` in image mode (one wasm call) when the box
  * is one an `Image` can take, else cells at the job's size (one wasm call),
  * else the query's cells when they are no taller than the box (the sparkline
  * form keeps its one row), cut to the box's width; null when there is none of these.
  */
 export function drawPicture(renderer: ChartRenderer | null, job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL): Picture | null {
+  const native = nativePicture(job, mode, cell);
+  if (native !== null) return native;
   if (mode === 'image' && renderer !== null && fitsImage(job)) {
     const png = renderer.png(job.spec, job.cols, job.rows, cell);
     if (png !== null) return { kind: 'image', png, cols: job.cols, rows: job.rows };

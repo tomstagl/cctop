@@ -12,6 +12,7 @@ import {
   chartsMarker,
   DEFAULT_CELL,
   decideCharts,
+  drawPicture,
   fromBase64,
   instantiateCharts,
   ITERM_PICTURES,
@@ -22,7 +23,9 @@ import {
   toBase64,
   type ChartsEnv,
   type ChartsMode,
+  type ChartRenderer,
   type ChartsWhy,
+  type Drawn,
   type PictureJob,
   type Probe,
 } from '../../plugin/hooks/charts';
@@ -414,4 +417,56 @@ test('the probe blit: a taken source keeps pictures', async () => {
   const { $, marker } = await boot({ env: { KITTY_WINDOW_ID: '1', TMUX: '/tmp/tmux-1/default,1,0' } });
   await probeCharts($, 'cctop', 'ctx', 'iVBORw0KGgo=');
   assert.deepEqual(marker(), { mode: 'image', why: 'terminal', wasm: 'ok' });
+});
+
+// -- #77: a chart `cctop` drew at the pane's box --------------------------
+
+/** A renderer that counts its calls and draws nothing real. */
+function spyRenderer(): ChartRenderer & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    get renders() {
+      return calls.length;
+    },
+    png: (_spec, cols, rows, cell) => (calls.push(`png ${cols}x${rows} ${cell.w}x${cell.h}`), 'WASMPNG'),
+    cells: (_spec, cols, rows) => (calls.push(`cells ${cols}x${rows}`), 'WASMCELLS'),
+  };
+}
+
+const JOB: PictureJob = { key: 'chart-spend', spec: { kind: 'cumulative_forecast' }, cols: 46, rows: 8, cells: false };
+const withNative = (n: Partial<Drawn>): PictureJob => ({ ...JOB, native: { key: JOB.key, cols: JOB.cols, rows: JOB.rows, ...n } });
+
+test('drawPicture takes the native cells at its box and calls no wasm', () => {
+  const r = spyRenderer();
+  const p = drawPicture(r, withNative({ cells: 'NATIVE' }), 'cells');
+  assert.deepEqual(p, { kind: 'raster', cells: 'NATIVE', cols: 46, rows: 8 });
+  assert.equal(r.renders, 0);
+});
+
+test('native drawings for another box, mode or cell go to the wasm', () => {
+  const cases: [string, PictureJob, ChartsMode][] = [
+    ['one column off', { ...withNative({ cells: 'NATIVE' }), cols: 47 }, 'cells'],
+    ['one row off', { ...withNative({ cells: 'NATIVE' }), rows: 7 }, 'cells'],
+    ['a png asked as cells', withNative({ png: 'NATIVEPNG', cell: { w: 16, h: 32 } }), 'cells'],
+    ['a png for 15 x 32 asked at 16 x 32', withNative({ png: 'NATIVEPNG', cell: { w: 15, h: 32 } }), 'image'],
+    ['cells asked as a picture', withNative({ cells: 'NATIVE' }), 'image'],
+  ];
+  for (const [name, job, mode] of cases) {
+    const r = spyRenderer();
+    const p = drawPicture(r, job, mode, DEFAULT_CELL);
+    assert.equal(r.renders, 1, name);
+    assert.ok(p !== null && (p.kind === 'image' ? p.png === 'WASMPNG' : p.cells === 'WASMCELLS'), name);
+  }
+});
+
+test('a native PNG at the cell asked for is the Image, no wasm', () => {
+  const r = spyRenderer();
+  const p = drawPicture(r, withNative({ png: 'NATIVEPNG', cell: { w: 16, h: 32 }, cells: 'NATIVE' }), 'image', { w: 16, h: 32 });
+  assert.deepEqual(p, { kind: 'image', png: 'NATIVEPNG', cols: 46, rows: 8 });
+  assert.equal(r.renders, 0);
+  // A box an Image cannot take is cells, from the same drawing.
+  const wide = { ...withNative({ cells: 'NATIVE' }), cells: true };
+  assert.deepEqual(drawPicture(r, wide, 'image'), { kind: 'raster', cells: 'NATIVE', cols: 46, rows: 8 });
+  assert.equal(r.renders, 0);
 });

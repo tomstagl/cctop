@@ -483,11 +483,11 @@ const crowded = (): RawOverview => {
   return raw;
 };
 
-async function bootPane(env: Record<string, string>, columns = 122, view = 'overview', overview: unknown = fixture('overview-b')) {
+async function bootPane(env: Record<string, string>, columns = 122, view = 'overview', overview: unknown = fixture('overview-b'), help = HELP) {
   const script: Record<string, ProcessScript> = {
     'cctop --version': ok('cctop 0.12.0\n'),
     'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
-    'cctop query --help': ok(HELP),
+    'cctop query --help': ok(help),
     [OVERVIEW_ARGV(columns)]: ok(JSON.stringify(overview)),
     // Before the first render the pane does not know its width, so it asks for every turn.
     [`cctop query overview --session ${SESSION} --surface pane`]: ok(JSON.stringify(overview)),
@@ -782,4 +782,96 @@ test('a default threshold is drawn as the estimate cctop query marks it (#95)', 
     assert.ok(lines.some((l) => l.includes('auto-compact ≈ 367k')), `${columns} columns:\n${lines.join('\n')}`);
     assert.ok(!lines.some((l) => l.includes('967k')), `${columns} columns: no 1M threshold`);
   }
+});
+
+// -- #77: the charts drawn by `cctop` at the pane's width ------------------
+
+const HELP_COLUMNS = `${HELP}      --columns <COLUMNS>  The asker's width\n`;
+const COLUMNS_ARGV = (columns: number) => `${OVERVIEW_ARGV(columns)} --columns ${columns}`;
+const COLS105 = () => fixture<{ charts: { id: string; drawn?: { key: string; cells: string }; bar_drawn?: { key: string; cells: string } }[] }>('overview-cols105-b');
+
+async function bootColumns(env: Record<string, string>, columns: number) {
+  const boot = await bootPane(env, columns, 'tools', fixture('overview-b'), HELP_COLUMNS);
+  boot.$.process.script[COLUMNS_ARGV(columns)] = ok(JSON.stringify(COLS105()));
+  return boot;
+}
+
+test('a binary that lists --columns: the overview is asked at the pane width and no chart calls the wasm in cell mode', async () => {
+  assert.equal(maxTurnsFor(105), 16, 'the fixture was asked with --max-turns 16');
+  const { $, advance, render } = await bootColumns({ TERM_PROGRAM: 'Apple_Terminal' }, 105);
+  await advance(1);
+  $.ui.press('overview');
+  await advance(1);
+  await advance(1);
+  assert.deepEqual(overviewQueries($).at(-1), COLUMNS_ARGV(105).split(' '));
+  const wasm = chartsRenderer();
+  assert.ok(wasm !== null);
+  assert.equal(wasm.renders, 0, 'no wasm call');
+  const tree = await render();
+  const drawn = new Map<string, string>();
+  for (const c of COLS105().charts) {
+    if (c.drawn) drawn.set(c.drawn.key, c.drawn.cells);
+    if (c.bar_drawn) drawn.set(c.bar_drawn.key, c.bar_drawn.cells);
+  }
+  const jobs = pictureJobs(overviewOf(COLS105())!, 105);
+  assert.ok(jobs.length >= 6);
+  for (const j of jobs) {
+    const node = pictureOf(tree, j.key);
+    assert.equal(node?.type, 'Raster', j.key);
+    assert.equal(node?.props?.cells, drawn.get(j.key), `${j.key}: the answer's cells`);
+  }
+  assert.equal(wasm.renders, 0);
+});
+
+test('an older binary: no --columns, and the wasm draws as before', async () => {
+  const { $, advance } = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 105, 'tools');
+  await advance(1);
+  $.ui.press('overview');
+  await advance(1);
+  await advance(1);
+  assert.deepEqual(overviewQueries($).at(-1), OVERVIEW_ARGV(105).split(' '));
+  assert.equal(chartsRenderer()!.renders, pictureJobs(B(), 105).length);
+});
+
+test('with --columns a settled new width asks the overview again at that width', async () => {
+  assert.equal(maxTurnsFor(122), maxTurnsFor(123), 'the same turns: only --columns moves');
+  const { $, surface, advance, render } = await bootColumns({ TERM_PROGRAM: 'Apple_Terminal' }, 122);
+  $.process.script[COLUMNS_ARGV(123)] = ok(JSON.stringify(COLS105()));
+  await advance(1);
+  $.ui.press('overview');
+  await advance(1);
+  await advance(1);
+  await render();
+  const before = overviewQueries($).length;
+  surface.bodyColumns = 123;
+  await render();
+  await advance(RESIZE_SETTLE_MS);
+  await advance(1);
+  const after = overviewQueries($).slice(before);
+  assert.deepEqual(after.map((a) => a.join(' ')), [COLUMNS_ARGV(123)]);
+});
+
+test('image mode in poll mode: pictures still come from the wasm, the cells-only boxes from the answer', async () => {
+  // 340 columns: the context chart and its bar are wider than an Image takes, so they are cells.
+  const columns = 340;
+  const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: { id: string; spec: { kind: string }; bar?: { kind: string }; drawn?: unknown; bar_drawn?: unknown }[] };
+  const local = await renderer();
+  for (const job of pictureJobs(overviewOf(raw)!, columns)) {
+    const bar = job.key.endsWith('-bar');
+    const c = raw.charts.find((x) => job.key === (bar ? barKey(x.id) : chartKey(x.id)))!;
+    const drawn = { key: job.key, cols: job.cols, rows: job.rows, cells: local.cells(job.spec, job.cols, job.rows) };
+    if (bar) c.bar_drawn = drawn;
+    else c.drawn = drawn;
+  }
+  const { $, advance } = await bootPane({ TERM_PROGRAM: 'ghostty' }, columns, 'tools', fixture('overview-b'), HELP_COLUMNS);
+  $.process.script[COLUMNS_ARGV(columns)] = ok(JSON.stringify(raw));
+  await advance(1);
+  $.ui.press('overview');
+  await advance(1);
+  await advance(1);
+  assert.deepEqual(overviewQueries($).at(-1), COLUMNS_ARGV(columns).split(' '));
+  const jobs = pictureJobs(overviewOf(raw)!, columns);
+  const planned = imagePlan(jobs, 'image');
+  assert.ok(planned.size > 0 && planned.size < jobs.length, `${planned.size} of ${jobs.length} planned`);
+  assert.equal(chartsRenderer()!.renders, planned.size, 'one wasm call per picture, none for cells');
 });

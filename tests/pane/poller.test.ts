@@ -9,7 +9,7 @@ import { QUERY_FIXTURES, fixture } from './fixture';
 import { failedBeforeAnswer, initialModel, needsRender, reduce, HIDDEN_VERBS, QUERY_VERBS, type Model, type QueryVerb } from '../../plugin/hooks/model';
 import { pollText, serveArgv, wantText, type Children } from '../../plugin/hooks/engine';
 import { maxTurnsFor } from '../../plugin/hooks/views/overview-charts';
-import { createPoller, hasRound, parseQueryVerbs, pollInterval, staleAfter, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
+import { createPoller, hasColumns, hasRound, parseQueryVerbs, pollInterval, staleAfter, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
 import { register } from '../../plugin/hooks/pane';
 
 const T0 = Date.UTC(2026, 8, 12, 12, 0, 0);
@@ -182,6 +182,29 @@ test('hasRound: only a binary that lists the round has it', () => {
   assert.equal(hasRound(HELP_ROUND), true);
   assert.equal(hasRound(HELP), false);
   assert.deepEqual(parseQueryVerbs(HELP_ROUND), [...QUERY_VERBS], 'the round is not a verb of the pane');
+});
+
+// #77: `--columns` is a query-level option of a current binary; an older one
+// has `--columns` only under `query coach`, whose help the pane never reads.
+const HELP_COLUMNS = HELP.replace('  -h, --help ', '      --columns <COLUMNS>  The asker\'s width\n  -h, --help ');
+
+test('hasColumns: only a query --help that lists --columns among its options', () => {
+  assert.equal(hasColumns(HELP_COLUMNS), true);
+  assert.equal(hasColumns(HELP), false);
+  assert.equal(hasColumns(HELP.replace('  help      Print', '  columns   A verb named so\n  help      Print')), false, 'a verb named columns is no option');
+  assert.equal(hasColumns(''), false);
+});
+
+test('verbArgs adds --columns beside --max-turns only when the binary lists it', () => {
+  const base: Model = { ...initialModel(), bodyColumns: 105 };
+  assert.deepEqual(verbArgs('overview', base), ['--max-turns', '16']);
+  const columns = reduce(base, { type: 'verbs', verbs: [...QUERY_VERBS], isRoundSupported: true, isColumnsSupported: true });
+  assert.equal(columns.isColumnsSupported, true);
+  assert.deepEqual(verbArgs('overview', columns), ['--max-turns', '16', '--columns', '105']);
+  for (const verb of QUERY_VERBS.filter((v) => v !== 'overview')) assert.deepEqual(verbArgs(verb, columns), [], verb);
+  assert.deepEqual(verbArgs('overview', { ...columns, bodyColumns: null }), []);
+  // A verbs action that does not say keeps what the help said (a cut-off round falls back to single verbs).
+  assert.equal(reduce(columns, { type: 'verbs', verbs: null, isRoundSupported: false }).isColumnsSupported, true);
 });
 
 test('with a binary that has it, a tick is one `query round` and the model equals the single verbs\'', async () => {

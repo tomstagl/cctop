@@ -143,6 +143,22 @@ export function hasRound(help: string): boolean {
   return helpCommands(help).has('round');
 }
 
+/**
+ * Whether `cctop query --help` lists `--columns` among its options (#77):
+ * the overview then carries its charts drawn at the pane's width. An older
+ * binary has it only under `query coach`, whose help this is not.
+ */
+export function hasColumns(help: string): boolean {
+  const lines = help.split('\n');
+  const start = lines.findIndex((line) => line.trim() === 'Options:');
+  if (start < 0) return false;
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() === '') break;
+    if (/^\s+(-\w, )?--columns\b/.test(line)) return true;
+  }
+  return false;
+}
+
 // The marker's `facts` (cctop's header badges read them), without the
 // transcript path: the binary is told that by the poller's argv, not the marker.
 // `dataRules` is what the engine says now: each marker write reflects the
@@ -202,11 +218,14 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
 /**
  * What a verb takes beyond the session: the overview keeps as many turns as
  * the pane's body draws at two cells a turn, the TUI's sizing for the same
- * width (none before the first render: the binary's default).
+ * width (none before the first render: the binary's default), and, from a
+ * binary that lists `--columns`, comes with its charts drawn at that width.
  */
 export function verbArgs(verb: QueryVerb, model: Model): string[] {
   if (verb !== 'overview' || model.bodyColumns === null) return [];
-  return ['--max-turns', String(maxTurnsFor(model.bodyColumns))];
+  const turns = ['--max-turns', String(maxTurnsFor(model.bodyColumns))];
+  // The binary takes 1 to 1024 columns; a wider body is drawn by the wasm.
+  return model.isColumnsSupported && model.bodyColumns <= 1024 ? [...turns, '--columns', String(model.bodyColumns)] : turns;
 }
 
 /**
@@ -280,7 +299,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       const result = await $.process.run(['cctop', 'query', '--help'], { timeoutMs: QUERY_TIMEOUT_MS });
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}`);
       const verbs = parseQueryVerbs(result.stdout);
-      dispatch({ type: 'verbs', verbs, isRoundSupported: hasRound(result.stdout) });
+      dispatch({ type: 'verbs', verbs, isRoundSupported: hasRound(result.stdout), isColumnsSupported: hasColumns(result.stdout) });
       return verbs;
     } catch (err) {
       // Unknown until the next tick: every verb is tried meanwhile.

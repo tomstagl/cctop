@@ -30,7 +30,7 @@ import {
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
-import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, needsProbe, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
+import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import type { Children } from './engine';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
@@ -342,7 +342,8 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   // through many widths draws once. Meanwhile the site clips what is drawn.
   if (overviewShown(model) && model.bodyColumns !== before.bodyColumns) {
     // The read, like the pictures, a timer away: nothing is spawned from the render hook.
-    if (before.bodyColumns === null || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns)) chartsQuery = true;
+    // A binary that draws the charts at the pane's width (#77) draws them again for this one.
+    if (before.bodyColumns === null || model.isColumnsSupported || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns)) chartsQuery = true;
     if (before.bodyColumns === null) scheduleCharts($);
     else settleResize($);
   }
@@ -564,12 +565,18 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     let redraw = false;
     const changed: { key: string; picture: Picture }[] = [];
     // The query's cells are drawn only until the wasm is there: its arrival is a change too.
-    const source = chartRenderer === null ? 'query' : 'wasm';
+    const fallback = chartRenderer === null ? 'query' : 'wasm';
+    const began = traceOn ? Date.now() : 0;
+    const count = { wasm: 0, native: 0, query: 0 };
     for (const job of jobs) {
       const mode: ChartsMode = plan.has(job.key) ? 'image' : 'cells';
+      // `cctop`'s own drawing of this box (#77): no wasm call.
+      const native = nativePicture(job, mode, cell);
+      const source = native !== null ? 'native' : fallback;
       const key = `${pictureKey(job, mode, cell)}:${source}`;
       if (pictures.get(job.key)?.key === key) continue;
-      const picture = drawPicture(chartRenderer, job, mode, cell);
+      count[source] += 1;
+      const picture = native ?? drawPicture(chartRenderer, job, mode, cell);
       if (picture === null) {
         pictures.delete(job.key);
         redraw = true;
@@ -584,6 +591,8 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       if (shown === undefined || shown.kind !== picture.kind || shown.cols !== picture.cols || shown.rows !== picture.rows) redraw = true;
       changed.push({ key: job.key, picture });
     }
+    // Counts and time only, never chart data.
+    if (traceOn) $.ui.log(`cctop: charts pass wasm=${count.wasm} native=${count.native} query=${count.query} ${Date.now() - began}ms`, { to: 'debug' });
     // One send per picture per change (#74): when one of them needs the
     // redraw, that one render carries them all and nothing is blitted, which
     // would send a picture twice. Otherwise each is swapped in place.

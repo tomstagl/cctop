@@ -23,7 +23,7 @@
 // hover), and the Button inside pins it for a terminal that reports no
 // pointer.
 import type { ElementTable, RenderElement } from 'claude-code';
-import type { Picture, PictureJob, RasterCells } from '../charts';
+import type { CellPx, Drawn, Picture, PictureJob, RasterCells } from '../charts';
 import { at, formatTokensTui, rustFixed, stringAt } from './format';
 import { ACCENT, THEME, dim, seg, textRow, width, type Line, type Seg } from './frame';
 
@@ -78,6 +78,9 @@ export type Chart = {
   prevent: Prevent[];
   fallback: RasterCells | undefined;
   barFallback: RasterCells | undefined;
+  /** The chart drawn by `cctop` at the pane's box (`query --columns`, #77). */
+  drawn: Drawn | undefined;
+  barDrawn: Drawn | undefined;
 };
 export type Overview = { charts: Chart[]; footer: string };
 
@@ -105,6 +108,29 @@ function cellsOf(v: unknown): RasterCells | undefined {
   const cells = stringAt(v, 'cells');
   if (cells === null) return undefined;
   return { cols: num(at(v, 'cols'), 1), rows: num(at(v, 'rows'), 1), cells };
+}
+
+/** A drawing of `cctop`'s (`drawn`, `bar_drawn`, the engine's pictures), or undefined when it is none: a key, a box, and cells or a PNG. */
+export function drawnOf(v: unknown): Drawn | undefined {
+  const key = stringAt(v, 'key');
+  const cols = at(v, 'cols');
+  const rows = at(v, 'rows');
+  if (key === null || typeof cols !== 'number' || typeof rows !== 'number') return undefined;
+  const cells = stringAt(v, 'cells');
+  const png = stringAt(v, 'png');
+  const w = at(v, 'cell', 'w');
+  const h = at(v, 'cell', 'h');
+  const cell: CellPx | undefined = typeof w === 'number' && typeof h === 'number' ? { w, h } : undefined;
+  if (cells === null && (png === null || cell === undefined)) return undefined;
+  const frames = at(v, 'frames');
+  return {
+    key,
+    cols,
+    rows,
+    ...(cells !== null ? { cells } : {}),
+    ...(png !== null && cell !== undefined ? { png, cell } : {}),
+    ...(Array.isArray(frames) ? { frames: frames.filter((f): f is string => typeof f === 'string') } : {}),
+  };
 }
 
 /** The overview object as the pane reads it, or null before the binary answered. */
@@ -155,6 +181,8 @@ export function overviewOf(query: unknown): Overview | null {
         : [],
       fallback: cellsOf(at(c, 'fallback_cells')),
       barFallback: cellsOf(at(c, 'bar_fallback_cells')),
+      drawn: drawnOf(at(c, 'drawn')),
+      barDrawn: drawnOf(at(c, 'bar_drawn')),
     });
   }
   return { charts: out, footer: stringAt(query, 'footer') ?? '' };
@@ -309,19 +337,31 @@ function countdownWidth(note: string, w: number): number {
   return Math.min(COUNTDOWN, Math.max(1, w - width(`${lead}${rest}  `)));
 }
 
-/** Every picture the overview draws at `columns`, at the size it is drawn and in the order pictures are given out (PICTURE_ORDER): what pane.tsx renders off the render hook. */
-export function pictureJobs(o: Overview, columns: number): PictureJob[] {
+/**
+ * Every picture the overview draws at `columns`, at the size it is drawn and
+ * in the order pictures are given out (PICTURE_ORDER): what pane.tsx renders
+ * off the render hook. Each carries `cctop`'s own drawing of it when there is
+ * one: the engine's (`engine`, by key) before the answer's `drawn`.
+ */
+export function pictureJobs(o: Overview, columns: number, engine?: ReadonlyMap<string, Drawn>): PictureJob[] {
   const l = layout(columns);
   const jobs: PictureJob[] = [];
+  const nativeOf = (key: string, drawn: Drawn | undefined) => {
+    const n = engine?.get(key) ?? drawn;
+    return n === undefined ? {} : { native: n };
+  };
   for (const c of o.charts) {
     const w = sectionWidth(l, c.id);
     const d = dims(c, w, l.sparkline);
-    jobs.push({ key: chartKey(c.id), spec: c.spec, cols: d.cols, widest: widestCols(c, w, d), rows: d.rows, cells: l.sparkline, ...(c.fallback ? { fallback: c.fallback } : {}) });
+    const key = chartKey(c.id);
+    jobs.push({ key, spec: c.spec, cols: d.cols, widest: widestCols(c, w, d), rows: d.rows, cells: l.sparkline, ...(c.fallback ? { fallback: c.fallback } : {}), ...nativeOf(key, c.drawn) });
     if (c.bar === null) continue;
+    const bar = barKey(c.id);
+    const extra = { ...(c.barFallback ? { fallback: c.barFallback } : {}), ...nativeOf(bar, c.barDrawn) };
     if (c.id === 'context') {
-      jobs.push({ key: barKey(c.id), spec: c.bar, cols: Math.min(MAX_COLS, Math.max(1, w)), rows: 1, cells: l.sparkline, ...(c.barFallback ? { fallback: c.barFallback } : {}) });
+      jobs.push({ key: bar, spec: c.bar, cols: Math.min(MAX_COLS, Math.max(1, w)), rows: 1, cells: l.sparkline, ...extra });
     } else if (c.id === 'cache' && c.note !== null) {
-      jobs.push({ key: barKey(c.id), spec: c.bar, cols: countdownWidth(c.note, w), widest: COUNTDOWN, rows: 1, cells: l.sparkline, ...(c.barFallback ? { fallback: c.barFallback } : {}) });
+      jobs.push({ key: bar, spec: c.bar, cols: countdownWidth(c.note, w), widest: COUNTDOWN, rows: 1, cells: l.sparkline, ...extra });
     }
   }
   return jobs.sort((a, b) => pictureRank(a.key) - pictureRank(b.key));

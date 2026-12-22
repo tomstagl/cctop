@@ -84,6 +84,15 @@ print()
   echo "$out/overview-cells-b.json"
 fi
 
+# Fixture B's overview as a binary with `--columns` answers a 105-column pane
+# body (#77): every chart also drawn as cells at the box the pane draws it in
+# (`drawn`, `bar_drawn`); tests/pane checks the pane mounts these with no wasm
+# call. `--max-turns 16` is what the pane sends beside it (`maxTurnsFor(105)`).
+if [[ "$session" == fixtures/session-b.jsonl ]]; then
+  cargo run -q -- query overview --session "$session" --columns 105 --max-turns 16 > "$out/overview-cols105-b.json"
+  echo "$out/overview-cols105-b.json"
+fi
+
 # The overview object at length (`overview<suffix>.json` above is each
 # fixture's at the binary's default): a synthetic 300-turn session at the turns that fit a
 # 105-column pane body (two cells a turn beside the names and totals: `--max-turns 16`), for the "last N
