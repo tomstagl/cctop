@@ -1136,9 +1136,10 @@ hooks are off or before its module is accepted.
     step proved nothing there (`tests/pane/engine-pane.test.ts` covers a new
     id at a turn and one read while idle). 20 lines appended five times
     reached the screen in 166–387 ms on the 83 MB session (the build before
-    #76, polling: 2,833–8,676 ms), 0 timeout lines. Fixture W (211
+    #76, polling: 2,833–8,676 ms), 0 timeout lines. Fixture W (210
     subagents): RSS 24 MB after the first round, 40 MB after 30 fresh
-    polls, 43 MB peak. Figures in `docs/serve.md`.
+    polls, 43 MB peak (`scripts/pane_e2e.py memory` measures it again).
+    Figures in `docs/serve.md`.
 
 ### Run notes (automated, 2026-09-14)
 

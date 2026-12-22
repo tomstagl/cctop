@@ -110,12 +110,13 @@ five times, until the screen changes):
 | big.jsonl (83 MB) | 166–387 ms, 0 timeout lines | 2,833–8,676 ms, 0 timeout lines |
 
 **Memory and CPU** (the engine alone, `HOME` in a temporary folder; all 14
-verbs wanted):
+verbs wanted; `pane_e2e.py memory --session <file>`, which prints one row and
+fails on a session with fewer than 50 subagents unless given `--agents 0`):
 
 | session | first round | RSS after it | RSS after 30 fresh polls | peak | CPU, 60 s shown and idle | `query round` × 6 (the polled minute) |
 |---|---|---|---|---|---|---|
 | fixture B | 173 ms | 12.6 MB | 22.8 MB | 23.8 MB | 0.09 s | 0.36 s, peak 12.1 MB each |
-| fixture W (211 subagents) | 265 ms | 24.2 MB | 40.3 MB | 42.7 MB | 0.34 s | 1.02 s, peak 23.9 MB each |
+| fixture W (210 subagents) | 265 ms | 24.2 MB | 40.3 MB | 42.7 MB | 0.34 s | 1.02 s, peak 23.9 MB each |
 | big.jsonl (83 MB) | 1,024 ms | 23.3 MB | 44.1 MB | 52.7 MB | 0.24 s | 5.34 s, peak 25.0 MB each |
 
 RSS levels off: 300 fresh polls on fixture B end at 30.4 MB, and 120 on
