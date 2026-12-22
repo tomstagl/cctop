@@ -9,7 +9,7 @@ import type { ProcessRunResult, RenderElement } from 'claude-code';
 import { fakeEngine, fakeOn, hostReload, paneRender, type FakeChild, type FakeEngine, type ProcessScript } from './harness';
 import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
-import { chartsRenderer, register } from '../../plugin/hooks/pane';
+import { chartsRenderer, probeCharts, register } from '../../plugin/hooks/pane';
 import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
 import { overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
 import { LEASE_TEXT, pollText, serveArgv } from '../../plugin/hooks/engine';
@@ -352,6 +352,24 @@ test('with an engine that draws, the want carries the width and, for pictures, t
   old.hello(undefined);
   await old.advance(1);
   assert.equal(old.wants().at(-1)?.columns, null, 'an engine that does not draw is asked for no drawing');
+});
+
+test('a probe deny that turns pictures into cells tells the engine at once, not at its next line', async () => {
+  const b = chartsBoot({ KITTY_WINDOW_ID: '1', TMUX: '/tmp/tmux-1/default,1,0' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  b.round(b.answers(cols105().bare));
+  await b.advance(1);
+  await b.advance(1);
+  assert.deepEqual(b.wants().at(-1)?.cell, { w: 16, h: 32 }, 'pictures first');
+  const sent = b.wants().length;
+  Object.assign(b.$.ui.blitAnswer, { deny: 'the Image draws its alt' });
+  await probeCharts(b.$, 'cctop', 'ctx', 'iVBORw0KGgo=');
+  await b.advance(1);
+  await b.advance(1);
+  assert.equal(b.wants().length, sent + 1, 'one want more, with no engine line between');
+  assert.equal(b.wants().at(-1)?.cell, null, 'the engine is asked for cells');
 });
 
 test('the want carries no width while the overview is not shown', async () => {

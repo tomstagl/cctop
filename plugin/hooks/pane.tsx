@@ -573,7 +573,11 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     if (engineDrawing) {
       const want = modeOf(model) === 'image' ? cell : null;
       const f = model.drawnFor;
-      if (f === null || f.columns !== columns || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) return;
+      if (f === null || f.columns !== columns || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) {
+        // The engine drew for another mode (charts.info or a probe moved it): the want says so now, not at the engine's next line.
+        poller?.reschedule();
+        return;
+      }
     }
     const jobs = pictureJobs(o, columns, engineDrawing ? new Map(Object.entries(model.drawn)) : undefined);
     const plan = imagePlan(jobs, modeOf(model), cell);
