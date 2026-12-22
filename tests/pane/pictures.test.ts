@@ -345,6 +345,36 @@ test('a refresh already past its first step when a resize starts draws nothing: 
   assert.equal(wasm.renders, renders + want.size, 'one pass, after the settle, the change in it');
 });
 
+test('a resize that changes the turns that fit draws once, with the new answer', async () => {
+  const { $, surface, advance, render } = await bootPane();
+  await render();
+  await advance(400);
+  const wasm = chartsRenderer()!;
+  assert.notEqual(maxTurnsFor(99), maxTurnsFor(122));
+  // The read at the new width is slow: it answers only when released.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  $.process.script[OVERVIEW_ARGV(99)] = async () => {
+    await held;
+    return ok(JSON.stringify(nudged(7)));
+  };
+  const renders = wasm.renders;
+  const asked = $.ui.invalidates['ui.render'] ?? 0;
+  surface.bodyColumns = 99;
+  await render();
+  await advance(RESIZE_SETTLE_MS + 10);
+  await advance(300);
+  assert.deepEqual(overviewQueries($).slice(-1), [OVERVIEW_ARGV(99)], 'the read at the new width');
+  assert.equal(wasm.renders, renders, 'nothing drawn before its answer');
+  release();
+  await advance(1);
+  await advance(300);
+  const want = new Set([...moved(B(), 122, 99).map((j) => j.key), 'chart-spend', 'chart-cost_per_turn']);
+  assert.equal(wasm.renders, renders + want.size, 'one pass, with the answer');
+  // The answer's text asks for one render as any data change does; the pictures for one more.
+  assert.equal(($.ui.invalidates['ui.render'] ?? 0) - asked, 2, 'the answer and one picture pass');
+});
+
 test('a render at the same width starts no settle', async () => {
   const { $, advance, render } = await bootPane();
   await render();

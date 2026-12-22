@@ -520,8 +520,11 @@ function scheduleCharts($: EngineInterface): void {
     chartsTimer = null;
     const ask = chartsQuery;
     chartsQuery = false;
-    if (ask) void poller?.queryNow('overview');
-    void refreshCharts($).catch((err: unknown) => $.ui.log(`cctop: charts failed: ${String(err)}`));
+    const draw = () => void refreshCharts($).catch((err: unknown) => $.ui.log(`cctop: charts failed: ${String(err)}`));
+    // The pictures wait for the read: drawn before it, a new set of turns
+    // would be a second pass. An answer that changed nothing draws here too.
+    if (ask && poller) void poller.queryNow('overview').finally(draw);
+    else draw();
   });
 }
 
@@ -532,7 +535,7 @@ function scheduleCharts($: EngineInterface): void {
 // size, a refused blit) asks for one redraw, which carries every changed
 // picture, none of them blitted. Pictures no longer drawn are dropped. `imagePlan` keeps the tree
 // under what Claude Code takes: the charts past it are cells. Every picture is
-// set before the first `await`, so a render never mixes two plans.
+// set before the next `await` after the cell's pixels are read, so a render never mixes two plans.
 async function refreshCharts($: EngineInterface): Promise<void> {
   if (chartsBusy) {
     chartsAgain = true;
