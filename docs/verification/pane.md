@@ -1049,6 +1049,7 @@ hooks are off or before its module is accepted.
 
 64. **Local iTerm2: pictures in the cells' proportion, as sharp as before** (#74).
     Setup: iTerm2 3.5+ on a Retina screen, not in tmux, a live session,
+    `CCTOP_PANE_CHARTS=image` (iTerm2 draws cells without it since #78),
     `/cctop-pane` open on the Overview. Then the same with another font size
     (cmd-+ twice) and once more after a turn.
     Expected: the charts fill their boxes without letterboxing or stretched

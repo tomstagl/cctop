@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chartsChoice, IMAGE_SOURCE_LIMIT, ITERM_PICTURES, needsProbe, type ChartsEnv } from '../../plugin/hooks/charts';
+import { chartsChoice, IMAGE_SOURCE_LIMIT, needsProbe, type ChartsEnv } from '../../plugin/hooks/charts';
 
 // #74: what README.md, plugin/README.md and the PRD (US-006, FR-4) say about
 // pictures and cells is checked against chartsChoice, so the docs cannot
@@ -25,6 +25,7 @@ const CELL_NAMED: Record<string, ChartsEnv> = {
   Zed: { termProgram: 'zed', term: 'xterm-256color' },
   JetBrains: { term: 'xterm-256color' },
   'Windows Terminal': { term: 'xterm-256color' },
+  iTerm2: { termProgram: 'iTerm.app', term: 'xterm-256color' },
   'Terminal.app': { termProgram: 'Apple_Terminal', term: 'xterm-256color' },
   'the VS Code terminal': { termProgram: 'vscode', term: 'xterm-256color' },
 };
@@ -39,16 +40,12 @@ for (const [path, heading] of READMES) {
     const text = paragraph(read(path), heading);
     const mode = (env: ChartsEnv): string => chartsChoice(env, 'unknown').mode;
 
-    // Pictures: kitty and Ghostty, local iTerm2 while the switch is on.
+    // Pictures: kitty and Ghostty; iTerm2 when asked.
     assert.match(text, /kitty and Ghostty/);
     assert.equal(mode({ kitty: true }), 'image');
     assert.equal(mode({ termProgram: 'ghostty', term: 'xterm-ghostty' }), 'image');
-    assert.equal(text.includes('iTerm2 3.5+ until the finer cell charts ship'), ITERM_PICTURES, 'iTerm2 is named as pictures exactly while ITERM_PICTURES is on');
-    assert.equal(mode({ termProgram: 'iTerm.app', term: 'xterm-256color' }), ITERM_PICTURES ? 'image' : 'cells');
-    assert.match(text, /`CCTOP_PANE_CHARTS=image` keeps pictures/);
-    assert.equal(chartsChoice({ override: 'image', termProgram: 'iTerm.app' }, 'unknown', { itermPictures: false }).mode, 'image');
-    assert.match(text, /iTerm2 over SSH gets cells/);
-    assert.equal(mode({ term: 'xterm-256color' }), 'cells');
+    assert.match(text, /`CCTOP_PANE_CHARTS=image` brings the pictures back on iTerm2/);
+    assert.equal(mode({ override: 'image', termProgram: 'iTerm.app' }), 'image');
 
     // tmux: only kitty, with passthrough and focus events.
     assert.match(text, /Inside tmux only kitty/);
@@ -96,7 +93,7 @@ test('the PRD: US-006 decision order and FR-4 say what chartsChoice does', () =>
     '  1. `$.env.get("CCTOP_PANE_CHARTS")` = `image` | `cells`.',
     '  2. `[pane] charts` from `cctop query config`.',
     "  3. Multiplexers: `ZELLIJ` or `STY` set → cells (both pass the outer terminal's variables on). `TMUX` set → cells, unless `KITTY_WINDOW_ID` is set too → image.",
-    '  4. The terminal allowlist, by what the terminal that runs sets for its children: `TERM=xterm-kitty` (kitty, also over SSH) or `TERM=xterm-ghostty` (Ghostty) → image; Apple_Terminal or vscode in `TERM_PROGRAM` → cells; `KITTY_WINDOW_ID` → image only where no `TERM_PROGRAM` or `TERM` (`alacritty`, `foot`, `wezterm`) names another terminal (a kitty variable inherited from a parent shell, as in `code .` or `zed .` from kitty, changes nothing); `TERM_PROGRAM=ghostty` → image; local iTerm2 (`TERM_PROGRAM=iTerm.app`) → image while `ITERM_PICTURES` is on. Unknown → cells; nothing is tried.',
+    '  4. The terminal allowlist, by what the terminal that runs sets for its children: `TERM=xterm-kitty` (kitty, also over SSH) or `TERM=xterm-ghostty` (Ghostty) → image; Apple_Terminal, vscode or iTerm.app in `TERM_PROGRAM` → cells; `KITTY_WINDOW_ID` → image only where no `TERM_PROGRAM` or `TERM` (`alacritty`, `foot`, `wezterm`) names another terminal (a kitty variable inherited from a parent shell, as in `code .` or `zed .` from kitty, changes nothing); `TERM_PROGRAM=ghostty` → image. Unknown → cells; nothing is tried.',
     '  5. Inside tmux only, a 1-cell probe picture: a `{ deny }` naming the alt switches to cells.',
   ];
   for (const step of steps) assert.ok(us006.includes(`${step}\n`), `US-006 says: ${step}`);
@@ -113,7 +110,7 @@ test('the PRD: US-006 decision order and FR-4 say what chartsChoice does', () =>
   assert.deepEqual(why({ screen: true, kitty: true }), { mode: 'cells', why: 'multiplexer' }, 'step 3, STY');
   assert.deepEqual(why({ tmux: true }), { mode: 'cells', why: 'multiplexer' }, 'step 3, TMUX');
   assert.deepEqual(why({ tmux: true, kitty: true }), { mode: 'image', why: 'terminal' }, 'step 3, TMUX and KITTY_WINDOW_ID');
-  for (const termProgram of ['Apple_Terminal', 'vscode']) {
+  for (const termProgram of ['Apple_Terminal', 'vscode', 'iTerm.app']) {
     assert.deepEqual(why({ termProgram, kitty: true, term: 'xterm-256color' }), { mode: 'cells', why: 'terminal' }, `step 4, ${termProgram} beats an inherited KITTY_WINDOW_ID`);
     assert.deepEqual(why({ termProgram, kitty: true, term: 'xterm-kitty' }), { mode: 'image', why: 'terminal' }, `step 4, TERM=xterm-kitty beats an inherited ${termProgram}`);
     assert.deepEqual(why({ termProgram, term: 'xterm-ghostty' }), { mode: 'image', why: 'terminal' }, `step 4, TERM=xterm-ghostty beats an inherited ${termProgram}`);
@@ -125,8 +122,8 @@ test('the PRD: US-006 decision order and FR-4 say what chartsChoice does', () =>
   assert.deepEqual(why({ term: 'xterm-kitty' }), { mode: 'image', why: 'terminal' }, 'step 4, TERM=xterm-kitty');
   assert.deepEqual(why({ termProgram: 'ghostty' }), { mode: 'image', why: 'terminal' }, 'step 4, TERM_PROGRAM=ghostty');
   assert.deepEqual(why({ term: 'xterm-ghostty' }), { mode: 'image', why: 'terminal' }, 'step 4, TERM=xterm-ghostty');
-  assert.equal(chartsChoice({ termProgram: 'iTerm.app' }, 'unknown', { itermPictures: true }).mode, 'image', 'step 4, iTerm2 switch on');
-  assert.equal(chartsChoice({ termProgram: 'iTerm.app' }, 'unknown', { itermPictures: false }).mode, 'cells', 'step 4, iTerm2 switch off');
+  assert.deepEqual(why({ termProgram: 'iTerm.app' }), { mode: 'cells', why: 'terminal' }, 'step 4, iTerm2');
+  assert.deepEqual(why({ termProgram: 'iTerm.app', override: 'image' }), { mode: 'image', why: 'override' }, 'iTerm2 asked for pictures');
   assert.deepEqual(why({ termProgram: 'WezTerm' }, 'unknown'), { mode: 'cells', why: 'unknown' }, 'step 4, unknown');
   assert.equal(needsProbe({ env: { termProgram: 'WezTerm' }, probe: 'unknown', wasm: 'ok' }), false, 'step 4, nothing is tried');
   assert.equal(needsProbe({ env: { kitty: true }, probe: 'unknown', wasm: 'ok' }), false, 'step 5, no probe outside tmux');

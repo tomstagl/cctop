@@ -15,7 +15,6 @@ import {
   drawPicture,
   fromBase64,
   instantiateCharts,
-  ITERM_PICTURES,
   nativePicture,
   needsProbe,
   paletteOf,
@@ -39,75 +38,71 @@ import { fixture } from './fixture';
 
 const root = join(__dirname, '..', '..', '..');
 
-type Row = [string, ChartsEnv, Probe, { itermPictures?: boolean }, ChartsMode, ChartsWhy];
+type Row = [string, ChartsEnv, Probe, ChartsMode, ChartsWhy];
 
-test('the allowlist: pictures only in kitty and Ghostty (and local iTerm2 until #78), cells everywhere else', () => {
+test('the allowlist: pictures only in kitty and Ghostty, cells everywhere else', () => {
   const table: Row[] = [
     // Known picture terminals, by their own variable or by TERM (which ssh forwards).
-    ['kitty', { kitty: true, term: 'xterm-kitty' }, 'unknown', {}, 'image', 'terminal'],
-    ['kitty over SSH', { term: 'xterm-kitty' }, 'unknown', {}, 'image', 'terminal'],
-    ['Ghostty', { termProgram: 'ghostty', term: 'xterm-ghostty' }, 'unknown', {}, 'image', 'terminal'],
-    ['Ghostty over SSH', { term: 'xterm-ghostty' }, 'unknown', {}, 'image', 'terminal'],
+    ['kitty', { kitty: true, term: 'xterm-kitty' }, 'unknown', 'image', 'terminal'],
+    ['kitty over SSH', { term: 'xterm-kitty' }, 'unknown', 'image', 'terminal'],
+    ['Ghostty', { termProgram: 'ghostty', term: 'xterm-ghostty' }, 'unknown', 'image', 'terminal'],
+    ['Ghostty over SSH', { term: 'xterm-ghostty' }, 'unknown', 'image', 'terminal'],
     // tmux: only kitty outside, and the probe has the last word.
-    ['kitty inside tmux', { kitty: true, tmux: true, termProgram: 'tmux', term: 'tmux-256color' }, 'unknown', {}, 'image', 'terminal'],
-    ['kitty inside tmux, probe drew it', { kitty: true, tmux: true, termProgram: 'tmux', term: 'tmux-256color' }, 'ok', {}, 'image', 'terminal'],
-    ['kitty inside tmux, probe drew the alt', { kitty: true, tmux: true, termProgram: 'tmux', term: 'tmux-256color' }, 'denied', {}, 'cells', 'probe'],
-    // iTerm2: local only, and only while the switch is on.
-    ['local iTerm2, switch on', { termProgram: 'iTerm.app', term: 'xterm-256color' }, 'unknown', { itermPictures: true }, 'image', 'terminal'],
-    ['local iTerm2, switch off (#78)', { termProgram: 'iTerm.app', term: 'xterm-256color' }, 'unknown', { itermPictures: false }, 'cells', 'terminal'],
-    ['iTerm2 over SSH', { term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['iTerm2 inside tmux', { termProgram: 'tmux', tmux: true, term: 'tmux-256color' }, 'unknown', {}, 'cells', 'multiplexer'],
+    ['kitty inside tmux', { kitty: true, tmux: true, termProgram: 'tmux', term: 'tmux-256color' }, 'unknown', 'image', 'terminal'],
+    ['kitty inside tmux, probe drew it', { kitty: true, tmux: true, termProgram: 'tmux', term: 'tmux-256color' }, 'ok', 'image', 'terminal'],
+    ['kitty inside tmux, probe drew the alt', { kitty: true, tmux: true, termProgram: 'tmux', term: 'tmux-256color' }, 'denied', 'cells', 'probe'],
+    // iTerm2 draws cells (#78), pictures when asked.
+    ['local iTerm2', { termProgram: 'iTerm.app', term: 'xterm-256color' }, 'unknown', 'cells', 'terminal'],
+    ['iTerm2, pictures asked for', { override: 'image', termProgram: 'iTerm.app' }, 'unknown', 'image', 'override'],
+    ['iTerm2, pictures in the config', { config: 'image', termProgram: 'iTerm.app' }, 'unknown', 'image', 'config'],
+    ['iTerm2 started from kitty', { kitty: true, termProgram: 'iTerm.app', term: 'xterm-256color' }, 'unknown', 'cells', 'terminal'],
+    ['iTerm2 over SSH', { term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['iTerm2 inside tmux', { termProgram: 'tmux', tmux: true, term: 'tmux-256color' }, 'unknown', 'cells', 'multiplexer'],
     // Everything else: cells, nothing tried.
-    ['WezTerm', { termProgram: 'WezTerm', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['Alacritty', { term: 'alacritty' }, 'unknown', {}, 'cells', 'unknown'],
-    ['Warp', { termProgram: 'WarpTerminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['Zed', { termProgram: 'zed', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['JetBrains', { term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['Windows Terminal', { term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['Terminal.app', { termProgram: 'Apple_Terminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
-    ['VS Code', { termProgram: 'vscode', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
+    ['WezTerm', { termProgram: 'WezTerm', term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['Alacritty', { term: 'alacritty' }, 'unknown', 'cells', 'unknown'],
+    ['Warp', { termProgram: 'WarpTerminal', term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['Zed', { termProgram: 'zed', term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['JetBrains', { term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['Windows Terminal', { term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['Terminal.app', { termProgram: 'Apple_Terminal', term: 'xterm-256color' }, 'unknown', 'cells', 'terminal'],
+    ['VS Code', { termProgram: 'vscode', term: 'xterm-256color' }, 'unknown', 'cells', 'terminal'],
     // TERM is set by the terminal that runs, for its own children (VS Code,
     // Terminal.app, WezTerm, Zed and Warp set theirs), so it names that
     // terminal; KITTY_WINDOW_ID and TERM_PROGRAM are inherited from a parent
     // shell unless the terminal sets its own, so the kitty variable counts
     // only where no TERM_PROGRAM says otherwise.
-    ['VS Code started from kitty', { kitty: true, termProgram: 'vscode', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
-    ['Terminal.app started from kitty', { kitty: true, termProgram: 'Apple_Terminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
-    ['WezTerm started from kitty', { kitty: true, termProgram: 'WezTerm', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['Zed started from kitty', { kitty: true, termProgram: 'zed', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['Warp started from kitty', { kitty: true, termProgram: 'WarpTerminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
-    ['Alacritty started from kitty', { kitty: true, term: 'alacritty' }, 'unknown', {}, 'cells', 'unknown'],
-    ['foot started from kitty', { kitty: true, term: 'foot' }, 'unknown', {}, 'cells', 'unknown'],
-    ['WezTerm with its own TERM, started from kitty', { kitty: true, term: 'wezterm' }, 'unknown', {}, 'cells', 'unknown'],
-    ['kitty started from a Terminal.app shell', { kitty: true, termProgram: 'Apple_Terminal', term: 'xterm-kitty' }, 'unknown', {}, 'image', 'terminal'],
-    ['kitty started from a WezTerm shell', { kitty: true, termProgram: 'WezTerm', term: 'xterm-kitty' }, 'unknown', {}, 'image', 'terminal'],
-    ['kitty with TERM set to xterm-256color', { kitty: true, term: 'xterm-256color' }, 'unknown', {}, 'image', 'terminal'],
-    ['Ghostty inside tmux', { termProgram: 'tmux', tmux: true, term: 'tmux-256color' }, 'unknown', {}, 'cells', 'multiplexer'],
-    ['Ghostty inside a tmux that kept TERM_PROGRAM', { termProgram: 'ghostty', tmux: true }, 'unknown', {}, 'cells', 'multiplexer'],
-    ['zellij in Ghostty', { zellij: true, termProgram: 'ghostty', term: 'xterm-ghostty' }, 'unknown', {}, 'cells', 'multiplexer'],
-    ['zellij in kitty', { zellij: true, kitty: true }, 'unknown', {}, 'cells', 'multiplexer'],
-    ['screen in kitty', { screen: true, kitty: true, term: 'screen' }, 'unknown', {}, 'cells', 'multiplexer'],
-    ['unknown', {}, 'unknown', {}, 'cells', 'unknown'],
-    ['an unknown terminal stays cells whatever a probe said', {}, 'ok', {}, 'cells', 'unknown'],
+    ['VS Code started from kitty', { kitty: true, termProgram: 'vscode', term: 'xterm-256color' }, 'unknown', 'cells', 'terminal'],
+    ['Terminal.app started from kitty', { kitty: true, termProgram: 'Apple_Terminal', term: 'xterm-256color' }, 'unknown', 'cells', 'terminal'],
+    ['WezTerm started from kitty', { kitty: true, termProgram: 'WezTerm', term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['Zed started from kitty', { kitty: true, termProgram: 'zed', term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['Warp started from kitty', { kitty: true, termProgram: 'WarpTerminal', term: 'xterm-256color' }, 'unknown', 'cells', 'unknown'],
+    ['Alacritty started from kitty', { kitty: true, term: 'alacritty' }, 'unknown', 'cells', 'unknown'],
+    ['foot started from kitty', { kitty: true, term: 'foot' }, 'unknown', 'cells', 'unknown'],
+    ['WezTerm with its own TERM, started from kitty', { kitty: true, term: 'wezterm' }, 'unknown', 'cells', 'unknown'],
+    ['kitty started from a Terminal.app shell', { kitty: true, termProgram: 'Apple_Terminal', term: 'xterm-kitty' }, 'unknown', 'image', 'terminal'],
+    ['kitty started from a WezTerm shell', { kitty: true, termProgram: 'WezTerm', term: 'xterm-kitty' }, 'unknown', 'image', 'terminal'],
+    ['kitty with TERM set to xterm-256color', { kitty: true, term: 'xterm-256color' }, 'unknown', 'image', 'terminal'],
+    ['Ghostty inside tmux', { termProgram: 'tmux', tmux: true, term: 'tmux-256color' }, 'unknown', 'cells', 'multiplexer'],
+    ['Ghostty inside a tmux that kept TERM_PROGRAM', { termProgram: 'ghostty', tmux: true }, 'unknown', 'cells', 'multiplexer'],
+    ['zellij in Ghostty', { zellij: true, termProgram: 'ghostty', term: 'xterm-ghostty' }, 'unknown', 'cells', 'multiplexer'],
+    ['zellij in kitty', { zellij: true, kitty: true }, 'unknown', 'cells', 'multiplexer'],
+    ['screen in kitty', { screen: true, kitty: true, term: 'screen' }, 'unknown', 'cells', 'multiplexer'],
+    ['unknown', {}, 'unknown', 'cells', 'unknown'],
+    ['an unknown terminal stays cells whatever a probe said', {}, 'ok', 'cells', 'unknown'],
     // The override and the config beat every step.
-    ['override image in screen', { override: 'image', screen: true, kitty: true }, 'unknown', {}, 'image', 'override'],
-    ['override image in tmux', { override: 'image', tmux: true, termProgram: 'tmux' }, 'unknown', {}, 'image', 'override'],
-    ['override image beats a denied probe', { override: 'image', tmux: true, kitty: true }, 'denied', {}, 'image', 'override'],
-    ['override cells in kitty', { override: 'cells', kitty: true }, 'unknown', {}, 'cells', 'override'],
-    ['config image in WezTerm', { config: 'image', termProgram: 'WezTerm' }, 'unknown', {}, 'image', 'config'],
-    ['override auto falls to config cells', { override: 'auto', config: 'cells', termProgram: 'ghostty' }, 'unknown', {}, 'cells', 'config'],
-    ['config typo pictures in Ghostty', { config: 'pictures', termProgram: 'ghostty' }, 'unknown', {}, 'image', 'terminal'],
+    ['override image in screen', { override: 'image', screen: true, kitty: true }, 'unknown', 'image', 'override'],
+    ['override image in tmux', { override: 'image', tmux: true, termProgram: 'tmux' }, 'unknown', 'image', 'override'],
+    ['override image beats a denied probe', { override: 'image', tmux: true, kitty: true }, 'denied', 'image', 'override'],
+    ['override cells in kitty', { override: 'cells', kitty: true }, 'unknown', 'cells', 'override'],
+    ['config image in WezTerm', { config: 'image', termProgram: 'WezTerm' }, 'unknown', 'image', 'config'],
+    ['override auto falls to config cells', { override: 'auto', config: 'cells', termProgram: 'ghostty' }, 'unknown', 'cells', 'config'],
+    ['config typo pictures in Ghostty', { config: 'pictures', termProgram: 'ghostty' }, 'unknown', 'image', 'terminal'],
   ];
-  for (const [name, env, probe, opts, mode, why] of table) {
-    assert.deepEqual(chartsChoice(env, probe, opts), { mode, why }, name);
-    assert.equal(decideCharts(env, probe, opts), mode, name);
+  for (const [name, env, probe, mode, why] of table) {
+    assert.deepEqual(chartsChoice(env, probe), { mode, why }, name);
+    assert.equal(decideCharts(env, probe), mode, name);
   }
-});
-
-test('ITERM_PICTURES is on until #78 ships', () => {
-  assert.equal(ITERM_PICTURES, true);
-  const local: ChartsEnv = { termProgram: 'iTerm.app', term: 'xterm-256color' };
-  assert.deepEqual(chartsChoice(local, 'unknown'), chartsChoice(local, 'unknown', { itermPictures: ITERM_PICTURES }), 'the default follows the constant');
 });
 
 test('needsProbe: only pictures inside tmux, until the answer is known', () => {
@@ -116,6 +111,8 @@ test('needsProbe: only pictures inside tmux, until the answer is known', () => {
   assert.equal(needsProbe({ env: { override: 'image', tmux: true }, probe: 'unknown', wasm: 'ok' }), true, 'a forced image in tmux probes too');
   assert.equal(needsProbe({ env: { termProgram: 'ghostty' }, probe: 'unknown', wasm: 'ok' }), false, 'Ghostty outside tmux is known');
   assert.equal(needsProbe({ env: { override: 'image' }, probe: 'unknown', wasm: 'ok' }), false, 'a forced image outside tmux');
+  assert.equal(needsProbe({ env: { termProgram: 'iTerm.app' }, probe: 'unknown', wasm: 'ok' }), false, 'iTerm2');
+  assert.equal(needsProbe({ env: { override: 'image', termProgram: 'iTerm.app' }, probe: 'unknown', wasm: 'ok' }), false, 'pictures asked for in iTerm2');
   assert.equal(needsProbe({ env: { tmux: true, termProgram: 'tmux' }, probe: 'unknown', wasm: 'ok' }), false, 'cells in tmux');
   assert.equal(needsProbe({ env: { override: 'cells', tmux: true, kitty: true }, probe: 'unknown', wasm: 'ok' }), false, 'forced cells');
   assert.equal(needsProbe({ env: kittyTmux, probe: 'ok', wasm: 'ok' }), false, 'answered: ok');
@@ -382,6 +379,8 @@ test('the marker follows the order: CCTOP_PANE_CHARTS, config, terminal', async 
   assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'ghostty', CCTOP_PANE_CHARTS: 'cells' }, config: 'image' })).marker(), { mode: 'cells', why: 'override', wasm: 'ok', palette: 'dark' });
   assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'ghostty' }, config: 'cells' })).marker(), { mode: 'cells', why: 'config', wasm: 'ok', palette: 'dark' });
   assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'Apple_Terminal' } })).marker(), { mode: 'cells', why: 'terminal', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'iTerm.app' } })).marker(), { mode: 'cells', why: 'terminal', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'iTerm.app', CCTOP_PANE_CHARTS: 'image' } })).marker(), { mode: 'image', why: 'override', wasm: 'ok', palette: 'dark' });
   assert.deepEqual((await boot({ env: { KITTY_WINDOW_ID: '3' } })).marker(), { mode: 'image', why: 'terminal', wasm: 'ok', palette: 'dark' });
   assert.deepEqual((await boot({})).marker(), { mode: 'cells', why: 'unknown', wasm: 'ok', palette: 'dark' });
   assert.deepEqual((await boot({ env: { ZELLIJ: '0', TERM_PROGRAM: 'ghostty' } })).marker(), { mode: 'cells', why: 'multiplexer', wasm: 'ok', palette: 'dark' });

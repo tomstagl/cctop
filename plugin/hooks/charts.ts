@@ -45,14 +45,9 @@ export type ChartsWhy = 'override' | 'config' | 'multiplexer' | 'terminal' | 'un
 
 export type ChartsChoice = { mode: ChartsMode; why: ChartsWhy };
 
-/**
- * Local iTerm2 draws pictures while this is on. #78 (finer cell charts)
- * turns it off: iTerm2 then gets cells by default, and
- * `CCTOP_PANE_CHARTS=image` keeps pictures (the maintainer's decision on #74).
- */
-export const ITERM_PICTURES = true;
-
-const CELL_TERMINALS = ['Apple_Terminal', 'vscode'];
+// iTerm2 could draw pictures; its cells are the default since #78, and
+// `CCTOP_PANE_CHARTS=image` brings the pictures back.
+const CELL_TERMINALS = ['Apple_Terminal', 'vscode', 'iTerm.app'];
 
 const forced = (v: string | undefined): ChartsMode | null => (v === 'image' || v === 'cells' ? v : null);
 
@@ -75,13 +70,12 @@ const kittyByVariable = (env: ChartsEnv): boolean =>
  * `TERM_PROGRAM`, so nothing else is recognised there), and there a denied
  * probe has the last word; then the terminal that runs, by what it sets for
  * its own children: `TERM=xterm-kitty` or `xterm-ghostty` (also over SSH),
- * pictures; Terminal.app and VS Code, cells; kitty's variable only where no
+ * pictures; Terminal.app, VS Code and iTerm2, cells; kitty's variable only where no
  * `TERM_PROGRAM` names another terminal (it is inherited from a parent
  * shell, as in `code .` or `zed .` from kitty); `TERM_PROGRAM=ghostty`,
- * pictures; local iTerm2 while `itermPictures` is on; and everything else
- * cells, with nothing tried.
+ * pictures; and everything else cells, with nothing tried.
  */
-export function chartsChoice(env: ChartsEnv, probe: Probe, opts: { itermPictures?: boolean } = {}): ChartsChoice {
+export function chartsChoice(env: ChartsEnv, probe: Probe): ChartsChoice {
   const byOverride = forced(env.override);
   if (byOverride) return { mode: byOverride, why: 'override' };
   const byConfig = forced(env.config);
@@ -94,12 +88,11 @@ export function chartsChoice(env: ChartsEnv, probe: Probe, opts: { itermPictures
   if (pictureTerm(env)) return { mode: 'image', why: 'terminal' };
   if (env.termProgram !== undefined && CELL_TERMINALS.includes(env.termProgram)) return { mode: 'cells', why: 'terminal' };
   if (kittyByVariable(env) || env.termProgram === 'ghostty') return { mode: 'image', why: 'terminal' };
-  if (env.termProgram === 'iTerm.app') return { mode: (opts.itermPictures ?? ITERM_PICTURES) ? 'image' : 'cells', why: 'terminal' };
   return { mode: 'cells', why: 'unknown' };
 }
 
-export function decideCharts(env: ChartsEnv, probe: Probe, opts: { itermPictures?: boolean } = {}): ChartsMode {
-  return chartsChoice(env, probe, opts).mode;
+export function decideCharts(env: ChartsEnv, probe: Probe): ChartsMode {
+  return chartsChoice(env, probe).mode;
 }
 
 /** The probe's own `Image`: one cell at the bottom of the docked pane, never a chart. */
