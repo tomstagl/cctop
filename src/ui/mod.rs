@@ -14,5 +14,6 @@ pub mod overview_view;
 pub mod panels;
 pub mod picker;
 pub mod prefix_view;
+pub mod quiet;
 pub mod sources_view;
 pub mod widgets;
