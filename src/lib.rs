@@ -36,6 +36,7 @@ pub mod otel;
 pub mod overview;
 pub mod pacer;
 pub mod pane;
+pub mod pane_draw;
 pub mod phase;
 pub mod prefix;
 pub mod procenv;

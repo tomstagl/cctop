@@ -24,11 +24,11 @@ use crate::verdict::{money, Level};
 /// Two columns from this many columns wide; the pairs stack below.
 pub const PAIRS: u16 = 100;
 /// The y-axis labels' least column (`$20`, `500k`) beside a chart.
-const GUTTER: usize = 5;
+pub(crate) const GUTTER: usize = 5;
 /// Cells a turn takes in a per-turn chart: two for the mark, one of gap.
 const TURN_CELLS: usize = 3;
 /// The cache countdown bar's width.
-const COUNTDOWN: usize = 30;
+pub(crate) const COUNTDOWN: usize = 30;
 /// The widest tool name the heat map's labels keep.
 const NAME_MAX: usize = 12;
 /// The heat map's per-tool totals beside it: two cells of gap, four digits.
@@ -588,14 +588,21 @@ fn cost_per_turn<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
     out
 }
 
+/// The countdown bar's width in a section `w` cells wide: what is left
+/// beside its label (`stays warm 4m`) and two cells, at most [`COUNTDOWN`].
+/// The pane's `countdownWidth` is the same arithmetic.
+pub fn countdown_width(note: &str, w: usize) -> usize {
+    w.saturating_sub(note.chars().count() + 2)
+        .clamp(1, COUNTDOWN)
+}
+
 /// The cache's countdown row: `stays warm` dim, how long in bold, the bar.
 fn countdown<'a>(t: &Theme, note: &str, bar: &cctop_charts::ChartSpec, w: usize) -> Line<'a> {
     let (lead, rest) = match note.strip_prefix("stays warm ") {
         Some(rest) => ("stays warm ", rest),
         None => ("", note),
     };
-    let label = format!("{lead}{rest}  ");
-    let room = w.saturating_sub(label.chars().count()).clamp(1, COUNTDOWN);
+    let room = countdown_width(note, w);
     let mut spans = vec![
         Span::styled(t.coach_text(lead), t.dim()),
         Span::styled(
