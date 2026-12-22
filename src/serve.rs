@@ -446,6 +446,16 @@ impl<W: std::io::Write> Engine<W> {
         Ok(())
     }
 
+    /// A round without answers, or nothing yet.
+    /// A round without answers, or, while the engine fails, the failure
+    /// again: an empty round would tell the pane all is well.
+    fn beat(&self) -> Value {
+        match &self.failure {
+            Some(error) => json!({"kind": "failed", "seq": self.seq, "ms": 0, "error": error}),
+            None => Round::default().to_message(self.seq, 0),
+        }
+    }
+
     fn wanted(&self) -> Vec<String> {
         self.want
             .as_ref()
@@ -466,8 +476,10 @@ impl<W: std::io::Write> Engine<W> {
                 let moved = before.as_ref().is_none_or(|b| {
                     b.verbs != want.verbs || b.max_turns != want.max_turns || !b.shown
                 });
+                // Always answered: the pane waits for it (its charts at a
+                // new width), also when the answer did not change.
                 if want.shown && moved {
-                    self.compute(&want.verbs, false)?;
+                    self.compute(&want.verbs, true)?;
                 }
             }
             Control::Poll { verbs, fresh } => {
@@ -496,11 +508,18 @@ impl<W: std::io::Write> Engine<W> {
             return self.compute(&verbs, false);
         }
         if self.schedule.beat_due(now) {
-            let beat = Round::default().to_message(self.seq, 0);
+            let beat = self.beat();
             self.write(&beat)?;
         }
         Ok(())
     }
+}
+
+/// A parent that changed: nobody holds the pane any more. Not pid 1 as
+/// such: Claude Code itself may be pid 1 (a container's entrypoint); an
+/// engine orphaned before it started ends with its lease.
+fn orphaned(at_start: i32, now: i32) -> bool {
+    now != at_start
 }
 
 /// Writes hello at once, then answers until one of [`Exit`]'s reasons. stdin
@@ -574,8 +593,7 @@ pub fn run<W: std::io::Write>(
         if let Err(exit) = step {
             return exit;
         }
-        // A parent that changed, or init from the start: nobody holds the pane.
-        if parent_pid() != parent || parent == 1 {
+        if orphaned(parent, parent_pid()) {
             return Exit::Orphaned;
         }
         if engine.now().saturating_sub(last_input) >= lease {
@@ -601,6 +619,68 @@ mod tests {
             session: Some(path.to_string_lossy().into_owned()),
             ..Target::default()
         })
+    }
+
+    fn engine(answers: Answers) -> Engine<Vec<u8>> {
+        Engine {
+            out: Vec::new(),
+            started: std::time::Instant::now(),
+            answers,
+            schedule: Schedule::new(),
+            want: None,
+            seq: 0,
+            seen: None,
+            failure: None,
+        }
+    }
+
+    fn sent(e: &Engine<Vec<u8>>) -> Vec<Value> {
+        String::from_utf8_lossy(&e.out)
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// Fresh review of #76, 1: while the engine fails, its beat says so;
+    /// an empty round would tell the pane all is well and it never went
+    /// stale.
+    #[test]
+    fn a_failing_engines_beat_is_a_failure() {
+        let mut e = engine(fixture("fixtures/session-b.jsonl"));
+        e.failure = Some("no session matches".into());
+        assert_eq!(e.beat()["kind"], "failed");
+        assert_eq!(e.beat()["error"], "no session matches");
+        e.failure = None;
+        assert_eq!(e.beat()["kind"], "round");
+    }
+
+    /// Fresh review of #76, 2: a want whose turns or verbs moved is always
+    /// answered, also when the answer is the same (fewer turns than both
+    /// caps): the pane waits for it to draw its charts at the new width.
+    #[test]
+    fn a_moved_want_is_answered_even_unchanged() {
+        let mut e = engine(fixture("fixtures/session-a.jsonl"));
+        let want = |turns| {
+            Control::Want(Want {
+                verbs: vec!["overview".into()],
+                max_turns: Some(turns),
+                busy: false,
+                shown: true,
+            })
+        };
+        e.control(want(400)).unwrap();
+        e.control(want(500)).unwrap();
+        let lines = sent(&e);
+        assert_eq!(lines.len(), 2, "lines sent");
+        assert_eq!(lines[1]["kind"], "round");
+    }
+
+    /// Fresh review of #76, 3: Claude Code as pid 1 holds its engine.
+    #[test]
+    fn a_parent_that_is_pid_1_from_the_start_is_no_orphaning() {
+        assert!(!orphaned(1, 1));
+        assert!(!orphaned(4242, 4242));
+        assert!(orphaned(4242, 1), "reparented to init");
     }
 
     fn all() -> Vec<String> {
