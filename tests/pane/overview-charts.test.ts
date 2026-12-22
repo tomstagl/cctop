@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CommandRunResult, ProcessRunResult, RenderElement, RenderNode } from 'claude-code';
 import { fakeElements, fakeEngine, fakeOn, imageBytes, paneRender, textOf, type FakeEngine, type ProcessScript } from './harness';
-import { chartsRenderer, register } from '../../plugin/hooks/pane';
+import { RESIZE_SETTLE_MS, chartsRenderer, register } from '../../plugin/hooks/pane';
 import { initialModel, reduce } from '../../plugin/hooks/model';
 import { renderToText } from './render';
 import { fixture } from './fixture';
@@ -696,6 +696,7 @@ test('a new width redraws the overview at the TUI\'s sizes for it and reads the 
   $.process.script[OVERVIEW_ARGV(99)] = ok(JSON.stringify(fixture('overview-b')));
   surface.bodyColumns = 99;
   await render();
+  await advance(RESIZE_SETTLE_MS);
   await advance(1);
   await advance(1);
   assert.deepEqual(overviewQueries($).at(-1), OVERVIEW_ARGV(99).split(' '));

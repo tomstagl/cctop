@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CommandRunResult, ProcessRunResult, RenderElement, RenderNode } from 'claude-code';
 import { fakeEngine, fakeOn, paneRender, type FakeEngine, type ProcessScript } from './harness';
-import { chartsRenderer, register } from '../../plugin/hooks/pane';
+import { RESIZE_SETTLE_MS, chartsRenderer, register } from '../../plugin/hooks/pane';
 import { fixture } from './fixture';
 import { maxTurnsFor, overviewOf, pictureJobs, type Overview } from '../../plugin/hooks/views/overview-charts';
 
@@ -74,7 +74,7 @@ async function bootPane(opts: Boot = {}) {
   // The first pictures: the overview read, drawn, then mounted by a render.
   await advance(1);
   await advance(1);
-  return { $, surface, advance, render };
+  return { $, surface, advance, render, dispatch };
 }
 
 /** A new overview answer: the next idle poll reads it, the refresh after it draws. */
@@ -222,3 +222,108 @@ test('a blit-only change: the next tree carries exactly what was blitted', async
     assert.equal((n?.props?.source as { png: string } | undefined)?.png, b.source?.png, b.key);
   }
 });
+
+// -- a resize ------------------------------------------------------------------
+
+/** The jobs at `to` columns that differ from every job at `from`: what a resize draws again. */
+const moved = (o: Overview, from: number, to: number) => {
+  const was = new Set(pictureJobs(o, from).map((j) => `${j.key}|${j.cols}x${j.rows}|${j.cells}|${JSON.stringify(j.spec)}`));
+  return pictureJobs(o, to).filter((j) => !was.has(`${j.key}|${j.cols}x${j.rows}|${j.cells}|${JSON.stringify(j.spec)}`));
+};
+
+const overviewQueries = ($: FakeEngine): string[] => $.process.calls.filter((argv) => argv[2] === 'overview').map((argv) => argv.join(' '));
+
+test('a resize in steps draws the charts once, after the last step settles', async () => {
+  const { $, surface, advance, render } = await bootPane({ env: { CCTOP_PANE_CHARTS: 'cells' } });
+  await render();
+  await advance(400); // the first pictures' trailing render
+  const wasm = chartsRenderer()!;
+  const widths = [115, 108, 101, 99];
+  for (const w of widths) $.process.script[OVERVIEW_ARGV(w)] = ok(JSON.stringify(fixture('overview-b')));
+  const renders = wasm.renders;
+  const queries = overviewQueries($).length;
+  const asked = $.ui.invalidates['ui.render'] ?? 0;
+  for (const w of widths) {
+    surface.bodyColumns = w;
+    await render();
+    await advance(100);
+  }
+  await advance(RESIZE_SETTLE_MS - 110);
+  assert.equal(wasm.renders, renders, 'nothing drawn while the size moves');
+  assert.equal(overviewQueries($).length, queries, 'nothing read while the size moves');
+  assert.equal(($.ui.invalidates['ui.render'] ?? 0) - asked, 0, 'no render asked for');
+  await advance(20);
+  const redrawn = moved(B(), 122, 99).length;
+  assert.ok(redrawn > 0);
+  assert.equal(wasm.renders, renders + redrawn, 'one pass, at the last width');
+  assert.deepEqual(overviewQueries($).slice(queries), [OVERVIEW_ARGV(99)], 'one read, at the last width');
+  await advance(300);
+  assert.equal(($.ui.invalidates['ui.render'] ?? 0) - asked, 1, 'one render asked for by the pictures');
+  assert.equal(wasm.renders, renders + redrawn, 'and nothing after it');
+});
+
+test('a data change during a resize waits for the settle and is drawn with it', async () => {
+  const { $, surface, advance, render } = await bootPane();
+  await render();
+  const wasm = chartsRenderer()!;
+  const changed = nudged(4);
+  $.process.script[OVERVIEW_ARGV(99)] = ok(JSON.stringify(changed));
+  // The idle poll's phase, to the 100 ms; the resize then starts 100 to
+  // 200 ms before the next one, so it lands inside the settle.
+  await advance(400);
+  let at = overviewQueries($).length;
+  for (let waited = 0; overviewQueries($).length === at && waited < 11_000; waited += 100) await advance(100);
+  assert.ok(overviewQueries($).length > at, 'an idle poll');
+  await advance(10_000 - 200);
+  const queries = overviewQueries($).length;
+  assert.equal(queries, at + 1, 'no poll yet');
+  const renders = wasm.renders;
+  const blits = $.ui.blits.length;
+  surface.bodyColumns = 99;
+  await render();
+  await advance(150);
+  await advance(RESIZE_SETTLE_MS - 160);
+  assert.ok(overviewQueries($).length > queries, 'the poll answered inside the settle');
+  assert.equal(wasm.renders, renders, 'no wasm call before the settle');
+  assert.equal($.ui.blits.length, blits, 'no blit before the settle');
+  await advance(20);
+  await advance(300);
+  // Every box that moved, and the changed spend chart whatever its box did: once each.
+  const want = new Set([...moved(B(), 122, 99).map((j) => j.key), 'chart-spend', 'chart-cost_per_turn']);
+  assert.equal(wasm.renders, renders + want.size, 'one pass after it, the change in it');
+  const tree = await render();
+  const spend = all(tree, 'Image').find((n) => n.props?.key === 'chart-spend');
+  assert.ok(spend !== undefined);
+  const job = pictureJobs(overviewOf(changed)!, 99).find((j) => j.key === 'chart-spend')!;
+  assert.deepEqual([spend.props?.columns, spend.props?.rows], [job.cols, job.rows]);
+});
+
+test('a render at the same width starts no settle', async () => {
+  const { $, advance, render } = await bootPane();
+  await render();
+  await advance(400);
+  const pending = $.clock.pending();
+  const renders = chartsRenderer()!.renders;
+  await render();
+  assert.equal($.clock.pending(), pending);
+  await advance(400);
+  assert.equal(chartsRenderer()!.renders, renders);
+});
+
+test('a reload or a close during the settle cancels it', async () => {
+  const one = await bootPane();
+  await one.render();
+  one.surface.bodyColumns = 99;
+  await one.render();
+  assert.ok(one.$.clock.pending() > 0);
+  register(fakeOn(one.$, { surface: one.surface }).on, {});
+  assert.equal(one.$.clock.pending(), 0, 'register again: no timer left');
+  const two = await bootPane();
+  await two.render();
+  two.surface.bodyColumns = 99;
+  await two.render();
+  await two.dispatch<CommandRunResult>('command.run', { command: 'cctop-pane', args: 'close', origin: { kind: 'composer' } });
+  await two.advance(0);
+  assert.equal(two.$.clock.pending(), 0, 'closed: no timer left');
+});
+

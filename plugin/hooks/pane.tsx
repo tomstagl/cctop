@@ -84,6 +84,9 @@ export const CLOCK_TICK_MS = 1000;
 // How long after a render that drew the first Image its probe blit waits:
 // the tree is mounted at the surface's next frame, after the hook returned.
 export const PROBE_AFTER_MS = 200;
+// How long the pane's width must hold before the overview's pictures are
+// drawn at it (#74): a drag through many widths draws once, at the last.
+export const RESIZE_SETTLE_MS = 300;
 const INSTALL_HINT = 'needs the cctop binary: brew install tomstagl/tap/cctop';
 // The views in view-bar order; the `view` is the /cctop-pane argument.
 const VIEWS: { view: View; label: string }[] = [
@@ -131,6 +134,9 @@ let chartsTimer: Timer | null = null;
 let chartsBusy = false;
 let chartsAgain = false;
 let probeTimer: Timer | null = null;
+// A new width waiting to hold for RESIZE_SETTLE_MS: while it is armed no
+// refresh runs, and every trigger folds into the one after it.
+let resizeTimer: Timer | null = null;
 // The overview's object is read again with the next refresh: its charts came
 // into view, or the turns that fit the width changed.
 let chartsQuery = false;
@@ -320,11 +326,14 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   // The view in force (a switch from the tasks list shows here too).
   model = reduce(model, { type: 'agents.viewed', id: e.props.view?.agentId ?? null });
   // A new width is a full redraw of the overview: its pictures at the new
-  // sizes, and its object again when the turns that fit changed.
+  // sizes, and its object again when the turns that fit changed. The first
+  // width draws at once; a later one once it has held (#74), so a drag
+  // through many widths draws once. Meanwhile the site clips what is drawn.
   if (overviewShown(model) && model.bodyColumns !== before.bodyColumns) {
     // The read, like the pictures, a timer away: nothing is spawned from the render hook.
     if (before.bodyColumns === null || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns)) chartsQuery = true;
-    scheduleCharts($);
+    if (before.bodyColumns === null) scheduleCharts($);
+    else settleResize($);
   }
   stopHiddenTimer();
   unpinStatus($);
@@ -484,11 +493,24 @@ function overviewChanged($: EngineInterface, before: Model): void {
   if (opened || model.query.overview !== before.query.overview || model.charts !== before.charts) scheduleCharts($);
 }
 
+// (Re)arms the resize settle: the refresh waits until the width has held
+// RESIZE_SETTLE_MS, and one armed before it is folded into it.
+function settleResize($: EngineInterface): void {
+  resizeTimer?.cancel();
+  chartsTimer?.cancel();
+  chartsTimer = null;
+  resizeTimer = $.clock.after(RESIZE_SETTLE_MS, () => {
+    resizeTimer = null;
+    scheduleCharts($);
+  });
+}
+
 // One refresh of the overview's pictures, a timer away: never inside a hook
 // (the render hook among them), and the triggers of one moment fold into it.
-// When asked, the overview's verb is read first, on its own.
+// When asked, the overview's verb is read first, on its own. Held while a
+// resize settles: the settle runs it.
 function scheduleCharts($: EngineInterface): void {
-  if (chartsTimer !== null) return;
+  if (chartsTimer !== null || resizeTimer !== null) return;
   chartsTimer = $.clock.after(1, () => {
     chartsTimer = null;
     const ask = chartsQuery;
@@ -587,6 +609,8 @@ async function readCellPixels($: EngineInterface): Promise<CellPx> {
 function stopChartTimers(): void {
   chartsTimer?.cancel();
   chartsTimer = null;
+  resizeTimer?.cancel();
+  resizeTimer = null;
   probeTimer?.cancel();
   probeTimer = null;
 }
