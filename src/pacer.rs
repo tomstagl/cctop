@@ -69,6 +69,14 @@ impl Pacer {
         self.forced = false;
     }
 
+    /// The draw changed no cell: nothing is owed any more, and the screen
+    /// did not change, so the interval still runs from the last draw that
+    /// did.
+    pub fn drew_nothing(&mut self) {
+        self.pending = false;
+        self.forced = false;
+    }
+
     /// How long the loop may wait for input: until the next collect, the
     /// next draw a pending change owes, and never longer than `LINE_CHECK`.
     pub fn wait(&self, now: Duration) -> Duration {
@@ -172,6 +180,22 @@ mod tests {
         assert!(!p.draw_due(ms(2099)));
         assert!(p.draw_due(ms(2100)));
         bounded(&p, ms(2050));
+    }
+
+    /// A draw that changed no cell (a collector that only may have
+    /// changed something) is not a change on screen: the next real one is
+    /// not held back by it.
+    #[test]
+    fn a_frame_that_wrote_nothing_does_not_hold_the_next_back() {
+        let mut p = Pacer::new(ms(250));
+        p.drew(ms(0));
+        p.change();
+        assert!(p.draw_due(ms(1000)));
+        p.drew_nothing();
+        assert!(!p.draw_due(ms(1001)));
+        p.change();
+        assert!(p.draw_due(ms(1010)));
+        bounded(&p, ms(1010));
     }
 
     #[test]

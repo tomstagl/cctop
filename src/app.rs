@@ -1299,9 +1299,17 @@ pub fn run_loop<W: Write, I: Input>(
             pacer.change();
         }
         if pacer.draw_due(now) {
+            let updates = term.backend().updates();
             term.draw(|f| app.draw(f))?;
             shown = Some(app.frame_key());
-            pacer.drew(now);
+            if term.backend().updates() != updates {
+                pacer.drew(now);
+            } else {
+                // A collector that only may have changed something: the
+                // screen did not change, so the next change is not held
+                // back by this frame.
+                pacer.drew_nothing();
+            }
         }
         // Then input, waiting at most until the next thing is due.
         match input.next(pacer.wait(start.elapsed()))? {
@@ -1905,12 +1913,12 @@ mod tests {
         assert_eq!(frames.len(), 1, "only the first frame was sent");
     }
 
-    /// One line on the source's 20th drain, nothing before or after.
-    struct Late(usize);
-    impl LineSource for Late {
+    /// One line on the source's `n`-th drain.
+    struct LateAt(usize, usize);
+    impl LineSource for LateAt {
         fn drain(&mut self) -> Vec<Line> {
             self.0 += 1;
-            if self.0 != 20 {
+            if self.0 != self.1 {
                 return Vec::new();
             }
             vec![Line::parse(r#"{"type":"custom-title","customTitle":"t"}"#).unwrap()]
@@ -1923,7 +1931,7 @@ mod tests {
             app().panels,
             Box::new(|_l, s: &mut State| s.set_toast("line")),
         );
-        a.sources.push(Box::new(Late(0)));
+        a.sources.push(Box::new(LateAt(0, 20)));
         let mut term = loop_term();
         run_loop(
             &mut a,
@@ -1935,6 +1943,38 @@ mod tests {
         assert_eq!(w.at.len(), 2, "the first frame, then the line's");
         let bytes = String::from_utf8_lossy(&w.bytes);
         assert!(bytes.contains("line"), "{bytes}");
+    }
+
+    /// A collector that reports a change every time draws frames that
+    /// write nothing; they do not hold a real change back.
+    #[test]
+    fn a_frame_that_wrote_nothing_does_not_delay_a_line() {
+        use std::{cell::Cell, rc::Rc};
+        let fed: Rc<Cell<Option<Instant>>> = Rc::default();
+        let at = fed.clone();
+        let mut a = App::new(
+            app().panels,
+            Box::new(move |_l, s: &mut State| {
+                at.set(Some(Instant::now()));
+                s.set_toast("line");
+            }),
+        );
+        a.tick_hooks
+            .push(counting(&Rc::new(Cell::new(0)), &Rc::new(Cell::new(true))));
+        // Passes come every 50 ms and collects every 250 ms: the 17th
+        // drain is about 50 ms after a collect's empty frame.
+        a.sources.push(Box::new(LateAt(0, 17)));
+        let mut term = loop_term();
+        run_loop(
+            &mut a,
+            &mut term,
+            &mut Script::new(Duration::from_secs(2), vec![]),
+        )
+        .unwrap();
+        let frames = &term.backend().writer().at;
+        assert_eq!(frames.len(), 2, "the first frame, then the line's");
+        let lag = frames[1].duration_since(fed.get().unwrap());
+        assert!(lag < Duration::from_millis(100), "{lag:?}");
     }
 
     #[test]

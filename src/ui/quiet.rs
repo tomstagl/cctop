@@ -27,6 +27,8 @@ pub struct QuietBackend<W: Write> {
     cursor_at: Option<Position>,
     /// A synchronized update was opened by `draw` and is closed by `flush`.
     open: bool,
+    /// Frames that changed a cell, each one synchronized update.
+    updates: u64,
 }
 
 impl<W: Write> QuietBackend<W> {
@@ -36,7 +38,14 @@ impl<W: Write> QuietBackend<W> {
             cursor_shown: None,
             cursor_at: None,
             open: false,
+            updates: 0,
         }
+    }
+
+    /// How many frames changed a cell: the loop tells a frame that changed
+    /// the screen from one that wrote nothing.
+    pub fn updates(&self) -> u64 {
+        self.updates
     }
 
     /// The writer (tests read the bytes from it).
@@ -72,6 +81,7 @@ impl<W: Write> Backend for QuietBackend<W> {
         if !self.open {
             queue!(self.writer, BeginSynchronizedUpdate)?;
             self.open = true;
+            self.updates += 1;
         }
         // Printing cells moves the terminal's cursor.
         self.cursor_at = None;
@@ -205,6 +215,18 @@ mod tests {
         assert!(new.contains(&b'a'), "{new:?}");
         assert_eq!(count(new, BEGIN), 1);
         assert_eq!(count(new, END), 1);
+    }
+
+    #[test]
+    fn only_a_changed_frame_counts_as_an_update() {
+        let mut t = term();
+        assert_eq!(t.backend().updates(), 0);
+        draw(&mut t, "hello", None);
+        assert_eq!(t.backend().updates(), 1);
+        draw(&mut t, "hello", None);
+        assert_eq!(t.backend().updates(), 1);
+        draw(&mut t, "hallo", None);
+        assert_eq!(t.backend().updates(), 2);
     }
 
     #[test]
