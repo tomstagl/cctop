@@ -640,7 +640,8 @@ function blitPicture($: EngineInterface, key: string, picture: Picture): Promise
     picture.kind === 'image'
       ? { requestId: PANE_ID, key, source: { png: picture.png }, columns: picture.cols, rows: picture.rows }
       : { requestId: PANE_ID, key, cells: picture.cells, columns: picture.cols, rows: picture.rows };
-  traceSend($, 'blit', key, picture.kind === 'image' ? picture.png : picture.cells);
+  // Cells are text, not a picture: only a PNG is traced.
+  if (picture.kind === 'image') traceSend($, 'blit', key, picture.png);
   return $.ui.blit(args).then(
     (answer) => answer.deny === undefined,
     (err: unknown) => {

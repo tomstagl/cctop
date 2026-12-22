@@ -426,6 +426,17 @@ test('CCTOP_PANE_TRACE=1 logs every send once, with its size and hash', async ()
   );
 });
 
+test('CCTOP_PANE_TRACE=1 with cells: a cell blit is no picture, nothing is traced', async () => {
+  const { $, advance, render } = await bootPane({ env: { CCTOP_PANE_CHARTS: 'cells', CCTOP_PANE_TRACE: '1' } });
+  await render();
+  const blits = $.ui.blits.length;
+  await answer($, advance, nudged(2));
+  await render();
+  await advance(1);
+  assert.ok($.ui.blits.length > blits, 'the change went out as cell blits');
+  assert.deepEqual($.ui.logs.filter((l) => l.startsWith('cctop: send')), []);
+});
+
 test('without CCTOP_PANE_TRACE nothing is traced', async () => {
   const { $, advance, render } = await bootPane();
   await render();
