@@ -1153,7 +1153,8 @@ hooks are off or before its module is accepted.
     Result: pending
     Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness,
     not a pass): `scripts/pane_e2e.py check` (all 11 layouts, on the
-    engine) and `check --feed poll --only cells` show `wasm=0` in every
+    engine) and `check --feed poll --env CCTOP_PANE_ENGINE=off --only cells`
+    show `wasm=0` in every
     charts pass; the build before #77's `cctop` with this plugin shows
     `wasm=` above 0 (the fallback draws). `pictures --preset kitty`: one
     send per changed picture. A full redraw of the Overview cost Claude
