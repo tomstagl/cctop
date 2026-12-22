@@ -657,17 +657,25 @@ function readNotifyEnv($: EngineInterface): Promise<void> {
 // validator reads the names off the source). Unset and empty are absent.
 async function readChartsEnv($: EngineInterface, config: string | undefined): Promise<ChartsEnv> {
   const set = (v: string | undefined): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
-  const [override, termProgram, kitty, tmux, iterm] = await Promise.all([
+  const [override, termProgram, term, kitty, tmux, zellij, screen] = await Promise.all([
     $.env.get("CCTOP_PANE_CHARTS"),
     $.env.get("TERM_PROGRAM"),
+    $.env.get("TERM"),
     $.env.get("KITTY_WINDOW_ID"),
     $.env.get("TMUX"),
-    $.env.get("ITERM_SESSION_ID"),
+    $.env.get("ZELLIJ"),
+    $.env.get("STY"),
   ]);
-  const env: ChartsEnv = { kitty: set(kitty) !== undefined, tmux: set(tmux) !== undefined, iterm: set(iterm) !== undefined };
+  const env: ChartsEnv = {
+    kitty: set(kitty) !== undefined,
+    tmux: set(tmux) !== undefined,
+    zellij: set(zellij) !== undefined,
+    screen: set(screen) !== undefined,
+  };
   if (set(override) !== undefined) env.override = set(override);
   if (config !== undefined) env.config = config;
   if (set(termProgram) !== undefined) env.termProgram = set(termProgram);
+  if (set(term) !== undefined) env.term = set(term);
   return env;
 }
 

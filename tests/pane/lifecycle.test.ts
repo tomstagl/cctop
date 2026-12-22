@@ -233,7 +233,7 @@ function expectedMarker(rest: Record<string, unknown>): Record<string, unknown> 
     // What the fake engine's `$.agent.limits()` answers.
     facts: { agentLimits: { concurrent: 20, depth: 3, isBackgroundEnabled: true } },
     // HOME only in the fake environment: no terminal named, the wasm compiled.
-    charts: { mode: 'image', why: 'unknown', wasm: 'ok' },
+    charts: { mode: 'cells', why: 'unknown', wasm: 'ok' },
     ...rest,
   };
 }

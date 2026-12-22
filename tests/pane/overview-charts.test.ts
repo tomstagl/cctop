@@ -577,7 +577,7 @@ test('pictures in a picture terminal: Images, the first one probed once it is mo
 });
 
 test('a denied probe turns the session to cells: every picture drawn again as a Raster', async () => {
-  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty', TMUX: '/tmp/tmux-1/default,1,0' });
+  const { $, advance, render } = await bootPane({ KITTY_WINDOW_ID: '1', TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux-1/default,1,0' });
   await advance(1);
   await advance(1);
   await render();
@@ -648,7 +648,7 @@ test('an update with the same boxes keeps every chart what it was, and swaps it 
 });
 
 test('a denied probe at a wide pane: all cells, and the charts that were cells are not drawn again', async () => {
-  const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty', TMUX: '/tmp/tmux-1/default,1,0' }, CROWDED, 'overview', crowded());
+  const { $, advance, render } = await bootPane({ KITTY_WINDOW_ID: '1', TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux-1/default,1,0' }, CROWDED, 'overview', crowded());
   await advance(1);
   await advance(1);
   const images = all(await render(), 'Image').length;

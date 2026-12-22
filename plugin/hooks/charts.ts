@@ -17,46 +17,66 @@ export type ChartsEnv = {
   config?: string;
   /** `TERM_PROGRAM`. */
   termProgram?: string;
+  /** `TERM` (ssh forwards it, so it names kitty and Ghostty over SSH too). */
+  term?: string;
   /** `KITTY_WINDOW_ID` is set. */
   kitty?: boolean;
-  /** `ITERM_SESSION_ID` is set (survives where `TERM_PROGRAM` is rewritten, as in tmux). */
-  iterm?: boolean;
   /** `TMUX` is set: pictures pass through tmux only when it allows them, which the probe finds out. */
   tmux?: boolean;
+  /** `ZELLIJ` is set. */
+  zellij?: boolean;
+  /** `STY` is set (GNU screen). */
+  screen?: boolean;
 };
 
 /** Which step of the decision spoke. */
-export type ChartsWhy = 'override' | 'config' | 'terminal' | 'unknown' | 'probe' | 'wasm';
+export type ChartsWhy = 'override' | 'config' | 'multiplexer' | 'terminal' | 'unknown' | 'probe' | 'wasm';
 
 export type ChartsChoice = { mode: ChartsMode; why: ChartsWhy };
 
-// The terminals the d.ts `Image` names: kitty (by its own variable), Ghostty, iTerm2 3.5+.
-const IMAGE_TERMINALS = ['ghostty', 'iTerm.app'];
+/**
+ * Local iTerm2 draws pictures while this is on. #78 (finer cell charts)
+ * turns it off: iTerm2 then gets cells by default, and
+ * `CCTOP_PANE_CHARTS=image` keeps pictures (the maintainer's decision on #74).
+ */
+export const ITERM_PICTURES = true;
+
 const CELL_TERMINALS = ['Apple_Terminal', 'vscode'];
 
 const forced = (v: string | undefined): ChartsMode | null => (v === 'image' || v === 'cells' ? v : null);
 
+const isKitty = (env: ChartsEnv): boolean => env.kitty === true || env.term === 'xterm-kitty';
+const isGhostty = (env: ChartsEnv): boolean => env.termProgram === 'ghostty' || env.term === 'xterm-ghostty';
+
 /**
- * The order: `CCTOP_PANE_CHARTS`, then `[pane] charts`, then the terminal's
- * own name, then the probe's answer. Anything but `image`/`cells` (`auto`, a
- * typo) passes to the next step. An unrecognised terminal tries pictures
- * (`why: 'unknown'`) and the probe has the last word; a recognised
- * picture terminal is overruled by a denied probe too (tmux without
- * passthrough draws a known terminal's alt).
+ * An allowlist (#74): pictures only where the terminal is known to show
+ * them, cells everywhere else, from the first frame. The order:
+ * `CCTOP_PANE_CHARTS`, then `[pane] charts` (anything but `image`/`cells`
+ * passes on); zellij and screen, which pass the outer terminal's variables
+ * on, are cells; tmux is cells unless kitty is outside (tmux rewrites
+ * `TERM_PROGRAM`, so nothing else is recognised there), and there a denied
+ * probe has the last word; then kitty and Ghostty (by their variable or by
+ * `TERM`, which ssh forwards), local iTerm2 while `itermPictures` is on, and
+ * everything else cells, with nothing tried.
  */
-export function chartsChoice(env: ChartsEnv, probe: Probe): ChartsChoice {
+export function chartsChoice(env: ChartsEnv, probe: Probe, opts: { itermPictures?: boolean } = {}): ChartsChoice {
   const byOverride = forced(env.override);
   if (byOverride) return { mode: byOverride, why: 'override' };
   const byConfig = forced(env.config);
   if (byConfig) return { mode: byConfig, why: 'config' };
+  if (env.zellij === true || env.screen === true) return { mode: 'cells', why: 'multiplexer' };
+  if (env.tmux === true) {
+    if (env.kitty !== true) return { mode: 'cells', why: 'multiplexer' };
+    return probe === 'denied' ? { mode: 'cells', why: 'probe' } : { mode: 'image', why: 'terminal' };
+  }
+  if (isKitty(env) || isGhostty(env)) return { mode: 'image', why: 'terminal' };
+  if (env.termProgram === 'iTerm.app') return { mode: (opts.itermPictures ?? ITERM_PICTURES) ? 'image' : 'cells', why: 'terminal' };
   if (env.termProgram !== undefined && CELL_TERMINALS.includes(env.termProgram)) return { mode: 'cells', why: 'terminal' };
-  if (probe === 'denied') return { mode: 'cells', why: 'probe' };
-  const known = env.kitty === true || env.iterm === true || (env.termProgram !== undefined && IMAGE_TERMINALS.includes(env.termProgram));
-  return { mode: 'image', why: known ? 'terminal' : 'unknown' };
+  return { mode: 'cells', why: 'unknown' };
 }
 
-export function decideCharts(env: ChartsEnv, probe: Probe): ChartsMode {
-  return chartsChoice(env, probe).mode;
+export function decideCharts(env: ChartsEnv, probe: Probe, opts: { itermPictures?: boolean } = {}): ChartsMode {
+  return chartsChoice(env, probe, opts).mode;
 }
 
 /** What `$.ui.blit` answered, as far as the probe reads it. */
@@ -91,6 +111,15 @@ export type ChartsInfo = {
 export function chartsDecision(info: ChartsInfo): ChartsChoice {
   if (info.wasm === 'failed') return { mode: 'cells', why: 'wasm' };
   return chartsChoice(info.env, info.probe);
+}
+
+/**
+ * Whether the pane still asks the terminal: only pictures inside tmux, which
+ * may hold them back (no passthrough), and only until the answer is in.
+ * Outside tmux every picture terminal is a known one, so nothing is probed.
+ */
+export function needsProbe(info: ChartsInfo): boolean {
+  return info.wasm === 'ok' && info.env.tmux === true && info.probe === 'unknown' && chartsDecision(info).mode === 'image';
 }
 
 /** The marker's `charts`: `cctop pane status` prints it. */

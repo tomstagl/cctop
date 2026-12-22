@@ -233,10 +233,11 @@ fn charts_check(inputs: &Inputs) -> Option<Check> {
     let why = match c.get("why").and_then(|v| v.as_str()) {
         Some("override") => "CCTOP_PANE_CHARTS",
         Some("config") => "[pane] charts in config.toml",
+        Some("multiplexer") => "zellij, screen or tmux: cells unless forced",
         Some("terminal") => "this terminal",
         Some("probe") => "a probe picture the terminal would not draw",
         Some("wasm") => "charts.wasm did not load",
-        Some("unknown") => "terminal not recognised, tried as pictures",
+        Some("unknown") => "terminal not on the picture list",
         _ => "default",
     };
     let wasm_failed = c.get("wasm").and_then(|v| v.as_str()) == Some("failed");
@@ -1083,6 +1084,17 @@ mod tests {
         let c =
             line(serde_json::json!({"mode": "cells", "why": "override", "wasm": "ok"})).unwrap();
         assert_eq!(c.text, "charts drawn as cells (CCTOP_PANE_CHARTS)");
+        let c =
+            line(serde_json::json!({"mode": "cells", "why": "multiplexer", "wasm": "ok"})).unwrap();
+        assert_eq!(
+            c.text,
+            "charts drawn as cells (zellij, screen or tmux: cells unless forced)"
+        );
+        let c = line(serde_json::json!({"mode": "cells", "why": "unknown", "wasm": "ok"})).unwrap();
+        assert_eq!(
+            c.text,
+            "charts drawn as cells (terminal not on the picture list)"
+        );
         let c =
             line(serde_json::json!({"mode": "cells", "why": "wasm", "wasm": "failed"})).unwrap();
         assert_eq!(c.verdict, Verdict::Warn);
