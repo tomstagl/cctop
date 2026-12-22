@@ -453,6 +453,9 @@ pub enum CaptureSource {
 
 #[derive(Debug, Clone, Default)]
 pub struct State {
+    /// A fresh attach (a switch, a rewind): the loop owes a collect before
+    /// its next frame, not one interval later.
+    pub collect_owed: bool,
     // -- collectors
     pub session: SessionInfo,
     /// Claude Code's prompt-cache diagnosis (shim).

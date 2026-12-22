@@ -1200,13 +1200,22 @@ impl TerminalGuard {
     }
 }
 
+/// What leaving the terminal sends.
+fn leave_codes<W: Write>(w: &mut W) -> std::io::Result<()> {
+    // A panic between a clear and its frame's flush leaves a synchronized
+    // update open; closing one that is not open does nothing.
+    crossterm::queue!(
+        w,
+        crossterm::terminal::EndSynchronizedUpdate,
+        crossterm::event::DisableMouseCapture,
+        crossterm::terminal::LeaveAlternateScreen
+    )?;
+    w.flush()
+}
+
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::event::DisableMouseCapture,
-            crossterm::terminal::LeaveAlternateScreen
-        );
+        let _ = leave_codes(&mut std::io::stdout());
         let _ = crossterm::terminal::disable_raw_mode();
         let _ = std::io::stdout().flush();
     }
@@ -1284,22 +1293,27 @@ pub fn run_loop<W: Write, I: Input>(
         pacer.set_refresh(Duration::from_millis(app.refresh_ms));
         // Data first.
         let mut changed = app.pull_lines();
-        if pacer.collect_due(now) {
-            changed |= app.collect();
-            pacer.collected(now);
-        } else if changed || pacer.is_forced() {
-            // A key's frame reads the clock of the key.
-            app.state.set_clock(now_ms());
-            changed |= app.evaluate_alerts();
-        }
         if let Some((session, toast)) = app.take_switch() {
             app.switch_to(&session, toast);
             changed = true;
+        }
+        // A fresh attach owes its collectors before its first frame.
+        let collect = std::mem::take(&mut app.state.collect_owed) || pacer.collect_due(now);
+        if collect {
+            changed |= app.collect();
+            pacer.collected(now);
         }
         if changed || shown.as_ref() != Some(&app.frame_key()) {
             pacer.change();
         }
         if pacer.draw_due(now) {
+            if !collect {
+                // Once per frame, not on every pass that brought lines: a
+                // key's frame reads the clock of the key, and the alerts
+                // and rules run on what is drawn.
+                app.state.set_clock(now_ms());
+                app.evaluate_alerts();
+            }
             let updates = term.backend().updates();
             term.draw(|f| app.draw(f))?;
             shown = Some(app.frame_key());
@@ -1996,6 +2010,84 @@ mod tests {
             // for a loaded CI runner.
             assert!(lag < Duration::from_millis(100), "{lag:?}");
         }
+    }
+
+    /// Fresh review of #75, 1: a panic between a clear and its frame's
+    /// flush leaves the terminal inside a synchronized update; leaving
+    /// closes it first, so the shell is never frozen.
+    #[test]
+    fn leaving_the_terminal_closes_a_synchronized_update() {
+        let mut out = Vec::new();
+        leave_codes(&mut out).unwrap();
+        let at = |needle: &[u8]| out.windows(needle.len()).position(|w| w == needle);
+        let end = at(b"\x1b[?2026l").expect("the update is closed");
+        assert!(end < at(b"\x1b[?1049l").expect("the screen is left"));
+    }
+
+    /// Fresh review of #75, 2: a fresh attach (a switch, a rewind) owes a
+    /// collect before its first frame, not one interval later.
+    #[test]
+    fn a_fresh_attach_collects_before_its_frame() {
+        use std::{cell::Cell, rc::Rc};
+        let mut a = App::new(
+            app().panels,
+            Box::new(|_l, s: &mut State| s.collect_owed = true),
+        );
+        a.refresh_ms = 2000;
+        let runs = Rc::new(Cell::new(0));
+        a.tick_hooks
+            .push(counting(&runs, &Rc::new(Cell::new(false))));
+        a.sources.push(Box::new(LateAt(0, 10)));
+        let mut term = loop_term();
+        run_loop(
+            &mut a,
+            &mut term,
+            &mut Script::new(Duration::from_millis(1500), vec![]),
+        )
+        .unwrap();
+        assert_eq!(runs.get(), 2, "the first collect, then the owed one");
+    }
+
+    #[test]
+    fn attaching_owes_a_collect() {
+        let mut a = app();
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-a.jsonl");
+        crate::attach::attach_headless(
+            &mut a,
+            &path,
+            crate::ui::state::SessionInfo::from_fixture(&path),
+        );
+        assert!(a.state.collect_owed);
+    }
+
+    /// Fresh review of #75, 3: lines streaming inside the interval do not
+    /// read the clock and run the alerts and rules on every 50 ms pass;
+    /// that happens once per frame.
+    #[test]
+    fn streaming_lines_read_the_clock_once_per_frame() {
+        struct Every;
+        impl LineSource for Every {
+            fn drain(&mut self) -> Vec<Line> {
+                vec![Line::parse(r#"{"type":"custom-title","customTitle":"t"}"#).unwrap()]
+            }
+        }
+        let mut a = app();
+        a.refresh_ms = 2000;
+        a.sources.push(Box::new(Every));
+        let mut term = loop_term();
+        let started = now_ms();
+        run_loop(
+            &mut a,
+            &mut term,
+            &mut Script::new(Duration::from_millis(1500), vec![]),
+        )
+        .unwrap();
+        let read = a.state.now_ms - started;
+        assert!(
+            read < 500,
+            "the clock was read {read} ms in, between frames"
+        );
     }
 
     /// Review of #75, 1: a key's frame reads the clock of the key, not of
