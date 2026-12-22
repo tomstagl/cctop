@@ -1,7 +1,7 @@
 name = "default-dark"
 bg = "#0E1318"
 fg = "#D6DEE8"
-dim = "#5D6B7D"
+dim = "#7A889A"
 accent = "#4CC2C2"
 ok = "#5FC77E"
 warn = "#E2B04A"

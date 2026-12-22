@@ -53,6 +53,10 @@ fn temp_home() -> PathBuf {
 
 impl Pty {
     fn spawn(home: PathBuf, args: &[&str], cols: u16, rows: u16) -> Pty {
+        Pty::spawn_with(home, args, cols, rows, &[])
+    }
+
+    fn spawn_with(home: PathBuf, args: &[&str], cols: u16, rows: u16, env: &[(&str, &str)]) -> Pty {
         let (mut master, mut slave) = (-1, -1);
         let mut ws = libc::winsize {
             ws_row: rows,
@@ -87,6 +91,7 @@ impl Pty {
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", &home)
             .env("CLAUDE_CONFIG_DIR", &home)
+            .envs(env.iter().copied())
             .stdin(Stdio::from(slave.try_clone().unwrap()))
             .stdout(Stdio::from(slave.try_clone().unwrap()))
             .stderr(Stdio::from(slave));
@@ -266,6 +271,60 @@ fn an_idle_run_writes_nothing_for_a_minute() {
 
     let status = pty.quit().expect("cctop exits on q within 2 s");
     assert!(status.success(), "{status:?}");
+}
+
+/// The parameters of every SGR sequence (`ESC [ … m`) in `bytes`.
+fn sgr(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    text.split("\x1b[")
+        .skip(1)
+        .filter_map(|s| {
+            let end = s.find(|c: char| !(c.is_ascii_digit() || c == ';'))?;
+            s[end..].starts_with('m').then(|| s[..end].to_string())
+        })
+        .collect()
+}
+
+/// Whether an SGR sets a colour: 30–38, 40–48, 90–97 or 100–107 (39 and 49
+/// give the terminal's own back).
+fn sets_a_colour(params: &str) -> bool {
+    params
+        .split(';')
+        .filter_map(|p| p.parse::<u32>().ok())
+        .any(|p| matches!(p, 30..=38 | 40..=48 | 90..=97 | 100..=107))
+}
+
+/// #78: under `NO_COLOR` the charts are still there, by their shapes alone.
+#[test]
+fn no_color_writes_no_colour() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let session = fixture("session-b.jsonl");
+    let args = ["run", "--session", session.to_str().unwrap()];
+    let shown = |env: &[(&str, &str)]| {
+        let start = Instant::now();
+        let mut pty = Pty::spawn_with(temp_home(), &args, 122, 60, env);
+        pty.settle(Duration::from_secs(2), Duration::from_secs(20));
+        // The overview's charts.
+        let t = Instant::now();
+        pty.send(b"1");
+        pty.wait_output(t, Duration::from_secs(5)).expect("a view");
+        pty.settle(Duration::from_secs(2), Duration::from_secs(20));
+        let bytes = pty.bytes_since(start);
+        assert!(pty.quit().is_some_and(|s| s.success()));
+        bytes
+    };
+    let lang = ("LANG", "en_US.UTF-8");
+    let colour = shown(&[lang]);
+    assert!(sgr(&colour).iter().any(|p| sets_a_colour(p)), "the probe");
+    let plain = shown(&[lang, ("NO_COLOR", "1")]);
+    let set: Vec<String> = sgr(&plain)
+        .into_iter()
+        .filter(|p| sets_a_colour(p))
+        .collect();
+    assert!(set.is_empty(), "{set:?}");
+    for glyph in ["█", "▚", "━"] {
+        assert!(contains(&plain, glyph.as_bytes()), "no {glyph}");
+    }
 }
 
 /// Fixture B's first 600 lines in a copy under `home`, and the next

@@ -16,7 +16,7 @@ const lum=h=>{const[r,gg,b]=hex2rgb(h).map(f);return 0.2126*r+0.7152*gg+0.0722*b
 const contrast=(a,b)=>{const[x,y]=[lum(a),lum(b)].sort((p,q)=>q-p);return (x+0.05)/(y+0.05);};
 
 const THEMES={
- 'default-dark':{bg:'#0E1318',accent:'#4CC2C2'},'default-light':{bg:'#F1F3F6',accent:'#177F86'},
+ 'default-dark':{bg:'#0E1318',accent:'#4CC2C2'},'default-light':{bg:'#F1F3F6',accent:'#14757B'},
  'nord':{bg:'#2E3440',accent:'#88C0D0'},'gruvbox':{bg:'#282828',accent:'#83A598'},
  'catppuccin-mocha':{bg:'#1E1E2E',accent:'#89DCEB'},'btop':{bg:'#000000',accent:'#C2A0FF'}};
 const dE=(p,q)=>{const A=rgb2oklab(hex2rgb(p)),B=rgb2oklab(hex2rgb(q));return 100*Math.hypot(A[0]-B[0],A[1]-B[1],A[2]-B[2]);};

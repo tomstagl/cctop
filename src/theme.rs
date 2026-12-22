@@ -26,12 +26,17 @@ impl Caps {
             .or_else(|| env("LANG"))
             .unwrap_or_default()
             .to_lowercase();
+        // Terminal.app has 256 colours, whatever `COLORTERM` was carried in.
+        let terminal_app =
+            env("TERM_PROGRAM").as_deref() == Some("Apple_Terminal") && env("TMUX").is_none();
         Caps {
-            truecolor: colorterm.contains("truecolor")
-                || colorterm.contains("24bit")
-                || term.contains("truecolor")
-                || term.contains("direct"),
-            colors256: term.contains("256color")
+            truecolor: !terminal_app
+                && (colorterm.contains("truecolor")
+                    || colorterm.contains("24bit")
+                    || term.contains("truecolor")
+                    || term.contains("direct")),
+            colors256: terminal_app
+                || term.contains("256color")
                 || term.contains("kitty")
                 || term.contains("wezterm")
                 || term.contains("alacritty")
@@ -275,11 +280,29 @@ impl Theme {
     }
 
     /// A chart cell's colour (`None`: the terminal's default) as this
-    /// terminal can show it.
+    /// terminal can show it. At 256 colours it is the entry Claude Code
+    /// shows for the pane's, not [`to_256`]'s.
     pub fn cell_color(&self, c: Option<(u8, u8, u8)>) -> Color {
-        c.map_or(Color::Reset, |(r, g, b)| {
-            Theme::reduce(self.caps, Color::Rgb(r, g, b))
-        })
+        let Some(c) = c else { return Color::Reset };
+        let caps = self.caps;
+        if caps.colors256 && !caps.truecolor && !caps.mono {
+            return Color::Indexed(cctop_charts::colour::xterm256(c).0);
+        }
+        Theme::reduce(caps, Color::Rgb(c.0, c.1, c.2))
+    }
+
+    /// The charts' palette: light when the theme file's background is.
+    pub fn palette(&self) -> cctop_charts::Palette {
+        let light = match self.source_bg {
+            Color::Rgb(r, g, b) => crate::series::lightness((r, g, b)) >= 0.5,
+            Color::White | Color::Gray => true,
+            _ => false,
+        };
+        if light {
+            cctop_charts::Palette::Light
+        } else {
+            cctop_charts::Palette::Dark
+        }
     }
 
     /// Reduce colours to what the terminal supports. The file's `bg` and
@@ -496,6 +519,111 @@ mod tests {
         assert_eq!(r.border_set().top_left, "+");
         assert_eq!(to_256(Color::Rgb(0, 0, 0)), Color::Indexed(16));
         assert_eq!(to_256(Color::Rgb(255, 255, 255)), Color::Indexed(231));
+    }
+
+    /// #78: charts follow only whether a theme is dark or light.
+    #[test]
+    fn bundled_themes_pick_a_palette() {
+        use cctop_charts::Palette;
+        for (name, _) in BUNDLED {
+            let t = Theme::bundled(name).unwrap();
+            let want = if *name == "default-light" {
+                Palette::Light
+            } else {
+                Palette::Dark
+            };
+            assert_eq!(t.palette(), want, "{name}");
+            for (mono, truecolor) in [(true, true), (false, false)] {
+                let caps = Caps {
+                    mono,
+                    truecolor,
+                    colors256: false,
+                    ascii: false,
+                };
+                assert_eq!(t.clone().for_caps(caps).palette(), want, "{name} {caps:?}");
+            }
+        }
+        for (bg, want) in [
+            ("white", Palette::Light),
+            ("gray", Palette::Light),
+            ("black", Palette::Dark),
+            ("darkgray", Palette::Dark),
+            ("reset", Palette::Dark),
+        ] {
+            let t = Theme {
+                source_bg: parse_color(bg).unwrap(),
+                ..Theme::default()
+            };
+            assert_eq!(t.palette(), want, "{bg}");
+        }
+    }
+
+    #[test]
+    fn the_default_themes_text_is_readable() {
+        for name in ["default-dark", "default-light"] {
+            let t = Theme::bundled(name).unwrap();
+            let rgb = |c: Color| match c {
+                Color::Rgb(r, g, b) => (r, g, b),
+                c => panic!("{name}: {c:?}"),
+            };
+            for (role, c) in [
+                ("fg", t.fg),
+                ("dim", t.dim),
+                ("accent", t.accent),
+                ("ok", t.ok),
+                ("warn", t.warn),
+                ("crit", t.crit),
+            ] {
+                let got = crate::series::contrast(rgb(c), rgb(t.bg));
+                assert!(got >= 4.5, "{name} {role}: {got:.2}");
+            }
+        }
+    }
+
+    /// Terminal.app draws 256 colours whatever `COLORTERM` says; inside tmux
+    /// it is tmux that draws.
+    #[test]
+    fn terminal_app_stays_on_256() {
+        let caps = |pairs: &[(&str, &str)]| {
+            Caps::detect(&|k: &str| {
+                pairs
+                    .iter()
+                    .find(|(kk, _)| *kk == k)
+                    .map(|(_, v)| v.to_string())
+            })
+        };
+        let term = ("TERM", "xterm-256color");
+        let colour = ("COLORTERM", "truecolor");
+        let app = ("TERM_PROGRAM", "Apple_Terminal");
+        let c = caps(&[term, colour, app]);
+        assert!(!c.truecolor && c.colors256, "{c:?}");
+        let c = caps(&[("TERM", "xterm"), app]);
+        assert!(!c.truecolor && c.colors256, "{c:?}");
+        assert!(caps(&[term, colour, app, ("TMUX", "/tmp/t,1,0")]).truecolor);
+        assert!(caps(&[term, colour, ("TERM_PROGRAM", "iTerm.app")]).truecolor);
+    }
+
+    /// `cctop run` reduces a chart's colour as Claude Code reduces a
+    /// Raster's, so one chart has one set of colours on both surfaces.
+    #[test]
+    fn a_cell_is_the_same_256_entry_as_in_the_pane() {
+        use cctop_charts::Theme as Charts;
+        let t = Theme::default().for_caps(Caps {
+            truecolor: false,
+            colors256: true,
+            mono: false,
+            ascii: false,
+        });
+        for c in [Charts::DARK, Charts::LIGHT] {
+            let roles = [
+                c.track, c.fg, c.dim, c.accent, c.ok, c.warn, c.crit, c.s0, c.s1, c.s2,
+            ];
+            for rgb in roles.into_iter().chain(c.accent_ramp).chain(c.s1_ramp) {
+                let want = Color::Indexed(cctop_charts::colour::xterm256(rgb).0);
+                assert_eq!(t.cell_color(Some(rgb)), want, "{rgb:?}");
+            }
+        }
+        assert_eq!(t.cell_color(None), Color::Reset);
     }
 
     #[test]

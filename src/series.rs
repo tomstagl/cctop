@@ -93,7 +93,7 @@ mod tests {
     fn bundled_themes_match_the_generator() {
         let table = [
             ("#0E1318", "#4CC2C2", ["#516A69", "#69AAAA", "#7EF0F0"]),
-            ("#F1F3F6", "#177F86", ["#768B8D", "#316569", "#003F46"]),
+            ("#F1F3F6", "#14757B", ["#778B8D", "#346568", "#003F45"]),
             ("#2E3440", "#88C0D0", ["#768488", "#95B7C1", "#B4EEFE"]),
             ("#282828", "#83A598", ["#6F7774", "#92A89F", "#B7DBCD"]),
             ("#1E1E2E", "#89DCEB", ["#5E7275", "#83B4BD", "#A7FBFF"]),
@@ -124,7 +124,7 @@ mod tests {
     fn monotone_and_above_the_floor() {
         let cases = [
             ("#0E1318", "#4CC2C2"),
-            ("#F1F3F6", "#177F86"),
+            ("#F1F3F6", "#14757B"),
             ("#2E3440", "#88C0D0"),
             ("#282828", "#83A598"),
             ("#1E1E2E", "#89DCEB"),
@@ -155,13 +155,13 @@ mod tests {
     }
 
     /// Three steps clear the categorical floor (ΔE ≥ 15) on five bundled
-    /// themes; `default-light`'s tighter pair lands at 13.7, where the
+    /// themes; `default-light`'s tighter pair lands at 13.8, where the
     /// alternating glyph makes it legal (PRD §5.2). Five never do — which
     /// is why panel 1 names every slice.
     #[test]
     fn adjacent_distances_as_the_prd_says() {
-        let three = ramp(parse("#F1F3F6"), parse("#177F86"), 3);
-        assert!((delta_e(three[1], three[2]) - 13.7).abs() < 0.1);
+        let three = ramp(parse("#F1F3F6"), parse("#14757B"), 3);
+        assert!((delta_e(three[1], three[2]) - 13.8).abs() < 0.1);
         let dark = ramp(parse("#0E1318"), parse("#4CC2C2"), 3);
         assert!(delta_e(dark[0], dark[1]) > 15.0 && delta_e(dark[1], dark[2]) > 15.0);
         let five = ramp(parse("#0E1318"), parse("#4CC2C2"), 5);

@@ -34,6 +34,30 @@ const NAME_MAX: usize = 12;
 /// The heat map's per-tool totals beside it: two cells of gap, four digits.
 pub const TOTALS: usize = 6;
 
+/// A chart's or a key's glyph on a terminal without block elements: marks
+/// with different shapes stay different, heights keep three steps.
+fn ascii(ch: char) -> char {
+    match ch {
+        ' ' => ' ',
+        '▁' | '▂' | '▃' => '_',
+        '▄' | '▅' | '▆' => '=',
+        '▏' | '▎' | '▍' | '▌' => '|',
+        '▚' => '%',
+        '▐' | '▖' | '▗' => ':',
+        '━' => '-',
+        '┃' => '!',
+        '▀' => '"',
+        '●' => '*',
+        // ▇ █ ▋ ▊ ▉ and the key's ■.
+        _ => '#',
+    }
+}
+
+/// The charts' colours on this theme's background.
+fn charts(t: &Theme) -> &'static cctop_charts::Theme {
+    cctop_charts::Theme::of(t.palette())
+}
+
 /// One run of cells in one style.
 fn cell_spans<'a>(t: &Theme, cells: &[Cell]) -> Vec<Span<'a>> {
     let mut out: Vec<Span> = Vec::new();
@@ -47,9 +71,7 @@ fn cell_spans<'a>(t: &Theme, cells: &[Cell]) -> Vec<Span<'a>> {
             out.push(Span::styled(std::mem::take(&mut run), style));
         }
         style = s;
-        // Without half blocks a painted cell is a `#`.
-        let painted = c.ch != ' ' || c.bg.is_some();
-        run.push(if t.ascii && painted { '#' } else { c.ch });
+        run.push(if t.ascii { ascii(c.ch) } else { c.ch });
     }
     if !run.is_empty() {
         out.push(Span::styled(run, style));
@@ -64,7 +86,7 @@ fn chart_rows<'a>(
     cols: u16,
     rows: u16,
 ) -> Vec<Vec<Span<'a>>> {
-    cctop_charts::render_cells(spec, cols, rows, &cctop_charts::Theme::DARK)
+    cctop_charts::render_cells(spec, cols, rows, charts(t))
         .chunks(cols.max(1) as usize)
         .map(|r| cell_spans(t, r))
         .collect()
@@ -79,7 +101,7 @@ fn pad(n: usize) -> Span<'static> {
 }
 
 fn role_color(t: &Theme, role: Role) -> Color {
-    t.cell_color(Some(cctop_charts::Theme::DARK.role(role)))
+    t.cell_color(Some(charts(t).role(role)))
 }
 
 fn role_style(t: &Theme, role: Role) -> Style {
@@ -267,7 +289,7 @@ fn title_line<'a>(t: &Theme, c: &Chart, w: usize) -> Line<'a> {
         return Line::from(vec![
             Span::styled(c.title.to_string(), bold),
             Span::raw("  "),
-            Span::styled(t.coach_text(&figure), t.accent()),
+            Span::styled(t.coach_text(&figure), role_style(t, Role::Accent)),
             pad(gap),
             Span::styled(t.coach_text(&right), t.dim()),
         ]);
@@ -328,7 +350,7 @@ fn key_lines<'a>(t: &Theme, items: &[Legend], w: usize, sep: usize) -> Vec<Line<
             used += sep;
         }
         if swatch {
-            let g = if t.ascii { '#' } else { l.glyph };
+            let g = if t.ascii { ascii(l.glyph) } else { l.glyph };
             row.push(Span::styled(
                 g.to_string(),
                 Style::default().fg(role_color(t, l.role)),
@@ -449,7 +471,7 @@ fn axis_row<'a>(t: &Theme, c: &Chart, indent: usize, cols: usize) -> Line<'a> {
     for (at, text, role) in axis_places(c, cols) {
         spans.push(pad(at - used));
         used = at + text.chars().count();
-        spans.push(Span::styled(text, role_style(t, role)));
+        spans.push(Span::styled(t.coach_text(&text), role_style(t, role)));
     }
     Line::from(spans)
 }
@@ -675,7 +697,7 @@ fn tool_calls<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
             .map(|s| fmt::clip(&s.name, NAME_MAX))
             .unwrap_or_default();
         let mut spans = vec![Span::styled(
-            format!("{name:>width$} ", width = gutter - 1),
+            t.coach_text(&format!("{name:>width$} ", width = gutter - 1)),
             t.dim(),
         )];
         spans.extend(cells);
@@ -879,35 +901,126 @@ mod tests {
     /// `None` is the terminal's default).
     #[test]
     fn charts_are_the_cells_the_renderer_draws() {
-        let app = load("session-b.jsonl");
-        let t = &app.state.theme;
-        for w in [80u16, 122, 190] {
-            let o = build(&app.state, w);
-            let lines = rows(t, &o, w);
-            let l = layout(w);
-            for c in &o.charts {
-                let Dims { cols, rows: n, .. } = dims(c, l.section_width(c.id));
-                let cells =
-                    cctop_charts::render_cells(&c.spec, cols, n, &cctop_charts::Theme::DARK);
-                for (r, row) in chart_rows(t, &c.spec, cols, n).iter().enumerate() {
-                    assert!(
-                        lines
+        use cctop_charts::Theme as Charts;
+        let mut app = load("session-b.jsonl");
+        for (name, theme) in [
+            ("default-dark", Charts::DARK),
+            ("default-light", Charts::LIGHT),
+        ] {
+            app.set_theme(name);
+            let t = &app.state.theme;
+            for w in [80u16, 122, 190] {
+                let o = build(&app.state, w);
+                let lines = rows(t, &o, w);
+                let l = layout(w);
+                for c in &o.charts {
+                    let Dims { cols, rows: n, .. } = dims(c, l.section_width(c.id));
+                    let cells = cctop_charts::render_cells(&c.spec, cols, n, &theme);
+                    for (r, row) in chart_rows(t, &c.spec, cols, n).iter().enumerate() {
+                        assert!(
+                            lines.iter().any(|l| l
+                                .spans
+                                .windows(row.len())
+                                .any(|win| win == row.as_slice())),
+                            "{w} {} row {r} is not drawn",
+                            c.id
+                        );
+                        let back: Vec<_> = row
                             .iter()
-                            .any(|l| l.spans.windows(row.len()).any(|win| win == row.as_slice())),
-                        "{w} {} row {r} is not drawn",
-                        c.id
-                    );
-                    let back: Vec<_> = row
-                        .iter()
-                        .flat_map(|sp| sp.content.chars().map(|ch| (ch, sp.style.fg, sp.style.bg)))
-                        .collect();
-                    let want: Vec<_> = cells[r * cols as usize..(r + 1) * cols as usize]
-                        .iter()
-                        .map(|c| (c.ch, Some(t.cell_color(c.fg)), Some(t.cell_color(c.bg))))
-                        .collect();
-                    assert_eq!(back, want, "{w} {} row {r}", c.id);
+                            .flat_map(|sp| {
+                                sp.content.chars().map(|ch| (ch, sp.style.fg, sp.style.bg))
+                            })
+                            .collect();
+                        let want: Vec<_> = cells[r * cols as usize..(r + 1) * cols as usize]
+                            .iter()
+                            .map(|c| (c.ch, Some(t.cell_color(c.fg)), Some(t.cell_color(c.bg))))
+                            .collect();
+                        assert_eq!(back, want, "{w} {} row {r}", c.id);
+                    }
                 }
             }
+        }
+    }
+
+    /// The overview drawn in `theme` on a terminal with `caps`.
+    fn drawn(app: &mut App, theme: &str, caps: crate::theme::Caps, w: u16) -> Vec<Line<'static>> {
+        app.caps = caps;
+        app.set_theme(theme);
+        rows(&app.state.theme, &build(&app.state, w), w)
+    }
+
+    /// The colours of the cells that belong to a chart.
+    fn chart_colours(lines: &[Line]) -> Vec<Option<Color>> {
+        lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .filter(|s| {
+                let mut chars = s.content.chars();
+                chars.any(|c| c != ' ' && cctop_charts::GLYPHS.contains(c))
+            })
+            .map(|s| s.style.fg)
+            .collect()
+    }
+
+    /// Decided for #78: dark or light, never the six themes' accents.
+    #[test]
+    fn charts_follow_dark_or_light_only() {
+        let mut app = load("session-b.jsonl");
+        let full = crate::theme::Caps::full();
+        let mut of = |theme| chart_colours(&drawn(&mut app, theme, full, 122));
+        let dark = of("default-dark");
+        assert!(dark.len() > 50, "{}", dark.len());
+        for theme in ["nord", "gruvbox", "btop", "catppuccin-mocha"] {
+            assert_eq!(of(theme), dark, "{theme}");
+        }
+        assert_ne!(of("default-light"), dark);
+    }
+
+    #[test]
+    fn no_color_charts_keep_their_shapes() {
+        use crate::theme::Caps;
+        let mut app = load("session-b.jsonl");
+        for w in [80u16, 122] {
+            let colour = drawn(&mut app, "default-dark", Caps::full(), w);
+            let mono = Caps {
+                mono: true,
+                ..Caps::full()
+            };
+            let plain = drawn(&mut app, "default-dark", mono, w);
+            assert_eq!(text(&plain), text(&colour), "{w}");
+            for s in plain.iter().flat_map(|l| &l.spans) {
+                for c in [s.style.fg, s.style.bg].into_iter().flatten() {
+                    assert_eq!(c, Color::Reset, "{w}: {s:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_charts_are_ascii() {
+        use crate::theme::Caps;
+        let caps = Caps {
+            ascii: true,
+            ..Caps::full()
+        };
+        for name in ["session-b.jsonl", "session-r.jsonl", "session-c.jsonl"] {
+            let mut app = load(name);
+            for w in [80u16, 122] {
+                for l in drawn(&mut app, "default-dark", caps, w) {
+                    let row = text(std::slice::from_ref(&l));
+                    assert!(row.is_ascii(), "{name} at {w}: {row}");
+                }
+            }
+        }
+        // Fixture R has rebuilt and reused turns.
+        let mut app = load("session-r.jsonl");
+        let lines = text(&drawn(&mut app, "default-dark", caps, 80));
+        assert!(lines.contains('%') && lines.contains("##"), "{lines}");
+        for c in cctop_charts::GLYPHS.chars().chain("■●".chars()) {
+            assert!(
+                ascii(c).is_ascii() && (c == ' ') == (ascii(c) == ' '),
+                "{c}"
+            );
         }
     }
 
