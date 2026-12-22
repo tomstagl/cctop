@@ -199,4 +199,12 @@ test('sends go out in order and one failure is logged once', async () => {
   link.send('y\n');
   await settle();
   assert.equal($.ui.logs.filter((l) => l.includes('engine send failed')).length, 1, $.ui.logs.join('\n'));
+  // Fresh review of #76 (nit): once per engine, not once per module: the
+  // next engine's first failure is logged too.
+  await link.stop();
+  link.start('k2');
+  await settle();
+  link.send('z\n');
+  await settle();
+  assert.equal($.ui.logs.filter((l) => l.includes('engine send failed')).length, 2, $.ui.logs.join('\n'));
 });

@@ -155,6 +155,8 @@ export function createEngineLink(children: Children, clock: { after(ms: number, 
   const end = (): unknown => {
     const held = token;
     generation += 1;
+    // The next engine's first send failure is logged again.
+    sendFailed = false;
     token = null;
     current = null;
     status = 'off';
