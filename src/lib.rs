@@ -34,6 +34,7 @@ pub mod mcp;
 pub mod metrics;
 pub mod otel;
 pub mod overview;
+pub mod pacer;
 pub mod pane;
 pub mod phase;
 pub mod prefix;
