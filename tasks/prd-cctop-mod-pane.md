@@ -97,7 +97,7 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
   1. `$.env.get("CCTOP_PANE_CHARTS")` = `image` | `cells`.
   2. `[pane] charts` from `cctop query config`.
   3. Multiplexers: `ZELLIJ` or `STY` set → cells (both pass the outer terminal's variables on). `TMUX` set → cells, unless `KITTY_WINDOW_ID` is set too → image.
-  4. The terminal allowlist: kitty (`KITTY_WINDOW_ID`, or `TERM=xterm-kitty`) or Ghostty (`TERM_PROGRAM=ghostty`, or `TERM=xterm-ghostty`) → image; local iTerm2 (`TERM_PROGRAM=iTerm.app`) → image while `ITERM_PICTURES` is on; Apple_Terminal or vscode → cells. Unknown → cells; nothing is tried.
+  4. The terminal allowlist: Apple_Terminal or vscode → cells (`TERM_PROGRAM` names the terminal that runs, so it beats a kitty variable or `TERM` inherited from a parent shell, as in `code .` from kitty); kitty (`KITTY_WINDOW_ID`, or `TERM=xterm-kitty`) or Ghostty (`TERM_PROGRAM=ghostty`, or `TERM=xterm-ghostty`) → image; local iTerm2 (`TERM_PROGRAM=iTerm.app`) → image while `ITERM_PICTURES` is on. Unknown → cells; nothing is tried.
   5. Inside tmux only, a 1-cell probe picture: a `{ deny }` naming the alt switches to cells.
 
   The decision is a pure function with a table test.

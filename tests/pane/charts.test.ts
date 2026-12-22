@@ -61,6 +61,12 @@ test('the allowlist: pictures only in kitty and Ghostty (and local iTerm2 until 
     ['Windows Terminal', { term: 'xterm-256color' }, 'unknown', {}, 'cells', 'unknown'],
     ['Terminal.app', { termProgram: 'Apple_Terminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
     ['VS Code', { termProgram: 'vscode', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
+    // TERM_PROGRAM names the terminal that runs; kitty's variable or TERM
+    // inherited from a parent shell (`code .` from kitty) does not beat it.
+    ['VS Code started from kitty', { kitty: true, termProgram: 'vscode', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
+    ['Terminal.app started from kitty', { kitty: true, termProgram: 'Apple_Terminal', term: 'xterm-256color' }, 'unknown', {}, 'cells', 'terminal'],
+    ['VS Code with an inherited TERM=xterm-kitty', { termProgram: 'vscode', term: 'xterm-kitty' }, 'unknown', {}, 'cells', 'terminal'],
+    ['VS Code with an inherited TERM=xterm-ghostty', { termProgram: 'vscode', term: 'xterm-ghostty' }, 'unknown', {}, 'cells', 'terminal'],
     ['Ghostty inside tmux', { termProgram: 'tmux', tmux: true, term: 'tmux-256color' }, 'unknown', {}, 'cells', 'multiplexer'],
     ['Ghostty inside a tmux that kept TERM_PROGRAM', { termProgram: 'ghostty', tmux: true }, 'unknown', {}, 'cells', 'multiplexer'],
     ['zellij in Ghostty', { zellij: true, termProgram: 'ghostty', term: 'xterm-ghostty' }, 'unknown', {}, 'cells', 'multiplexer'],
