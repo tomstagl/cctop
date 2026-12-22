@@ -68,8 +68,9 @@ for (const [path, heading] of READMES) {
     for (const name of named) {
       const env = CELL_NAMED[name]!;
       assert.equal(mode(env), 'cells', `${name} gets cells`);
-      // A terminal that sets TERM_PROGRAM says what it is: started from a kitty shell, the inherited variable changes nothing.
-      if (env.termProgram !== undefined) assert.equal(mode({ ...env, kitty: true }), 'cells', `${name} started from kitty gets cells`);
+      // A terminal that sets TERM_PROGRAM or its own TERM says what it is: started from a kitty shell, the inherited variable changes nothing.
+      // Unless only the generic xterm-256color is left to tell (JetBrains, Windows Terminal): a kitty set to that TERM looks the same.
+      if (env.termProgram !== undefined || env.term !== 'xterm-256color') assert.equal(mode({ ...env, kitty: true }), 'cells', `${name} started from kitty gets cells`);
       assert.equal(needsProbe({ env, probe: 'unknown', wasm: 'ok' }), false, `nothing is tried in ${name}`);
     }
     assert.match(text, /from the first frame/);
@@ -95,7 +96,7 @@ test('the PRD: US-006 decision order and FR-4 say what chartsChoice does', () =>
     '  1. `$.env.get("CCTOP_PANE_CHARTS")` = `image` | `cells`.',
     '  2. `[pane] charts` from `cctop query config`.',
     "  3. Multiplexers: `ZELLIJ` or `STY` set → cells (both pass the outer terminal's variables on). `TMUX` set → cells, unless `KITTY_WINDOW_ID` is set too → image.",
-    '  4. The terminal allowlist, by what the terminal that runs sets for its children: `TERM=xterm-kitty` (kitty, also over SSH) or `TERM=xterm-ghostty` (Ghostty) → image; Apple_Terminal or vscode in `TERM_PROGRAM` → cells; `KITTY_WINDOW_ID` → image only where no `TERM_PROGRAM` names another terminal (a kitty variable inherited from a parent shell, as in `code .` or `zed .` from kitty, changes nothing); `TERM_PROGRAM=ghostty` → image; local iTerm2 (`TERM_PROGRAM=iTerm.app`) → image while `ITERM_PICTURES` is on. Unknown → cells; nothing is tried.',
+    '  4. The terminal allowlist, by what the terminal that runs sets for its children: `TERM=xterm-kitty` (kitty, also over SSH) or `TERM=xterm-ghostty` (Ghostty) → image; Apple_Terminal or vscode in `TERM_PROGRAM` → cells; `KITTY_WINDOW_ID` → image only where no `TERM_PROGRAM` or `TERM` (`alacritty`, `foot`, `wezterm`) names another terminal (a kitty variable inherited from a parent shell, as in `code .` or `zed .` from kitty, changes nothing); `TERM_PROGRAM=ghostty` → image; local iTerm2 (`TERM_PROGRAM=iTerm.app`) → image while `ITERM_PICTURES` is on. Unknown → cells; nothing is tried.',
     '  5. Inside tmux only, a 1-cell probe picture: a `{ deny }` naming the alt switches to cells.',
   ];
   for (const step of steps) assert.ok(us006.includes(`${step}\n`), `US-006 says: ${step}`);

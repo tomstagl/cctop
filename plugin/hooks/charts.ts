@@ -48,9 +48,12 @@ const forced = (v: string | undefined): ChartsMode | null => (v === 'image' || v
 // TERM is set by the terminal that runs, for its own children: it names that
 // terminal, also over SSH. KITTY_WINDOW_ID is inherited from a parent shell
 // (`zed .` from kitty), so it counts only where no TERM_PROGRAM names
-// another terminal; kitty sets no TERM_PROGRAM of its own.
+// another terminal, nor a TERM of a terminal's own (`alacritty &` from
+// kitty); kitty sets no TERM_PROGRAM of its own.
 const pictureTerm = (env: ChartsEnv): boolean => env.term === 'xterm-kitty' || env.term === 'xterm-ghostty';
-const kittyByVariable = (env: ChartsEnv): boolean => env.kitty === true && (env.termProgram === undefined || env.termProgram === 'kitty');
+const OTHER_TERMS = ['alacritty', 'foot', 'wezterm'];
+const kittyByVariable = (env: ChartsEnv): boolean =>
+  env.kitty === true && (env.termProgram === undefined || env.termProgram === 'kitty') && !(env.term !== undefined && OTHER_TERMS.includes(env.term));
 
 /**
  * An allowlist (#74): pictures only where the terminal is known to show
