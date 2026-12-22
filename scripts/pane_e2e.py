@@ -15,6 +15,8 @@
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
     scripts/pane_e2e.py memory                      # `cctop serve` alone on fixture W (50+ subagents): RSS, peak, CPU; no Claude Code
     scripts/pane_e2e.py memory --session big.jsonl --agents 0   # the same row for another session
+    scripts/pane_e2e.py redraw --charts cells       # Claude Code's CPU per full redraw of the overview (resizes, minus Tools' own)
+    scripts/pane_e2e.py redraw --charts image --feed poll --n 6   # the same for pictures, polling
     options (memory): --polls N (fresh polls, 30), --seconds N (shown and idle, 60), --rounds N (`query round` runs, 6)
     options: --tree DIR (another checkout), --bin FILE (another binary), --jobs N (panes at once, check),
              --env K=V (into Claude Code's environment; repeatable), --feed engine|poll (check: the marker must say so)
@@ -906,6 +908,77 @@ def check_pictures(tree, binary, preset):
     return "; ".join(said), problems
 
 
+# The pane's trace of one charts pass (CCTOP_PANE_TRACE=1, #77).
+PASS = re.compile(r"cctop: charts pass wasm=(\d+) native=(\d+) query=(\d+) (\d+)ms")
+
+
+def charts_passes(log):
+    """Every `cctop: charts pass` of a debug log: `(wasm, native, query, ms)`."""
+    return [tuple(map(int, m.groups())) for m in PASS.finditer(log)]
+
+
+def resizes_cpu(pane, n, pid):
+    """Claude Code's CPU over `n` resizes alternating 180 and 140 columns, 8 s
+    apart (the slowest redraw measured, 2.8 s, the 300 ms settle and margin);
+    the pane's bodies at each width."""
+    bodies = {}
+    cpu0 = cpu_seconds(pid)
+    for i in range(n):
+        cols = 180 if i % 2 == 0 else 140
+        pane.resize(cols)
+        time.sleep(8)
+        bodies[cols] = pane.body()
+    return cpu_seconds(pid) - cpu0, bodies
+
+
+def check_redraw(tree, binary, charts, feed, n):
+    """Claude Code's CPU per full redraw of the overview (#77): one pane at
+    140 columns on fixture B with the charts trace on; `n` resizes with Tools
+    shown (Claude Code's own cost of a resize, no chart on screen), then the
+    same `n` with the Overview shown. The difference over `n` is what the
+    plugin spends drawing every chart again."""
+    problems, said = [], []
+    env = {"CCTOP_PANE_CHARTS": charts, "CCTOP_PANE_TRACE": "1"}
+    if feed == "poll":
+        env["CCTOP_PANE_ENGINE"] = "off"
+    with Pane(tree, binary, 140, 50, None, env) as pane:
+        pid = pane.claude_pid()
+        if pid is None:
+            raise RuntimeError("pane_e2e: no Claude Code process for this run")
+        if not pane.wait(lambda _: "Context" in pane.body(), 30):
+            problems.append("the pane is blank")
+            return "", problems
+        if not pane.click("Tools") or not pane.wait(lambda _: "Bash" in pane.body(), 30):
+            problems.append("a click on Tools does not open the Tools view")
+            return "", problems
+        time.sleep(15)
+        tools, _ = resizes_cpu(pane, n, pid)
+        pane.resize(140)
+        time.sleep(2)
+        # Claude Code 2.1.332 drops a click that comes right after another.
+        pane.click("Overview")
+        if not pane.wait(lambda _: "Context" in pane.body() and "Cost per turn" in pane.body(), 30):
+            problems.append("a click on Overview does not open the Overview")
+            return "", problems
+        time.sleep(15)
+        before = len(charts_passes(pane._log()))
+        overview, bodies = resizes_cpu(pane, n, pid)
+        passes = charts_passes(pane._log())[before:]
+        wide = {cols: max((len(line) for line in body.split("\n")), default=0) for cols, body in bodies.items()}
+        if len(set(wide.values())) < 2:
+            problems.append(f"the overview is as wide at 140 as at 180 columns ({wide}): the resizes redrew nothing")
+        said.append(f"redraw {charts}/{feed or 'engine'}: {(overview - tools) / n:.3f} s claude CPU per full redraw (overview {overview:.2f} s, tools {tools:.2f} s, n {n})")
+        if passes:
+            said.append(
+                f"{len(passes)} charts passes: wasm={sum(p[0] for p in passes)} native={sum(p[1] for p in passes)}"
+                f" query={sum(p[2] for p in passes)} {sum(p[3] for p in passes)} ms"
+            )
+        broken = pane.broken()
+        if broken:
+            problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    return "; ".join(said), problems
+
+
 def round_verbs(line):
     """The verbs of a `query round --verbs a,b …` line, else None."""
     m = re.match(r"query round --verbs (\S+)", line)
@@ -1296,7 +1369,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "engine", "memory"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -1314,6 +1387,7 @@ def main():
     p.add_argument("--polls", type=int, default=30, help="memory: fresh polls after the first round")
     p.add_argument("--rounds", type=int, default=6, help="memory: `cctop query round` runs to compare")
     p.add_argument("--agents", type=int, default=50, help="memory: fewest subagents the session must have")
+    p.add_argument("--n", type=int, default=6, help="redraw: resizes per view")
     a = p.parse_args()
     if a.seconds is None:
         a.seconds = 60 if a.what == "memory" else 80
@@ -1336,6 +1410,10 @@ def main():
         print(f"{'FAIL' if problems else 'ok  '} steady, {Path(session).name}: {said}" + "".join(f"\n       {x}" for x in problems))
         for line in across:
             print(f"       across a minute {line}")
+        sys.exit(1 if problems else 0)
+    if a.what == "redraw":
+        said, problems = check_redraw(a.tree, binary, a.charts, a.feed, a.n)
+        print(f"{'FAIL' if problems else 'ok  '} {said}" + "".join(f"\n       {x}" for x in problems))
         sys.exit(1 if problems else 0)
     if a.what == "pictures":
         said, problems = check_pictures(a.tree, binary, a.preset)
