@@ -25,7 +25,7 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
             n = 1;
         }
         for c in 0..n.min(w) {
-            g.column(c, 0, g.h, t.fill(role));
+            g.column(c, 0, g.h, t.role(role));
         }
     }
 }
@@ -38,7 +38,7 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
         if fw > 0.0 {
             cv.fill(
                 rounded(0.0, top, fw, bh, bh / 2.0),
-                &solid(t.fill(role), 1.0),
+                &solid(t.role(role), 1.0),
             );
         }
     }

@@ -36,7 +36,7 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     for (i, v, role) in &all {
         let n = height(*v);
         for c in slots.cols(*i, g.w) {
-            g.column(c, h - n, h, t.fill(*role));
+            g.column(c, h - n, h, t.role(*role));
         }
     }
     for m in &spec.markers {
@@ -80,7 +80,7 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
         let (x, slot) = slots.px(*i, w);
         let bw = slot * 2.0 / 3.0;
         let top = base - bh;
-        let c = t.fill(*role);
+        let c = t.role(*role);
         let paint = vertical(
             (mix(c, (255, 255, 255), 0.25), 1.0),
             (mix(c, (0, 0, 0), 0.35), 1.0),

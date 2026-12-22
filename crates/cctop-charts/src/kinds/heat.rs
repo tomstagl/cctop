@@ -1,23 +1,17 @@
 //! Tool calls: one row per series, one cell per turn, brighter = more
-//! calls (four steps relative to the y axis's top: the theme's fixed
-//! ramp for an `accent` row, else the row's colour scaled towards black).
+//! calls (four steps of the row's ramp, relative to the y axis's top).
 //! A marker with a `row` (`failed`) paints that cell.
 
 use super::{frac, Slots};
 use crate::canvas::{rounded, solid, Canvas};
 use crate::grid::Grid;
 use crate::spec::{ChartSpec, Rgb, Role};
-use crate::theme::{mix, Theme};
-
-/// A role without a fixed ramp scales its colour towards black rather than
-/// mixing it with the empty cell: that keeps the hue, so the xterm palette
-/// has a hued entry for each step instead of greys.
-const STEPS: [f64; 4] = [0.4, 0.6, 0.8, 1.0];
+use crate::theme::Theme;
 
 /// The cell colour of `v` calls in a row drawn with `role`.
 fn shade(spec: &ChartSpec, t: &Theme, v: f64, role: Role) -> Rgb {
     if v <= 0.0 {
-        return t.empty();
+        return t.track;
     }
     let f = frac(v, &spec.y);
     let step = if spec.y.to > spec.y.from {
@@ -25,10 +19,7 @@ fn shade(spec: &ChartSpec, t: &Theme, v: f64, role: Role) -> Rgb {
     } else {
         4
     };
-    match role {
-        Role::Accent => t.heat[step - 1],
-        r => mix((0, 0, 0), t.role(r), STEPS[step - 1]),
-    }
+    t.ramp(role)[2 * step - 1]
 }
 
 /// Every cell to paint: (row, slot, colour), markers last.

@@ -142,7 +142,7 @@ fn draw_px(
             let png = encode_png_limited(&rgba, w, h);
             (!png.is_empty()).then_some(png)
         }
-        1 => Some(encode_cells(&render_cells(&spec, c, r))),
+        1 => Some(encode_cells(&render_cells(&spec, c, r, &Theme::DARK))),
         _ => None,
     }
 }

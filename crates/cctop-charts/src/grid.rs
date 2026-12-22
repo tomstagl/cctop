@@ -2,7 +2,6 @@
 //! or left empty, cut into half-block cells (see [`Cell`] for the glyphs).
 
 use crate::spec::{Cell, Rgb};
-use crate::theme::xterm256;
 
 /// The upper half block: `fg` paints the upper pixel, `bg` the lower.
 pub const UPPER_HALF: char = '▀';
@@ -39,13 +38,13 @@ impl Grid {
         }
     }
 
-    /// Row-major cells, every colour snapped to the xterm palette.
+    /// Row-major cells.
     pub fn into_cells(self) -> Vec<Cell> {
         let mut out = Vec::with_capacity(self.w * self.h / 2);
         for row in 0..self.h / 2 {
             for x in 0..self.w {
-                let upper = self.px[2 * row * self.w + x].map(xterm256);
-                let lower = self.px[(2 * row + 1) * self.w + x].map(xterm256);
+                let upper = self.px[2 * row * self.w + x];
+                let lower = self.px[(2 * row + 1) * self.w + x];
                 out.push(match (upper, lower) {
                     (Some(_), _) => Cell {
                         ch: UPPER_HALF,

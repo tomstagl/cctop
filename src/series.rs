@@ -7,68 +7,12 @@
 //! `tasks/design-dashboard-v2/series-ramp.mjs`, which generates the table
 //! PRD §5.2 quotes; the tests pin the six bundled themes to it.
 
+pub use cctop_charts::colour::{contrast, oklab_to_rgb, rgb_to_oklab};
 /// sRGB, 0–255 per channel.
-pub type Rgb = (u8, u8, u8);
+pub use cctop_charts::Rgb;
 
 /// WCAG contrast the near endpoint must clear against the background.
 pub const FLOOR: f64 = 3.2;
-
-fn srgb_to_linear(c: f64) -> f64 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn linear_to_srgb(c: f64) -> f64 {
-    if c <= 0.0031308 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-fn unit(rgb: Rgb) -> [f64; 3] {
-    [
-        rgb.0 as f64 / 255.0,
-        rgb.1 as f64 / 255.0,
-        rgb.2 as f64 / 255.0,
-    ]
-}
-
-/// Quantise the way the generator does (`Math.round` after clamping), so
-/// the pinned hexes agree byte for byte.
-fn quantise(v: [f64; 3]) -> Rgb {
-    let q = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-    (q(v[0]), q(v[1]), q(v[2]))
-}
-
-/// sRGB → OKLab (Björn Ottosson's matrices).
-pub fn rgb_to_oklab(rgb: Rgb) -> [f64; 3] {
-    let [r, g, b] = unit(rgb).map(srgb_to_linear);
-    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
-    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
-    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
-    [
-        0.210_454_255_3 * l + 0.793_617_785 * m - 0.004_072_046_8 * s,
-        1.977_998_495_1 * l - 2.428_592_205 * m + 0.450_593_709_9 * s,
-        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766 * s,
-    ]
-}
-
-/// OKLab → sRGB, clamped to gamut.
-pub fn oklab_to_rgb(lab: [f64; 3]) -> Rgb {
-    let [big_l, a, b] = lab;
-    let l = (big_l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
-    let m = (big_l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
-    let s = (big_l - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
-    quantise([
-        linear_to_srgb(4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s),
-        linear_to_srgb(-1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s),
-        linear_to_srgb(-0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701 * s),
-    ])
-}
 
 /// OKLCH: lightness, chroma, hue (radians).
 fn lch(rgb: Rgb) -> (f64, f64, f64) {
@@ -83,17 +27,6 @@ fn from_lch(l: f64, c: f64, h: f64) -> Rgb {
 /// OKLab lightness, 0–1.
 pub fn lightness(rgb: Rgb) -> f64 {
     rgb_to_oklab(rgb)[0]
-}
-
-fn luminance(rgb: Rgb) -> f64 {
-    let [r, g, b] = unit(rgb).map(srgb_to_linear);
-    0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-/// WCAG contrast ratio, ≥ 1.
-pub fn contrast(a: Rgb, b: Rgb) -> f64 {
-    let (x, y) = (luminance(a), luminance(b));
-    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 /// OKLab distance × 100 (the ΔE the generator reports).

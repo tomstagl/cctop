@@ -1,8 +1,7 @@
 //! The window's composition: one segment per series in order, each as wide
 //! as its first point's `y` is of the x axis; what is left is the track.
 //! A `dim` segment is space nothing uses (free) and is drawn as the track;
-//! a `crit` segment is space held back (the buffer) and is drawn deep, so
-//! the bar's end marks it without shouting.
+//! a `crit` segment is space held back (the buffer).
 
 use super::frac;
 use crate::canvas::{rect, rounded, solid, Canvas};
@@ -13,7 +12,6 @@ use crate::theme::Theme;
 fn colour(t: &Theme, role: Role) -> crate::spec::Rgb {
     match role {
         Role::Dim => t.track,
-        Role::Crit => t.deep(role),
         r => t.role(r),
     }
 }

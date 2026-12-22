@@ -9,6 +9,7 @@
 //! chart, on whole cells.
 
 mod canvas;
+pub mod colour;
 mod grid;
 mod kinds;
 mod palette;
@@ -25,21 +26,19 @@ pub use palette::PALETTE_MAX;
 pub use spec::{
     Axis, Cell, ChartSpec, Forecast, Kind, Marker, Point, Rgb, Role, Series, Threshold,
 };
-pub use theme::Theme;
+pub use theme::{Palette, Theme, STEPS};
 
 /// The largest picture [`render_rgba`] draws, in pixels (16 MiB of RGBA).
 pub const MAX_PIXELS: u64 = 4 << 20;
 
 /// The chart as `cols` × `rows` cells, row-major, two pixels per cell
 /// (upper and lower half; [`Cell`] lists the glyphs). Every painted colour
-/// is an xterm 256-colour entry ([`Theme::CELLS`]); what nothing paints is
-/// `None`, the terminal's default. A spec with a non-finite number draws an
-/// empty chart.
-pub fn render_cells(spec: &ChartSpec, cols: u16, rows: u16) -> Vec<Cell> {
-    let theme = Theme::CELLS;
+/// is one of `theme`'s, all 12-bit; what nothing paints is `None`, the
+/// terminal's default. A spec with a non-finite number draws an empty chart.
+pub fn render_cells(spec: &ChartSpec, cols: u16, rows: u16, theme: &Theme) -> Vec<Cell> {
     let mut g = grid::Grid::new(cols, rows);
     if spec.is_finite() && cols > 0 && rows > 0 {
-        kinds::cells(spec, &mut g, &theme);
+        kinds::cells(spec, &mut g, theme);
     }
     g.into_cells()
 }

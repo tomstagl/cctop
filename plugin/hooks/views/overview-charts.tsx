@@ -380,17 +380,17 @@ export type ChartsActions = {
 };
 
 /**
- * A role's colour: the pictures' own palette (crates/cctop-charts
- * Theme::DARK, POC 7), so a swatch is the colour of what it names.
+ * A role's colour: the charts' own palette (crates/cctop-charts
+ * Theme::DARK), so a swatch is the colour of what it names.
  */
 export const PALETTE: Record<string, string> = {
-  accent: '#4CC2C2',
-  ok: '#5FC77E',
-  warn: '#E2B04A',
-  crit: '#E5605E',
-  s0: '#7FA8C9',
-  s1: '#B48CE0',
-  s2: '#4CC2C2',
+  accent: '#44CCCC',
+  ok: '#77CC77',
+  warn: '#DDAA44',
+  crit: '#EE4444',
+  s0: '#77AACC',
+  s1: '#AA77EE',
+  s2: '#44CCCC',
 };
 
 const ROLE_STYLE = (role: string): Omit<Seg, 'text'> => {

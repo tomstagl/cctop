@@ -55,7 +55,7 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
         .fold(f64::MIN, f64::max);
 
     if let Some(f) = &spec.forecast {
-        let colour = t.deep(f.role);
+        let colour = t.quiet();
         for c in 0..w {
             let x = x_at(c);
             if x < f.from.x || x > f.to.x || x <= end {

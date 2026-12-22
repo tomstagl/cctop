@@ -1,14 +1,30 @@
-//! Colours by role: the two palettes a chart is drawn with, and the mixing
-//! both renderers share.
+//! Colours by role: the palette charts, legends, the TUI and the pane share,
+//! in a dark and a light variant.
+
+use serde::{Deserialize, Serialize};
 
 use crate::spec::{Rgb, Role};
 
-/// What a renderer resolves a spec's roles against.
+/// Which variant a chart is drawn in: what the surface sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Palette {
+    #[default]
+    Dark,
+    Light,
+}
+
+/// The steps of a ramp from few to many.
+pub const STEPS: usize = 8;
+
+/// What a renderer resolves a spec's roles against. Every colour that is
+/// drawn is a 12-bit colour ([`crate::colour::twelve_bit`]), so Claude Code
+/// shows it unchanged in truecolor and `cctop run` can reduce it to the same
+/// 256-colour entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
-    /// What the chart sits on. Neither rendering paints it (cells leave the
-    /// terminal's default, pictures are transparent); `dim` fills mix
-    /// against it.
+    /// What the chart sits on, for the contrast tests: never painted (cells
+    /// leave the terminal's default, pictures are transparent).
     pub bg: Rgb,
     /// Tracks, the baseline, the midline: the parts of a chart with no data.
     pub track: Rgb,
@@ -21,55 +37,88 @@ pub struct Theme {
     pub s0: Rgb,
     pub s1: Rgb,
     pub s2: Rgb,
-    /// The heat map's four steps for an `accent` row, darkest first (other
-    /// roles scale their colour towards black).
-    pub heat: [Rgb; 4],
+    /// Few to many, away from the background: every ramp but `s1`'s.
+    pub accent_ramp: [Rgb; STEPS],
+    pub s1_ramp: [Rgb; STEPS],
 }
 
 impl Theme {
-    /// Pictures on a dark terminal (the approved Ghostty board, POC 7).
+    /// On a dark background (`default-dark`'s).
     pub const DARK: Theme = Theme {
-        bg: (0x17, 0x19, 0x1C),
-        track: (0x25, 0x2A, 0x31),
-        fg: (0xF1, 0xF3, 0xF5),
-        dim: (0x7C, 0x86, 0x93),
-        accent: (0x4C, 0xC2, 0xC2),
-        ok: (0x5F, 0xC7, 0x7E),
-        warn: (0xE2, 0xB0, 0x4A),
-        crit: (0xE5, 0x60, 0x5E),
-        s0: (0x7F, 0xA8, 0xC9),
-        s1: (0xB4, 0x8C, 0xE0),
-        s2: (0x4C, 0xC2, 0xC2),
-        heat: [
-            (0x1F, 0x4F, 0x55),
-            (0x2A, 0x7C, 0x7E),
-            (0x3F, 0xA9, 0xA9),
-            (0x6F, 0xE0, 0xDF),
+        bg: (0x0E, 0x13, 0x18),
+        track: (0x33, 0x33, 0x33),
+        fg: (0xEE, 0xEE, 0xEE),
+        dim: (0x88, 0x88, 0x99),
+        accent: (0x44, 0xCC, 0xCC),
+        ok: (0x77, 0xCC, 0x77),
+        warn: (0xDD, 0xAA, 0x44),
+        crit: (0xEE, 0x44, 0x44),
+        s0: (0x77, 0xAA, 0xCC),
+        s1: (0xAA, 0x77, 0xEE),
+        s2: (0x44, 0xCC, 0xCC),
+        accent_ramp: [
+            (0x00, 0x77, 0x88),
+            (0x33, 0x88, 0x99),
+            (0x44, 0x99, 0xAA),
+            (0x66, 0xAA, 0xBB),
+            (0x77, 0xBB, 0xCC),
+            (0x88, 0xCC, 0xDD),
+            (0xAA, 0xDD, 0xEE),
+            (0xBB, 0xEE, 0xFF),
+        ],
+        s1_ramp: [
+            (0x88, 0x44, 0xBB),
+            (0x99, 0x55, 0xCC),
+            (0xAA, 0x66, 0xCC),
+            (0xBB, 0x77, 0xDD),
+            (0xCC, 0x99, 0xDD),
+            (0xDD, 0xAA, 0xEE),
+            (0xEE, 0xBB, 0xEE),
+            (0xFF, 0xCC, 0xFF),
         ],
     };
 
-    /// Cells: xterm 256-colour entries only, so a chart looks the same in
-    /// every terminal (the approved Terminal.app board, POC 8). Mixed
-    /// colours are snapped back to the palette when the cells are cut.
-    pub const CELLS: Theme = Theme {
-        bg: (0x1C, 0x1C, 0x1C),
-        track: (0x3A, 0x3A, 0x3A),
-        fg: (0xEE, 0xEE, 0xEE),
-        dim: (0x80, 0x80, 0x80),
-        accent: (0x5F, 0xD7, 0xD7),
-        ok: (0x5F, 0xD7, 0x87),
-        warn: (0xD7, 0xAF, 0x5F),
-        crit: (0xD7, 0x5F, 0x5F),
-        s0: (0x5F, 0x87, 0xAF),
-        s1: (0xAF, 0x87, 0xD7),
-        s2: (0x5F, 0xD7, 0xD7),
-        heat: [
-            (0x00, 0x5F, 0x5F),
-            (0x00, 0x87, 0x87),
-            (0x00, 0xAF, 0xAF),
-            (0x5F, 0xD7, 0xD7),
+    /// On a light background (`default-light`'s).
+    pub const LIGHT: Theme = Theme {
+        bg: (0xF1, 0xF3, 0xF6),
+        track: (0xCC, 0xCC, 0xDD),
+        fg: (0x22, 0x22, 0x22),
+        dim: (0x55, 0x55, 0x66),
+        accent: (0x00, 0x44, 0x77),
+        ok: (0x00, 0x77, 0x00),
+        warn: (0x77, 0x44, 0x00),
+        crit: (0xCC, 0x11, 0x11),
+        s0: (0x44, 0x77, 0xAA),
+        s1: (0x77, 0x44, 0xAA),
+        s2: (0x00, 0x44, 0x77),
+        accent_ramp: [
+            (0x33, 0x88, 0xAA),
+            (0x33, 0x77, 0x99),
+            (0x33, 0x66, 0x88),
+            (0x22, 0x55, 0x77),
+            (0x22, 0x44, 0x66),
+            (0x22, 0x33, 0x55),
+            (0x11, 0x22, 0x44),
+            (0x11, 0x11, 0x33),
+        ],
+        s1_ramp: [
+            (0xAA, 0x66, 0xDD),
+            (0x99, 0x55, 0xCC),
+            (0x77, 0x44, 0xBB),
+            (0x66, 0x44, 0xAA),
+            (0x44, 0x33, 0x99),
+            (0x33, 0x22, 0x88),
+            (0x22, 0x11, 0x77),
+            (0x11, 0x00, 0x66),
         ],
     };
+
+    pub fn of(palette: Palette) -> &'static Theme {
+        match palette {
+            Palette::Dark => &Theme::DARK,
+            Palette::Light => &Theme::LIGHT,
+        }
+    }
 
     pub fn role(&self, role: Role) -> Rgb {
         match role {
@@ -85,25 +134,17 @@ impl Theme {
         }
     }
 
-    /// A filled mark's colour: `dim` is drawn at half strength over the
-    /// background (the first turn's pill, a turn with no call), so it
-    /// reads as "not data" rather than as grey data.
-    pub(crate) fn fill(&self, role: Role) -> Rgb {
+    /// The steps from few to many for a row drawn with `role`.
+    pub(crate) fn ramp(&self, role: Role) -> &[Rgb; STEPS] {
         match role {
-            Role::Dim => mix(self.bg, self.dim, 0.5),
-            r => self.role(r),
+            Role::S1 => &self.s1_ramp,
+            _ => &self.accent_ramp,
         }
     }
 
-    /// A role's colour at 40 %, towards black: what stands behind the data
-    /// (the forecast's fill in cells, the buffer held back in the window).
-    pub(crate) fn deep(&self, role: Role) -> Rgb {
-        mix((0, 0, 0), self.role(role), 0.4)
-    }
-
-    /// An empty heat cell.
-    pub(crate) fn empty(&self) -> Rgb {
-        mix(self.bg, self.track, 0.5)
+    /// What is expected, not measured: the forecast.
+    pub(crate) fn quiet(&self) -> Rgb {
+        self.accent_ramp[0]
     }
 }
 
@@ -113,47 +154,126 @@ pub(crate) fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     (ch(a.0, b.0), ch(a.1, b.1), ch(a.2, b.2))
 }
 
-/// The nearest xterm 256-colour entry (the colour cube and the grey ramp;
-/// the 16 system colours are left out because terminals restyle them). A
-/// colour with a hue is matched in the cube only, so a dark teal stays teal
-/// instead of landing on the nearest grey.
-pub(crate) fn xterm256(c: Rgb) -> Rgb {
-    const HUED: u8 = 24;
-    const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
-    let dist = |p: Rgb| {
-        let d = |a: u8, b: u8| (a as i32 - b as i32).pow(2);
-        d(c.0, p.0) + d(c.1, p.1) + d(c.2, p.2)
-    };
-    let mut best = (i32::MAX, c);
-    let cube = CUBE.iter().flat_map(|r| {
-        CUBE.iter()
-            .flat_map(move |g| CUBE.iter().map(move |b| (*r, *g, *b)))
-    });
-    let chroma = c.0.max(c.1).max(c.2) - c.0.min(c.1).min(c.2);
-    let greys = (0..24u8)
-        .filter(|_| chroma < HUED)
-        .map(|i| (8 + 10 * i, 8 + 10 * i, 8 + 10 * i));
-    for p in cube.chain(greys) {
-        let d = dist(p);
-        if d < best.0 {
-            best = (d, p);
-        }
-    }
-    best.1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::colour::{contrast, ramp, rgb_to_oklab, twelve_bit, xterm256};
+
+    const BOTH: [(&str, Theme); 2] = [("dark", Theme::DARK), ("light", Theme::LIGHT)];
+
+    /// The colours a mark of its own is drawn with, beside the ramps.
+    fn marks(t: &Theme) -> [(&'static str, Rgb); 7] {
+        [
+            ("accent", t.accent),
+            ("ok", t.ok),
+            ("warn", t.warn),
+            ("crit", t.crit),
+            ("s0", t.s0),
+            ("s1", t.s1),
+            ("s2", t.s2),
+        ]
+    }
+
+    fn ramps(t: &Theme) -> [(&'static str, Vec<Rgb>); 2] {
+        [
+            ("accent ramp", t.accent_ramp.to_vec()),
+            ("s1 ramp", t.s1_ramp.to_vec()),
+        ]
+    }
 
     #[test]
-    fn the_cell_palette_is_xterm_entries() {
-        let t = Theme::CELLS;
-        let roles = [
-            t.bg, t.track, t.fg, t.dim, t.accent, t.ok, t.warn, t.crit, t.s0, t.s1, t.s2,
-        ];
-        for c in roles.into_iter().chain(t.heat) {
-            assert_eq!(xterm256(c), c, "{c:?}");
+    fn the_palette_is_twelve_bit() {
+        for (name, t) in BOTH {
+            let colours = marks(&t)
+                .into_iter()
+                .chain([("track", t.track), ("fg", t.fg), ("dim", t.dim)])
+                .map(|c| c.1)
+                .chain(ramps(&t).into_iter().flat_map(|r| r.1));
+            for c in colours {
+                assert_eq!(twelve_bit(c), c, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn ramps_are_oklab_steps() {
+        for (name, t) in BOTH {
+            for (which, r) in ramps(&t) {
+                assert_eq!(ramp(r[0], r[STEPS - 1], STEPS), r, "{name} {which}");
+            }
+        }
+    }
+
+    /// Each step is another entry of the 256 colours, and lighter (or
+    /// darker) than the one before, also after that reduction. The last ramp
+    /// is the red to sand #79 asks for: it works at 256 too.
+    #[test]
+    fn neighbouring_ramp_steps_stay_distinct_at_256() {
+        let mut all: Vec<(String, Vec<Rgb>)> = Vec::new();
+        for (name, t) in BOTH {
+            all.extend(
+                ramps(&t)
+                    .into_iter()
+                    .map(|(w, r)| (format!("{name} {w}"), r)),
+            );
+        }
+        all.push((
+            "red to sand".into(),
+            ramp((0xBB, 0x33, 0x00), (0xFF, 0xEE, 0x88), STEPS),
+        ));
+        for (name, r) in all {
+            let shown: Vec<(u8, Rgb)> = r.iter().map(|c| xterm256(*c)).collect();
+            let distinct: std::collections::BTreeSet<u8> = shown.iter().map(|s| s.0).collect();
+            assert_eq!(distinct.len(), STEPS, "{name}: {shown:?}");
+            let light: Vec<f64> = shown.iter().map(|s| rgb_to_oklab(s.1)[0]).collect();
+            let up = light[STEPS - 1] > light[0];
+            for w in light.windows(2) {
+                assert!((w[1] > w[0]) == up, "{name}: {light:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn marks_reach_3_and_text_4_5() {
+        for (name, t) in BOTH {
+            let check = |what: &str, c: Rgb, least: f64| {
+                for (depth, c) in [("rgb", c), ("256", xterm256(c).1)] {
+                    let got = contrast(c, t.bg);
+                    assert!(got >= least, "{name} {what} at {depth}: {got:.2}");
+                }
+            };
+            for (what, c) in marks(&t) {
+                check(what, c, 3.0);
+            }
+            for (what, r) in ramps(&t) {
+                r.iter().for_each(|c| check(what, *c, 3.0));
+            }
+            // The roles printed as text beside the charts.
+            for (what, c) in [
+                ("fg", t.fg),
+                ("dim", t.dim),
+                ("accent", t.accent),
+                ("warn", t.warn),
+            ] {
+                check(what, c, 4.5);
+            }
+        }
+    }
+
+    /// Claude Code reduces a text colour by another formula than a Raster's:
+    /// the nearest sixth of each channel, not rounded to 12 bits first. A
+    /// legend's swatch is text, its mark is not; both must show one colour.
+    #[test]
+    fn a_swatch_and_its_mark_share_a_256_entry() {
+        const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+        let text256 = |c: Rgb| {
+            let l = |v: u8| LEVELS[(v as f64 / 51.0).round() as usize];
+            (l(c.0), l(c.1), l(c.2))
+        };
+        for (name, t) in BOTH {
+            for (what, c) in marks(&t) {
+                assert_eq!(text256(c), xterm256(c).1, "{name} {what}");
+            }
         }
     }
 
@@ -162,19 +282,5 @@ mod tests {
         assert_eq!(mix((0, 0, 0), (200, 100, 50), 0.5), (100, 50, 25));
         assert_eq!(mix((10, 10, 10), (20, 20, 20), 0.0), (10, 10, 10));
         assert_eq!(mix((10, 10, 10), (20, 20, 20), 1.0), (20, 20, 20));
-        // Dim at half strength over the cell background: POC 8's first pill.
-        assert_eq!(Theme::CELLS.fill(Role::Dim), (0x4E, 0x4E, 0x4E));
-    }
-
-    #[test]
-    fn hued_colours_keep_their_hue_in_the_palette() {
-        // The forecast's fill: a teal, not #444444; the buffer: a dark red.
-        assert_eq!(
-            xterm256(Theme::CELLS.deep(Role::Accent)),
-            (0x00, 0x5F, 0x5F)
-        );
-        assert_eq!(xterm256(Theme::CELLS.deep(Role::Crit)), (0x5F, 0x00, 0x00));
-        // Near-neutral colours may land on the grey ramp: an empty heat cell.
-        assert_eq!(xterm256(Theme::CELLS.empty()), (0x26, 0x26, 0x26));
     }
 }

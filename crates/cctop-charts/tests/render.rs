@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use cctop_charts::colour::twelve_bit;
 use cctop_charts::{
     encode_png, encode_png_limited, encode_png_small, render_cells, render_rgba, Cell, ChartSpec,
     Kind, Rgb, Theme, LOWER_HALF, MAX_PIXELS, PALETTE_MAX, UPPER_HALF,
@@ -106,20 +107,15 @@ fn every_kind_has_a_fixture() {
 #[test]
 fn cells_per_kind() {
     for f in poc() {
-        let cells = render_cells(&f.spec, f.cols, f.rows);
+        let cells = render_cells(&f.spec, f.cols, f.rows, &Theme::DARK);
         insta::assert_snapshot!(format!("cells_{}", f.name), pixels_text(&cells, f.cols));
     }
 }
 
 #[test]
-fn cells_use_the_four_glyph_forms_in_the_xterm_palette() {
-    const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
-    let xterm = |c: Rgb| {
-        [c.0, c.1, c.2].iter().all(|v| CUBE.contains(v))
-            || (c.0 == c.1 && c.1 == c.2 && c.0 >= 8 && (c.0 - 8) % 10 == 0 && c.0 <= 238)
-    };
+fn cells_use_the_four_glyph_forms_in_twelve_bit_colours() {
     for f in every() {
-        let cells = render_cells(&f.spec, f.cols, f.rows);
+        let cells = render_cells(&f.spec, f.cols, f.rows, &Theme::DARK);
         assert_eq!(cells.len(), f.cols as usize * f.rows as usize, "{}", f.name);
         let mut empty = 0;
         for c in &cells {
@@ -136,10 +132,10 @@ fn cells_use_the_four_glyph_forms_in_the_xterm_palette() {
             };
             assert!(form, "{}: {c:?}", f.name);
             for rgb in [c.fg, c.bg].into_iter().flatten() {
-                assert!(xterm(rgb), "{}: {c:?}", f.name);
+                assert_eq!(twelve_bit(rgb), rgb, "{}: {c:?}", f.name);
                 assert_ne!(
                     rgb,
-                    Theme::CELLS.bg,
+                    Theme::DARK.bg,
                     "{}: the background is never painted",
                     f.name
                 );
@@ -302,7 +298,7 @@ fn relabel(v: &mut serde_json::Value, to: &str) {
 fn label_fields_are_never_drawn() {
     for f in every() {
         let (w, h) = px(&f, 1);
-        let cells = render_cells(&f.spec, f.cols, f.rows);
+        let cells = render_cells(&f.spec, f.cols, f.rows, &Theme::DARK);
         let rgba = render_rgba(&f.spec, w, h, &Theme::DARK);
         for to in [
             "",
@@ -312,7 +308,12 @@ fn label_fields_are_never_drawn() {
             relabel(&mut v, to);
             let other: ChartSpec = serde_json::from_value(v).unwrap();
             assert_ne!(other, f.spec, "{}: relabelled", f.name);
-            assert_eq!(render_cells(&other, f.cols, f.rows), cells, "{}", f.name);
+            assert_eq!(
+                render_cells(&other, f.cols, f.rows, &Theme::DARK),
+                cells,
+                "{}",
+                f.name
+            );
             assert!(
                 render_rgba(&other, w, h, &Theme::DARK) == rgba,
                 "{}: picture moved with its labels",
@@ -339,22 +340,22 @@ fn degenerate_specs_draw_an_empty_or_partial_chart_without_panicking() {
         far.x.to = 1e300;
         for spec in [&empty, &flat, &nan, &far] {
             for (cols, rows) in [(1, 1), (3, 1), (f.cols, f.rows)] {
-                let cells = render_cells(spec, cols, rows);
+                let cells = render_cells(spec, cols, rows, &Theme::DARK);
                 assert_eq!(cells.len(), cols as usize * rows as usize);
                 let rgba = render_rgba(spec, cols as u32 * 8, rows as u32 * 16, &Theme::DARK);
                 assert_eq!(rgba.len(), cols as usize * rows as usize * 8 * 16 * 4);
             }
         }
         // A non-finite spec draws nothing at all.
-        let blank = render_cells(&nan, f.cols, f.rows);
+        let blank = render_cells(&nan, f.cols, f.rows, &Theme::DARK);
         assert!(blank
             .iter()
             .all(|c| c.ch == ' ' && c.fg.is_none() && c.bg.is_none()));
         assert!(render_rgba(&nan, 64, 32, &Theme::DARK)
             .iter()
             .all(|b| *b == 0));
-        assert!(render_cells(&f.spec, 0, 4).is_empty());
-        assert!(render_cells(&f.spec, 4, 0).is_empty());
+        assert!(render_cells(&f.spec, 0, 4, &Theme::DARK).is_empty());
+        assert!(render_cells(&f.spec, 4, 0, &Theme::DARK).is_empty());
         assert!(render_rgba(&f.spec, 0, 16, &Theme::DARK).is_empty());
     }
 }
@@ -388,7 +389,7 @@ fn each_chart_renders_in_under_30_ms() {
                 let t = std::time::Instant::now();
                 let rgba = render_rgba(&wide.spec, w, h, &Theme::DARK);
                 let png = encode_png_limited(&rgba, w, h);
-                let cells = render_cells(&wide.spec, wide.cols, wide.rows);
+                let cells = render_cells(&wide.spec, wide.cols, wide.rows, &Theme::DARK);
                 assert!(!png.is_empty() && !cells.is_empty());
                 t.elapsed()
             })
@@ -407,7 +408,7 @@ fn poc_cells_are_pinned() {
     let got: Vec<serde_json::Value> = poc()
         .iter()
         .map(|f| {
-            let cells = cctop_charts::encode_cells(&render_cells(&f.spec, f.cols, f.rows));
+            let cells = cctop_charts::encode_cells(&render_cells(&f.spec, f.cols, f.rows, &Theme::DARK));
             serde_json::json!({"name": f.name, "cols": f.cols, "rows": f.rows, "sha256": sha256(&cells)})
         })
         .collect();

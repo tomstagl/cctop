@@ -64,7 +64,7 @@ fn chart_rows<'a>(
     cols: u16,
     rows: u16,
 ) -> Vec<Vec<Span<'a>>> {
-    cctop_charts::render_cells(spec, cols, rows)
+    cctop_charts::render_cells(spec, cols, rows, &cctop_charts::Theme::DARK)
         .chunks(cols.max(1) as usize)
         .map(|r| cell_spans(t, r))
         .collect()
@@ -79,7 +79,7 @@ fn pad(n: usize) -> Span<'static> {
 }
 
 fn role_color(t: &Theme, role: Role) -> Color {
-    t.cell_color(Some(cctop_charts::Theme::CELLS.role(role)))
+    t.cell_color(Some(cctop_charts::Theme::DARK.role(role)))
 }
 
 fn role_style(t: &Theme, role: Role) -> Style {
@@ -892,7 +892,8 @@ mod tests {
             let l = layout(w);
             for c in &o.charts {
                 let Dims { cols, rows: n, .. } = dims(c, l.section_width(c.id));
-                let cells = cctop_charts::render_cells(&c.spec, cols, n);
+                let cells =
+                    cctop_charts::render_cells(&c.spec, cols, n, &cctop_charts::Theme::DARK);
                 for (r, row) in chart_rows(t, &c.spec, cols, n).iter().enumerate() {
                     assert!(
                         lines

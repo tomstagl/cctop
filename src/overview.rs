@@ -105,7 +105,10 @@ impl Raster {
             cols,
             rows,
             cells: String::from_utf8(cctop_charts::encode_cells(&cctop_charts::render_cells(
-                spec, cols, rows,
+                spec,
+                cols,
+                rows,
+                &cctop_charts::Theme::DARK,
             )))
             .unwrap_or_default(),
         }
@@ -1464,7 +1467,8 @@ mod tests {
         for (spec, r) in rasters {
             assert_eq!((r.cols, r.rows), default_size(spec));
             let raw = decode(&r.cells);
-            let cells = cctop_charts::render_cells(spec, r.cols, r.rows);
+            let cells =
+                cctop_charts::render_cells(spec, r.cols, r.rows, &cctop_charts::Theme::DARK);
             assert_eq!(raw.len(), cells.len() * 12);
             let word = |i: usize| u32::from_le_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap());
             let colour = |c: Option<(u8, u8, u8)>| {

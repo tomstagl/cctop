@@ -14,7 +14,7 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
         for p in &s.points {
             let Some(i) = slots.index(p.x) else { continue };
             for c in slots.cols(i, g.w) {
-                g.column(c, 0, g.h, t.fill(p.role.unwrap_or(s.role)));
+                g.column(c, 0, g.h, t.role(p.role.unwrap_or(s.role)));
             }
         }
     }
@@ -36,7 +36,7 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
             let pw = slot * 2.0 / 3.0;
             cv.fill(
                 rounded(x, top, pw, ph, ph * 7.0 / 24.0),
-                &solid(t.fill(p.role.unwrap_or(s.role)), 1.0),
+                &solid(t.role(p.role.unwrap_or(s.role)), 1.0),
             );
         }
     }

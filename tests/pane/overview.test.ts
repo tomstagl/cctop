@@ -321,9 +321,9 @@ test('every keyed metric row is a metric id from docs/metrics.md and colours are
   }
 });
 
-test('the charts\' palette is the pictures\' own (crates/cctop-charts Theme::DARK)', () => {
+test('the key\'s palette is the charts\' own (crates/cctop-charts Theme::DARK)', () => {
   const theme = readFileSync(join(repo, 'crates', 'cctop-charts', 'src', 'theme.rs'), 'utf8');
-  const dark = theme.slice(theme.indexOf('pub const DARK'), theme.indexOf('pub const CELLS'));
+  const dark = theme.slice(theme.indexOf('pub const DARK'), theme.indexOf('pub const LIGHT'));
   for (const [role, hex] of Object.entries(PALETTE)) {
     const m = new RegExp(`\\b${role}: \\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\\)`).exec(dark);
     assert.ok(m !== null, role);
