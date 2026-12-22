@@ -233,7 +233,9 @@ fn charts_check(inputs: &Inputs) -> Option<Check> {
     let why = match c.get("why").and_then(|v| v.as_str()) {
         Some("override") => "CCTOP_PANE_CHARTS",
         Some("config") => "[pane] charts in config.toml",
-        Some("multiplexer") => "zellij, screen or tmux: cells unless forced",
+        Some("multiplexer") => {
+            "zellij, screen, or tmux from a terminal other than kitty: cells unless forced"
+        }
         Some("terminal") => "this terminal",
         Some("probe") => "a probe picture the terminal would not draw",
         Some("wasm") => "charts.wasm did not load",
@@ -1088,7 +1090,7 @@ mod tests {
             line(serde_json::json!({"mode": "cells", "why": "multiplexer", "wasm": "ok"})).unwrap();
         assert_eq!(
             c.text,
-            "charts drawn as cells (zellij, screen or tmux: cells unless forced)"
+            "charts drawn as cells (zellij, screen, or tmux from a terminal other than kitty: cells unless forced)"
         );
         let c = line(serde_json::json!({"mode": "cells", "why": "unknown", "wasm": "ok"})).unwrap();
         assert_eq!(
