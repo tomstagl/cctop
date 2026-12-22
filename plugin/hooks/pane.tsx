@@ -564,7 +564,11 @@ async function refreshCharts($: EngineInterface): Promise<void> {
         redraw = true;
         continue;
       }
-      pictures.set(job.key, { key, picture });
+      const was = pictures.get(job.key)?.picture;
+      pictures.set(job.key, { key, picture: was !== undefined && samePicture(was, picture) ? was : picture });
+      // A spec that moved below a pixel, or in what is not drawn: the same
+      // picture, already where it goes. Nothing is sent.
+      if (was !== undefined && samePicture(was, picture)) continue;
       const shown = mounted.get(job.key);
       if (shown === undefined || shown.kind !== picture.kind || shown.cols !== picture.cols || shown.rows !== picture.rows) redraw = true;
       changed.push({ key: job.key, picture });
@@ -609,6 +613,13 @@ async function readCellPixels($: EngineInterface): Promise<CellPx> {
     }
     return DEFAULT_CELL;
   }
+}
+
+// Whether two pictures are the same on screen: kind, box and bytes.
+function samePicture(a: Picture, b: Picture): boolean {
+  if (a.cols !== b.cols || a.rows !== b.rows) return false;
+  if (a.kind === 'image') return b.kind === 'image' && a.png === b.png;
+  return b.kind === 'raster' && a.cells === b.cells;
 }
 
 function stopChartTimers(): void {

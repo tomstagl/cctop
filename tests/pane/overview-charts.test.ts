@@ -659,7 +659,8 @@ test('an update with the same boxes keeps every chart what it was, and swaps it 
   await advance(200); // the probe
   for (let i = 1; i <= 5; i++) {
     const moved = crowded();
-    for (const id of ['cost_per_turn', 'spend']) moved.charts.find((c) => c.id === id)!.spec.series[0]!.points.at(-1)!.y *= 1 - i / 20;
+    // A move the charts show: a picture drawn the same as the shown one is not sent (#74).
+    for (const id of ['cost_per_turn', 'spend']) moved.charts.find((c) => c.id === id)!.spec.series[0]!.points.at(-1)!.y *= i % 2 === 1 ? 3 : 0.3;
     $.process.script[OVERVIEW_ARGV(CROWDED)] = ok(JSON.stringify(moved));
     const blits = $.ui.blits.length;
     await advance(10_000);

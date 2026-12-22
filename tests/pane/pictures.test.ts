@@ -84,10 +84,10 @@ async function answer($: FakeEngine, advance: (ms: number) => Promise<void>, o: 
   await advance(1);
 }
 
-/** Fixture B with the last point of `ids` scaled: values move, no box does. */
+/** Fixture B with the last point of `ids` scaled, ×3 for odd `i` and ×0.3 for even: values move visibly, no box does. */
 function nudged(i: number, ids = ['cost_per_turn', 'spend']): RawOverview {
   const o = raw();
-  for (const id of ids) o.charts.find((c) => c.id === id)!.spec.series[0]!.points.at(-1)!.y *= 1 - i / 20;
+  for (const id of ids) o.charts.find((c) => c.id === id)!.spec.series[0]!.points.at(-1)!.y *= i % 2 === 1 ? 3 : 0.3;
   return o;
 }
 
@@ -221,6 +221,27 @@ test('a blit-only change: the next tree carries exactly what was blitted', async
     const n = all(tree, 'Image').find((x) => x.props?.key === b.key);
     assert.equal((n?.props?.source as { png: string } | undefined)?.png, b.source?.png, b.key);
   }
+});
+
+test('a spec that moves but draws the same picture sends nothing', async () => {
+  const { $, advance, render } = await bootPane();
+  await render();
+  await advance(400);
+  const wasm = chartsRenderer()!;
+  const renders = wasm.renders;
+  const blits = $.ui.blits.length;
+  const asked = $.ui.invalidates['ui.render'] ?? 0;
+  // A field the chart does not draw: a new key, the same PNG (as a value that moves below a pixel).
+  const o = raw();
+  (o.charts.find((c) => c.id === 'spend')!.spec as unknown as Record<string, unknown>).note = 'not drawn';
+  await answer($, advance, o);
+  await advance(300);
+  assert.equal(wasm.renders, renders + 1, 'drawn once, to find it is the same');
+  assert.equal($.ui.blits.length, blits, 'not blitted');
+  assert.ok(($.ui.invalidates['ui.render'] ?? 0) - asked <= 1, 'no render asked for by the pictures');
+  await answer($, advance, raw());
+  assert.equal(wasm.renders, renders + 2, 'and its key follows the spec');
+  assert.equal($.ui.blits.length, blits);
 });
 
 // -- a resize ------------------------------------------------------------------
