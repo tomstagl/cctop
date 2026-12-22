@@ -488,3 +488,242 @@ fn the_lease_ends_a_silent_engine() {
         "a kept lease keeps it"
     );
 }
+
+fn fixtures() -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(fixture(""))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    all.sort();
+    assert!(all.len() >= 10, "{all:?}");
+    all
+}
+
+impl Home {
+    /// What `cctop query <args>` prints for `session`, parsed.
+    fn query(&self, args: &[&str], session: &str) -> Value {
+        let out = self
+            .cctop(session)
+            .arg("query")
+            .args(args)
+            .args(["--session", session])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+}
+
+#[test]
+fn every_verb_answers_what_cctop_query_prints_on_every_fixture() {
+    let home = Home::new("equal");
+    for file in fixtures() {
+        let session = path(&file);
+        let mut s = home.serve(&session);
+        s.hello();
+        s.want(&VERBS, None, false, true);
+        let r = s.round(60.0);
+        assert_eq!(r["errors"], json!({}), "{session}");
+        for verb in VERBS {
+            assert_eq!(
+                r["answers"][verb],
+                home.query(&[verb], &session),
+                "{verb} of {session}"
+            );
+        }
+        drop(s);
+        let mut s = home.serve(&session);
+        s.hello();
+        s.want(&VERBS, Some(12), false, true);
+        let r = s.round(60.0);
+        assert_eq!(
+            r["answers"]["overview"],
+            home.query(&["overview", "--max-turns", "12"], &session),
+            "overview at 12 turns of {session}"
+        );
+    }
+}
+
+/// One live session in a temporary home: the registry names this test's
+/// own pid (as `tests/mcp_kept.rs` sets it up).
+struct Live {
+    home: Home,
+    now: String,
+}
+
+const LIVE: &str = "afd065d3-054a-5984-b05e-c46a3fa0a9ca";
+
+impl Live {
+    fn new(now: i64) -> Live {
+        let live = Live {
+            home: Home::new("live"),
+            now: now.to_string(),
+        };
+        let pid = std::process::id();
+        let entry = json!({"pid": pid, "sessionId": LIVE, "cwd": live.home.0.join("work"),
+            "startedAt": 0, "status": "busy", "updatedAt": 0});
+        live.append(
+            &live.home.0.join(format!(".claude/sessions/{pid}.json")),
+            &entry.to_string(),
+        );
+        // Fresh, so no answer starts a detached refresh.
+        let medians = json!({"computed_at_ms": now, "days": 7, "sessions": 3, "cost_per_turn": null,
+            "tokens_per_turn": null, "cache_hit_ratio": null, "tool_error_rate": null, "model_mix": {}});
+        live.append(
+            &live.home.0.join(".cctop/baseline.json"),
+            &medians.to_string(),
+        );
+        live
+    }
+
+    fn project(&self) -> PathBuf {
+        self.home
+            .0
+            .join(".claude/projects")
+            .join(cctop::slug(&self.home.0.join("work")))
+    }
+
+    fn append(&self, path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+    }
+
+    fn cctop(&self) -> Command {
+        let mut c = self.home.cctop("");
+        c.env("CCTOP_FAKE_NOW", &self.now);
+        c
+    }
+
+    /// What a fresh `cctop query round` answers for every verb.
+    fn fresh(&self) -> Value {
+        let out = self
+            .cctop()
+            .args([
+                "query",
+                "round",
+                "--verbs",
+                &VERBS.join(","),
+                "--session",
+                LIVE,
+            ])
+            .args(["--surface", "pane"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let round: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(round["errors"], json!({}));
+        round["answers"].clone()
+    }
+}
+
+/// The `i`-th of `n` even cuts of a file's lines.
+fn part(path: &Path, i: usize, n: usize) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    lines[lines.len() * i / n..lines.len() * (i + 1) / n].concat()
+}
+
+fn hook(at: i64, event: &str, payload: Value) -> String {
+    json!({"at": at, "event": event, "session_id": LIVE, "tool_use_id": null, "tool_name": null,
+        "payload": payload})
+    .to_string()
+        + "\n"
+}
+
+#[test]
+fn a_growing_live_session_answers_what_a_fresh_query_prints() {
+    const STEPS: usize = 4;
+    let now = 1_789_300_000_000;
+    let live = Live::new(now);
+    let transcript = live.project().join(format!("{LIVE}.jsonl"));
+    let agents = transcript.with_extension("").join("subagents");
+    let spool = live.home.0.join(format!(".cctop/events/{LIVE}.jsonl"));
+    let status = live.home.0.join(format!(".cctop/status/{LIVE}.json"));
+    let context = live.home.0.join(format!(".cctop/context/{LIVE}.json"));
+    // The first lines: the engine resolves the session from the start.
+    live.append(
+        &transcript,
+        &part(&fixture("session-d.jsonl"), 0, STEPS * 2),
+    );
+    let mut c = live.cctop();
+    c.args(["serve", "--session", LIVE, "--surface", "pane"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut s = Serve::spawn(c);
+    s.hello();
+    // Hidden: it answers the polls alone, so each round is the poll's.
+    s.want(&VERBS, None, false, false);
+    let mut held = serde_json::Map::new();
+    let mut before = Value::Null;
+    // Each step moves some answer, and the engine follows it.
+    let mut same = |s: &mut Serve, when: &str| {
+        s.poll(None, false);
+        let r = s.round(60.0);
+        assert_eq!(r["errors"], json!({}), "{when}");
+        for (verb, answer) in r["answers"].as_object().unwrap() {
+            held.insert(verb.clone(), answer.clone());
+        }
+        let fresh = live.fresh();
+        assert_ne!(fresh, before, "{when} moved nothing");
+        assert_eq!(Value::Object(held.clone()), fresh, "{when}");
+        before = fresh;
+    };
+    same(&mut s, "at the start");
+    for step in 0..STEPS {
+        let lines = part(&fixture("session-d.jsonl"), step, STEPS);
+        live.append(&transcript, &lines);
+        same(&mut s, &format!("transcript at step {step}"));
+        for f in std::fs::read_dir(fixture("session-c/subagents"))
+            .unwrap()
+            .flatten()
+        {
+            let to = agents.join(f.file_name());
+            match f.path().extension().unwrap().to_str() {
+                Some("json") if step == 1 => live.append(&to, &part(&f.path(), 0, 1)),
+                Some("jsonl") => live.append(&to, &part(&f.path(), step, STEPS)),
+                _ => {}
+            }
+        }
+        same(&mut s, &format!("subagents at step {step}"));
+        let at = now - 60_000 + step as i64 * 1_000;
+        live.append(
+            &spool,
+            &hook(at, "ConfigChange", json!({"source": "user_settings"})),
+        );
+        live.append(
+            &spool,
+            &hook(at + 1, "UserPromptSubmit", json!({"prompt_chars": 12})),
+        );
+        same(&mut s, &format!("hook spool at step {step}"));
+        let sample = json!({"session_id": LIVE, "session_name": format!("step {step}"),
+            "cost": {"total_cost_usd": 1.0 + step as f64},
+            "context_window": {"context_window_size": 200_000, "used_percentage": 10 + step}});
+        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+        std::fs::write(&status, sample.to_string()).unwrap();
+        same(&mut s, &format!("status line at step {step}"));
+        // After every call of the fixture, so it describes the window now.
+        let capture = json!({"v": 1, "at": now - 1_000 + step as i64,
+            "tokens": 20_000 + step * 1_000, "window": 200_000, "model": null,
+            "categories": [{"name": "System prompt", "tokens": 5_000 + step * 100, "kind": "used"},
+                {"name": "Free space", "tokens": 150_000, "kind": "free"}]});
+        std::fs::create_dir_all(context.parent().unwrap()).unwrap();
+        std::fs::write(&context, capture.to_string()).unwrap();
+        same(&mut s, &format!("context spool at step {step}"));
+    }
+}
