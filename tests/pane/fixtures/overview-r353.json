@@ -235,6 +235,7 @@
       "id": "cost_per_turn",
       "legend": [
         {
+          "glyph": "▚",
           "role": "crit",
           "text": "cache rebuilt"
         }
@@ -382,6 +383,7 @@
       "id": "cache",
       "legend": [
         {
+          "glyph": "▚",
           "role": "crit",
           "text": "rebuilt"
         }
@@ -520,10 +522,12 @@
       "id": "tool_calls",
       "legend": [
         {
+          "glyph": "■",
           "role": "dim",
-          "text": "turn →   brighter = more calls"
+          "text": "turn →   taller = more calls"
         },
         {
+          "glyph": "▚",
           "role": "crit",
           "text": "failed"
         }

@@ -431,6 +431,20 @@ test('PRD 2, 4, 7: the spend limit, the budget and the hook overhead reach the s
   assert.ok(!plain.lines.some((l) => l.includes('spend limit') || l.includes('budget') || l.includes('Hooks add')));
 });
 
+test('the key\'s glyphs come from the query: the shape of the mark, `■` without one', async () => {
+  const o = overviewOf(
+    ((raw: { charts: { id: string; legend: unknown[] }[] }) => {
+      raw.charts.find((c) => c.id === 'cache')!.legend = [
+        { role: 'crit', text: 'rebuilt', glyph: '▚' },
+        { role: 'warn', text: 'an older binary' },
+      ];
+      return raw;
+    })(JSON.parse(JSON.stringify(fixture('overview-b')))),
+  )!;
+  const { lines } = await draw(o, 105);
+  assert.ok(lines.some((l) => l.includes('▚ rebuilt  ■ an older binary')), JSON.stringify(lines));
+});
+
 test('PRD 2, 4, 5, 7: the markers\' legend rows and readout sentences are drawn when the object has them, and gone when it does not', async () => {
   const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: { id: string; legend: unknown[]; readouts: { x: number; text: string }[] }[] };
   const chart = (id: string) => raw.charts.find((c) => c.id === id)!;

@@ -95,22 +95,27 @@
       },
       "bar_legend": [
         {
+          "glyph": "■",
           "role": "s0",
           "text": "system + tools 41k"
         },
         {
+          "glyph": "■",
           "role": "warn",
           "text": "memory + skills 4.8k"
         },
         {
+          "glyph": "■",
           "role": "s2",
           "text": "conversation 42k"
         },
         {
+          "glyph": "■",
           "role": "dim",
           "text": "free 877k"
         },
         {
+          "glyph": "▚",
           "role": "crit",
           "text": "reserve 33k"
         }
@@ -428,6 +433,7 @@
       "id": "cost_per_turn",
       "legend": [
         {
+          "glyph": "▚",
           "role": "crit",
           "text": "cache rebuilt"
         }
@@ -581,6 +587,7 @@
       "id": "cache",
       "legend": [
         {
+          "glyph": "▚",
           "role": "crit",
           "text": "rebuilt"
         }
@@ -702,10 +709,12 @@
       "id": "tool_calls",
       "legend": [
         {
+          "glyph": "■",
           "role": "dim",
-          "text": "turn →   brighter = more calls"
+          "text": "turn →   taller = more calls"
         },
         {
+          "glyph": "▚",
           "role": "crit",
           "text": "failed"
         }

@@ -332,7 +332,8 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
       "legend": [
         {
           "role": "crit",
-          "text": "cache rebuilt"
+          "text": "cache rebuilt",
+          "glyph": "▚"
         }
       ],
       "fallback_cells": {
@@ -477,7 +478,8 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
       "legend": [
         {
           "role": "crit",
-          "text": "rebuilt"
+          "text": "rebuilt",
+          "glyph": "▚"
         }
       ],
       "prevent": [
@@ -723,11 +725,13 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
       "legend": [
         {
           "role": "dim",
-          "text": "turn →   brighter = more calls"
+          "text": "turn →   taller = more calls",
+          "glyph": "■"
         },
         {
           "role": "crit",
-          "text": "failed"
+          "text": "failed",
+          "glyph": "▚"
         }
       ],
       "fallback_cells": {

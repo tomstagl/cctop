@@ -167,6 +167,10 @@ pub struct AxisMark {
 pub struct Legend {
     pub role: Role,
     pub text: String,
+    /// What stands before the text: the shape the mark has in the chart's
+    /// cells, `■` for a solid one, so the key reads without colour. A `dim`
+    /// entry is its text alone.
+    pub glyph: char,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -243,10 +247,18 @@ fn point(x: f64, y: f64) -> Point {
     Point { x, y, role: None }
 }
 
+/// An entry for a solid mark.
 fn legend(role: Role, text: impl Into<String>) -> Legend {
+    legend_as(role, '■', text)
+}
+
+/// An entry for a mark with a shape of its own: `▚` rebuilt, failed or held
+/// back, `▐` a helper agent, `━` a limit.
+fn legend_as(role: Role, glyph: char, text: impl Into<String>) -> Legend {
     Legend {
         role,
         text: text.into(),
+        glyph,
     }
 }
 
@@ -441,7 +453,9 @@ fn context(state: &State) -> Chart {
                 role: *role,
                 points: vec![point(0.0, tokens as f64)],
             });
-            bar_legend.push(legend(*role, format!("{} {}", group, fmt::tokens(tokens))));
+            let glyph = if *role == Role::Crit { '▚' } else { '■' };
+            let text = format!("{} {}", group, fmt::tokens(tokens));
+            bar_legend.push(legend_as(*role, glyph, text));
         }
         bar.finish()
     });
@@ -623,7 +637,7 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
         if let Some(m) = facts.halt_min() {
             text.push_str(&format!(" · halts in ~{:.0} min", m.ceil()));
         }
-        legend_rows.push(legend(Role::Warn, text));
+        legend_rows.push(legend_as(Role::Warn, '━', text));
     }
     // The account's spend limit (PRD 2): a line where the limit is, and the
     // limits panel's text at now.
@@ -636,7 +650,7 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
                 role: Role::Warn,
             });
         }
-        legend_rows.push(legend(Role::Warn, text.clone()));
+        legend_rows.push(legend_as(Role::Warn, '━', text.clone()));
         readouts.push(Readout {
             x: now,
             text: format!("now · {text}"),
@@ -941,13 +955,13 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
     });
     let mut legend_rows: Vec<Legend> = Vec::new();
     if any_agent {
-        legend_rows.push(legend(Role::S1, "with a helper agent"));
+        legend_rows.push(legend_as(Role::S1, '▐', "with a helper agent"));
     }
     if any_miss {
-        legend_rows.push(legend(Role::Crit, "cache rebuilt"));
+        legend_rows.push(legend_as(Role::Crit, '▚', "cache rebuilt"));
     }
     if any_long {
-        legend_rows.push(legend(Role::Warn, "past 200k"));
+        legend_rows.push(legend_as(Role::Warn, '━', "past 200k"));
     }
     Chart {
         id: "cost_per_turn",
@@ -1070,10 +1084,10 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
     });
     let mut legend_rows: Vec<Legend> = Vec::new();
     if any_miss {
-        legend_rows.push(legend(Role::Crit, "rebuilt"));
+        legend_rows.push(legend_as(Role::Crit, '▚', "rebuilt"));
     }
     if any_drop {
-        legend_rows.push(legend(Role::Warn, "thinking dropped"));
+        legend_rows.push(legend_as(Role::Warn, '━', "thinking dropped"));
     }
     // The countdown while the cache is warm, in sixtieths of its TTL
     // (src/clock.rs): the bar moves only at a step.
@@ -1267,9 +1281,9 @@ fn tool_calls(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         })
         .collect();
     // The key under the heat map (POC 7): the dim entry has no swatch.
-    let mut legend_rows = vec![legend(Role::Dim, "turn →   brighter = more calls")];
+    let mut legend_rows = vec![legend(Role::Dim, "turn →   taller = more calls")];
     if !spec.markers.is_empty() {
-        legend_rows.push(legend(Role::Crit, "failed"));
+        legend_rows.push(legend_as(Role::Crit, '▚', "failed"));
     }
     if skill_row.is_some() {
         legend_rows.push(legend(Role::S1, "skill shell commands"));
@@ -1766,6 +1780,62 @@ mod tests {
 
     fn legends(c: &Chart) -> Vec<&str> {
         c.legend.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    /// #78: a key shows the shape of its mark, so a chart reads without
+    /// colour. Every glyph but the plain swatch is one its chart draws, in
+    /// that entry's colour.
+    #[test]
+    fn legend_glyphs_are_what_the_chart_draws() {
+        let theme = cctop_charts::Theme::DARK;
+        let mut seen = std::collections::BTreeSet::new();
+        for name in ["a", "b", "c", "d", "r", "t", "w"] {
+            let mut s = fixture(&format!("fixtures/session-{name}.jsonl"));
+            if name == "b" {
+                // The cases no fixture has.
+                s.agg.turns.last_mut().unwrap().thinking_dropped_blocks = 3;
+                s.budget_usd = Some((10.0, 25.0, 15.0));
+                s.status_facts.exceeds_200k_tokens = true;
+            }
+            for c in &build(&s).charts {
+                let bar = c.bar.as_ref().map(|b| (b, &c.bar_legend));
+                for (spec, legend) in [Some((&c.spec, &c.legend)), bar].into_iter().flatten() {
+                    let (cols, rows) = default_size(spec);
+                    let cells = cctop_charts::render_cells(spec, cols, rows, &theme);
+                    for l in legend.iter().filter(|l| l.role != Role::Dim) {
+                        let drawn = cells
+                            .iter()
+                            .any(|x| x.ch == l.glyph && x.fg == Some(theme.role(l.role)));
+                        assert!(l.glyph == '■' || drawn, "{name} {}: {l:?}", c.id);
+                        seen.insert((l.glyph, l.text.split(' ').next().unwrap().to_string()));
+                    }
+                }
+            }
+        }
+        for (glyph, text) in [
+            ('▚', "rebuilt"),
+            ('▚', "cache"),
+            ('▚', "failed"),
+            ('▚', "reserve"),
+            ('▐', "with"),
+            ('━', "past"),
+            ('━', "thinking"),
+            ('━', "budget"),
+            ('■', "system"),
+        ] {
+            assert!(
+                seen.contains(&(glyph, text.into())),
+                "{glyph} {text}: {seen:?}"
+            );
+        }
+    }
+
+    /// On a light theme more calls are darker, so the key says taller.
+    #[test]
+    fn the_heat_maps_key_names_the_height() {
+        let o = build(&fixture("fixtures/session-b.jsonl"));
+        let key = &chart(&o, "tool_calls").legend[0];
+        assert_eq!(key.text, "turn →   taller = more calls");
     }
 
     fn markers<'a>(c: &'a Chart, kind: &str) -> Vec<&'a cctop_charts::Marker> {

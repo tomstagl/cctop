@@ -308,13 +308,12 @@ fn verdict_lines<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
     wrap(t, &segs, w, label.chars().count() + 2)
 }
 
-/// The entries of a key, wrapped at `w`, `sep` cells between them: `■ text`
-/// with the swatch in the entry's colour (`●` for a marker on the line), a
-/// dim entry as its text alone. An entry longer than the row is clipped.
-fn key_lines<'a>(t: &Theme, items: &[(char, Legend)], w: usize, sep: usize) -> Vec<Line<'a>> {
+/// The entries of a key, wrapped at `w`, `sep` cells between them: the
+/// entry's glyph in its colour and its text, a dim entry as its text alone. An entry longer than the row is clipped.
+fn key_lines<'a>(t: &Theme, items: &[Legend], w: usize, sep: usize) -> Vec<Line<'a>> {
     let mut rows: Vec<Vec<Span>> = vec![Vec::new()];
     let mut used = 0usize;
-    for (glyph, l) in items {
+    for l in items {
         let swatch = l.role != Role::Dim;
         let lead = if swatch { 2 } else { 0 };
         let text = t.coach_text(&fmt::clip(&l.text, w.saturating_sub(lead)));
@@ -329,7 +328,7 @@ fn key_lines<'a>(t: &Theme, items: &[(char, Legend)], w: usize, sep: usize) -> V
             used += sep;
         }
         if swatch {
-            let g = if t.ascii { '#' } else { *glyph };
+            let g = if t.ascii { '#' } else { l.glyph };
             row.push(Span::styled(
                 g.to_string(),
                 Style::default().fg(role_color(t, l.role)),
@@ -347,8 +346,7 @@ fn key_lines<'a>(t: &Theme, items: &[(char, Legend)], w: usize, sep: usize) -> V
 }
 
 fn legend_lines<'a>(t: &Theme, items: &[Legend], w: usize) -> Vec<Line<'a>> {
-    let items: Vec<(char, Legend)> = items.iter().map(|l| ('■', l.clone())).collect();
-    key_lines(t, &items, w, 2)
+    key_lines(t, items, w, 2)
 }
 
 /// The turn numbers under a per-turn chart: every turn where it fits, or,
@@ -558,24 +556,22 @@ fn spend<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
 
 /// The spend chart's key: a `●` per jump on the line, as its readout words
 /// it, then the object's legend (a budget, a spend limit).
-pub fn spend_key(c: &Chart) -> Vec<(char, Legend)> {
-    let mut items: Vec<(char, Legend)> = c
+pub fn spend_key(c: &Chart) -> Vec<Legend> {
+    let mut items: Vec<Legend> = c
         .spec
         .markers
         .iter()
         .filter(|m| m.kind == "jump")
         .filter_map(|m| {
             let r = c.readouts.iter().find(|r| r.x == m.x)?;
-            Some((
-                '●',
-                Legend {
-                    role: m.role,
-                    text: r.text.clone(),
-                },
-            ))
+            Some(Legend {
+                role: m.role,
+                text: r.text.clone(),
+                glyph: '●',
+            })
         })
         .collect();
-    items.extend(c.legend.iter().map(|l| ('■', l.clone())));
+    items.extend(c.legend.iter().cloned());
     items
 }
 
@@ -693,8 +689,7 @@ fn tool_calls<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
         out.push(Line::from(spans));
     }
     out.push(turn_numbers(t, c, gutter, cols as usize));
-    let items: Vec<(char, Legend)> = c.legend.iter().map(|l| ('■', l.clone())).collect();
-    out.extend(key_lines(t, &items, w, 3));
+    out.extend(key_lines(t, &c.legend, w, 3));
     out
 }
 

@@ -51,7 +51,8 @@ const MAX_COLS = 512;
 export type Axis = { from: number; to: number; unit: string };
 export type ChartSpec = { kind: string; x: Axis; y: Axis; series: { name: string }[] };
 export type Readout = { x: number; text: string };
-export type Legend = { role: string; text: string };
+/** `glyph` is the shape its mark has in the chart, `■` from a binary that names none. */
+export type Legend = { role: string; text: string; glyph: string };
 export type AxisMark = { x: number; text: string; role: string };
 export type Marker = { kind: string; x: number; role: string };
 export type Threshold = { name: string; y: number };
@@ -101,7 +102,7 @@ function specOf(v: unknown): ChartSpec | null {
 }
 
 function legendOf(v: unknown): Legend[] {
-  return Array.isArray(v) ? v.map((l) => ({ role: stringAt(l, 'role') ?? 'fg', text: stringAt(l, 'text') ?? '' })) : [];
+  return Array.isArray(v) ? v.map((l) => ({ role: stringAt(l, 'role') ?? 'fg', text: stringAt(l, 'text') ?? '', glyph: stringAt(l, 'glyph') ?? '■' })) : [];
 }
 
 function cellsOf(v: unknown): RasterCells | undefined {
@@ -478,14 +479,11 @@ function verdictLines(c: Chart, w: number): Line[] {
   return wrap(segs, w, width(level.label) + 2);
 }
 
-/** A key's entry: its glyph (`■`, or `●` for a marker on the line) and what it says. */
-type KeyItem = { glyph: string; legend: Legend };
-
-/** The entries of a key wrapped at `w`, `sep` cells apart: the swatch in its colour, a dim entry as its text alone; an entry longer than the row is clipped (the TUI's `key_lines`). */
-function keyLines(items: KeyItem[], w: number, sep: number): Line[] {
+/** The entries of a key wrapped at `w`, `sep` cells apart: the glyph in its colour, a dim entry as its text alone; an entry longer than the row is clipped (the TUI's `key_lines`). */
+function keyLines(items: Legend[], w: number, sep: number): Line[] {
   const rows: Line[] = [[]];
   let used = 0;
-  for (const { glyph, legend } of items) {
+  for (const legend of items) {
     const swatch = legend.role !== 'dim';
     const lead = swatch ? 2 : 0;
     const text = clipChars(legend.text, Math.max(0, w - lead));
@@ -499,24 +497,22 @@ function keyLines(items: KeyItem[], w: number, sep: number): Line[] {
       row.push(seg(' '.repeat(sep)));
       used += sep;
     }
-    if (swatch) row.push(seg(glyph, ROLE_STYLE(legend.role)), dim(` ${text}`));
+    if (swatch) row.push(seg(legend.glyph, ROLE_STYLE(legend.role)), dim(` ${text}`));
     else row.push(dim(text));
     used += n;
   }
   return rows.filter((r) => r.length > 0);
 }
 
-const legendItems = (ls: Legend[]): KeyItem[] => ls.map((legend) => ({ glyph: '■', legend }));
-
 /** The spend chart's key: a `●` per jump on the line, as its readout words it, then the legend (a budget, a spend limit). */
-export function spendKey(c: Chart): KeyItem[] {
-  const out: KeyItem[] = [];
+export function spendKey(c: Chart): Legend[] {
+  const out: Legend[] = [];
   for (const m of c.markers) {
     if (m.kind !== 'jump') continue;
     const r = c.readouts.find((x) => x.x === m.x);
-    if (r !== undefined) out.push({ glyph: '●', legend: { role: m.role, text: r.text } });
+    if (r !== undefined) out.push({ role: m.role, text: r.text, glyph: '●' });
   }
-  return [...out, ...legendItems(c.legend)];
+  return [...out, ...c.legend];
 }
 
 /** The turn numbers' places under a per-turn chart: every turn where it fits, or on the heat map the first, every fifth and the last (the TUI's `turn_number_places`). */
@@ -799,14 +795,14 @@ function contextBody(c: Chart, w: number, ctx: Ctx): Block[] {
     const alt = c.barLegend.map((l) => l.text).join(' · ') || ' ';
     const bar = pictureEl(barKey(c.id), Math.min(MAX_COLS, Math.max(1, w)), 1, alt, ctx);
     out.push({ el: bar.el, rows: bar.rows });
-    out.push(...lines(keyLines(legendItems(c.barLegend), w, 2), ctx));
+    out.push(...lines(keyLines(c.barLegend, w, 2), ctx));
   }
   // The threshold's name right-aligned above the chart (`auto-compact 967k`).
   const mark = clipChars(c.thresholds.map((t) => `${t.name} ${axisLabel(c.spec.y.unit, t.y)}`).join(' · '), w);
   out.push(textBlock([seg(' '.repeat(Math.max(0, w - width(mark)))), seg(mark, ROLE_STYLE('warn'))], ctx));
   const chart = axisChart(c, w, ctx);
   out.push(chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols), ctx));
-  out.push(...lines(keyLines(legendItems(c.legend), w, 2), ctx));
+  out.push(...lines(keyLines(c.legend, w, 2), ctx));
   return out;
 }
 
@@ -820,14 +816,14 @@ function costBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const out = [chart.block, numbersRow(c, chart.d.gutter, chart.cols, ctx)];
   const shown = shownReadout(c, ctx);
   if (shown !== undefined) out.push(overlaid(c, readoutLines(shown.text, w), w, ctx, `readout-${c.id}`));
-  out.push(...lines(keyLines(legendItems(c.legend), w, 2), ctx));
+  out.push(...lines(keyLines(c.legend, w, 2), ctx));
   return out;
 }
 
 function cacheBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const d = dims(c, w, ctx.sparkline);
   const band = chartBand(c, d, [], ctx);
-  const out = [band.block, numbersRow(c, 0, band.cols, ctx), ...lines(keyLines(legendItems(c.legend), w, 2), ctx)];
+  const out = [band.block, numbersRow(c, 0, band.cols, ctx), ...lines(keyLines(c.legend, w, 2), ctx)];
   if (c.note !== null && c.bar !== null) {
     const { Box } = ctx.el;
     const [lead, rest] = countdownParts(c.note);
@@ -860,7 +856,7 @@ function toolsBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const room = w - (d.gutter + d.cols);
   const totals = ctx.sparkline ? [] : c.spec.series.map((s) => heatTotal(s as { points?: { y: number }[] })).map((t) => (room >= 2 + t.length ? `  ${t}` : ''));
   const band = chartBand(c, d, labels, ctx, totals);
-  const key = keyLines(legendItems(c.legend), w, 3);
+  const key = keyLines(c.legend, w, 3);
   const out = [band.block, numbersRow(c, d.gutter, band.cols, ctx)];
   // Over the key's own rows: the pair does not grow under the pointer.
   if (key.length > 0) out.push(overlaid(c, key, w, ctx, `readout-${c.id}`, key.length));

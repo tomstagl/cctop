@@ -42,9 +42,9 @@ expression: text(&lines)
  ████ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ━━ │       Bash ▂▂▂▂  ▂▂  ▂▂  ▂▂▆▆▂▂▂▂▂▂▂▂▂▂▂▂    ▂▂▂▂██  20
  ████ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ │SendMessage                 ▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂      10
  37   39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 │      Agent ▂▂▂▂  ▂▂  ▂▂  ▂▂▚▚          ▚▚            8
- ■ thinking dropped                                         │   Artifact                                       ██  4
+ ━ thinking dropped                                         │   Artifact                                       ██  4
  stays warm ≈ 1 hour  ██████████████████████████████        │       Read                         ▂▂  ▂▂        ▄▄  4
                                                             │            37    40        45        50          56
-                                                            │turn →   brighter = more calls   ■ failed
+                                                            │turn →   taller = more calls   ▚ failed
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  spent so far ≈$6.41 at API prices

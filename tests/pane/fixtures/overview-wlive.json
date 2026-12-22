@@ -261,8 +261,9 @@
       "id": "tool_calls",
       "legend": [
         {
+          "glyph": "■",
           "role": "dim",
-          "text": "turn →   brighter = more calls"
+          "text": "turn →   taller = more calls"
         }
       ],
       "readouts": [

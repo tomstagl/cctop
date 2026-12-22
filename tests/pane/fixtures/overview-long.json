@@ -3529,8 +3529,9 @@
       "label": "last 16 turns",
       "legend": [
         {
+          "glyph": "■",
           "role": "dim",
-          "text": "turn →   brighter = more calls"
+          "text": "turn →   taller = more calls"
         }
       ],
       "readouts": [

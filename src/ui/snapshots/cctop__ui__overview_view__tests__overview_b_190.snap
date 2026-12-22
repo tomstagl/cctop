@@ -6,7 +6,7 @@ expression: text(&lines)
  Good  Plenty of room: 425k before Claude Code compacts on its own.
 
  ███████▊▋███████▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▚▚▚▚▚▚
- ■ system + tools 41k  ■ memory + skills 4.8k  ■ conversation 42k  free 877k  ■ reserve 33k
+ ■ system + tools 41k  ■ memory + skills 4.8k  ■ conversation 42k  free 877k  ▚ reserve 33k
                                                                                                                                                                             auto-compact 567k
  1M
 
@@ -43,6 +43,6 @@ expression: text(&lines)
                                                                                               │  TaskUpdate         ▁▁    1
                                                                                               │       other ▁▁            1
                                                                                               │             1         6
-                                                                                              │turn →   brighter = more calls   ■ failed
+                                                                                              │turn →   taller = more calls   ▚ failed
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  spent so far $18.75 at API prices
