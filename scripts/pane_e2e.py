@@ -11,13 +11,18 @@
     scripts/pane_e2e.py quiet --seconds 60          # idle with the pane open: no byte on its side but a clock step's
     scripts/pane_e2e.py hidden --seconds 60         # /diff hides the pane: no query; /diff again: a full round at once
     scripts/pane_e2e.py pictures --preset kitty     # the pictures that reach the terminal: at mount, per change, per resize
-    options: --tree DIR (another checkout), --bin FILE (another binary)
+    scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
+    scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
+    options: --tree DIR (another checkout), --bin FILE (another binary), --jobs N (panes at once, check),
+             --env K=V (into Claude Code's environment; repeatable), --feed engine|poll (check: the marker must say so)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`). It
 needs no login and makes no model call: Claude Code runs in a private tmux
 server with an empty HOME and CLAUDE_CONFIG_DIR, so nothing on this machine is
 read or written. A stand-in named `cctop`, first on PATH, replaces the session
-id the pane asks for with the fixture's path and runs the real binary.
+id the pane asks for with the fixture's path and runs the real binary; for
+`cctop serve` it copies what the pane sends into `serve-in.log` on the way
+(the binary is then the stand-in's child, not the stand-in itself).
 
 What it cannot show: how a real terminal draws the result. Those checks stay
 in docs/verification/pane.md, for a person.
@@ -240,7 +245,9 @@ class Pane:
             "#!/bin/bash\n" + ("export CCTOP_FIXTURE_LIVE=1\n" if self.live else "") + "args=()\n"
             'while [ $# -gt 0 ]; do if [ "$1" = --session ]; then args+=(--session "%s"); shift 2; '
             'else args+=("$1"); shift; fi; done\n'
-            'echo "${args[*]}" >> "%s/calls.log"\n' % (self.session, self.dir) + keep + 'exec "%s" "${args[@]}"\n' % binary
+            'echo "${args[*]}" >> "%s/calls.log"\n' % (self.session, self.dir) + keep
+            + 'if [ "${args[0]}" = serve ]; then tee -a "%s/serve-in.log" | "%s" "${args[@]}"; exit $?; fi\n' % (self.dir, binary)
+            + 'exec "%s" "${args[@]}"\n' % binary
         )
         stand_in.chmod(0o755)
         # Run once now: macOS scans a new program on its first start, which takes
@@ -297,8 +304,9 @@ class Pane:
         self._need("the typed command", self._typed("/cctop-pane"))
         self._tmux("send-keys", "Enter")
         self._need("the docked pane", lambda s: "│" in s)
-        # `query round` is a whole round; `query events` ends one of a binary or plugin without it.
-        self._need("a full round of queries", lambda _: re.search(r"^query (round|events)", self.calls(), re.M))
+        # `query round` is a whole round; `query events` ends one of a binary or plugin without it;
+        # `serve` is the engine, whose first round follows.
+        self._need("a full round of queries", lambda _: re.search(r"^(query (round|events)|serve )", self.calls(), re.M))
         self._settle()
         if self.bytes and not self.count_open:
             self._count()
@@ -464,6 +472,22 @@ class Pane:
         log = self.dir / "calls.log"
         return log.read_text() if log.exists() else ""
 
+    def serve_in(self):
+        """Every line the pane sent to its engines, in order."""
+        log = self.dir / "serve-in.log"
+        return log.read_text() if log.exists() else ""
+
+    def engines(self):
+        """The pids of this run's `cctop serve` processes (never another run's)."""
+        out = subprocess.run(["pgrep", "-f", f"serve --session {self.session}"], capture_output=True, text=True).stdout
+        return [int(p) for p in out.split()]
+
+    def claude_pid(self):
+        """This run's Claude Code (its plugin folder is this run's)."""
+        out = subprocess.run(["pgrep", "-f", f"plugin-dir {self.dir}/plugin"], capture_output=True, text=True).stdout
+        pids = [int(p) for p in out.split()]
+        return pids[0] if pids else None
+
     def body(self):
         """The pane's own rows: right of the divider, without it."""
         lines = [line.split("│", 1)[1] for line in self.text().split("\n") if "│" in line]
@@ -598,14 +622,15 @@ def two_columns(body):
     return any(re.match(r"\s*Spend\b.*│\s*Cost per turn\b", line) for line in body.split("\n"))
 
 
-def check_layout(tree, binary, cols, charts, session, dock):
-    """One layout: the pane shows data, reacts to a click, follows the session, and writes nothing broken to the log and nothing to the transcript."""
+def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed=None):
+    """One layout: the pane shows data, reacts to a click, follows the session, and writes nothing broken to the log and nothing to the transcript.
+    With `feed` (`engine` or `poll`) the marker must say the pane runs on it."""
     problems = []
     source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
         first.writelines(source[:700] if session == "growing" else source)
         first.flush()
-        env = CHARTS_ENV.get(charts, {"CCTOP_PANE_CHARTS": charts})
+        env = {**CHARTS_ENV.get(charts, {"CCTOP_PANE_CHARTS": charts}), **(extra_env or {})}
         with Pane(tree, binary, cols, 50, first.name, env, dock) as pane:
             if not pane.wait(lambda _: "Context" in pane.body(), 30):
                 problems.append("the pane is blank")
@@ -635,6 +660,9 @@ def check_layout(tree, binary, cols, charts, session, dock):
                     f.writelines(source[700:])
                 if not pane.wait(lambda _: "142k" in pane.body() and pane.body() != before, 60):
                     problems.append("data appended to the session does not reach the pane")
+            got = ((pane.marker() or {}).get("feed") or {}).get("kind")
+            if feed is not None and got != feed:
+                problems.append(f"the marker's feed is {(pane.marker() or {}).get('feed')}, expected {feed}")
             broken = pane.broken()
             if broken:
                 problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
@@ -881,6 +909,151 @@ def round_verbs(line):
     return set(m.group(1).split(",")) if m else None
 
 
+def polls(sent):
+    """The poll lines the pane sent to its engines."""
+    return [line for line in sent.splitlines() if line.startswith('{"poll"')]
+
+
+def cpu_seconds(pid):
+    """The CPU time `ps` gives a process, in seconds; 0 when it is gone."""
+    out = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    if not out:
+        return 0.0
+    parts = [float(x) for x in out.replace("-", ":").split(":")]
+    total = 0.0
+    for x in parts:
+        total = total * 60 + x
+    return total
+
+
+def rss_kb(pid):
+    out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return int(out) if out else None
+
+
+def gone(pane, pids, seconds):
+    """Whether every pid in `pids` is gone within `seconds`."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if not set(pids) & set(pane.engines()):
+            return True
+        time.sleep(0.2)
+    return not set(pids) & set(pane.engines())
+
+
+def new_engine(pane, old, seconds):
+    """A pid of this run's engines not in `old`, within `seconds`; None otherwise."""
+    end = time.time() + seconds
+    while time.time() < end:
+        fresh = [p for p in pane.engines() if p not in old]
+        if fresh:
+            return fresh[0]
+        time.sleep(0.2)
+    return None
+
+
+def check_engine(tree, binary, session, append, polled=False):
+    """`cctop serve` in the real pane (#76): the engine runs, five appends of
+    20 lines each reach the pane, and no engine is left after the pane is
+    closed, after /clear, after a hot reload and after `kill -9` of Claude Code.
+    Each step prints one line; a step that cannot run says so and fails."""
+    problems, lines = [], []
+    extra = Path(append).read_text().splitlines(keepends=True)
+    with Pane(tree, binary, 140, 50, session, {"CCTOP_PANE_CHARTS": "cells"}) as pane:
+        if not pane.wait(lambda _: "Context" in pane.body(), 30):
+            problems.append("the pane is blank")
+        engines = pane.engines()
+        feed = (pane.marker() or {}).get("feed")
+        if polled:
+            # A binary or a setting without the engine: the latency alone, for comparison.
+            lines.append(f"{len(engines)} engines, feed {feed}")
+            pid = None
+        elif len(engines) != 1:
+            problems.append(f"{len(engines)} engines while the pane is open; the marker's feed is {feed}")
+            return lines, problems
+        else:
+            pid = engines[0]
+            lines.append(f"engine {pid}: RSS {rss_kb(pid)} KB, feed {feed}")
+        # Latency: what the pane shows changes after each append.
+        took = []
+        for step in range(5):
+            before = pane.text()
+            with pane.session.open("a") as f:
+                f.writelines(extra[step * 20:(step + 1) * 20])
+            t = time.time()
+            while time.time() - t < 10 and pane.text() == before:
+                time.sleep(0.05)
+            took.append(None if pane.text() == before else int((time.time() - t) * 1000))
+            pane._settle(5)
+        timeouts = [l for l in pane._log().split("\n") if re.search(r"timed out|timeout|cctop: .*failed", l)]
+        lines.append(f"latency ms {took}; {len(timeouts)} timeout or failure lines" + ("" if pid is None else f"; RSS {rss_kb(pid)} KB"))
+        if polled:
+            return lines, problems
+        if any(t is None or t > 2000 for t in took):
+            problems.append(f"an append took over 2 s to reach the pane: {took}")
+        if timeouts:
+            problems.append(f"{len(timeouts)} timeout lines, first: {timeouts[0][25:200]}")
+        # Close and reopen.
+        pane.command("/cctop-pane close", r".", 10)
+        ok = gone(pane, [pid], 5)
+        lines.append(f"close: engine {'gone' if ok else 'still there'}")
+        if not ok:
+            problems.append("an engine outlived the closed pane")
+        # `keys`: "/cctop-pane" is on screen already, `command` would not type it.
+        pane.keys("/cctop-pane")
+        pid = new_engine(pane, [pid], 10)
+        lines.append(f"reopen: engine {pid}")
+        if pid is None:
+            problems.append("no engine after reopening")
+            return lines, problems
+        # /clear: a new session id, so a fresh engine.
+        # No turn follows: the pane reads the id at its next interval (10 s idle).
+        was = (pane.marker() or {}).get("sessionId")
+        pane.command("/clear", r".", 10)
+        ok = gone(pane, [pid], IDLE_POLL_S + 5)
+        fresh = new_engine(pane, [pid], 5)
+        now = (pane.marker() or {}).get("sessionId")
+        lines.append(f"/clear: old engine {'gone' if ok else 'still there'}, new engine {fresh}, session id {'changed' if now != was else 'unchanged'}")
+        if now == was:
+            # A session without a turn keeps its id through /clear: nothing to follow.
+            lines[-1] += " (no new id without a turn: the step proves nothing here)"
+        elif not ok or fresh is None:
+            problems.append("/clear did not replace the engine")
+        pid = fresh or pid
+        # A hot reload: the plugin's module changed on disk.
+        loads = pane._log().count("self-check")
+        with open(pane.dir / "plugin/hooks/pane.tsx", "a") as f:
+            f.write("\n// reload\n")
+        end = time.time() + 20
+        while time.time() < end and pane._log().count("self-check") == loads:
+            time.sleep(0.5)
+        if pane._log().count("self-check") == loads:
+            lines.append("reload: no hot reload in this build")
+            problems.append("no hot reload in this build: the step proves nothing")
+        else:
+            ok = gone(pane, [pid], 65)
+            fresh = new_engine(pane, [pid], 20)
+            lines.append(f"reload: old engine {'gone' if ok else 'still there'}, restored engine {fresh}")
+            if not ok:
+                problems.append("an engine outlived the reload")
+            pid = fresh or pid
+        # kill -9 of Claude Code.
+        claude = pane.claude_pid()
+        if claude is None:
+            problems.append("no Claude Code process of this run found")
+        else:
+            left = pane.engines()
+            os.kill(claude, 9)
+            ok = gone(pane, left, 5)
+            lines.append(f"kill -9 {claude}: engines {'gone' if ok else 'left: ' + str(pane.engines())}")
+            if not ok:
+                problems.append("an engine outlived a force-killed Claude Code")
+                # Ours: started by this run.
+                for p in pane.engines():
+                    os.kill(p, 9)
+    return lines, problems
+
+
 def check_hidden(tree, binary, session, seconds):
     """/diff hides the pane: no `cctop` process for `seconds`, the marker open,
     hidden and fresh; /diff again: a full round within IDLE_POLL_S."""
@@ -899,8 +1072,12 @@ def check_hidden(tree, binary, session, seconds):
             raise RuntimeError(f"pane_e2e: the marker never said hidden behind /diff: {pane.marker()}")
         time.sleep(1)
         asked = len(pane.calls().splitlines())
+        polled = len(polls(pane.serve_in()))
+        engines = pane.engines()
+        cpu0 = sum(cpu_seconds(p) for p in engines)
         time.sleep(seconds)
-        hidden = pane.calls().splitlines()[asked:]
+        hidden = pane.calls().splitlines()[asked:] + polls(pane.serve_in())[polled:]
+        engine_cpu = sum(cpu_seconds(p) for p in engines) - cpu0 if engines else None
         marker = pane.marker() or {}
         age = (time.time() * 1000 - iso_ms(marker["heartbeatAt"])) / 1000 if "heartbeatAt" in marker else None
         if hidden:
@@ -910,12 +1087,16 @@ def check_hidden(tree, binary, session, seconds):
         if age is None or age >= 30:
             problems.append(f"the marker's heartbeat is {age} s old while hidden: a reader counts it closed past 30 s")
         before = len(pane.calls().splitlines())
+        sent = len(polls(pane.serve_in()))
         pane.keys("/diff")
         shown = time.time()
         back = None
         while time.time() - shown < IDLE_POLL_S + 3 and back is None:
             later = pane.calls().splitlines()[before:]
             if any(round_verbs(line) is not None and (full is None or full <= round_verbs(line)) for line in later):
+                back = time.time() - shown
+            # The engine: a poll of every wanted verb.
+            if any('"verbs":null' in line for line in polls(pane.serve_in())[sent:]):
                 back = time.time() - shown
             time.sleep(0.2)
         pane._settle(5)
@@ -927,9 +1108,12 @@ def check_hidden(tree, binary, session, seconds):
         broken = pane.broken()
     if broken:
         problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    if engine_cpu is not None and engine_cpu > 0.05:
+        problems.append(f"the engine used {engine_cpu:.2f} s of CPU while hidden")
     when = "never" if back is None else f"{back:.1f} s"
     heart = "none" if age is None else f"{age:.0f} s old"
-    said = f"{len(hidden)} queries in {seconds} s hidden; marker {marker.get('visibility')}, heartbeat {heart}; a full round {when} after the second /diff"
+    cpu = "" if engine_cpu is None else f"; the engine's CPU while hidden {engine_cpu:.2f} s"
+    said = f"{len(hidden)} queries in {seconds} s hidden; marker {marker.get('visibility')}, heartbeat {heart}; a full round {when} after the second /diff{cpu}"
     return said, problems
 
 
@@ -976,7 +1160,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "engine"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -987,7 +1171,12 @@ def main():
     p.add_argument("--charts", choices=["auto", "cells", "image"], default="cells")
     p.add_argument("--seconds", type=int, default=80)
     p.add_argument("--preset", choices=sorted(PICTURE_PRESETS), default="kitty")
+    p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--env", action="append", default=[], help="K=V into Claude Code's environment (check)")
+    p.add_argument("--feed", choices=["engine", "poll"])
+    p.add_argument("--append", help="engine: the file whose lines are appended (default fixture A)")
     a = p.parse_args()
+    extra_env = dict(kv.split("=", 1) for kv in a.env)
     binary = a.bin or Path(a.tree) / "target/release/cctop"
     if not os.access(binary, os.X_OK):
         sys.exit(f"pane_e2e: no binary at {binary}: cargo build --release")
@@ -1017,6 +1206,14 @@ def main():
         said, problems = check(a.tree, binary, session, a.seconds)
         print(f"{'FAIL' if problems else 'ok  '} {a.what}, {Path(session).name}: {said}" + "".join(f"\n       {x}" for x in problems))
         sys.exit(1 if problems else 0)
+    if a.what == "engine":
+        session = a.session or Path(a.tree) / "fixtures/session-b.jsonl"
+        append = a.append or Path(a.tree) / "fixtures/session-a.jsonl"
+        lines, problems = check_engine(a.tree, binary, session, append, polled=a.feed == "poll")
+        for line in lines:
+            print(f"       {line}")
+        print(f"{'FAIL' if problems else 'ok  '} engine, {Path(session).name}" + "".join(f"\n       {x}" for x in problems))
+        sys.exit(1 if problems else 0)
     if a.what == "autocompact":
         # One Claude Code at a time: each case is a fresh start.
         failed = False
@@ -1031,8 +1228,8 @@ def main():
             print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
     layouts = [l for l in LAYOUTS if a.only in " ".join(map(str, l))]
-    with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(lambda l: check_layout(a.tree, binary, *l), layouts))
+    with ThreadPoolExecutor(a.jobs) as pool:
+        results = list(pool.map(lambda l: check_layout(a.tree, binary, *l, extra_env=extra_env, feed=a.feed), layouts))
     for layout, problems in zip(layouts, results):
         print(f"{'FAIL' if problems else 'ok  '} {layout_name(*layout)}" + "".join(f"\n       {x}" for x in problems))
     sys.exit(1 if any(results) or not layouts else 0)
