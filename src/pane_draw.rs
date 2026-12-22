@@ -185,6 +185,51 @@ pub struct Drawn {
     pub frames: Vec<String>,
 }
 
+/// Whether two specs draw the same shape: the kind, the series and their x
+/// values, the markers' kinds. Only then do in-between frames mean motion.
+fn same_shape(a: &ChartSpec, b: &ChartSpec) -> bool {
+    a.kind == b.kind
+        && a.x == b.x
+        && a.series.len() == b.series.len()
+        && a.series.iter().zip(&b.series).all(|(s, t)| {
+            s.points.len() == t.points.len()
+                && s.points.iter().zip(&t.points).all(|(p, q)| p.x == q.x)
+        })
+        && a.markers.len() == b.markers.len()
+        && a.markers
+            .iter()
+            .zip(&b.markers)
+            .all(|(m, n)| m.kind == n.kind)
+}
+
+/// `n - 1` in-between cells from `before` to `after` at `cols` × `rows`
+/// (#80): every `y` and the y axis eased linearly, the rest of `after`; the
+/// last step is `after` itself, which is not among them. Empty when `n < 2`
+/// or the shapes differ ([`same_shape`]); `n` is at most [`MAX_FRAMES`].
+pub fn frames(before: &ChartSpec, after: &ChartSpec, cols: u16, rows: u16, n: u8) -> Vec<String> {
+    let n = n.min(MAX_FRAMES);
+    if n < 2 || !same_shape(before, after) {
+        return Vec::new();
+    }
+    let ease = |a: f64, b: f64, k: u8| a + (b - a) * k as f64 / n as f64;
+    (1..n)
+        .map(|k| {
+            let mut s = after.clone();
+            s.y.from = ease(before.y.from, after.y.from, k);
+            s.y.to = ease(before.y.to, after.y.to, k);
+            for (series, old) in s.series.iter_mut().zip(&before.series) {
+                for (p, q) in series.points.iter_mut().zip(&old.points) {
+                    p.y = ease(q.y, p.y, k);
+                }
+            }
+            Raster::of(&s, cols, rows).cells
+        })
+        .collect()
+}
+
+/// The most in-between frames a changed chart brings (#80).
+pub const MAX_FRAMES: u8 = 8;
+
 /// What a box was last drawn from: its spec, size and, for a PNG, the cell.
 struct Memo {
     spec: ChartSpec,
@@ -276,19 +321,28 @@ impl PaneDraw {
                 &c.spec
             };
             let png = self.cell.filter(|_| planned.contains(&b.key));
-            let kept = self.memo.remove(&b.key).filter(|m| {
-                m.png == png && m.cols == b.cols && m.rows == b.rows && m.spec == *spec
-            });
-            let m = match kept {
-                Some(m) => m,
-                None => {
+            let before = self.memo.remove(&b.key);
+            let m = match before {
+                Some(m)
+                    if m.png == png && m.cols == b.cols && m.rows == b.rows && m.spec == *spec =>
+                {
+                    m
+                }
+                before => {
                     self.rendered += 1;
+                    let mut d = drawn(&b.key, spec, b.cols, b.rows, png);
+                    // The motion of #80: cells that moved in a box that did not.
+                    if let Some(m) = before.filter(|m| {
+                        png.is_none() && m.png.is_none() && m.cols == b.cols && m.rows == b.rows
+                    }) {
+                        d.frames = frames(&m.spec, spec, b.cols, b.rows, self.frames);
+                    }
                     Memo {
                         spec: spec.clone(),
                         cols: b.cols,
                         rows: b.rows,
                         png,
-                        drawn: drawn(&b.key, spec, b.cols, b.rows, png),
+                        drawn: d,
                     }
                 }
             };
@@ -307,7 +361,7 @@ impl PaneDraw {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::overview::{build_with, Options};
+    use crate::overview::{build_with, Options, Point};
     use crate::ui::overview_view::max_turns;
     use crate::ui::State;
 
@@ -498,6 +552,97 @@ mod tests {
             !text.contains("\"bar_drawn\""),
             "bar_drawn in the plain answer"
         );
+    }
+
+    /// Fixture B's context chart, and the same with every `y` doubled and the axis widened.
+    fn moved_context() -> (ChartSpec, ChartSpec) {
+        let o = overview_at(122);
+        let before = o.charts[0].spec.clone();
+        let mut after = before.clone();
+        for s in &mut after.series {
+            for p in &mut s.points {
+                p.y *= 2.0;
+            }
+        }
+        after.y.to *= 2.0;
+        (before, after)
+    }
+
+    #[test]
+    fn frames_ease_y_from_old_to_new() {
+        let (before, after) = moved_context();
+        let f = frames(&before, &after, 98, 8, 4);
+        assert_eq!(f.len(), 3);
+        for (k, cells) in f.iter().enumerate() {
+            let k = k + 1;
+            let mut s = after.clone();
+            s.y.to = before.y.to + (after.y.to - before.y.to) * k as f64 / 4.0;
+            s.y.from = before.y.from + (after.y.from - before.y.from) * k as f64 / 4.0;
+            for (series, old) in s.series.iter_mut().zip(&before.series) {
+                for (p, q) in series.points.iter_mut().zip(&old.points) {
+                    p.y = q.y + (p.y - q.y) * k as f64 / 4.0;
+                }
+            }
+            assert_eq!(*cells, Raster::of(&s, 98, 8).cells, "frame {k}");
+            assert_ne!(
+                *cells,
+                Raster::of(&after, 98, 8).cells,
+                "frame {k} is the end"
+            );
+            assert_ne!(
+                *cells,
+                Raster::of(&before, 98, 8).cells,
+                "frame {k} is the start"
+            );
+        }
+    }
+
+    #[test]
+    fn no_frames_when_the_shape_changed() {
+        let (before, mut after) = moved_context();
+        let last = after.series[0].points.last().unwrap().clone();
+        after.series[0].points.push(Point {
+            x: last.x + 1.0,
+            ..last
+        });
+        assert!(frames(&before, &after, 98, 8, 4).is_empty(), "a turn added");
+        let (before, mut after) = moved_context();
+        after.kind = crate::overview::Kind::Bars;
+        assert!(frames(&before, &after, 98, 8, 4).is_empty(), "another kind");
+        let (before, after) = moved_context();
+        assert!(
+            frames(&before, &after, 98, 8, 1).is_empty(),
+            "one step is the end"
+        );
+    }
+
+    #[test]
+    fn frames_are_at_most_eight() {
+        let (before, after) = moved_context();
+        assert_eq!(frames(&before, &after, 98, 8, 20).len(), 7);
+    }
+
+    #[test]
+    fn no_frames_unless_asked() {
+        let base = overview_at(122);
+        let mut moved = base.clone();
+        let p = &mut moved.charts[0].spec.series[0].points;
+        let last = p.len() - 1;
+        p[last].y *= 2.0;
+        for (asked, want) in [(0u8, 0usize), (4, 3)] {
+            let mut d = PaneDraw::new(122, None, asked);
+            d.draw(&mut base.clone());
+            let mut o = moved.clone();
+            d.draw(&mut o);
+            let context = o.charts[0].drawn.as_ref().unwrap();
+            assert_eq!(context.frames.len(), want, "frames {asked}");
+            let text = serde_json::to_string(context).unwrap();
+            assert_eq!(text.contains("\"frames\""), want > 0, "{asked}");
+            assert!(
+                o.charts[1].drawn.as_ref().unwrap().frames.is_empty(),
+                "unchanged: none"
+            );
+        }
     }
 
     #[test]

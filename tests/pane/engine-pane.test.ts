@@ -409,7 +409,7 @@ test('engine pictures: Ghostty mounts the engine\'s PNGs, no wasm call, each sen
   assert.equal(keys.length, images.length);
 });
 
-test('a round that changes one picture blits that one alone', async () => {
+test('a round that changes one picture blits that one alone, and its frames are not drawn', async () => {
   const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
   await b.open();
   b.hello(['cells', 'png']);
@@ -423,10 +423,11 @@ test('a round that changes one picture blits that one alone', async () => {
   const other = drawn.get('chart-cost_per_turn')!;
   // Another drawing of the same size stands for a changed spend chart.
   const moved = { ...spend, cells: (await local()).cells({ ...bare.charts.find((c) => c.id === 'spend')!.spec, kind: 'bars' }, spend.cols, spend.rows) ?? other.cells };
-  b.round({}, { pictures: { 'chart-spend': moved }, drawnFor: { columns: BODY, cell: null } });
+  // #80's in-between frames ride along: the pane does not draw them yet.
+  b.round({}, { pictures: { 'chart-spend': { ...moved, frames: [spend.cells, moved.cells] } }, drawnFor: { columns: BODY, cell: null } });
   await b.advance(1);
   await b.advance(1);
-  assert.equal(b.$.ui.blits.length, 1);
+  assert.equal(b.$.ui.blits.length, 1, 'one blit: the final cells, no frame');
   const blit = b.$.ui.blits[0] as { key: string; cells?: string };
   assert.deepEqual([blit.key, blit.cells], ['chart-spend', moved.cells]);
   assert.equal(chartsRenderer()?.renders, 0);

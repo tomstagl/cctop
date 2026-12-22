@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 pub use crate::load::Target;
-use crate::pane_draw::{CellPx, PaneDraw};
+use crate::pane_draw::{CellPx, PaneDraw, MAX_FRAMES};
 
 /// How often the loop looks at the transcript and its parent.
 pub const WATCH_MS: u64 = 250;
@@ -60,9 +60,6 @@ impl Want {
 /// How the charts are drawn: the pane's body width, the cell's pixels for
 /// pictures (none: cells), the in-between frames.
 pub type Draw = (u16, Option<CellPx>, u8);
-
-/// The most in-between frames a changed chart brings.
-pub const MAX_FRAMES: u8 = 8;
 
 /// One line from the pane, or the end of its input.
 #[derive(Debug, Clone, PartialEq)]
@@ -1201,5 +1198,57 @@ mod tests {
         let lines = sent(&e);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1]["drawnFor"]["columns"], 123);
+    }
+
+    /// #80's frames go out with the drawing they lead to, and only with it.
+    #[test]
+    fn frames_ride_with_the_final_cells() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-b.jsonl");
+        let state =
+            crate::load::state_from(&path, crate::ui::state::SessionInfo::from_fixture(&path));
+        let opts = crate::overview::Options {
+            max_turns: 20,
+            chain_usd: None,
+            fallback_cells: false,
+        };
+        let base = crate::overview::build_with(&state, &opts);
+        let mut moved = base.clone();
+        for s in &mut moved.charts[0].spec.series {
+            for p in &mut s.points {
+                p.y *= 2.0;
+            }
+        }
+        moved.charts[0].spec.y.to *= 2.0;
+        let want = Want {
+            verbs: vec!["overview".into()],
+            max_turns: Some(20),
+            busy: false,
+            shown: true,
+            columns: Some(122),
+            cell: None,
+            frames: 4,
+        };
+        let (columns, cell, frames) = want.draw().unwrap();
+        let mut draw = PaneDraw::new(columns, cell, frames);
+        let mut a = fixture("fixtures/session-b.jsonl");
+        let mut first = Round::default();
+        let mut o = base.clone();
+        draw.draw(&mut o);
+        a.pictures(&mut serde_json::to_value(&o).unwrap(), &mut first);
+        assert!(first.pictures.values().all(|p| p.get("frames").is_none()));
+        let mut second = Round::default();
+        let mut o = moved;
+        draw.draw(&mut o);
+        let mut answer = serde_json::to_value(&o).unwrap();
+        a.pictures(&mut answer, &mut second);
+        assert!(!answer.to_string().contains("\"drawn\""));
+        assert_eq!(
+            second.pictures.keys().collect::<Vec<_>>(),
+            ["chart-context"]
+        );
+        let context = &second.pictures["chart-context"];
+        assert_eq!(context["frames"].as_array().unwrap().len(), 3);
+        assert!(context["cells"].is_string(), "the final cells beside them");
     }
 }
