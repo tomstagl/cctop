@@ -3,7 +3,7 @@
 //! (reused). A marker (`thinking_dropped`) sits at the top of its pill.
 
 use super::Slots;
-use crate::canvas::{circle, rounded, solid, Canvas};
+use crate::canvas::{rounded, solid, Canvas, Hatch};
 use crate::grid::Grid;
 use crate::spec::{ChartSpec, Role};
 use crate::theme::Theme;
@@ -49,10 +49,17 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
             let Some(i) = slots.index(p.x) else { continue };
             let (x, slot) = slots.px(i, cv.w);
             let pw = slot * 2.0 / 3.0;
-            cv.fill(
-                rounded(x, top, pw, ph, ph * 7.0 / 24.0),
-                &solid(t.role(p.role.unwrap_or(s.role)), 1.0),
-            );
+            let role = p.role.unwrap_or(s.role);
+            let r = ph * 7.0 / 24.0;
+            match role {
+                Role::Crit => cv.hatch(rounded(x, top, pw, ph, r), t.crit, Hatch::Checker, None),
+                // Nothing to say about it: the lower third.
+                Role::Dim => cv.fill(
+                    rounded(x, top + ph * 2.0 / 3.0, pw, ph / 3.0, r),
+                    &solid(t.dim, 1.0),
+                ),
+                _ => cv.fill(rounded(x, top, pw, ph, r), &solid(t.role(role), 1.0)),
+            }
         }
     }
     for m in &spec.markers {
@@ -60,9 +67,6 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
         let (x, slot) = slots.px(i, cv.w);
         let pw = slot * 2.0 / 3.0;
         let r = pw.min(ph) * 0.18;
-        cv.fill(
-            circle(x + pw / 2.0, top + ph * 0.1 + r, r),
-            &solid(t.role(m.role), 1.0),
-        );
+        cv.dot(x + pw / 2.0, top + ph * 0.1 + r, r, t.role(m.role));
     }
 }

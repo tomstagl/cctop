@@ -3,7 +3,7 @@
 //! (`over_200k`) sits on top of its turn's bar.
 
 use super::{frac, Slots};
-use crate::canvas::{circle, polyline, rounded_top, solid, vertical, Canvas};
+use crate::canvas::{polyline, rounded_top, vertical, Canvas, Hatch};
 use crate::grid::Grid;
 use crate::spec::{ChartSpec, Point, Role};
 use crate::theme::{mix, Theme};
@@ -94,13 +94,20 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
         let bw = slot * 2.0 / 3.0;
         let top = base - bh;
         let c = t.role(*role);
-        let paint = vertical(
-            (mix(c, (255, 255, 255), 0.25), 1.0),
-            (mix(c, (0, 0, 0), 0.35), 1.0),
-            top,
-            base,
-        );
-        cv.fill(rounded_top(x, top, bw, bh, bw * 0.2), &paint);
+        let shape = rounded_top(x, top, bw, bh, bw * 0.2);
+        match role {
+            Role::Crit => cv.hatch(shape, c, Hatch::Checker, None),
+            Role::S1 => cv.hatch(shape, c, Hatch::Stripe, None),
+            _ => {
+                let paint = vertical(
+                    (mix(c, (255, 255, 255), 0.25), 1.0),
+                    (mix(c, (0, 0, 0), 0.35), 1.0),
+                    top,
+                    base,
+                );
+                cv.fill(shape, &paint);
+            }
+        }
     }
     for m in &spec.markers {
         let Some(i) = slots.index(m.x) else { continue };
@@ -108,9 +115,7 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
         let (x, slot) = slots.px(i, w);
         let bw = slot * 2.0 / 3.0;
         let r = (bw / 4.0).min(2.0 * u);
-        cv.fill(
-            circle(x + bw / 2.0, (base - bh + r + u).min(base - r), r),
-            &solid(t.role(m.role), 1.0),
-        );
+        let y = (base - bh + r + u).min(base - r);
+        cv.dot(x + bw / 2.0, y, r, t.role(m.role));
     }
 }

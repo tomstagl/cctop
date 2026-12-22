@@ -8,7 +8,8 @@
 //!   draws the spec JSON (`kind` is the [`Kind`] index, overriding the
 //!   spec's own) and returns `[u32 LE len][bytes]`; free it with
 //!   `free(ptr, 4 + len)`. `mode` 0 is a PNG of `cols*8*scale` ×
-//!   `rows*16*scale` pixels; `mode` 1 is the cells as the Raster element's
+//!   `rows*16*scale` pixels on a dark background, `mode` 2 the same on a
+//!   light one; `mode` 1 (dark) and 3 (light) is the cells as the Raster element's
 //!   `cells` prop: standard padded base64 (ASCII) of little-endian u32
 //!   triplets `[code point, fg, bg]`, a colour `0x00RRGGBB` or `0x01000000`
 //!   for the terminal's default. Anything that fails (bad JSON, a size over
@@ -99,7 +100,7 @@ fn framed(bytes: Option<Vec<u8>>) -> *mut u8 {
 const CELL_PX_MAX: u32 = 64;
 
 fn draw(kind: u32, json: &[u8], cols: u32, rows: u32, scale: u32, mode: u32) -> Option<Vec<u8>> {
-    if mode == 1 {
+    if mode % 2 == 1 {
         // Cells know no pixels: the scale is not read.
         return draw_px(kind, json, cols, rows, 8, 16, mode);
     }
@@ -130,20 +131,24 @@ fn draw_px(
     if c == 0 || r == 0 || c > 512 || r > 256 {
         return None;
     }
+    let theme = match mode {
+        0 | 1 => &Theme::DARK,
+        2 | 3 => &Theme::LIGHT,
+        _ => return None,
+    };
     match mode {
-        0 => {
+        0 | 2 => {
             if !(1..=CELL_PX_MAX).contains(&cell_w) || !(1..=CELL_PX_MAX).contains(&cell_h) {
                 return None;
             }
             let (w, h) = (cols * cell_w, rows * cell_h);
-            let rgba = render_rgba(&spec, w, h, &Theme::DARK);
+            let rgba = render_rgba(&spec, w, h, theme);
             // Limited, so the pane knows the most a picture can take before
             // it draws one (`pngBound` in plugin/hooks/charts.ts).
             let png = encode_png_limited(&rgba, w, h);
             (!png.is_empty()).then_some(png)
         }
-        1 => Some(encode_cells(&render_cells(&spec, c, r, &Theme::DARK))),
-        _ => None,
+        _ => Some(encode_cells(&render_cells(&spec, c, r, theme))),
     }
 }
 
@@ -186,6 +191,21 @@ mod tests {
             draw_px(KIND_BARS, &json, 10, 3, 16, 32, 0).unwrap()
         );
         assert_eq!(ihdr(&by_scale), (160, 96));
+    }
+
+    #[test]
+    fn modes_2_and_3_are_the_light_picture_and_cells() {
+        let json = bars_json();
+        let mut spec: ChartSpec = serde_json::from_slice(&json).unwrap();
+        spec.kind = Kind::Bars;
+        for (mode, theme) in [(1, &Theme::DARK), (3, &Theme::LIGHT)] {
+            let want = encode_cells(&render_cells(&spec, 10, 3, theme));
+            assert_eq!(draw(KIND_BARS, &json, 10, 3, 1, mode), Some(want), "{mode}");
+        }
+        let light = draw(KIND_BARS, &json, 10, 3, 1, 2).unwrap();
+        assert_eq!(ihdr(&light), (80, 48));
+        assert_ne!(Some(light), draw(KIND_BARS, &json, 10, 3, 1, 0));
+        assert_eq!(draw(KIND_BARS, &json, 10, 3, 1, 4), None);
     }
 
     #[test]

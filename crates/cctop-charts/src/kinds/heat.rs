@@ -3,9 +3,9 @@
 //! ramp too). A marker with a `row` (`failed`) paints that cell.
 
 use super::{frac, Slots};
-use crate::canvas::{rounded, solid, Canvas};
+use crate::canvas::{rounded, solid, Canvas, Hatch};
 use crate::grid::{Grid, RISE};
-use crate::spec::{ChartSpec, Rgb, Role};
+use crate::spec::{ChartSpec, Role};
 use crate::theme::{Theme, STEPS};
 
 /// The level of `v` calls, 1 to [`STEPS`]; `None` without a call.
@@ -77,24 +77,22 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
     }
     let band = cv.h / rows as f32;
     let (bh, by) = (band * 0.75, band * 0.125);
+    let cv_w = cv.w;
     let (calls, failed) = marks(spec);
-    let colour = |l: usize, role| -> Rgb { t.ramp(role)[l - 1] };
-    let calls = calls
-        .into_iter()
-        .map(|(r, i, l, role)| (r, i, colour(l, role)));
-    let failed = failed.into_iter().map(|(r, i, role)| (r, i, t.role(role)));
-    for (r, i, colour) in calls.chain(failed) {
-        let (x, slot) = slots.px(i, cv.w);
-        let bw = slot * 0.87;
-        cv.fill(
-            rounded(
-                x + (slot - bw) / 2.0,
-                r as f32 * band + by,
-                bw,
-                bh,
-                bw.min(bh) * 0.25,
-            ),
-            &solid(colour, 1.0),
-        );
+    let bw = slots.px(0, cv.w).1 * 0.87;
+    // `share` of the band's height, from its bottom.
+    let shape = |r: usize, i: usize, share: f32| {
+        let (x, slot) = slots.px(i, cv_w);
+        let (y, h) = (r as f32 * band + by + bh * (1.0 - share), bh * share);
+        rounded(x + (slot - bw) / 2.0, y, bw, h, bw.min(bh) * 0.25)
+    };
+    // A failed cell is the checker alone, not the calls behind it.
+    let fails = |r: usize, i: usize| failed.iter().any(|f| (f.0, f.1) == (r, i));
+    for (r, i, l, role) in calls.iter().filter(|c| !fails(c.0, c.1)) {
+        let paint = solid(t.ramp(*role)[l - 1], 1.0);
+        cv.fill(shape(*r, *i, *l as f32 / STEPS as f32), &paint);
+    }
+    for (r, i, role) in &failed {
+        cv.hatch(shape(*r, *i, 1.0), t.role(*role), Hatch::Checker, None);
     }
 }

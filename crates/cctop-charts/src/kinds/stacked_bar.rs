@@ -4,17 +4,10 @@
 //! a `crit` segment is space held back (the buffer).
 
 use super::{frac, track};
-use crate::canvas::{rect, rounded, solid, Canvas};
+use crate::canvas::{rect, rounded, solid, Canvas, Hatch};
 use crate::grid::Grid;
 use crate::spec::{ChartSpec, Role};
 use crate::theme::Theme;
-
-fn colour(t: &Theme, role: Role) -> crate::spec::Rgb {
-    match role {
-        Role::Dim => t.track,
-        r => t.role(r),
-    }
-}
 
 /// Each segment's (start, end) as fractions of the width, and its role.
 fn segments(spec: &ChartSpec) -> Vec<(f64, f64, Role)> {
@@ -68,17 +61,27 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     }
 }
 
+/// Pictures: the same, with a gap of a stroke after each segment.
 pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
     let (top, bh) = (cv.h * 3.0 / 16.0, cv.h * 10.0 / 16.0);
-    let track = rounded(0.0, top, cv.w, bh, bh / 2.0);
-    let Some(mask) = cv.mask(&track) else { return };
-    cv.fill(track, &solid(t.track, 1.0));
-    for (a, b, role) in segments(spec) {
-        let (x0, x1) = (a as f32 * cv.w, b as f32 * cv.w);
-        cv.fill_masked(
-            rect(x0, top, x1 - x0, bh),
-            &solid(colour(t, role), 1.0),
-            &mask,
-        );
+    let Some(mask) = cv.mask(&rounded(0.0, top, cv.w, bh, bh / 2.0)) else {
+        return;
+    };
+    let (w, u) = (cv.w, cv.u);
+    let part = |a: f64, b: f64, gap: f32| {
+        let (x0, x1) = (a as f32 * w, b as f32 * w);
+        rect(x0, top, (x1 - gap).max(x0 + u) - x0, bh)
+    };
+    let segments = segments(spec);
+    let end = segments.last().map_or(0.0, |s| s.1);
+    if end < 1.0 {
+        cv.fill_masked(part(end, 1.0, 0.0), &solid(t.track, 1.0), &mask);
+    }
+    for (a, b, role) in segments {
+        match role {
+            Role::Dim => cv.fill_masked(part(a, b, u), &solid(t.track, 1.0), &mask),
+            Role::Crit => cv.hatch(part(a, b, 0.0), t.crit, Hatch::Checker, Some(&mask)),
+            _ => cv.fill_masked(part(a, b, u), &solid(t.role(role), 1.0), &mask),
+        }
     }
 }

@@ -11,7 +11,7 @@ use cctop_charts::colour::twelve_bit;
 use cctop_charts::{
     encode_png, encode_png_limited, encode_png_small, render_cells, render_rgba, Axis, Cell,
     ChartSpec, Forecast, Kind, Marker, Point, Rgb, Role, Series, Theme, Threshold, GLYPHS,
-    MAX_PIXELS, PALETTE_MAX,
+    MAX_PIXELS, PALETTE_MAX, STEPS,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -416,15 +416,113 @@ fn cells_in_one_row_show_every_tool() {
 #[test]
 fn picture_hashes_at_1x() {
     let mut out = String::new();
-    for (set, fixtures) in [("poc", poc()), ("session-b", load("session-b.json"))] {
-        for f in fixtures {
-            let (w, h) = px(&f, 1);
-            let rgba = render_rgba(&f.spec, w, h, &Theme::DARK);
-            assert_eq!(rgba.len(), (w * h * 4) as usize);
-            writeln!(out, "{set} {} {w}x{h} {}", f.name, sha256(&rgba)).unwrap();
+    for (palette, theme) in &PALETTES {
+        for (set, fixtures) in [("poc", poc()), ("session-b", load("session-b.json"))] {
+            for f in fixtures {
+                let (w, h) = px(&f, 1);
+                let rgba = render_rgba(&f.spec, w, h, theme);
+                assert_eq!(rgba.len(), (w * h * 4) as usize);
+                let name = &f.name;
+                writeln!(out, "{palette} {set} {name} {w}x{h} {}", sha256(&rgba)).unwrap();
+            }
         }
     }
     insta::assert_snapshot!("rgba_sha256_1x", out);
+}
+
+#[test]
+fn the_light_picture_differs_from_the_dark_one() {
+    for f in every() {
+        let (w, h) = px(&f, 1);
+        let picture = |t: &Theme| render_rgba(&f.spec, w, h, t);
+        assert!(
+            picture(&Theme::DARK) != picture(&Theme::LIGHT),
+            "{}",
+            f.name
+        );
+    }
+}
+
+/// `spec` as a picture of `cols` slots of 24 × 48 px, one `Vec` of pixels a
+/// slot, drawn with every colour the same grey.
+fn slots_in_grey(spec: &ChartSpec, slots: u32) -> Vec<Vec<u8>> {
+    let g = (0x88, 0x88, 0x88);
+    let grey = Theme {
+        bg: g,
+        track: g,
+        fg: g,
+        dim: g,
+        accent: g,
+        ok: g,
+        warn: g,
+        crit: g,
+        s0: g,
+        s1: g,
+        s2: g,
+        accent_ramp: [g; STEPS],
+        s1_ramp: [g; STEPS],
+    };
+    let (w, h) = (slots * 24, 48);
+    let rgba = render_rgba(spec, w, h, &grey);
+    (0..slots)
+        .map(|s| {
+            (0..h)
+                .flat_map(|y| (s * 24..(s + 1) * 24).map(move |x| (y * w + x) as usize * 4))
+                .flat_map(|at| rgba[at..at + 4].to_vec())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn pictures_tell_marks_apart_without_colour() {
+    let apart = |what: &str, marks: Vec<Vec<u8>>, n: usize| {
+        let kinds: std::collections::BTreeSet<_> = marks.iter().collect();
+        assert_eq!(kinds.len(), n, "{what}");
+    };
+    let mut b = bars(&[5.0; 4], 8.0);
+    b.series[0].points[1].role = Some(Role::Crit);
+    b.series[0].points[2].role = Some(Role::S1);
+    b.markers.push(marker("over_200k", 4.0, None, Role::Warn));
+    apart("bars", slots_in_grey(&b, 4), 4);
+
+    let mut p = ChartSpec::new(Kind::Pills, axis(1.0, 4.0), axis(0.0, 1.0));
+    p.series.push(series(
+        Role::Ok,
+        (1..=4).map(|x| point(x as f64, 1.0)).collect(),
+    ));
+    p.series[0].points[1].role = Some(Role::Crit);
+    p.series[0].points[2].role = Some(Role::Dim);
+    p.markers
+        .push(marker("thinking_dropped", 4.0, None, Role::Warn));
+    apart("pills", slots_in_grey(&p, 4), 4);
+
+    let mut h = ChartSpec::new(Kind::Heat, axis(1.0, 9.0), axis(0.0, 8.0));
+    h.series.push(series(
+        Role::Accent,
+        (1..=9).map(|x| point(x as f64, x.min(8) as f64)).collect(),
+    ));
+    h.markers.push(marker("failed", 9.0, Some(0), Role::Crit));
+    apart("heat", slots_in_grey(&h, 9), 9);
+
+    // The reserve at the end of a composition, against a segment in its place.
+    let plain = composition(&[(1.0, Role::S0), (1.0, Role::S1)]);
+    let held = composition(&[(1.0, Role::S0), (1.0, Role::Crit)]);
+    assert!(slots_in_grey(&plain, 4) != slots_in_grey(&held, 4));
+}
+
+#[test]
+fn heat_pictures_grow_with_the_calls() {
+    let mut h = ChartSpec::new(Kind::Heat, axis(1.0, 8.0), axis(0.0, 8.0));
+    h.series.push(series(
+        Role::Accent,
+        (1..=8).map(|x| point(x as f64, x as f64)).collect(),
+    ));
+    let painted: Vec<usize> = slots_in_grey(&h, 8)
+        .iter()
+        .map(|s| s.chunks_exact(4).filter(|p| p[3] > 127).count())
+        .collect();
+    assert!(painted.windows(2).all(|w| w[1] > w[0]), "{painted:?}");
 }
 
 #[test]

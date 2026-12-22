@@ -2,11 +2,21 @@
 //! shapes the chart kinds draw with. There is no text API here on purpose.
 
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path,
-    PathBuilder, Pixmap, Point, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
+    BlendMode, Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient,
+    Mask, Paint, Path, PathBuilder, Pattern, Pixmap, Point, PremultipliedColorU8, Rect, Shader,
+    SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 use crate::spec::Rgb;
+
+/// A fill that is told from a solid one without its colour: the pictures'
+/// answer to the cells' `▚` and `▐`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hatch {
+    Checker,
+    /// Upright stripes.
+    Stripe,
+}
 
 pub(crate) struct Canvas {
     pixmap: Pixmap,
@@ -46,6 +56,52 @@ impl Canvas {
                 Some(mask),
             );
         }
+    }
+
+    /// Fills `path` with a pattern of `colour` in squares or stripes three
+    /// units wide, as much of it open as painted.
+    pub fn hatch(&mut self, path: Option<Path>, colour: Rgb, hatch: Hatch, mask: Option<&Mask>) {
+        let side = (3.0 * self.u).round() as u32;
+        let (Some(p), Some(mut tile)) = (path, Pixmap::new(2 * side, 2 * side)) else {
+            return;
+        };
+        let Some(on) = PremultipliedColorU8::from_rgba(colour.0, colour.1, colour.2, 255) else {
+            return;
+        };
+        for (i, px) in tile.pixels_mut().iter_mut().enumerate() {
+            let (x, y) = (i as u32 % (2 * side) / side, i as u32 / (2 * side) / side);
+            let painted = match hatch {
+                Hatch::Checker => x == y,
+                Hatch::Stripe => x == 0,
+            };
+            if painted {
+                *px = on;
+            }
+        }
+        let paint = Paint {
+            shader: Pattern::new(
+                tile.as_ref(),
+                SpreadMode::Repeat,
+                FilterQuality::Nearest,
+                1.0,
+                Transform::identity(),
+            ),
+            anti_alias: true,
+            ..Paint::default()
+        };
+        self.pixmap
+            .fill_path(&p, &paint, FillRule::Winding, Transform::identity(), mask);
+    }
+
+    /// A marker on a mark: a dot in a ring of nothing, so that it shows
+    /// whatever it lies on.
+    pub fn dot(&mut self, x: f32, y: f32, r: f32, colour: Rgb) {
+        let clear = Paint {
+            blend_mode: BlendMode::Clear,
+            ..solid(colour, 1.0)
+        };
+        self.fill(circle(x, y, r + self.u), &clear);
+        self.fill(circle(x, y, r), &solid(colour, 1.0));
     }
 
     /// A mask of this canvas's size, covering `path`.
