@@ -16,7 +16,9 @@ import {
   fromBase64,
   instantiateCharts,
   ITERM_PICTURES,
+  nativePicture,
   needsProbe,
+  paletteOf,
   pictureKey,
   probeOf,
   startCharts,
@@ -287,7 +289,7 @@ test('pictureKey is the text the picture is drawn from', () => {
   const job: PictureJob = { key: 'chart-spend', spec: { kind: 'bars', y: [1, 2] } as { kind: string }, cols: 40, rows: 8, cells: false };
   const k = pictureKey(job, 'image', DEFAULT_CELL);
   assert.equal(k, pictureKey({ ...job }, 'image', DEFAULT_CELL), 'the same job and cell: the same key');
-  assert.equal(k, `${JSON.stringify(job.spec)}|40x8|image|16x32`);
+  assert.equal(k, `${JSON.stringify(job.spec)}|40x8|image|dark|16x32`);
   assert.equal(pictureKey(job, 'image'), k, 'the cell defaults to 16 × 32');
   const others = [
     pictureKey({ ...job, spec: { kind: 'bars', y: [1, 3] } as { kind: string } }, 'image', DEFAULT_CELL),
@@ -373,26 +375,26 @@ async function boot(opts: { env?: Record<string, string>; config?: string; wasm?
 test('session.start compiles ./charts.wasm once and the marker says what was decided', async () => {
   const { $, marker } = await boot({ env: { TERM_PROGRAM: 'ghostty' } });
   assert.deepEqual($.wasm.compiles, ['./charts.wasm']);
-  assert.deepEqual(marker(), { mode: 'image', why: 'terminal', wasm: 'ok' });
+  assert.deepEqual(marker(), { mode: 'image', why: 'terminal', wasm: 'ok', palette: 'dark' });
 });
 
 test('the marker follows the order: CCTOP_PANE_CHARTS, config, terminal', async () => {
-  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'ghostty', CCTOP_PANE_CHARTS: 'cells' }, config: 'image' })).marker(), { mode: 'cells', why: 'override', wasm: 'ok' });
-  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'ghostty' }, config: 'cells' })).marker(), { mode: 'cells', why: 'config', wasm: 'ok' });
-  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'Apple_Terminal' } })).marker(), { mode: 'cells', why: 'terminal', wasm: 'ok' });
-  assert.deepEqual((await boot({ env: { KITTY_WINDOW_ID: '3' } })).marker(), { mode: 'image', why: 'terminal', wasm: 'ok' });
-  assert.deepEqual((await boot({})).marker(), { mode: 'cells', why: 'unknown', wasm: 'ok' });
-  assert.deepEqual((await boot({ env: { ZELLIJ: '0', TERM_PROGRAM: 'ghostty' } })).marker(), { mode: 'cells', why: 'multiplexer', wasm: 'ok' });
-  assert.deepEqual((await boot({ env: { STY: '1.tty.host', KITTY_WINDOW_ID: '1' } })).marker(), { mode: 'cells', why: 'multiplexer', wasm: 'ok' });
-  assert.deepEqual((await boot({ env: { TERM: 'xterm-kitty' } })).marker(), { mode: 'image', why: 'terminal', wasm: 'ok' });
-  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux-1/default,1,0', ITERM_SESSION_ID: 'w0t0p0' } })).marker(), { mode: 'cells', why: 'multiplexer', wasm: 'ok' }, 'ITERM_SESSION_ID is not read');
+  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'ghostty', CCTOP_PANE_CHARTS: 'cells' }, config: 'image' })).marker(), { mode: 'cells', why: 'override', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'ghostty' }, config: 'cells' })).marker(), { mode: 'cells', why: 'config', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'Apple_Terminal' } })).marker(), { mode: 'cells', why: 'terminal', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { KITTY_WINDOW_ID: '3' } })).marker(), { mode: 'image', why: 'terminal', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({})).marker(), { mode: 'cells', why: 'unknown', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { ZELLIJ: '0', TERM_PROGRAM: 'ghostty' } })).marker(), { mode: 'cells', why: 'multiplexer', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { STY: '1.tty.host', KITTY_WINDOW_ID: '1' } })).marker(), { mode: 'cells', why: 'multiplexer', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { TERM: 'xterm-kitty' } })).marker(), { mode: 'image', why: 'terminal', wasm: 'ok', palette: 'dark' });
+  assert.deepEqual((await boot({ env: { TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux-1/default,1,0', ITERM_SESSION_ID: 'w0t0p0' } })).marker(), { mode: 'cells', why: 'multiplexer', wasm: 'ok', palette: 'dark' }, 'ITERM_SESSION_ID is not read');
 });
 
 test('a wasm that will not compile: one log line, cells, the pane keeps going', async () => {
   const { $, marker } = await boot({ env: { TERM_PROGRAM: 'ghostty' }, wasm: 'fail' });
   assert.equal($.wasm.compiles.length, 1);
   assert.equal($.ui.logs.filter((l) => l.includes('charts.wasm')).length, 1);
-  assert.deepEqual(marker(), { mode: 'cells', why: 'wasm', wasm: 'failed' });
+  assert.deepEqual(marker(), { mode: 'cells', why: 'wasm', wasm: 'failed', palette: 'dark' });
   assert.deepEqual(
     $.ui.logs.filter((l) => l.includes('failed')),
     [],
@@ -402,13 +404,13 @@ test('a wasm that will not compile: one log line, cells, the pane keeps going', 
 
 test('the probe blit: a deny switches the session to cells and the marker keeps tmux\'s fix', async () => {
   const { $, marker } = await boot({ env: { KITTY_WINDOW_ID: '1', TMUX: '/tmp/tmux-1/default,1,0' } });
-  assert.deepEqual(marker(), { mode: 'image', why: 'terminal', wasm: 'ok' });
+  assert.deepEqual(marker(), { mode: 'image', why: 'terminal', wasm: 'ok', palette: 'dark' });
   Object.assign($.ui.blitAnswer, { deny: 'the Image draws its alt', fix: 'tmux-passthrough' });
   await probeCharts($, 'cctop', 'ctx', 'iVBORw0KGgo=');
   await settle();
   assert.equal($.ui.blits.length, 1);
   assert.deepEqual($.ui.blits[0], { requestId: 'cctop', key: 'ctx', source: { png: 'iVBORw0KGgo=' } });
-  assert.deepEqual(marker(), { mode: 'cells', why: 'probe', wasm: 'ok', fix: 'tmux-passthrough' });
+  assert.deepEqual(marker(), { mode: 'cells', why: 'probe', wasm: 'ok', fix: 'tmux-passthrough', palette: 'dark' });
   await probeCharts($, 'cctop', 'ctx', 'iVBORw0KGgo=');
   assert.equal($.ui.blits.length, 1, 'probed once');
 });
@@ -416,7 +418,7 @@ test('the probe blit: a deny switches the session to cells and the marker keeps 
 test('the probe blit: a taken source keeps pictures', async () => {
   const { $, marker } = await boot({ env: { KITTY_WINDOW_ID: '1', TMUX: '/tmp/tmux-1/default,1,0' } });
   await probeCharts($, 'cctop', 'ctx', 'iVBORw0KGgo=');
-  assert.deepEqual(marker(), { mode: 'image', why: 'terminal', wasm: 'ok' });
+  assert.deepEqual(marker(), { mode: 'image', why: 'terminal', wasm: 'ok', palette: 'dark' });
 });
 
 // -- #77: a chart `cctop` drew at the pane's box --------------------------
@@ -429,13 +431,13 @@ function spyRenderer(): ChartRenderer & { calls: string[] } {
     get renders() {
       return calls.length;
     },
-    png: (_spec, cols, rows, cell) => (calls.push(`png ${cols}x${rows} ${cell.w}x${cell.h}`), 'WASMPNG'),
-    cells: (_spec, cols, rows) => (calls.push(`cells ${cols}x${rows}`), 'WASMCELLS'),
+    png: (_spec, cols, rows, cell, palette) => (calls.push(`png ${cols}x${rows} ${cell.w}x${cell.h} ${palette}`), 'WASMPNG'),
+    cells: (_spec, cols, rows, palette) => (calls.push(`cells ${cols}x${rows} ${palette}`), 'WASMCELLS'),
   };
 }
 
 const JOB: PictureJob = { key: 'chart-spend', spec: { kind: 'cumulative_forecast' }, cols: 46, rows: 8, cells: false };
-const withNative = (n: Partial<Drawn>): PictureJob => ({ ...JOB, native: { key: JOB.key, cols: JOB.cols, rows: JOB.rows, ...n } });
+const withNative = (n: Partial<Drawn>): PictureJob => ({ ...JOB, native: { key: JOB.key, cols: JOB.cols, rows: JOB.rows, palette: 'dark', ...n } });
 
 test('drawPicture takes the native cells at its box and calls no wasm', () => {
   const r = spyRenderer();
@@ -469,4 +471,45 @@ test('a native PNG at the cell asked for is the Image, no wasm', () => {
   const wide = { ...withNative({ cells: 'NATIVE' }), cells: true };
   assert.deepEqual(drawPicture(r, wide, 'image'), { kind: 'raster', cells: 'NATIVE', cols: 46, rows: 8 });
   assert.equal(r.renders, 0);
+});
+
+// -- #78: the charts' palette follows Claude Code's theme ------------------
+
+test('paletteOf: any light theme is light; auto, which names no side, and the rest are dark', () => {
+  const cases: [unknown, string][] = [
+    ['dark', 'dark'],
+    ['light', 'light'],
+    ['light-daltonized', 'light'],
+    ['dark-daltonized', 'dark'],
+    ['light-ansi', 'light'],
+    ['dark-ansi', 'dark'],
+    ['auto', 'dark'],
+    [undefined, 'dark'],
+    [7, 'dark'],
+    ['custom:x', 'dark'],
+  ];
+  for (const [theme, want] of cases) assert.equal(paletteOf(theme), want, String(theme));
+});
+
+test('a drawing in the other palette goes to the wasm, and a key names its palette', () => {
+  const r = spyRenderer();
+  const dark = withNative({ cells: 'NATIVE' });
+  const light = withNative({ cells: 'NATIVE', palette: 'light' });
+  assert.equal(nativePicture(dark, 'cells', DEFAULT_CELL, 'light'), null);
+  assert.equal(nativePicture(light, 'cells', DEFAULT_CELL, 'dark'), null);
+  assert.equal(nativePicture(light, 'cells', DEFAULT_CELL, 'light')?.kind, 'raster');
+  assert.equal(drawPicture(r, dark, 'cells', DEFAULT_CELL, 'light')?.kind, 'raster');
+  assert.deepEqual(r.calls, ['cells 46x8 light']);
+  drawPicture(r, dark, 'image', DEFAULT_CELL, 'light');
+  assert.equal(r.calls.at(-1), 'png 46x8 16x32 light');
+  assert.notEqual(pictureKey(JOB, 'cells', DEFAULT_CELL, 'light'), pictureKey(JOB, 'cells', DEFAULT_CELL, 'dark'));
+});
+
+test('the wasm draws the light cells and pictures the Rust side pinned', async () => {
+  const renderer = await instantiateCharts(await realModule());
+  const f = poc[0]!;
+  const [dark, light] = [renderer.cells(f.spec, f.cols, f.rows, 'dark'), renderer.cells(f.spec, f.cols, f.rows, 'light')];
+  assert.ok(dark !== null && light !== null && dark !== light);
+  assert.equal(renderer.cells(f.spec, f.cols, f.rows), dark, 'dark when nothing is said');
+  assert.notEqual(renderer.png(f.spec, f.cols, f.rows, DEFAULT_CELL, 'light'), renderer.png(f.spec, f.cols, f.rows, DEFAULT_CELL, 'dark'));
 });

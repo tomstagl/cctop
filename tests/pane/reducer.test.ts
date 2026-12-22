@@ -294,6 +294,15 @@ test('session.id: the first id is learned, the same id is a no-op, a new id drop
   assert.equal(rotatedBusy.turn.startedAt, T0 + 5000);
 });
 
+test('charts.palette: a new side is a new model, the same side the same one, and a new session keeps it', () => {
+  const m = reduce(initialModel(), { type: 'session.id', id: 'session-a' });
+  assert.equal(m.palette, 'dark');
+  assert.equal(reduce(m, { type: 'charts.palette', palette: 'dark' }), m);
+  const light = reduce(m, { type: 'charts.palette', palette: 'light' });
+  assert.equal(light.palette, 'light');
+  assert.equal(reduce(light, { type: 'session.id', id: 'session-b' }).palette, 'light');
+});
+
 test('agents.run opens a run and closes it; a new session id closes it', () => {
   const learned = reduce(initialModel(), { type: 'session.id', id: 'session-a' });
   assert.equal(learned.openRun, null);

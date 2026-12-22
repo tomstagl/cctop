@@ -525,7 +525,7 @@ async function bootPane(env: Record<string, string>, columns = 122, view = 'over
     for (let i = 0; i < 6; i++) await settle();
   };
   const render = async () => dispatch<RenderElement>('ui.render', paneRender('cctop', surface.columns, { bodyColumns: surface.bodyColumns }));
-  return { $, surface, advance, render };
+  return { $, surface, dispatch, advance, render };
 }
 
 const overviewQueries = ($: FakeEngine) => $.process.calls.filter((argv) => argv[2] === 'overview');
@@ -801,7 +801,7 @@ test('a default threshold is drawn as the estimate cctop query marks it (#95)', 
 // -- #77: the charts drawn by `cctop` at the pane's width ------------------
 
 const HELP_COLUMNS = `${HELP}      --columns <COLUMNS>  The asker's width\n`;
-const COLUMNS_ARGV = (columns: number) => `${OVERVIEW_ARGV(columns)} --columns ${columns}`;
+const COLUMNS_ARGV = (columns: number) => `${OVERVIEW_ARGV(columns)} --columns ${columns} --palette dark`;
 const COLS105 = () => fixture<{ charts: { id: string; drawn?: { key: string; cells: string }; bar_drawn?: { key: string; cells: string } }[] }>('overview-cols105-b');
 
 async function bootColumns(env: Record<string, string>, columns: number) {
@@ -878,6 +878,28 @@ test('a pane that opens on the Overview with a binary that lists --columns: no w
   assert.deepEqual(overviewQueries($).at(-1), COLUMNS_ARGV(105).split(' '));
   assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
   assert.ok(all(await render(), 'Raster').length >= 6);
+});
+
+test('polling, a light theme reads the overview again in its palette and draws it with no wasm call', async () => {
+  const { $, advance, render, dispatch } = await bootColumns({ TERM_PROGRAM: 'Apple_Terminal' }, 105);
+  const light = JSON.parse(JSON.stringify(COLS105()).replaceAll('"palette":"dark"', '"palette":"light"'));
+  const argv = COLUMNS_ARGV(105).replace('dark', 'light');
+  $.process.script[argv] = ok(JSON.stringify(light));
+  await advance(1);
+  $.ui.press('overview');
+  await advance(1);
+  await advance(1);
+  await render();
+  const before = overviewQueries($).length;
+  await dispatch('config.set', { key: 'theme', value: 'light', previous: 'dark' }, () => ({ value: 'light' }));
+  await advance(1);
+  await advance(1);
+  assert.deepEqual(overviewQueries($).slice(before).map((a) => a.join(' ')), [argv]);
+  assert.equal(chartsRenderer()!.renders, 0, 'no wasm call');
+  assert.ok(all(await render(), 'Raster').length >= 6);
+  // The swatches and the title's figure follow.
+  const colours = new Set(all(await render(), 'Text').map((t) => t.props?.color));
+  assert.ok(colours.has('#004477') && !colours.has('#44CCCC'), [...colours].join(' '));
 });
 
 test('image mode in poll mode: pictures still come from the wasm, the cells-only boxes from the answer', async () => {

@@ -71,14 +71,14 @@ test('what the pane sends is verbs, numbers and booleans only', () => {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   };
-  const want = /^\{"want":\{"verbs":\[("[a-z]+"(,"[a-z]+")*)?\],"maxTurns":(null|\d+),"busy":(true|false),"shown":(true|false),"columns":(null|\d+),"cell":(null|\{"w":\d+,"h":\d+\}),"frames":\d\}\}\n$/;
+  const want = /^\{"want":\{"verbs":\[("[a-z]+"(,"[a-z]+")*)?\],"maxTurns":(null|\d+),"busy":(true|false),"shown":(true|false),"columns":(null|\d+),"cell":(null|\{"w":\d+,"h":\d+\}),"frames":\d,"palette":"(dark|light)"\}\}\n$/;
   const poll = /^\{"poll":\{"verbs":(null|\[("[a-z]+"(,"[a-z]+")*)?\]),"fresh":(true|false)\}\}\n$/;
   for (let i = 0; i < 200; i++) {
     const verbs: QueryVerb[] = QUERY_VERBS.filter(() => random() < 0.5);
     const maxTurns = random() < 0.2 ? null : 1 + Math.floor(random() * 200);
     const columns = random() < 0.5 ? null : 1 + Math.floor(random() * 300);
     const cell = random() < 0.5 ? null : { w: 12 + Math.floor(random() * 5), h: 32 };
-    const text = wantText({ verbs, maxTurns, busy: random() < 0.5, shown: random() < 0.5, columns, cell, frames: 0 });
+    const text = wantText({ verbs, maxTurns, busy: random() < 0.5, shown: random() < 0.5, columns, cell, frames: 0, palette: random() < 0.5 ? 'dark' : 'light' });
     assert.match(text, want);
     assert.match(pollText(random() < 0.3 ? null : verbs, random() < 0.5), poll);
   }
@@ -214,12 +214,12 @@ test('sends go out in order and one failure is logged once', async () => {
 
 // -- #77: the engine draws the charts --------------------------------------
 
-test('wantText puts columns, cell and frames after shown', () => {
-  const text = wantText({ verbs: ['overview'], maxTurns: 16, busy: false, shown: true, columns: 105, cell: { w: 16, h: 32 }, frames: 0 });
-  assert.equal(text, '{"want":{"verbs":["overview"],"maxTurns":16,"busy":false,"shown":true,"columns":105,"cell":{"w":16,"h":32},"frames":0}}\n');
+test('wantText puts columns, cell, frames and the palette after shown', () => {
+  const text = wantText({ verbs: ['overview'], maxTurns: 16, busy: false, shown: true, columns: 105, cell: { w: 16, h: 32 }, frames: 0, palette: 'light' });
+  assert.equal(text, '{"want":{"verbs":["overview"],"maxTurns":16,"busy":false,"shown":true,"columns":105,"cell":{"w":16,"h":32},"frames":0,"palette":"light"}}\n');
   assert.equal(
-    wantText({ verbs: [], maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0 }),
-    '{"want":{"verbs":[],"maxTurns":null,"busy":false,"shown":true,"columns":null,"cell":null,"frames":0}}\n',
+    wantText({ verbs: [], maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0, palette: 'dark' }),
+    '{"want":{"verbs":[],"maxTurns":null,"busy":false,"shown":true,"columns":null,"cell":null,"frames":0,"palette":"dark"}}\n',
   );
 });
 
@@ -236,19 +236,20 @@ test('parseEngineLine reads draws, pictures and drawnFor, and drops a malformed 
       answered: ['overview'],
       pictures: {
         'chart-spend': { key: 'chart-spend', cols: 46, rows: 8, cells: 'AAAA' },
-        'chart-context': { key: 'chart-context', cols: 98, rows: 8, png: 'iVBOR', cell: { w: 16, h: 32 }, frames: ['A', 'B'] },
+        'chart-context': { key: 'chart-context', cols: 98, rows: 8, palette: 'light', png: 'iVBOR', cell: { w: 16, h: 32 }, frames: ['A', 'B'] },
         'chart-cache-bar': null,
         'chart-bad': { key: 'chart-bad', cols: 'wide', rows: 1, cells: 'AAAA' },
         'chart-nothing': { key: 'chart-nothing', cols: 4, rows: 1 },
       },
-      drawnFor: { columns: 105, cell: { w: 16, h: 32 } },
+      drawnFor: { columns: 105, cell: { w: 16, h: 32 }, palette: 'light' },
     }),
   );
   assert.ok(round !== null && round.kind === 'round');
-  assert.deepEqual(round.drawnFor, { columns: 105, cell: { w: 16, h: 32 } });
+  assert.deepEqual(round.drawnFor, { columns: 105, cell: { w: 16, h: 32 }, palette: 'light' });
   assert.deepEqual(Object.keys(round.pictures ?? {}).sort(), ['chart-cache-bar', 'chart-context', 'chart-spend']);
   assert.equal(round.pictures?.['chart-cache-bar'], null);
-  assert.deepEqual(round.pictures?.['chart-context'], { key: 'chart-context', cols: 98, rows: 8, png: 'iVBOR', cell: { w: 16, h: 32 }, frames: ['A', 'B'] });
+  assert.deepEqual(round.pictures?.['chart-context'], { key: 'chart-context', cols: 98, rows: 8, palette: 'light', png: 'iVBOR', cell: { w: 16, h: 32 }, frames: ['A', 'B'] });
+  assert.equal(round.pictures?.['chart-spend']?.palette, 'dark', 'dark when nothing is said');
   // A round of an engine not asked to draw: no pictures at all.
   const plain = parseEngineLine('{"kind":"round","seq":3,"ms":1,"answers":{},"errors":{},"answered":[]}');
   assert.ok(plain !== null && plain.kind === 'round' && plain.pictures === undefined && plain.drawnFor === undefined);

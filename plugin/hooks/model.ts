@@ -3,7 +3,7 @@
 // views draw the model. Kept pure so it is testable from plain data.
 import type { RenderElement, SessionUsage } from 'claude-code';
 import type { LiveAgent } from './agentmap';
-import type { CellPx, ChartsInfo, Drawn, Probe } from './charts';
+import type { CellPx, ChartsInfo, Drawn, Palette, Probe } from './charts';
 
 export type TurnState = 'idle' | 'busy' | 'waiting';
 export type View = 'coach' | 'overview' | 'tools' | 'agents' | 'files' | 'events' | 'advisor';
@@ -93,8 +93,8 @@ export type AgentLimits = { concurrent: number; depth: number; isBackgroundEnabl
  */
 export type Feed = { kind: 'engine' } | { kind: 'poll'; why: 'off' | 'no process.open' | 'no serve' | 'no hello' | 'exited' };
 
-/** What the engine's pictures were drawn for: the pane's body width and, for pictures, the cell's pixels (#77). */
-export type DrawnFor = { columns: number; cell: CellPx | null };
+/** What the engine's pictures were drawn for: the pane's body width, for pictures the cell's pixels (#77), and the palette. */
+export type DrawnFor = { columns: number; cell: CellPx | null; palette: Palette };
 
 export type Model = {
   /** Where the figures come from: the engine, or polling and why. */
@@ -107,6 +107,8 @@ export type Model = {
   drawnFor: DrawnFor | null;
   /** The pixels a PNG gives one cell, as the last charts pass read them; null before one. */
   cellPx: CellPx | null;
+  /** The side of Claude Code's theme: what the charts, their key and the accents are drawn in (#78). */
+  palette: Palette;
   /** What the pane knows of picture-or-cells (charts.ts); null until `initCharts` has read the environment. */
   charts: ChartsInfo | null;
   /** The last `$.session.usage()` answer and when it was read. */
@@ -245,6 +247,8 @@ export type Action =
   | { type: 'engine.hello'; draws: readonly string[] }
   // The cell's pixels the pictures are drawn at, read by a charts pass.
   | { type: 'charts.cell'; cell: CellPx }
+  // Claude Code's theme was read or changed.
+  | { type: 'charts.palette'; palette: Palette }
   // How long the last full round took: a slow one stretches the poll interval.
   | { type: 'round.timed'; ms: number }
   // One poller tick ended; `ok` when a verb it called answered.
@@ -273,12 +277,12 @@ export type Action =
 
 /**
  * The engine's pictures after a round's: merged by key (`null` drops one).
- * Drawn for another width or cell, they replace what was there: the engine
+ * Drawn for another width, cell or palette, they replace what was there: the engine
  * sends every picture again then. Null when nothing moves.
  */
 function drawnAfter(model: Model, pictures: Readonly<Record<string, Drawn | null>> | undefined, drawnFor: DrawnFor | undefined): Pick<Model, 'drawn' | 'drawnFor'> | null {
   if (drawnFor === undefined) return null;
-  const same = model.drawnFor !== null && model.drawnFor.columns === drawnFor.columns && JSON.stringify(model.drawnFor.cell) === JSON.stringify(drawnFor.cell);
+  const same = model.drawnFor !== null && model.drawnFor.columns === drawnFor.columns && JSON.stringify(model.drawnFor.cell) === JSON.stringify(drawnFor.cell) && model.drawnFor.palette === drawnFor.palette;
   const entries = Object.entries(pictures ?? {});
   if (same && entries.length === 0) return null;
   const drawn: Record<string, Drawn> = same ? { ...model.drawn } : {};
@@ -304,6 +308,7 @@ export function initialModel(): Model {
     drawn: {},
     drawnFor: null,
     cellPx: null,
+    palette: 'dark',
     charts: null,
     usage: null,
     usageAt: null,
@@ -522,6 +527,8 @@ export function reduce(model: Model, action: Action): Model {
     }
     case 'charts.cell':
       return model.cellPx !== null && model.cellPx.w === action.cell.w && model.cellPx.h === action.cell.h ? model : { ...model, cellPx: action.cell };
+    case 'charts.palette':
+      return model.palette === action.palette ? model : { ...model, palette: action.palette };
     case 'query.failed':
       return model.queryErrors[action.verb] === action.error ? model : { ...model, queryErrors: { ...model.queryErrors, [action.verb]: action.error } };
     case 'round.timed':
@@ -590,6 +597,7 @@ export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
   drawn: 'books',
   drawnFor: 'books',
   cellPx: 'books',
+  palette: 'drawn',
   charts: 'drawn',
   usage: 'drawn',
   usageAt: 'books',

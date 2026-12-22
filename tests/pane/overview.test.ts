@@ -22,7 +22,7 @@ import {
   wrap,
   type OverviewActions,
 } from '../../plugin/hooks/views/overview';
-import { PALETTE } from '../../plugin/hooks/views/overview-charts';
+import { PALETTES } from '../../plugin/hooks/views/overview-charts';
 
 // Console (PRD dashboard-v2 §4) from the fixtures: `cctop query dashboard`
 // (schema 2) on fixture A (tests/pane/fixtures/dashboard.json) and fixture B
@@ -311,9 +311,9 @@ test('every keyed metric row is a metric id from docs/metrics.md and colours are
   };
   visit(tree, false);
   assert.ok(texts > 20, `only ${texts} Texts`);
-  // One exception: the charts' own palette (overview-charts.tsx PALETTE),
+  // One exception: the charts' own palette (overview-charts.tsx PALETTES),
   // so a swatch is the colour of what it names in the picture.
-  const palette = /export const PALETTE[^}]*\}/;
+  const palette = /export const PALETTES[^;]*;/;
   const dir = join(repo, 'plugin', 'hooks', 'views');
   for (const file of readdirSync(dir)) {
     const src = readFileSync(join(dir, file), 'utf8').replace(palette, '');
@@ -321,13 +321,18 @@ test('every keyed metric row is a metric id from docs/metrics.md and colours are
   }
 });
 
-test('the key\'s palette is the charts\' own (crates/cctop-charts Theme::DARK)', () => {
+test('the key\'s palettes are the charts\' own (crates/cctop-charts Theme::DARK and LIGHT)', () => {
   const theme = readFileSync(join(repo, 'crates', 'cctop-charts', 'src', 'theme.rs'), 'utf8');
-  const dark = theme.slice(theme.indexOf('pub const DARK'), theme.indexOf('pub const LIGHT'));
-  for (const [role, hex] of Object.entries(PALETTE)) {
-    const m = new RegExp(`\\b${role}: \\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\\)`).exec(dark);
-    assert.ok(m !== null, role);
-    assert.equal(hex.toUpperCase(), `#${m[1]}${m[2]}${m[3]}`, role);
+  const at = (name: string) => theme.indexOf(`pub const ${name}`);
+  const sides = { dark: theme.slice(at('DARK'), at('LIGHT')), light: theme.slice(at('LIGHT'), theme.indexOf('pub fn of')) };
+  for (const [side, src] of Object.entries(sides)) {
+    const palette = PALETTES[side as 'dark' | 'light'];
+    assert.deepEqual(Object.keys(palette).sort(), ['accent', 'crit', 'ok', 's0', 's1', 's2', 'warn'], side);
+    for (const [role, hex] of Object.entries(palette)) {
+      const m = new RegExp(`\\b${role}: \\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\\)`).exec(src);
+      assert.ok(m !== null, `${side} ${role}`);
+      assert.equal(hex.toUpperCase(), `#${m[1]}${m[2]}${m[3]}`, `${side} ${role}`);
+    }
   }
 });
 

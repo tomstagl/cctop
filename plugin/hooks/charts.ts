@@ -9,6 +9,17 @@ export type ChartsMode = 'image' | 'cells';
 /** A probe blit of an `Image`: not tried yet, drawn, or refused because the terminal draws its alt. */
 export type Probe = 'unknown' | 'ok' | 'denied';
 
+/** The background the charts sit on. */
+export type Palette = 'dark' | 'light';
+
+/**
+ * Claude Code's `theme` value as a side: any `light…` is light. `auto` says
+ * only "auto", not what it became, so it is dark, like anything else.
+ */
+export function paletteOf(theme: unknown): Palette {
+  return typeof theme === 'string' && theme.startsWith('light') ? 'light' : 'dark';
+}
+
 /** What the decision reads of the environment; every field is absent when the variable is unset. */
 export type ChartsEnv = {
   /** `CCTOP_PANE_CHARTS`: `image` | `cells` | `auto`. */
@@ -151,7 +162,8 @@ export function chartsMarker(info: ChartsInfo): Record<string, string> {
 // ---------------------------------------------------------------------------
 // The wasm: `alloc(len) -> ptr`, `free(ptr, len)`, `render(kind, specPtr,
 // specLen, cols, rows, scale, mode) -> ptr` to `[u32 LE len][bytes]`, the
-// caller freeing `4 + len`. Mode 0 is a PNG, mode 1 the Raster `cells` prop.
+// caller freeing `4 + len`. Mode 0 is a PNG, mode 1 the Raster `cells` prop,
+// modes 2 and 3 the same two in the light palette.
 // `render_cell_px(kind, specPtr, specLen, cols, rows, cellW, cellH, mode)`
 // is `render` with the cell's pixels given: the pane's PNGs go through it.
 
@@ -217,9 +229,9 @@ export type ChartRenderer = {
   /** How many times `render` was called into the wasm: one per picture drawn. */
   readonly renders: number;
   /** A PNG as base64, `cols * cell.w` by `rows * cell.h` pixels. */
-  png(spec: { kind: string }, cols: number, rows: number, cell: CellPx): string | null;
+  png(spec: { kind: string }, cols: number, rows: number, cell: CellPx, palette?: Palette): string | null;
   /** The Raster `cells` prop: base64 of u32 triplets. */
-  cells(spec: { kind: string }, cols: number, rows: number): string | null;
+  cells(spec: { kind: string }, cols: number, rows: number, palette?: Palette): string | null;
 };
 
 const encoder = (): { encode(s: string): Uint8Array } =>
@@ -233,6 +245,7 @@ export async function instantiateCharts(module: WebAssembly.Module): Promise<Cha
     if (ex[name] === undefined) throw new Error(`charts.wasm has no export \`${name}\``);
   }
   let renders = 0;
+  const light = (palette: Palette | undefined): number => (palette === 'light' ? 2 : 0);
   // One wasm call: `draw` gets the spec's pointer and length, the result is
   // `[u32 LE len][bytes]`, both freed here.
   const call = (spec: { kind: string }, draw: (kind: number, ptr: number, len: number) => number): Uint8Array | null => {
@@ -257,12 +270,12 @@ export async function instantiateCharts(module: WebAssembly.Module): Promise<Cha
     get renders() {
       return renders;
     },
-    png: (spec, cols, rows, cell) => {
-      const bytes = call(spec, (kind, sp, len) => ex.render_cell_px(kind, sp, len, cols, rows, cell.w, cell.h, 0));
+    png: (spec, cols, rows, cell, palette) => {
+      const bytes = call(spec, (kind, sp, len) => ex.render_cell_px(kind, sp, len, cols, rows, cell.w, cell.h, light(palette)));
       return bytes === null ? null : toBase64(bytes);
     },
-    cells: (spec, cols, rows) => {
-      const bytes = call(spec, (kind, sp, len) => ex.render(kind, sp, len, cols, rows, 1, 1));
+    cells: (spec, cols, rows, palette) => {
+      const bytes = call(spec, (kind, sp, len) => ex.render(kind, sp, len, cols, rows, 1, 1 + light(palette)));
       return bytes === null ? null : latin1(bytes);
     },
   };
@@ -298,8 +311,9 @@ export function chartCells(
   chart: { spec: { kind: string }; fallback_cells: RasterCells },
   cols: number,
   rows: number,
+  palette: Palette = 'dark',
 ): RasterCells {
-  const cells = renderer?.cells(chart.spec, cols, rows) ?? null;
+  const cells = renderer?.cells(chart.spec, cols, rows, palette) ?? null;
   return cells === null ? chart.fallback_cells : { cols, rows, cells };
 }
 
@@ -328,7 +342,7 @@ export type PictureJob = {
  * `png` at `cell` pixels a cell for an Image; `frames` are the in-between
  * cells for #80, which the pane does not draw yet.
  */
-export type Drawn = { key: string; cols: number; rows: number; cells?: string; png?: string; cell?: CellPx; frames?: string[] };
+export type Drawn = { key: string; cols: number; rows: number; palette: Palette; cells?: string; png?: string; cell?: CellPx; frames?: string[] };
 
 /** PNGs are drawn at twice an assumed 8 × 16 px cell (spec §3). */
 export const PNG_SCALE = 2;
@@ -405,14 +419,14 @@ export function imagePlan(jobs: readonly PictureJob[], mode: ChartsMode, cell: C
 }
 
 /**
- * The job's own drawing from `cctop` when it is for this box, mode and
- * cell: an Image from its `png` (image mode, a box an Image takes, drawn at
- * `cell`), else a Raster from its `cells`; null when it is for another box
- * or mode, so the wasm draws it.
+ * The job's own drawing from `cctop` when it is for this box, mode, cell
+ * and palette: an Image from its `png` (image mode, a box an Image takes, drawn at
+ * `cell`), else a Raster from its `cells`; null when it is for another one,
+ * so the wasm draws it.
  */
-export function nativePicture(job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL): Picture | null {
+export function nativePicture(job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL, palette: Palette = 'dark'): Picture | null {
   const n = job.native;
-  if (n === undefined || n.cols !== job.cols || n.rows !== job.rows) return null;
+  if (n === undefined || n.cols !== job.cols || n.rows !== job.rows || n.palette !== palette) return null;
   if (mode === 'image' && fitsImage(job)) {
     if (n.png === undefined || n.cell === undefined || n.cell.w !== cell.w || n.cell.h !== cell.h) return null;
     return { kind: 'image', png: n.png, cols: n.cols, rows: n.rows };
@@ -427,14 +441,14 @@ export function nativePicture(job: PictureJob, mode: ChartsMode, cell: CellPx = 
  * else the query's cells when they are no taller than the box (the sparkline
  * form keeps its one row), cut to the box's width; null when there is none of these.
  */
-export function drawPicture(renderer: ChartRenderer | null, job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL): Picture | null {
-  const native = nativePicture(job, mode, cell);
+export function drawPicture(renderer: ChartRenderer | null, job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL, palette: Palette = 'dark'): Picture | null {
+  const native = nativePicture(job, mode, cell, palette);
   if (native !== null) return native;
   if (mode === 'image' && renderer !== null && fitsImage(job)) {
-    const png = renderer.png(job.spec, job.cols, job.rows, cell);
+    const png = renderer.png(job.spec, job.cols, job.rows, cell, palette);
     if (png !== null) return { kind: 'image', png, cols: job.cols, rows: job.rows };
   }
-  const cells = renderer?.cells(job.spec, job.cols, job.rows) ?? null;
+  const cells = renderer?.cells(job.spec, job.cols, job.rows, palette) ?? null;
   if (cells !== null) return { kind: 'raster', cells, cols: job.cols, rows: job.rows };
   if (job.fallback === undefined || job.fallback.rows > job.rows) return null;
   const fit = clipCells(job.fallback, job.cols);
@@ -503,12 +517,12 @@ export function clipCells(cells: RasterCells, cols: number): RasterCells | null 
 }
 
 /**
- * What a picture is drawn from, as text: the spec, the box, the mode and,
- * for a PNG, the cell's pixels. Two jobs with the same key draw the same
+ * What a picture is drawn from, as text: the spec, the box, the mode, the
+ * palette and, for a PNG, the cell's pixels. Two jobs with the same key draw the same
  * picture, so only a changed key is drawn again. The text itself is the key:
  * the comparison is native, where a hash would loop over every character.
  */
-export function pictureKey(job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL): string {
+export function pictureKey(job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL, palette: Palette = 'dark'): string {
   const how = job.cells ? 'cells' : mode;
-  return `${JSON.stringify(job.spec)}|${job.cols}x${job.rows}|${how}` + (how === 'image' ? `|${cell.w}x${cell.h}` : '');
+  return `${JSON.stringify(job.spec)}|${job.cols}x${job.rows}|${how}|${palette}` + (how === 'image' ? `|${cell.w}x${cell.h}` : '');
 }

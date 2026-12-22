@@ -270,7 +270,7 @@ function chartsBoot(env: Record<string, string>, opts: { children?: Boot['childr
     'cctop --version': ok('cctop 0.12.0\n'),
     'cctop query --help': ok(CHART_HELP),
     'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
-    [`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY}`]: ok(JSON.stringify(full)),
+    [`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY} --palette dark`]: ok(JSON.stringify(full)),
   };
   for (const verb of CHART_VERBS.filter((v) => v !== 'overview')) {
     process[`cctop query ${verb} --session ${SESSION} --surface pane`] = ok(JSON.stringify(fixture(verb === 'dashboard' ? 'dashboard-b' : (verb as (typeof QUERY_FIXTURES)[number]))));
@@ -410,8 +410,8 @@ async function enginePictures(bare: RawOverview, columns: number): Promise<Recor
   const out: Record<string, Drawn> = {};
   for (const j of jobs) {
     out[j.key] = plan.has(j.key)
-      ? { key: j.key, cols: j.cols, rows: j.rows, png: r.png(j.spec, j.cols, j.rows, { w: 16, h: 32 })!, cell: { w: 16, h: 32 } }
-      : { key: j.key, cols: j.cols, rows: j.rows, cells: r.cells(j.spec, j.cols, j.rows)! };
+      ? { key: j.key, cols: j.cols, rows: j.rows, palette: 'dark', png: r.png(j.spec, j.cols, j.rows, { w: 16, h: 32 })!, cell: { w: 16, h: 32 } }
+      : { key: j.key, cols: j.cols, rows: j.rows, palette: 'dark', cells: r.cells(j.spec, j.cols, j.rows)! };
   }
   return out;
 }
@@ -524,7 +524,89 @@ test('the engine exits: the poll fallback asks --columns and still calls no wasm
   await b.advance(10_000);
   await b.advance(1);
   const asked = b.$.process.calls.filter((a) => a[2] === 'overview').map((a) => a.join(' '));
-  assert.ok(asked.includes(`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY}`), asked.join('\n'));
+  assert.ok(asked.includes(`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY} --palette dark`), asked.join('\n'));
   assert.equal(chartsRenderer()?.renders, 0);
   assert.ok(chartNodes(await b.render(), 'Raster').length >= 6);
+});
+
+// -- #78: the charts follow Claude Code's dark or light theme --------------
+
+const paletteNow = (b: ReturnType<typeof chartsBoot>) => (JSON.parse(b.$.fs.files.get(MARKER)!) as { charts?: { palette?: string } }).charts?.palette;
+
+test('the want and the marker carry the theme\'s side; auto, no row and a failed read are dark', async () => {
+  const cases: [string | undefined, boolean, string][] = [
+    ['light', false, 'light'],
+    ['light-daltonized', false, 'light'],
+    ['dark', false, 'dark'],
+    ['auto', false, 'dark'],
+    [undefined, false, 'dark'],
+    ['light', true, 'dark'],
+  ];
+  for (const [theme, fail, want] of cases) {
+    const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+    b.$.config.theme = theme;
+    b.$.config.fail = fail;
+    await b.open();
+    b.hello(['cells', 'png']);
+    await b.advance(1);
+    const name = `${theme}${fail ? ', unreadable' : ''}`;
+    assert.equal(b.wants().at(-1)?.palette, want, name);
+    assert.equal(paletteNow(b), want, name);
+    const lines = b.$.ui.logs.filter((l) => l.includes('theme'));
+    assert.equal(lines.length, fail ? 1 : 0, `${name}: ${lines.join('\n')}`);
+  }
+});
+
+test('/theme: the answer of the change counts, not the list, which still has the old theme', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare, drawn } = cols105();
+  const dark = Object.fromEntries(drawn);
+  b.round(b.answers(bare), { pictures: dark, drawnFor: { columns: BODY, cell: null, palette: 'dark' } });
+  await b.advance(1);
+  await b.advance(1);
+  await b.render();
+  // Refused, and another row: nothing moves.
+  const sent = b.wants().length;
+  const denied = await b.dispatch('config.set', { key: 'theme', value: 'light', previous: 'dark' }, () => ({ deny: 'managed' }));
+  assert.deepEqual(denied, { deny: 'managed' });
+  await b.dispatch('config.set', { key: 'verbose', value: true, previous: false }, () => ({ value: true }));
+  await b.advance(1);
+  assert.equal(b.wants().length, sent);
+  // Taken: the list still says dark.
+  const result = await b.dispatch('config.set', { key: 'theme', value: 'light', previous: 'dark' }, () => ({ value: 'light' }));
+  assert.deepEqual(result, { value: 'light' }, 'passed on as it was');
+  await b.advance(1);
+  assert.equal(b.$.config.theme, 'dark');
+  assert.equal(b.wants().at(-1)?.palette, 'light', 'the engine is told at once');
+  assert.equal(paletteNow(b), 'light');
+  // What the engine drew for a dark pane stays on screen, and nothing more of it is drawn.
+  const other = { ...dark, 'chart-spend': { ...dark['chart-spend']!, cells: 'DARKAGAIN' } };
+  b.round({}, { pictures: other, drawnFor: { columns: BODY, cell: null, palette: 'dark' } });
+  await b.advance(1);
+  await b.advance(1);
+  const cellsOf = async () => new Map(chartNodes(await b.render(), 'Raster').map((r) => [r.props?.key as string, r.props?.cells]));
+  assert.equal((await cellsOf()).get('chart-spend'), dark['chart-spend']!.cells);
+  // The light round is.
+  const r = await local();
+  const light: Record<string, Drawn> = {};
+  for (const j of pictureJobs(overviewOf(bare)!, BODY)) light[j.key] = { key: j.key, cols: j.cols, rows: j.rows, palette: 'light', cells: r.cells(j.spec, j.cols, j.rows, 'light')! };
+  b.round({}, { pictures: light, drawnFor: { columns: BODY, cell: null, palette: 'light' } });
+  await b.advance(1);
+  await b.advance(1);
+  for (const [key, cells] of await cellsOf()) assert.equal(cells, light[key]?.cells, key);
+  assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
+});
+
+test('a pane opened again reads the theme again: another session may have changed it', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  assert.equal(paletteNow(b), 'dark');
+  await b.dispatch('command.run', { command: 'cctop-pane', args: 'close', origin: 'person' });
+  b.$.config.theme = 'light';
+  await b.dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: 'person' });
+  for (let i = 0; i < 6; i++) await settle();
+  assert.equal(paletteNow(b), 'light');
 });

@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import type {
   AgentInfo,
   CommandSpec,
+  ConfigRow,
   Elements,
   NotifyOptions,
   ElementTable,
@@ -307,6 +308,8 @@ export type FakeExtras = {
   env: { values: Record<string, string> };
   /** `$.state.get`: what it answers by `plugin/key` (unset is `undefined` at version 0), whether it rejects, every `plugin/key` read, and a gate every read waits on while set. */
   state: { values: Map<string, unknown>; fail: boolean; gets: string[]; hold: Promise<void> | null };
+  /** `$.config.list()`: the `theme` row holds `theme` (no such row when undefined); rejects while `fail`; `lists` counts the reads. */
+  config: { theme: string | undefined; fail: boolean; lists: number };
   /** The children `$.process.open` started, in order; undefined without `children` in the options. */
   children: { opened: FakeChild[] } | undefined;
 };
@@ -664,6 +667,17 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
         if (engine.state.fail) throw new Error('fakeEngine: state.get failed');
         return { value: stateValues.get(`${ref.plugin}/${ref.key}`), version: 0 };
       }) as unknown as EngineInterface['state']['get'],
+    },
+    config: {
+      theme: 'dark' as string | undefined,
+      fail: false,
+      lists: 0,
+      list: async (): Promise<ConfigRow[]> => {
+        engine.config.lists += 1;
+        if (engine.config.fail) throw new Error('fakeEngine: config.list failed');
+        const row = (key: string, value: ConfigRow['value']): ConfigRow => ({ key, label: key, kind: 'choice', value, provider: { plugin: 'engine', tier: 'core' }, isLocked: false });
+        return [row('verbose', false), ...(engine.config.theme === undefined ? [] : [row('theme', engine.config.theme)])];
+      },
     },
     env: {
       values: env,

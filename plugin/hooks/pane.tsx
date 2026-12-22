@@ -30,7 +30,7 @@ import {
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
-import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
+import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, paletteOf, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Palette, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import type { Children } from './engine';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
@@ -40,7 +40,7 @@ import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows } from './views/agents';
 import { renderView } from './views/index';
 import { barFacts, type OverviewActions } from './views/overview';
-import { PALETTE, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
+import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
 
 // Re-exported so the checked-in `$` contract's own version (US-009) has one
 // source (`model.ts`, already imported by both this file and the views) and
@@ -120,6 +120,8 @@ let model: Model = initialModel();
 let breakdownFailureLogged = false;
 // Whether this session's failed `cellPixels` read is logged already: once.
 let cellFailureLogged = false;
+// The same for a failed read of Claude Code's theme.
+let paletteFailureLogged = false;
 // charts.wasm, compiled and instantiated once per session.start (null until
 // then, and for good when it would not load: the query's cells are drawn).
 let chartRenderer: ChartRenderer | null = null;
@@ -499,14 +501,16 @@ function modeOf(m: Model): ChartsMode {
 
 // What changed for the overview's charts: body 1 just came into view (its
 // verb is read at once, not at the next tick), or its object or what the
-// pane knows of picture-or-cells moved while it is shown (the pictures are
+// pane knows of picture-or-cells, or the palette, moved while it is shown (the pictures are
 // drawn again, off the render hook; a new width is noteRender's).
 function overviewChanged($: EngineInterface, before: Model): void {
   if (!overviewShown(model)) return;
   const opened = !overviewShown(before);
-  if (opened) chartsQuery = true;
+  const recoloured = model.palette !== before.palette;
+  // Polled, the overview's cells come drawn in the palette: read again for another one.
+  if (opened || recoloured) chartsQuery = true;
   // The engine's pictures (#77) are a change too, as is the engine starting or stopping to draw.
-  if (opened || model.query.overview !== before.query.overview || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws) scheduleCharts($);
+  if (opened || recoloured || model.query.overview !== before.query.overview || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws) scheduleCharts($);
 }
 
 // (Re)arms the resize settle: the refresh waits until the width has held
@@ -540,7 +544,7 @@ function scheduleCharts($: EngineInterface): void {
 }
 
 // Draws the overview's pictures that changed (spec §5.4): one wasm call per
-// picture whose spec, size, mode or cell moved since it was last drawn. When
+// picture whose spec, size, mode, palette or cell moved since it was last drawn. When
 // every changed picture is mounted at the same kind and size, each is
 // swapped in place with `$.ui.blit`; anything else (a first draw, a new
 // size, a refused blit) asks for one redraw, which carries every changed
@@ -566,16 +570,17 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     }
     const o = overviewOf(model.query.overview);
     const columns = model.bodyColumns;
+    const palette = model.palette;
     if (!overviewShown(model) || o === null || columns === null) return;
     // An engine that draws (#77) draws every chart: the pane waits for its
-    // pictures at this width and cell rather than call the wasm, and keeps
+    // pictures at this width, cell and palette rather than call the wasm, and keeps
     // what is on screen meanwhile.
     const engineDrawing = model.feed.kind === 'engine' && model.engineDraws && columns >= 1 && columns <= 1024;
     if (engineDrawing) {
       const want = modeOf(model) === 'image' ? cell : null;
       const f = model.drawnFor;
-      if (f === null || f.columns !== columns || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) {
-        // The engine drew for another mode (charts.info or a probe moved it): the want says so now, not at the engine's next line.
+      if (f === null || f.columns !== columns || f.palette !== palette || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) {
+        // The engine drew for another mode or palette (charts.info, a probe or the theme moved it): the want says so now, not at the engine's next line.
         poller?.reschedule();
         return;
       }
@@ -593,13 +598,13 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     for (const job of jobs) {
       const mode: ChartsMode = plan.has(job.key) ? 'image' : 'cells';
       // `cctop`'s own drawing of this box (#77): no wasm call.
-      const native = nativePicture(job, mode, cell);
+      const native = nativePicture(job, mode, cell, palette);
       const source = native !== null ? 'native' : fallback;
       // A drawing of `cctop`'s is its own key: a new one for the same spec is drawn too.
-      const key = `${pictureKey(job, mode, cell)}:${source}` + (native === null ? '' : `:${native.kind === 'image' ? native.png : native.cells}`);
+      const key = `${pictureKey(job, mode, cell, palette)}:${source}` + (native === null ? '' : `:${native.kind === 'image' ? native.png : native.cells}`);
       if (pictures.get(job.key)?.key === key) continue;
       count[source] += 1;
-      const picture = native ?? drawPicture(chartRenderer, job, mode, cell);
+      const picture = native ?? drawPicture(chartRenderer, job, mode, cell, palette);
       if (picture === null) {
         pictures.delete(job.key);
         redraw = true;
@@ -886,6 +891,30 @@ async function initCharts($: EngineInterface, detected: Promise<void>): Promise<
   const env = await readChartsEnv($, config);
   apply($, { type: 'charts.info', info: { env, probe: 'unknown', wasm: runtime.wasm } });
   updateMarker($);
+}
+
+// Claude Code's theme, as `/config` lists it: light or dark (#78). Read at
+// session.start and at each open (another session may have changed it), never
+// awaited by a hook. Unreadable: what was known stays, dark at first, logged
+// once per session.
+async function readPalette($: EngineInterface): Promise<void> {
+  try {
+    const row = (await $.config.list()).find((r) => r.key === 'theme');
+    setPalette($, paletteOf(row?.value));
+  } catch (err) {
+    if (paletteFailureLogged) return;
+    paletteFailureLogged = true;
+    $.ui.log(`cctop: theme unreadable, charts drawn for a ${model.palette} one: ${String(err)}`, { to: 'debug' });
+  }
+}
+
+// The charts, their key and the accents in the other palette: the engine is
+// told (the want carries it), or the overview is read again (overviewChanged).
+function setPalette($: EngineInterface, palette: Palette): void {
+  if (model.palette === palette) return;
+  apply($, { type: 'charts.palette', palette });
+  updateMarker($);
+  poller?.reschedule();
 }
 
 // How the pane draws charts now: `Image` or `Raster`.
@@ -1651,6 +1680,7 @@ function persistPane($: EngineInterface): void {
 // the sentence for the person once the engine's first render (or its
 // absence, OPEN_SETTLE_MS later) says where the pane went.
 async function openPane($: EngineInterface, view?: View): Promise<string> {
+  void readPalette($);
   await $.ui.open({ id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND });
   const opened = model.open;
   const label = view === undefined ? undefined : VIEWS.find((v) => v.view === view)?.label;
@@ -1790,7 +1820,7 @@ function viewBar(
   const { Box, Text, Button } = el;
   const lines: RenderElement[][] = [
     [
-      <Text wrap="truncate" color={PALETTE.accent} bold>
+      <Text wrap="truncate" color={PALETTES[model.palette].accent} bold>
         {BAR_LEAD}
       </Text>,
     ],
@@ -1898,6 +1928,7 @@ export const register: Register = (on) => {
   probeTries = 0;
   probeMounted = false;
   cellFailureLogged = false;
+  paletteFailureLogged = false;
   chartsQuery = false;
 
   // The command is declared once the session is ready; session.start is
@@ -1910,6 +1941,7 @@ export const register: Register = (on) => {
     const check = await selfCheck($);
     breakdownFailureLogged = false;
     cellFailureLogged = false;
+    paletteFailureLogged = false;
     await readNotifyEnv($);
     await readTraceEnv($);
     await readEngineEnv($);
@@ -1926,10 +1958,22 @@ export const register: Register = (on) => {
     readModelName($);
     const detected = detectBinary($);
     void initCharts($, detected).catch((err: unknown) => $.ui.log(`cctop: charts init failed: ${String(err)}`));
+    void readPalette($);
     void detected.then(() => restorePane($, e.isInteractive));
     return result;
   }).catch(($, e, next) => {
     $.ui.log(`cctop: session.start failed: ${next.error.message ?? next.error.kind}`);
+    return next(e);
+  });
+
+  // `/theme` and `/config`: the charts follow at once. Right after `next(e)`
+  // `$.config.list()` still answers the theme before, so the result counts.
+  on('config.set', { key: 'theme' }, async ($, e, next) => {
+    const result = await next(e);
+    if (result.deny === undefined) setPalette($, paletteOf(result.value));
+    return result;
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: config.set failed: ${next.error.message ?? next.error.kind}`);
     return next(e);
   });
 

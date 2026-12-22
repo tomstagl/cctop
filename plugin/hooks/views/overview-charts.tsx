@@ -23,7 +23,7 @@
 // hover), and the Button inside pins it for a terminal that reports no
 // pointer.
 import type { ElementTable, RenderElement } from 'claude-code';
-import type { CellPx, Drawn, Picture, PictureJob, RasterCells } from '../charts';
+import type { CellPx, Drawn, Palette, Picture, PictureJob, RasterCells } from '../charts';
 import { at, formatTokensTui, rustFixed, stringAt } from './format';
 import { ACCENT, THEME, dim, seg, textRow, width, type Line, type Seg } from './frame';
 
@@ -128,6 +128,7 @@ export function drawnOf(v: unknown): Drawn | undefined {
     key,
     cols,
     rows,
+    palette: at(v, 'palette') === 'light' ? 'light' : 'dark',
     ...(cells !== null ? { cells } : {}),
     ...(png !== null && cell !== undefined ? { png, cell } : {}),
     ...(Array.isArray(frames) ? { frames: frames.filter((f): f is string => typeof f === 'string') } : {}),
@@ -381,23 +382,18 @@ export type ChartsActions = {
 };
 
 /**
- * A role's colour: the charts' own palette (crates/cctop-charts
- * Theme::DARK), so a swatch is the colour of what it names.
+ * A role's colour in a palette: the charts' own (crates/cctop-charts
+ * Theme::DARK and Theme::LIGHT), so a swatch is the colour of what it names.
  */
-export const PALETTE: Record<string, string> = {
-  accent: '#44CCCC',
-  ok: '#77CC77',
-  warn: '#DDAA44',
-  crit: '#EE4444',
-  s0: '#77AACC',
-  s1: '#AA77EE',
-  s2: '#44CCCC',
+export const PALETTES: Record<Palette, Record<'accent' | 'ok' | 'warn' | 'crit' | 's0' | 's1' | 's2', string>> = {
+  dark: { accent: '#44CCCC', ok: '#77CC77', warn: '#DDAA44', crit: '#EE4444', s0: '#77AACC', s1: '#AA77EE', s2: '#44CCCC' },
+  light: { accent: '#004477', ok: '#007700', warn: '#774400', crit: '#CC1111', s0: '#4477AA', s1: '#7744AA', s2: '#004477' },
 };
 
-const ROLE_STYLE = (role: string): Omit<Seg, 'text'> => {
+const roleStyle = (role: string, palette: Palette): Omit<Seg, 'text'> => {
   if (role === 'dim') return { dim: true };
   if (role === 'fg') return {};
-  const color = PALETTE[role];
+  const color = (PALETTES[palette] as Record<string, string>)[role];
   return color === undefined ? {} : { color };
 };
 
@@ -445,6 +441,7 @@ type Ctx = {
   readouts: Record<string, number>;
   actions: ChartsActions | undefined;
   sparkline: boolean;
+  palette: Palette;
 };
 
 const textBlock = (line: Line, ctx: Ctx, key?: string): Block => ({ el: textRow(line.length === 0 ? [seg('')] : line, ctx.el, key), rows: 1 });
@@ -455,7 +452,7 @@ const blankBlock = (ctx: Ctx): Block => textBlock([], ctx);
  * others: `Title` with the figure (and a "last N turns" label) right-aligned,
  * the cache's figure in its verdict's colour (the TUI's `title_line`).
  */
-function titleLine(c: Chart, w: number): Line {
+function titleLine(c: Chart, w: number, palette: Palette): Line {
   const title = width(c.title);
   if (c.id === 'context') {
     const right = c.note ?? '';
@@ -463,7 +460,7 @@ function titleLine(c: Chart, w: number): Line {
     const used = title + 2 + width(figure);
     const shown = width(right) + 2 + used <= w ? right : '';
     const gap = Math.max(0, w - (used + width(shown)));
-    return [seg(c.title, { bold: true }), seg('  '), seg(figure, { color: PALETTE.accent! }), seg(' '.repeat(gap)), dim(shown)];
+    return [seg(c.title, { bold: true }), seg('  '), seg(figure, { color: PALETTES[palette].accent }), seg(' '.repeat(gap)), dim(shown)];
   }
   const right = clipChars(c.label === null ? c.figure : `${c.figure} · ${c.label}`, Math.max(0, w - (title + 2)));
   const gap = Math.max(0, w - (title + width(right)));
@@ -480,7 +477,7 @@ function verdictLines(c: Chart, w: number): Line[] {
 }
 
 /** The entries of a key wrapped at `w`, `sep` cells apart: the glyph in its colour, a dim entry as its text alone; an entry longer than the row is clipped (the TUI's `key_lines`). */
-function keyLines(items: Legend[], w: number, sep: number): Line[] {
+function keyLines(items: Legend[], w: number, sep: number, palette: Palette): Line[] {
   const rows: Line[] = [[]];
   let used = 0;
   for (const legend of items) {
@@ -497,7 +494,7 @@ function keyLines(items: Legend[], w: number, sep: number): Line[] {
       row.push(seg(' '.repeat(sep)));
       used += sep;
     }
-    if (swatch) row.push(seg(legend.glyph, ROLE_STYLE(legend.role)), dim(` ${text}`));
+    if (swatch) row.push(seg(legend.glyph, roleStyle(legend.role, palette)), dim(` ${text}`));
     else row.push(dim(text));
     used += n;
   }
@@ -567,11 +564,11 @@ export function axisPlaces(c: Chart, cols: number): { at: number; text: string; 
   return out.sort((a, b) => a.at - b.at);
 }
 
-function axisRow(c: Chart, indent: number, cols: number): Line {
+function axisRow(c: Chart, indent: number, cols: number, palette: Palette): Line {
   const out: Line = [seg(' '.repeat(indent))];
   let used = 0;
   for (const p of axisPlaces(c, cols)) {
-    out.push(seg(' '.repeat(p.at - used)), seg(p.text, ROLE_STYLE(p.role)));
+    out.push(seg(' '.repeat(p.at - used)), seg(p.text, roleStyle(p.role, palette)));
     used = p.at + width(p.text);
   }
   return out;
@@ -779,7 +776,7 @@ function lines(ls: Line[], ctx: Ctx): Block[] {
 type Section = { head: Block[]; body: Block[] };
 
 function head(c: Chart, w: number, wrapW: number, ctx: Ctx): Block[] {
-  return [textBlock(titleLine(c, w), ctx, c.verdict.metricId ?? undefined), ...lines(verdictLines(c, wrapW), ctx)];
+  return [textBlock(titleLine(c, w, ctx.palette), ctx, c.verdict.metricId ?? undefined), ...lines(verdictLines(c, wrapW), ctx)];
 }
 
 /** A chart with its y axis on the left. */
@@ -795,20 +792,20 @@ function contextBody(c: Chart, w: number, ctx: Ctx): Block[] {
     const alt = c.barLegend.map((l) => l.text).join(' · ') || ' ';
     const bar = pictureEl(barKey(c.id), Math.min(MAX_COLS, Math.max(1, w)), 1, alt, ctx);
     out.push({ el: bar.el, rows: bar.rows });
-    out.push(...lines(keyLines(c.barLegend, w, 2), ctx));
+    out.push(...lines(keyLines(c.barLegend, w, 2, ctx.palette), ctx));
   }
   // The threshold's name right-aligned above the chart (`auto-compact 967k`).
   const mark = clipChars(c.thresholds.map((t) => `${t.name} ${axisLabel(c.spec.y.unit, t.y)}`).join(' · '), w);
-  out.push(textBlock([seg(' '.repeat(Math.max(0, w - width(mark)))), seg(mark, ROLE_STYLE('warn'))], ctx));
+  out.push(textBlock([seg(' '.repeat(Math.max(0, w - width(mark)))), seg(mark, roleStyle('warn', ctx.palette))], ctx));
   const chart = axisChart(c, w, ctx);
-  out.push(chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols), ctx));
-  out.push(...lines(keyLines(c.legend, w, 2), ctx));
+  out.push(chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols, ctx.palette), ctx));
+  out.push(...lines(keyLines(c.legend, w, 2, ctx.palette), ctx));
   return out;
 }
 
 function spendBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const chart = axisChart(c, w, ctx);
-  return [chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols), ctx), ...lines(keyLines(spendKey(c), w, 2), ctx)];
+  return [chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols, ctx.palette), ctx), ...lines(keyLines(spendKey(c), w, 2, ctx.palette), ctx)];
 }
 
 function costBody(c: Chart, w: number, ctx: Ctx): Block[] {
@@ -816,14 +813,14 @@ function costBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const out = [chart.block, numbersRow(c, chart.d.gutter, chart.cols, ctx)];
   const shown = shownReadout(c, ctx);
   if (shown !== undefined) out.push(overlaid(c, readoutLines(shown.text, w), w, ctx, `readout-${c.id}`));
-  out.push(...lines(keyLines(c.legend, w, 2), ctx));
+  out.push(...lines(keyLines(c.legend, w, 2, ctx.palette), ctx));
   return out;
 }
 
 function cacheBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const d = dims(c, w, ctx.sparkline);
   const band = chartBand(c, d, [], ctx);
-  const out = [band.block, numbersRow(c, 0, band.cols, ctx), ...lines(keyLines(c.legend, w, 2), ctx)];
+  const out = [band.block, numbersRow(c, 0, band.cols, ctx), ...lines(keyLines(c.legend, w, 2, ctx.palette), ctx)];
   if (c.note !== null && c.bar !== null) {
     const { Box } = ctx.el;
     const [lead, rest] = countdownParts(c.note);
@@ -856,7 +853,7 @@ function toolsBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const room = w - (d.gutter + d.cols);
   const totals = ctx.sparkline ? [] : c.spec.series.map((s) => heatTotal(s as { points?: { y: number }[] })).map((t) => (room >= 2 + t.length ? `  ${t}` : ''));
   const band = chartBand(c, d, labels, ctx, totals);
-  const key = keyLines(c.legend, w, 3);
+  const key = keyLines(c.legend, w, 3, ctx.palette);
   const out = [band.block, numbersRow(c, d.gutter, band.cols, ctx)];
   // Over the key's own rows: the pair does not grow under the pointer.
   if (key.length > 0) out.push(overlaid(c, key, w, ctx, `readout-${c.id}`, key.length));
@@ -915,6 +912,8 @@ export type OverviewChartsInput = {
   /** Rows pinned under the charts, above the footer: the coach's nudge. */
   pinned?: RenderElement[];
   pictures?: Pictures;
+  /** What the key and the figures are coloured in; dark when not given. */
+  palette?: Palette;
   readouts?: Record<string, number>;
   actions?: ChartsActions;
 };
@@ -923,7 +922,7 @@ export type OverviewChartsInput = {
 export function renderOverviewCharts(o: Overview, columns: number, input: OverviewChartsInput): RenderElement {
   const { Box } = input.el;
   const l = layout(columns);
-  const ctx: Ctx = { el: input.el, pictures: input.pictures, readouts: input.readouts ?? {}, actions: input.actions, sparkline: l.sparkline };
+  const ctx: Ctx = { el: input.el, pictures: input.pictures, readouts: input.readouts ?? {}, actions: input.actions, sparkline: l.sparkline, palette: input.palette ?? 'dark' };
   const by = (id: string): Chart | undefined => o.charts.find((c) => c.id === id);
   const out: Block[] = [];
   const context = by('context');

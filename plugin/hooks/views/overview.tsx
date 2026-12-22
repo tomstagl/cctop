@@ -13,10 +13,11 @@
 // needs (FR-16). Inline placement (the classic renderer's few rows above the
 // prompt) is the strip: the status line, the coach's L1 line, the act line.
 import type { ElementTable, RenderElement } from 'claude-code';
+import type { Palette } from '../charts';
 import { TESTED_WITH, failedBeforeAnswer, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
 import { DASH, ageCountdown, ageLong, agesOf, at, isMissing, shownClock, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
-import { PALETTE, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
+import { PALETTES, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
 
 /** The elements a view draws with, as `$.ui.resolve(e)` answers them. */
 export type ViewElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text'>;
@@ -532,6 +533,7 @@ function overviewBody(model: Model, el: ViewElements, columns: number, buttons: 
   const bare = { ...el, Button: buttons?.el.Button ?? el.Box, Raster: el.Box, Image: el.Box } as unknown as ChartElements;
   const actions = buttons?.actions;
   return renderOverviewCharts(o, columns, {
+    palette: model.palette,
     el: buttons?.charts?.el ?? bare,
     ...(buttons?.charts ? { pictures: buttons.charts.pictures } : {}),
     readouts: model.readouts,
@@ -548,7 +550,7 @@ const URGENCY: Record<string, string> = { NOW: THEME.red, NEXT: THEME.yellow, LA
  * inverse, the nudge's short copy, `[ c  open in Coach ]` at the right — a
  * press opens the Coach view. None while the coach is quiet.
  */
-function nudgeRow(d: Dashboard, columns: number, el: OverviewElements, actions: OverviewActions | undefined): RenderElement | null {
+function nudgeRow(d: Dashboard, palette: Palette, columns: number, el: OverviewElements, actions: OverviewActions | undefined): RenderElement | null {
   if (d.act.nudge === null) return null;
   const { Box, Button, Text } = el;
   const word = d.act.tag.split(' · ')[0] ?? '';
@@ -567,7 +569,7 @@ function nudgeRow(d: Dashboard, columns: number, el: OverviewElements, actions: 
     <Box key="advice_saving" flexDirection="row">
       {textRow([...badge, ...line, seg(' '.repeat(gap))], el)}
       <Button key="nudge-coach" label="open in Coach" plain onPress={() => coach()}>
-        <Text color={PALETTE.accent} bold>
+        <Text color={PALETTES[palette].accent} bold>
           {open}
         </Text>
       </Button>
@@ -618,7 +620,7 @@ export function renderOverview(
     body.push(textRow([seg('')], el, 'session_status'));
     // The workflow strip, verbatim, while a run is live.
     if (d.workflow !== null) body.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));
-    const nudge = nudgeRow(d, columns, bel, actions);
+    const nudge = nudgeRow(d, model.palette, columns, bel, actions);
     body.push(overviewBody(model, el, columns, buttons, nudge === null ? [] : [nudge]));
     return <Box flexDirection="column">{body}</Box>;
   }

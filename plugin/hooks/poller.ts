@@ -207,8 +207,8 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
     bodyColumns: model.bodyColumns,
     viewportColumns: model.viewportColumns,
     facts: markerFacts(model),
-    // Pictures or cells, and whether charts.wasm loaded (`cctop pane status` prints it).
-    charts: model.charts === null ? undefined : chartsMarker(model.charts),
+    // Pictures or cells, whether charts.wasm loaded (`cctop pane status` prints it), and the palette.
+    charts: model.charts === null ? undefined : { ...chartsMarker(model.charts), palette: model.palette },
     // One `cctop serve`, or polling and why (#76).
     feed: model.feed,
   };
@@ -219,13 +219,14 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
  * What a verb takes beyond the session: the overview keeps as many turns as
  * the pane's body draws at two cells a turn, the TUI's sizing for the same
  * width (none before the first render: the binary's default), and, from a
- * binary that lists `--columns`, comes with its charts drawn at that width.
+ * binary that lists `--columns`, comes with its charts drawn at that width in
+ * the theme's palette (such a binary takes `--palette` too).
  */
 export function verbArgs(verb: QueryVerb, model: Model): string[] {
   if (verb !== 'overview' || model.bodyColumns === null) return [];
   const turns = ['--max-turns', String(maxTurnsFor(model.bodyColumns))];
   // The binary takes 1 to 1024 columns; any other body is drawn by the wasm.
-  return model.isColumnsSupported && model.bodyColumns >= 1 && model.bodyColumns <= 1024 ? [...turns, '--columns', String(model.bodyColumns)] : turns;
+  return model.isColumnsSupported && model.bodyColumns >= 1 && model.bodyColumns <= 1024 ? [...turns, '--columns', String(model.bodyColumns), '--palette', model.palette] : turns;
 }
 
 /** The picture-or-cells mode the overview's charts are drawn in now (cells before the decision). */
@@ -564,6 +565,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       columns: draws ? model.bodyColumns : null,
       cell: draws && chartsModeOf(model) === 'image' ? model.cellPx : null,
       frames: 0,
+      palette: model.palette,
     };
   };
   // Sends the want when it changed; whether it did.

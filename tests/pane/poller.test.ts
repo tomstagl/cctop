@@ -198,7 +198,7 @@ test('hasColumns: only a query --help that lists --columns among its options', (
 test('queryNow before the help was read reads it first, so the overview is asked with --columns', async () => {
   // A pane restored on the Overview asks for it before the first round read the help (#77).
   const scripts = binaryScripts(HELP_COLUMNS);
-  const columns = `cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns 105`;
+  const columns = `cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns 105 --palette dark`;
   scripts[columns] = ok(JSON.stringify({ charts: [] }));
   const from: Model = { ...reduce(initialModel(), { type: 'binary', binary: 'present' }), open: true, openedAt: T0, sessionId: SESSION, bodyColumns: 105 };
   const { $, poller } = bootPoller(scripts, from);
@@ -213,7 +213,8 @@ test('verbArgs adds --columns beside --max-turns only when the binary lists it',
   assert.deepEqual(verbArgs('overview', base), ['--max-turns', '16']);
   const columns = reduce(base, { type: 'verbs', verbs: [...QUERY_VERBS], isRoundSupported: true, isColumnsSupported: true });
   assert.equal(columns.isColumnsSupported, true);
-  assert.deepEqual(verbArgs('overview', columns), ['--max-turns', '16', '--columns', '105']);
+  assert.deepEqual(verbArgs('overview', columns), ['--max-turns', '16', '--columns', '105', '--palette', 'dark']);
+  assert.deepEqual(verbArgs('overview', { ...columns, palette: 'light' }).slice(-2), ['--palette', 'light']);
   for (const verb of QUERY_VERBS.filter((v) => v !== 'overview')) assert.deepEqual(verbArgs(verb, columns), [], verb);
   assert.deepEqual(verbArgs('overview', { ...columns, bodyColumns: null }), []);
   assert.deepEqual(verbArgs('overview', { ...columns, bodyColumns: 0 }), ['--max-turns', '1'], 'no --columns 0: the binary refuses it');
@@ -1145,7 +1146,7 @@ test('with the engine no cctop query process starts', async () => {
   await settle();
   assert.deepEqual(child().argv, serveArgv(SESSION));
   assert.deepEqual(model().feed, { kind: 'engine' });
-  assert.equal(child().sent[0], wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0 }));
+  assert.equal(child().sent[0], wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0, palette: 'dark' }));
   child().out(ENGINE_HELLO + engineRound(1));
   await settle();
   assert.deepEqual(model().verbs, [...QUERY_VERBS], 'the verbs come from the hello');
@@ -1224,9 +1225,9 @@ test('paused sends shown false and no poll; a hidden turn end polls coach and su
   poller.resume();
   await settle();
   assert.deepEqual(child().sent, [
-    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: false, columns: null, cell: null, frames: 0 }),
+    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: false, columns: null, cell: null, frames: 0, palette: 'dark' }),
     pollText(HIDDEN_VERBS, false),
-    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0 }),
+    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0, palette: 'dark' }),
   ]);
 });
 
@@ -1259,7 +1260,7 @@ test('queryNow sends a want with the new maxTurns and resolves on the next round
   let done = false;
   const asked = poller.queryNow('overview').then(() => (done = true));
   await settle();
-  assert.equal(child().sent.at(-1), wantText({ verbs: POLLED, maxTurns: maxTurnsFor(72), busy: false, shown: true, columns: null, cell: null, frames: 0 }));
+  assert.equal(child().sent.at(-1), wantText({ verbs: POLLED, maxTurns: maxTurnsFor(72), busy: false, shown: true, columns: null, cell: null, frames: 0, palette: 'dark' }));
   assert.equal(done, false);
   child().out(engineRound(2, POLLED, []));
   await asked;

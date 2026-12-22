@@ -5,7 +5,7 @@
 // pane sends is raised as `process.spawn` where other mods can see it, so it
 // is verbs, numbers and booleans only: never session text.
 import type { Timer } from 'claude-code';
-import type { CellPx, Drawn } from './charts';
+import type { CellPx, Drawn, Palette } from './charts';
 import { QUERY_VERBS, type DrawnFor, type QueryData, type QueryVerb } from './model';
 import { drawnOf } from './views/overview-charts';
 
@@ -27,9 +27,10 @@ export type Children = {
  * What the pane wants answered, and how often (busy) and whether at all
  * (shown); for an engine that draws (#77), the body width its charts are
  * drawn at (null: none drawn), the cell's pixels for pictures (null: cells)
- * and the in-between frames a changed chart brings (#80; 0 until then).
+ * and the in-between frames a changed chart brings (#80; 0 until then); and
+ * the palette they are drawn in (#78).
  */
-export type Want = { verbs: readonly QueryVerb[]; maxTurns: number | null; busy: boolean; shown: boolean; columns: number | null; cell: CellPx | null; frames: number };
+export type Want = { verbs: readonly QueryVerb[]; maxTurns: number | null; busy: boolean; shown: boolean; columns: number | null; cell: CellPx | null; frames: number; palette: Palette };
 
 export type EngineMessage =
   | { kind: 'hello'; version: string; verbs: string[]; draws: string[] }
@@ -90,9 +91,10 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 /** What a round's pictures were drawn for, or undefined when it says none. */
 function drawnForOf(v: unknown): DrawnFor | undefined {
   if (!isObject(v) || !isNumber(v.columns)) return undefined;
-  if (v.cell === null || v.cell === undefined) return { columns: v.columns, cell: null };
+  const palette = v.palette === 'light' ? 'light' : 'dark';
+  if (v.cell === null || v.cell === undefined) return { columns: v.columns, cell: null, palette };
   if (!isObject(v.cell) || !isNumber(v.cell.w) || !isNumber(v.cell.h)) return undefined;
-  return { columns: v.columns, cell: { w: v.cell.w, h: v.cell.h } };
+  return { columns: v.columns, cell: { w: v.cell.w, h: v.cell.h }, palette };
 }
 
 /** One line of the engine's, or null when it is none the pane knows (a newer engine's). */
@@ -140,8 +142,8 @@ export function parseEngineLine(line: string): EngineMessage | null {
 
 /** The want line, its keys in a fixed order. */
 export function wantText(want: Want): string {
-  const { verbs, maxTurns, busy, shown, columns, cell, frames } = want;
-  return `${JSON.stringify({ want: { verbs, maxTurns, busy, shown, columns, cell, frames } })}\n`;
+  const { verbs, maxTurns, busy, shown, columns, cell, frames, palette } = want;
+  return `${JSON.stringify({ want: { verbs, maxTurns, busy, shown, columns, cell, frames, palette } })}\n`;
 }
 
 /** A poll: these verbs now (all wanted ones when null); `fresh` sends them in full. */
