@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { EngineInterface, On, RenderNode } from 'claude-code';
-import { fakeEngine, fakeOn, imageBytes, paneRender, textOf } from './harness';
+import { fakeEngine, fakeOn, hostReload, imageBytes, paneRender, textOf } from './harness';
+import type { Children, Piece } from '../../plugin/hooks/engine';
 import { toBase64 } from '../../plugin/hooks/charts';
 
 test('clock: every/after fire on tick in due order and cancel; now resolves the time of the call', async () => {
@@ -22,6 +23,50 @@ test('clock: every/after fire on tick in due order and cancel; now resolves the 
   await Promise.resolve();
   assert.equal(fired.length, 3);
   assert.equal($.clock.pending(), 0);
+});
+
+test('fake children: pieces in order, read waits, close ends reads', async () => {
+  // Without `children` in the options there is no `open` (2.1.332, and every older test).
+  assert.equal((fakeEngine().process as unknown as { open?: unknown }).open, undefined);
+  const $ = fakeEngine({ children: (argv) => (argv[1] === 'nope' ? new Error('spawn failed') : 'accept') });
+  const p = $.process as unknown as Children;
+  await assert.rejects(p.open({ argv: ['cctop', 'nope'] }), /spawn failed/);
+  const { token } = await p.open({ argv: ['cctop', 'serve'] });
+  const child = $.children?.opened[0];
+  assert.ok(child);
+  assert.deepEqual(child.argv, ['cctop', 'serve']);
+  child.out('a');
+  child.err('b');
+  child.exit(0);
+  const read = (): Promise<Piece> => p.read({ token });
+  assert.deepEqual(await read(), { stream: 'stdout', text: 'a' });
+  assert.deepEqual(await read(), { stream: 'stderr', text: 'b' });
+  assert.deepEqual(await read(), { exit: { code: 0, signal: null } });
+  // A read before any piece waits for it.
+  const second = await p.open({ argv: ['cctop', 'serve'] });
+  const other = $.children?.opened[1];
+  assert.ok(other);
+  let got: Piece | null = null;
+  const waiting = p.read({ token: second.token }).then((piece) => (got = piece));
+  await Promise.resolve();
+  assert.equal(got, null);
+  other.out('late');
+  await waiting;
+  assert.deepEqual(got, { stream: 'stdout', text: 'late' });
+  await p.send({ token: second.token, text: 'ping\n' });
+  assert.deepEqual(other.sent, ['ping\n']);
+  // After close a waiting read and any later one reject.
+  const pending = p.read({ token: second.token });
+  await p.close({ token: second.token });
+  assert.equal(other.closed, true);
+  await assert.rejects(pending, /closed/);
+  await assert.rejects(p.read({ token: second.token }), /closed/);
+  await assert.rejects(p.send({ token: second.token, text: 'x' }), /closed/);
+  // A host reload ends every open child: its exit is queued.
+  const third = await p.open({ argv: ['cctop', 'serve'] });
+  hostReload($);
+  assert.equal($.children?.opened[2]?.closed, true);
+  await assert.rejects(p.read({ token: third.token }), /closed/);
 });
 
 test('process.run answers from the scripted map and rejects otherwise', async () => {

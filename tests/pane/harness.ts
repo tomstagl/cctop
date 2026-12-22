@@ -184,7 +184,58 @@ export type FakeEngineOptions = {
   plugin?: { name?: string; root?: string };
   /** `$.wasm.compile('./charts.wasm')`: the real module (default) or a rejection (`CompileError`). */
   wasm?: 'real' | 'fail';
+  /**
+   * `$.process.open` and its calls (Claude Code 2.1.337 and later): each open
+   * is accepted (a `FakeChild` the test drives) or rejected with the Error.
+   * Absent, `$.process` has no `open`, as on 2.1.332.
+   */
+  children?: (argv: string[]) => 'accept' | Error;
 };
+
+/** One child held open by `$.process.open`: the test writes its output and reads what was sent. */
+export type FakeChild = {
+  argv: string[];
+  /** Every text sent to its stdin, in order. */
+  sent: string[];
+  closed: boolean;
+  out(text: string): void;
+  err(text: string): void;
+  exit(code: number | null, signal?: string | null): void;
+};
+
+type ChildPieceLike = { stream: 'stdout' | 'stderr'; text: string } | { exit: { code: number | null; signal: string | null } };
+
+type HeldChild = FakeChild & { pieces: ChildPieceLike[]; readers: { resolve(p: ChildPieceLike): void; reject(e: Error): void }[] };
+
+function heldChild(argv: string[]): HeldChild {
+  const child: HeldChild = {
+    argv,
+    sent: [],
+    closed: false,
+    pieces: [],
+    readers: [],
+    out: (text) => give({ stream: 'stdout', text }),
+    err: (text) => give({ stream: 'stderr', text }),
+    exit: (code, signal = null) => give({ exit: { code, signal } }),
+  };
+  const give = (piece: ChildPieceLike): void => {
+    const reader = child.readers.shift();
+    if (reader !== undefined) reader.resolve(piece);
+    else child.pieces.push(piece);
+  };
+  return child;
+}
+
+/** Ends every open child, as Claude Code does at a reload ("a reload … ends it"). */
+export function hostReload($: FakeEngine): void {
+  for (const child of $.children?.opened ?? []) endChild(child as HeldChild);
+}
+
+function endChild(child: HeldChild): void {
+  if (child.closed) return;
+  child.closed = true;
+  for (const reader of child.readers.splice(0)) reader.reject(new Error('fakeEngine: the child is closed'));
+}
 
 // What the fake adds on top of `EngineInterface`: the inspection points.
 export type FakeExtras = {
@@ -256,6 +307,8 @@ export type FakeExtras = {
   env: { values: Record<string, string> };
   /** `$.state.get`: what it answers by `plugin/key` (unset is `undefined` at version 0), whether it rejects, every `plugin/key` read, and a gate every read waits on while set. */
   state: { values: Map<string, unknown>; fail: boolean; gets: string[]; hold: Promise<void> | null };
+  /** The children `$.process.open` started, in order; undefined without `children` in the options. */
+  children: { opened: FakeChild[] } | undefined;
 };
 
 export type FakeEngine = EngineInterface & FakeExtras;
@@ -268,6 +321,38 @@ export type FakeEngine = EngineInterface & FakeExtras;
 type Implemented = { [N in keyof EngineInterface]?: Partial<EngineInterface[N]> };
 
 type FakeTimer = { due: number; ms: number; fn: () => void; repeat: boolean; cancelled: boolean };
+
+// `$.process.open`, `send`, `read` and `close` over held children; the token is the child itself.
+function childCalls(decide: (argv: string[]) => 'accept' | Error, opened: HeldChild[]): Pick<EngineInterface['process'], 'open' | 'send' | 'read' | 'close'> {
+  const held = (token: unknown): HeldChild => {
+    const child = opened.find((c) => c === token);
+    if (child === undefined) throw new Error('fakeEngine: no such child');
+    return child;
+  };
+  return {
+    open: async ({ argv }: { argv: readonly string[] }) => {
+      const answer = decide([...argv]);
+      if (answer instanceof Error) throw answer;
+      const child = heldChild([...argv]);
+      opened.push(child);
+      return { token: child };
+    },
+    send: async ({ token, text }: { token: unknown; text: string }) => {
+      const child = held(token);
+      if (child.closed) throw new Error('fakeEngine: the child is closed');
+      child.sent.push(text);
+    },
+    read: ({ token }: { token: unknown }) =>
+      new Promise((resolve, reject) => {
+        const child = held(token);
+        const piece = child.pieces.shift();
+        if (piece !== undefined) resolve(piece);
+        else if (child.closed) reject(new Error('fakeEngine: the child is closed'));
+        else child.readers.push({ resolve, reject });
+      }),
+    close: async ({ token }: { token: unknown }) => endChild(held(token)),
+  } as unknown as Pick<EngineInterface['process'], 'open' | 'send' | 'read' | 'close'>;
+}
 
 export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
   let now = opts.now ?? Date.UTC(2026, 8, 12, 12, 0, 0);
@@ -342,6 +427,7 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
   const compiles: string[] = [];
   const live: AgentInfo[] = [];
   const places: string[] = [];
+  const opened: HeldChild[] = [];
 
   const engine = {
     plugin: { name: opts.plugin?.name ?? 'cctop', root: opts.plugin?.root ?? '/plugins/cctop' },
@@ -510,9 +596,11 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
       tick,
       pending: () => timers.filter((t) => !t.cancelled).length,
     },
+    children: opts.children === undefined ? undefined : { opened },
     process: {
       calls,
       script,
+      ...(opts.children === undefined ? {} : childCalls(opts.children, opened)),
       run: async (argv: readonly string[]) => {
         calls.push([...argv]);
         const key = argv.join(' ');
