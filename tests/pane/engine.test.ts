@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { QUERY_VERBS, type QueryVerb } from '../../plugin/hooks/model';
-import { createLines, LEASE_TEXT, parseEngineLine, pollText, serveArgv, wantText } from '../../plugin/hooks/engine';
+import { createEngineLink, createLines, LEASE_TEXT, parseEngineLine, pollText, serveArgv, wantText, type Children, type EngineMessage } from '../../plugin/hooks/engine';
+import { fakeEngine } from './harness';
 
 test('a piece that ends mid-line waits for the rest', () => {
   const lines = createLines();
@@ -80,4 +81,122 @@ test('what the pane sends is verbs, numbers and booleans only', () => {
   }
   assert.equal(LEASE_TEXT, '{"lease":true}\n');
   assert.deepEqual(serveArgv('/p/s.jsonl'), ['cctop', 'serve', '--session', '/p/s.jsonl', '--surface', 'pane']);
+});
+
+// The link over the fake's held children, with the fake's manual clock.
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const HELLO = '{"kind":"hello","schema":1,"version":"0.12.0","verbs":["summary"]}\n';
+
+function bootLink() {
+  const $ = fakeEngine({ children: () => 'accept' });
+  const messages: EngineMessage[] = [];
+  const downs: [string, string][] = [];
+  const link = createEngineLink($.process as unknown as Children, $.clock, (text) => $.ui.log(text), {
+    message: (m) => messages.push(m),
+    down: (why, detail) => downs.push([why, detail]),
+  });
+  const child = (i = 0) => {
+    const c = $.children?.opened[i];
+    assert.ok(c, `child ${i}`);
+    return c;
+  };
+  return { $, link, messages, downs, child };
+}
+
+test('the link opens cctop serve with the key and hears its lines', async () => {
+  const { link, messages, downs, child } = bootLink();
+  assert.equal(link.state(), 'off');
+  link.start('/p/s.jsonl');
+  assert.equal(link.state(), 'starting');
+  assert.equal(link.key(), '/p/s.jsonl');
+  await settle();
+  assert.deepEqual(child().argv, serveArgv('/p/s.jsonl'));
+  child().out(HELLO.slice(0, 20));
+  await settle();
+  assert.equal(messages.length, 0, 'half a line waits');
+  child().out(HELLO.slice(20));
+  await settle();
+  assert.deepEqual(messages, [{ kind: 'hello', version: '0.12.0', verbs: ['summary'] }]);
+  assert.equal(link.state(), 'serving');
+  assert.deepEqual(downs, []);
+});
+
+test('an exit before hello is no serve, after hello exited', async () => {
+  const first = bootLink();
+  first.link.start('k');
+  await settle();
+  first.child().err("error: unrecognized subcommand 'serve'\n");
+  first.child().exit(2);
+  await settle();
+  assert.equal(first.downs.length, 1);
+  assert.equal(first.downs[0]?.[0], 'no serve');
+  assert.match(first.downs[0]?.[1] ?? '', /exit 2: error: unrecognized subcommand/);
+  assert.equal(first.link.state(), 'off');
+  const second = bootLink();
+  second.link.start('k');
+  await settle();
+  second.child().out(HELLO);
+  second.child().exit(0);
+  await settle();
+  assert.deepEqual(second.downs.map(([why]) => why), ['exited']);
+  // A rejected open counts as no serve too.
+  const $ = fakeEngine({ children: () => new Error('spawn ENOENT') });
+  const downs: string[] = [];
+  const link = createEngineLink($.process as unknown as Children, $.clock, () => {}, { message: () => {}, down: (why, detail) => downs.push(`${why}: ${detail}`) });
+  link.start('k');
+  await settle();
+  assert.equal(downs.length, 1);
+  assert.match(downs[0] ?? '', /^no serve: .*ENOENT/);
+});
+
+test('no hello in ten seconds is no hello, and the child is closed', async () => {
+  const { $, link, downs, child } = bootLink();
+  link.start('k');
+  await settle();
+  $.clock.tick(9_999);
+  await settle();
+  assert.deepEqual(downs, []);
+  $.clock.tick(1);
+  await settle();
+  assert.deepEqual(downs.map(([why]) => why), ['no hello']);
+  assert.equal(child().closed, true);
+  assert.equal($.clock.pending(), 0);
+});
+
+test('a piece of a stopped link is dropped', async () => {
+  const { $, link, messages, downs, child } = bootLink();
+  link.start('k');
+  await settle();
+  await link.stop();
+  assert.equal(child().closed, true, 'closing the pane stops the engine');
+  assert.equal(link.state(), 'off');
+  child().out(HELLO);
+  child().exit(0);
+  await settle();
+  assert.deepEqual(messages, []);
+  assert.deepEqual(downs, [], 'a stop is no failure');
+  assert.equal($.clock.pending(), 0, 'the hello timer is gone');
+  // A stop before the open answered closes the child it opens.
+  link.start('k2');
+  void link.stop();
+  await settle();
+  assert.equal(child(1).closed, true);
+});
+
+test('sends go out in order and one failure is logged once', async () => {
+  const { $, link, child } = bootLink();
+  link.start('k');
+  // Sent before the open answered: they wait for it.
+  link.send('a\n');
+  link.send('b\n');
+  await settle();
+  link.send('c\n');
+  await settle();
+  assert.deepEqual(child().sent, ['a\n', 'b\n', 'c\n']);
+  // A pipe that refuses: each send fails, the log says so once.
+  ($.process as unknown as { send: Children['send'] }).send = () => Promise.reject(new Error('EPIPE'));
+  link.send('x\n');
+  link.send('y\n');
+  await settle();
+  assert.equal($.ui.logs.filter((l) => l.includes('engine send failed')).length, 1, $.ui.logs.join('\n'));
 });

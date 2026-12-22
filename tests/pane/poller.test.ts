@@ -6,7 +6,9 @@ import { fakeEngine, fakeOn, paneRender, type FakeEngine, type ProcessScript } f
 const SURFACE = { columns: 160, bodyColumns: 72 };
 import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
-import { failedBeforeAnswer, initialModel, needsRender, reduce, QUERY_VERBS, type Model } from '../../plugin/hooks/model';
+import { failedBeforeAnswer, initialModel, needsRender, reduce, HIDDEN_VERBS, QUERY_VERBS, type Model, type QueryVerb } from '../../plugin/hooks/model';
+import { pollText, serveArgv, wantText, type Children } from '../../plugin/hooks/engine';
+import { maxTurnsFor } from '../../plugin/hooks/views/overview-charts';
 import { createPoller, hasRound, parseQueryVerbs, pollInterval, staleAfter, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
 import { register } from '../../plugin/hooks/pane';
 
@@ -172,8 +174,8 @@ function roundAnswer(verbs: readonly (typeof QUERY_FIXTURES)[number][], errors: 
   return ok(JSON.stringify({ schema: 1, answers, errors }));
 }
 
-function roundScripts(): Record<string, ProcessScript> {
-  return { ...binaryScripts(HELP_ROUND), [roundKey(POLLED)]: roundAnswer(POLLED) };
+function roundScripts(errors: Record<string, string> = {}): Record<string, ProcessScript> {
+  return { ...binaryScripts(HELP_ROUND), [roundKey(POLLED)]: roundAnswer(POLLED, errors) };
 }
 
 test('hasRound: only a binary that lists the round has it', () => {
@@ -1032,4 +1034,209 @@ test('stale waits three intervals once the interval is stretched', async () => {
   await advance(60_000, 5000);
   assert.equal(model().stale, true);
   poller.stop();
+});
+
+// ---- The engine (#76): one `cctop serve` per open pane instead of polling.
+
+// The poller over the fake's held children: `cctop serve` instead of polling.
+function bootEngine(process: Record<string, ProcessScript> = roundScripts(), children: (argv: string[]) => 'accept' | Error = () => 'accept') {
+  const $ = fakeEngine({ now: T0, process, env: { HOME: '/home/user' }, children });
+  let off = false;
+  const engine: PollerEngine = { ...$, home: () => $.env.get('HOME'), child: $.process as unknown as Children, engineOff: () => off };
+  let model: Model = reduce(initialModel(), { type: 'binary', binary: 'present' });
+  let queryChanges = 0;
+  const poller = createPoller(
+    engine,
+    () => model,
+    (next) => {
+      if (next.query !== model.query) queryChanges += 1;
+      model = next;
+    },
+  );
+  const advance = async (ms: number, step = 1000) => {
+    for (let left = ms; left > 0; left -= step) {
+      $.clock.tick(Math.min(step, left));
+      await settle();
+    }
+  };
+  const child = (i = 0) => {
+    const c = $.children?.opened[i];
+    assert.ok(c, `child ${i}`);
+    return c;
+  };
+  return {
+    $,
+    poller,
+    model: () => model,
+    set: (next: Model) => {
+      model = next;
+    },
+    advance,
+    child,
+    queryChanges: () => queryChanges,
+    setOff: (v: boolean) => {
+      off = v;
+    },
+  };
+}
+
+const ENGINE_HELLO = `${JSON.stringify({ kind: 'hello', schema: 1, version: '0.12.0', verbs: [...QUERY_VERBS, 'ledger'] })}\n`;
+
+// An engine round of the fixtures; `answers` only those given (the changed ones).
+function engineRound(seq: number, answered: readonly QueryVerb[] = POLLED, changed: readonly QueryVerb[] = answered, errors: Record<string, string> = {}): string {
+  const answers = Object.fromEntries(changed.map((v) => [v, fixture(v as (typeof QUERY_FIXTURES)[number])]));
+  return `${JSON.stringify({ kind: 'round', seq, ms: 40, answers, errors, answered })}\n`;
+}
+
+test('with the engine no cctop query process starts', async () => {
+  const { $, poller, model, child, advance } = bootEngine();
+  poller.start();
+  await settle();
+  assert.deepEqual(child().argv, serveArgv(SESSION));
+  assert.deepEqual(model().feed, { kind: 'engine' });
+  assert.equal(child().sent[0], wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true }));
+  child().out(ENGINE_HELLO + engineRound(1));
+  await settle();
+  assert.deepEqual(model().verbs, [...QUERY_VERBS], 'the verbs come from the hello');
+  assert.deepEqual(model().query.summary, fixture('summary'));
+  assert.equal(model().queryAt, T0);
+  await advance(120_000);
+  assert.deepEqual(queries($), [], 'no cctop query process');
+  assert.deepEqual(child().sent.filter((t) => t.startsWith('{"poll"')), [], 'the timer asks the engine nothing: it computes on its own');
+  assert.equal($.process.calls.length, 0, 'not even --help');
+  assert.equal($.children?.opened.length, 1);
+});
+
+test('an engine round builds the same model as a polled round', async () => {
+  const polled = bootPoller(roundScripts({ coach: 'boom' }));
+  await polled.poller.tick();
+  const engine = bootEngine();
+  engine.poller.start();
+  await settle();
+  engine.child().out(ENGINE_HELLO + engineRound(1, POLLED.filter((v) => v !== 'coach'), undefined, { coach: 'boom' }));
+  await settle();
+  assert.deepEqual(engine.model().query, polled.model().query);
+  assert.deepEqual(engine.model().queryErrors, polled.model().queryErrors);
+  assert.equal(engine.model().queryErrors.coach, 'boom');
+});
+
+test('an unchanged engine round causes no dispatch beyond the tick', async () => {
+  const { poller, child, queryChanges, model } = bootEngine();
+  poller.start();
+  await settle();
+  child().out(ENGINE_HELLO + engineRound(1));
+  await settle();
+  const before = queryChanges();
+  const held = model().query;
+  // The engine sends only what changed: here nothing, every verb answered.
+  child().out(engineRound(2, POLLED, []));
+  await settle();
+  // The same answers once more in full: the text is the same, nothing applied.
+  child().out(engineRound(3));
+  await settle();
+  assert.equal(queryChanges(), before);
+  assert.equal(model().query, held);
+});
+
+test('the engine going down falls back to polling at once', async () => {
+  const { $, poller, child, model } = bootEngine();
+  poller.start();
+  await settle();
+  child().out(ENGINE_HELLO + engineRound(1));
+  await settle();
+  child().exit(1);
+  await settle();
+  await settle();
+  assert.deepEqual(queries($), [roundKey(POLLED).split(' ')], 'one polled round, at once');
+  assert.deepEqual(model().feed, { kind: 'poll', why: 'exited' });
+  assert.equal($.ui.logs.filter((l) => l.includes('engine unavailable (exited')).length, 1, $.ui.logs.join('\n'));
+  // The next round is polled again at the cadence, and no second engine starts within this open.
+  $.clock.tick(10_000);
+  await settle();
+  assert.equal(queries($).length, 2);
+  assert.equal($.children?.opened.length, 1);
+});
+
+test('paused sends shown false and no poll; a hidden turn end polls coach and summary; resume sends shown true and a full poll', async () => {
+  const { poller, child } = bootEngine();
+  poller.start();
+  await settle();
+  child().out(ENGINE_HELLO + engineRound(1));
+  await settle();
+  child().sent.length = 0;
+  poller.pause();
+  await settle();
+  poller.pollNow();
+  await poller.tick(HIDDEN_VERBS);
+  await settle();
+  poller.resume();
+  await settle();
+  assert.deepEqual(child().sent, [
+    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: false }),
+    pollText(HIDDEN_VERBS, false),
+    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true }),
+    pollText(null, false),
+  ]);
+});
+
+test('queryNow sends a want with the new maxTurns and resolves on the next round', async () => {
+  const { poller, child, model, set } = bootEngine();
+  poller.start();
+  await settle();
+  child().out(ENGINE_HELLO + engineRound(1));
+  await settle();
+  set(reduce(model(), { type: 'render', at: T0, placement: 'dock', bodyColumns: 72, viewportColumns: 160 }));
+  let done = false;
+  const asked = poller.queryNow('overview').then(() => (done = true));
+  await settle();
+  assert.equal(child().sent.at(-1), wantText({ verbs: POLLED, maxTurns: maxTurnsFor(72), busy: false, shown: true }));
+  assert.equal(done, false);
+  child().out(engineRound(2, POLLED, []));
+  await asked;
+  assert.equal(done, true);
+});
+
+test('a rotated session id replaces the engine', async () => {
+  const { $, poller, child } = bootEngine();
+  poller.start();
+  await settle();
+  child().out(ENGINE_HELLO + engineRound(1));
+  await settle();
+  $.session.scripted.id = NEXT;
+  assert.equal(await poller.sync(), true);
+  await settle();
+  assert.equal(child(0).closed, true);
+  assert.deepEqual(child(1).argv, serveArgv(NEXT));
+  assert.match(child(1).sent[0] ?? '', /^\{"want":/);
+});
+
+test('stale: no engine line for 30 s turns stale; a beat clears it', async () => {
+  const { poller, child, model, advance } = bootEngine();
+  poller.start();
+  await settle();
+  child().out(ENGINE_HELLO + engineRound(1));
+  await settle();
+  await advance(40_000);
+  assert.equal(model().stale, true);
+  child().out(`${JSON.stringify({ kind: 'round', seq: 9, ms: 0, answers: {}, errors: {}, answered: [] })}\n`);
+  await settle();
+  await settle();
+  assert.equal(model().stale, false);
+});
+
+test('the engine is not tried while CCTOP_PANE_ENGINE is off, nor where Claude Code has no process.open', async () => {
+  const off = bootEngine();
+  off.setOff(true);
+  off.poller.start();
+  await settle();
+  assert.equal(off.$.children?.opened.length, 0);
+  assert.deepEqual(off.model().feed, { kind: 'poll', why: 'off' });
+  assert.deepEqual(queries(off.$), [roundKey(POLLED).split(' ')]);
+  // No `open` on $.process (2.1.332): polled, and nothing logged for it.
+  const old = bootPoller(roundScripts());
+  old.poller.start();
+  await settle();
+  assert.deepEqual(old.model().feed, { kind: 'poll', why: 'no process.open' });
+  assert.deepEqual(queries(old.$), [roundKey(POLLED).split(' ')]);
+  assert.deepEqual(old.$.ui.logs.filter((l) => l.includes('engine')), []);
 });

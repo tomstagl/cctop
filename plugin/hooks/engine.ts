@@ -4,6 +4,7 @@
 // splitter, the message parser and the text of what the pane sends. What the
 // pane sends is raised as `process.spawn` where other mods can see it, so it
 // is verbs, numbers and booleans only: never session text.
+import type { Timer } from 'claude-code';
 import { QUERY_VERBS, type QueryData, type QueryVerb } from './model';
 
 /** One read of a held child: a piece of either pipe, or its exit. */
@@ -106,4 +107,148 @@ export function wantText(want: Want): string {
 /** A poll: these verbs now (all wanted ones when null); `fresh` sends them in full. */
 export function pollText(verbs: readonly QueryVerb[] | null, fresh: boolean): string {
   return `${JSON.stringify({ poll: { verbs, fresh } })}\n`;
+}
+
+/** Why the link went down: the binary has no `serve` (it exited or failed before hello), no hello came in time, or it exited after hello. */
+export type DownWhy = 'no serve' | 'no hello' | 'exited';
+
+export type LinkEvents = {
+  message(m: EngineMessage): void;
+  down(why: DownWhy, detail: string): void;
+};
+
+export type EngineLink = {
+  /**
+   * Opens `cctop serve` for `key`. Throws at once, before anything starts,
+   * when `$.process` has no `open` (Claude Code before 2.1.337): the call is
+   * then a TypeError. Every later failure is a `down` event.
+   */
+  start(key: string): void;
+  /** Ends the child (closing the pane stops the engine); a stop is no failure. */
+  stop(): Promise<void>;
+  /** Sends a line, after every line sent before it; never awaited by a hook. */
+  send(text: string): void;
+  state(): 'off' | 'starting' | 'serving';
+  key(): string | null;
+};
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** How much of the engine's stderr a failure names. */
+const STDERR_TAIL = 2048;
+
+/**
+ * One `cctop serve` child and its read loop: one `await read` per piece,
+ * never a wait inside a hook. A piece of a child that was stopped or replaced
+ * is dropped.
+ */
+export function createEngineLink(children: Children, clock: { after(ms: number, fn: () => void): Timer }, log: (text: string) => void, events: LinkEvents): EngineLink {
+  // Counts the starts and stops: a piece, answer or timer of an older one is dropped.
+  let generation = 0;
+  let token: unknown = null;
+  let current: string | null = null;
+  let status: 'off' | 'starting' | 'serving' = 'off';
+  let helloTimer: Timer | null = null;
+  let chain: Promise<void> = Promise.resolve();
+  let sendFailed = false;
+
+  const end = (): unknown => {
+    const held = token;
+    generation += 1;
+    token = null;
+    current = null;
+    status = 'off';
+    helloTimer?.cancel();
+    helloTimer = null;
+    return held;
+  };
+
+  const close = (held: unknown): Promise<void> => (held === null ? Promise.resolve() : children.close({ token: held }).catch(() => undefined));
+
+  const fail = (gen: number, why: DownWhy, detail: string): void => {
+    if (gen !== generation) return;
+    void close(end());
+    events.down(why, detail);
+  };
+
+  const readLoop = async (gen: number, held: unknown): Promise<void> => {
+    const lines = createLines();
+    let stderr = '';
+    for (;;) {
+      let piece: Piece;
+      try {
+        piece = await children.read({ token: held });
+      } catch (err) {
+        fail(gen, status === 'serving' ? 'exited' : 'no serve', `read: ${message(err)}`);
+        return;
+      }
+      if (gen !== generation) return;
+      if ('exit' in piece) {
+        const how = piece.exit.code !== null ? `exit ${piece.exit.code}` : `signal ${piece.exit.signal ?? '?'}`;
+        const tail = stderr.trim();
+        fail(gen, status === 'serving' ? 'exited' : 'no serve', tail === '' ? how : `${how}: ${tail}`);
+        return;
+      }
+      // The pane never asks for bytes; a base64 piece is none of its lines.
+      if (!('text' in piece)) continue;
+      if (piece.stream === 'stderr') {
+        stderr = (stderr + piece.text).slice(-STDERR_TAIL);
+        continue;
+      }
+      for (const line of lines.push(piece.text)) {
+        const m = parseEngineLine(line);
+        if (m === null) continue;
+        if (m.kind === 'hello') {
+          status = 'serving';
+          helloTimer?.cancel();
+          helloTimer = null;
+        }
+        events.message(m);
+        // A message's handler may have stopped or replaced the link.
+        if (gen !== generation) return;
+      }
+    }
+  };
+
+  return {
+    start(key) {
+      void close(end());
+      // Throws at once where there is no `open`: the caller polls.
+      const opened = children.open({ argv: serveArgv(key) });
+      const gen = generation;
+      current = key;
+      status = 'starting';
+      helloTimer = clock.after(HELLO_TIMEOUT_MS, () => {
+        if (gen === generation && status === 'starting') fail(gen, 'no hello', `no hello within ${HELLO_TIMEOUT_MS / 1000} s`);
+      });
+      chain = opened.then(
+        (child) => {
+          if (gen !== generation) {
+            // Stopped before the open answered: the child goes at once.
+            void close(child.token);
+            return;
+          }
+          token = child.token;
+          void readLoop(gen, child.token);
+        },
+        (err: unknown) => fail(gen, 'no serve', `open: ${message(err)}`),
+      );
+    },
+    stop() {
+      return close(end());
+    },
+    send(text) {
+      if (status === 'off') return;
+      const gen = generation;
+      chain = chain
+        .then(() => (gen === generation && token !== null ? children.send({ token, text }) : undefined))
+        .catch((err: unknown) => {
+          if (sendFailed) return;
+          sendFailed = true;
+          log(`cctop: engine send failed: ${message(err)}`);
+        });
+    },
+    state: () => status,
+    key: () => current,
+  };
 }

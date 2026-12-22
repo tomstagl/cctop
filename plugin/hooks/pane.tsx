@@ -1329,7 +1329,7 @@ function announce($: EngineInterface, check: SelfCheck): Promise<void> {
 // functions declared in this file, so the calls are spelled here.
 function pollerEngine($: EngineInterface): PollerEngine {
   return {
-    clock: { now: () => clockNow($), every: (ms, fn) => $.clock.every(ms, fn) },
+    clock: { now: () => clockNow($), every: (ms, fn) => $.clock.every(ms, fn), after: (ms, fn) => $.clock.after(ms, fn) },
     process: { run: (argv, init) => $.process.run(argv, init) },
     session: { id: () => $.session.id() },
     fs: { write: (path, text) => $.fs.write(path, text) },

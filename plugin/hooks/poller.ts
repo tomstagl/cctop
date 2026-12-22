@@ -8,17 +8,25 @@
 // once no verb has answered for 30 s. It also follows
 // the session id (`sync`): `/clear` rotates it under the running pane.
 //
+// Where Claude Code can hold a process open (`$.process.open`, 2.1.337 and
+// later) the open pane runs one `cctop serve` instead (#76, engine.ts): no
+// `cctop query` process starts while it serves, the timer only judges stale,
+// and the calls below become lines to the engine. When the engine is
+// missing, says no hello or exits, the pane polls as before for the rest of
+// the open (`feed` in the model says which).
+//
 // The poller never sees `$` itself: `claude plugin validate` follows `$` only
 // into functions declared in pane.tsx, so it receives `PollerEngine`, the
 // slice of `$` it uses, built there by a top-level function.
 import type { EngineInterface, Timer } from 'claude-code';
 import { chartsMarker } from './charts';
-import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, turnRunning, type Action, type Model, type QueryData, type QueryVerb } from './model';
+import { createEngineLink, LEASE_TEXT, pollText, wantText, type Children, type DownWhy, type EngineLink, type EngineMessage, type Want } from './engine';
+import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
 import { maxTurnsFor } from './views/overview-charts';
 
 export type PollerEngine = {
   /** `now` resolves a Promise: a host round trip since Claude Code 2.1.271 (issue #3). */
-  clock: Pick<EngineInterface['clock'], 'now' | 'every'>;
+  clock: Pick<EngineInterface['clock'], 'now' | 'every' | 'after'>;
   process: Pick<EngineInterface['process'], 'run'>;
   session: Pick<EngineInterface['session'], 'id'>;
   /**
@@ -31,6 +39,10 @@ export type PollerEngine = {
   ui: Pick<EngineInterface['ui'], 'log'>;
   /** `$.env.get("HOME")`: spelled in pane.tsx, the validator reads the name off its source. */
   home: () => Promise<string | undefined>;
+  /** The child calls of `$.process` for `cctop serve`; absent, the pane polls. */
+  child?: Children;
+  /** `CCTOP_PANE_ENGINE=off`: the pane polls. */
+  engineOff?: () => boolean;
 };
 
 export type Poller = {
@@ -68,9 +80,14 @@ export type Poller = {
    * time, and when a known id changed (`/clear` rotates it in place, with no
    * session.start) drops the old session from the model, closes its marker
    * and writes the new one. Resolves to whether a known id changed. Runs
-   * whether or not the binary is present or the poller started.
+   * whether or not the binary is present or the poller started. `known`
+   * is the id when the caller has it (session.load's `next(e)`).
    */
-  sync(): Promise<boolean>;
+  sync(known?: string): Promise<boolean>;
+  /** The engine's lease, sent every heartbeat while it serves (it ends itself after a minute without a line). */
+  lease(): void;
+  /** These verbs in full at the engine's next answer (the pane applied one itself: a snooze's coach). */
+  fresh(verbs: readonly QueryVerb[]): void;
 };
 
 export const BUSY_POLL_MS = 2000;
@@ -176,6 +193,8 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
     facts: markerFacts(model),
     // Pictures or cells, and whether charts.wasm loaded (`cctop pane status` prints it).
     charts: model.charts === null ? undefined : chartsMarker(model.charts),
+    // One `cctop serve`, or polling and why (#76).
+    feed: model.feed,
   };
   await $.fs.write(`${home}/.cctop/pane/${model.sessionId}.json`, JSON.stringify(marker));
 }
@@ -188,6 +207,24 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
 export function verbArgs(verb: QueryVerb, model: Model): string[] {
   if (verb !== 'overview' || model.bodyColumns === null) return [];
   return ['--max-turns', String(maxTurnsFor(model.bodyColumns))];
+}
+
+/**
+ * The verbs a round asks now: those the binary has, the slow ones only
+ * between turns, the overview's only while its charts show, and of `only`
+ * when given.
+ */
+export function wantedVerbs(model: Model, only?: readonly QueryVerb[]): QueryVerb[] {
+  const running = turnRunning(model);
+  return QUERY_VERBS.filter(
+    (verb) =>
+      isSupported(model, verb) &&
+      // A tick during a turn is the coach's: the slow verbs wait for its end.
+      !(running && IDLE_ONLY_VERBS.includes(verb)) &&
+      // The overview's charts are read only while body 1 shows them.
+      (!SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model)) &&
+      (only === undefined || only.includes(verb)),
+  );
 }
 
 export function createPoller($: PollerEngine, getModel: () => Model, setModel: (model: Model) => void): Poller {
@@ -307,6 +344,43 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     }
   };
 
+  // A round's answers into the model, from `query round` or the engine:
+  // `answered` the verbs that answered, `given` their answers (the engine
+  // sends only those that changed since it last sent them), `failedVerbs`
+  // those that did not. A verb that failed keeps its previous JSON and
+  // leaves the others standing. Resolves to whether a verb answered.
+  const applyRound = (
+    answeredVerbs: readonly QueryVerb[],
+    given: QueryData,
+    errors: Partial<Record<QueryVerb, string>>,
+    failedVerbs: readonly QueryVerb[],
+    seq: number,
+  ): boolean => {
+    // Not when a newer answer (a `queryNow`) landed meanwhile.
+    for (const verb of failedVerbs) if (seq >= (applied.get(verb) ?? 0)) failed(verb, errors[verb] ?? 'no answer');
+    const answers: QueryData = {};
+    const answered: QueryVerb[] = [];
+    let ok = false;
+    for (const verb of answeredVerbs) {
+      ok = true;
+      failing.delete(verb);
+      if (seq < (applied.get(verb) ?? 0)) continue;
+      applied.set(verb, seq);
+      answered.push(verb);
+      // Not in `given`: the engine's answer is the one it sent last, the model holds it.
+      if (!(verb in given)) continue;
+      const text = JSON.stringify(given[verb]);
+      if (unchanged(verb, text)) continue;
+      lastText.set(verb, text);
+      answers[verb] = given[verb];
+    }
+    // Nothing changed and no error to end: no dispatch at all.
+    if (Object.keys(answers).length > 0 || answered.some((verb) => getModel().queryErrors[verb] !== undefined)) dispatch({ type: 'round', answers, answered });
+    for (const verb of Object.keys(answers) as QueryVerb[]) lastApplied.set(verb, getModel().query[verb]);
+    failing.delete('round');
+    return ok;
+  };
+
   // Every verb of a round from one process, so the binary loads the session
   // once; the answers land together. A verb that failed keeps its previous
   // JSON and leaves the others standing. Resolves to whether a verb answered.
@@ -328,30 +402,13 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       }
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}: ${result.stderr.trim()}`);
       const round = JSON.parse(result.stdout) as { answers: QueryData; errors: Partial<Record<QueryVerb, string>> };
-      const answers: QueryData = {};
-      const answered: QueryVerb[] = [];
-      let ok = false;
-      for (const verb of verbs) {
-        if (!(verb in round.answers)) {
-          // Not when a newer answer (a `queryNow`) landed meanwhile.
-          if (seq >= (applied.get(verb) ?? 0)) failed(verb, round.errors[verb] ?? 'no answer');
-          continue;
-        }
-        ok = true;
-        failing.delete(verb);
-        if (seq < (applied.get(verb) ?? 0)) continue;
-        applied.set(verb, seq);
-        answered.push(verb);
-        const text = JSON.stringify(round.answers[verb]);
-        if (unchanged(verb, text)) continue;
-        lastText.set(verb, text);
-        answers[verb] = round.answers[verb];
-      }
-      // Nothing changed and no error to end: no dispatch at all.
-      if (Object.keys(answers).length > 0 || answered.some((verb) => getModel().queryErrors[verb] !== undefined)) dispatch({ type: 'round', answers, answered });
-      for (const verb of Object.keys(answers) as QueryVerb[]) lastApplied.set(verb, getModel().query[verb]);
-      failing.delete('round');
-      return ok;
+      return applyRound(
+        verbs.filter((verb) => verb in round.answers),
+        round.answers,
+        round.errors,
+        verbs.filter((verb) => !(verb in round.answers)),
+        seq,
+      );
     } catch (err) {
       // Not for a session that rotated or a poller stopped meanwhile.
       if (getModel().sessionId !== sessionId || generation !== gen) return false;
@@ -375,10 +432,14 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   // matches". So the id is read again here, at every round and turn. The
   // model is switched before the markers are written, so a failing write
   // costs one round, never the switch.
-  const sync = async (): Promise<boolean> => {
-    const id = await $.session.id();
+  const sync = async (known?: string): Promise<boolean> => {
+    const id = known ?? (await $.session.id());
     const before = getModel();
-    if (before.sessionId === id) return false;
+    if (before.sessionId === id) {
+      // The transcript path came after the engine started with the id.
+      if (engineMode() && link?.key() !== queryKey(id)) restartEngine(id);
+      return false;
+    }
     const rotated = before.sessionId !== null;
     if (rotated) {
       // Each verb's next failure is the new session's own, logged once
@@ -393,6 +454,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     // The old id's marker says the pane is not open there (`$.fs` cannot
     // delete): `cctop split` would otherwise refuse for 30 s more, and the
     // new id's marker says the module runs in this session.
+    // The engine follows the session: a fresh one for the new id.
+    if (engineMode()) restartEngine(id);
     if (rotated) await writeMarker($, { ...before, open: false });
     await writeMarker($, getModel());
     return rotated;
@@ -402,21 +465,17 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     await sync();
     const sessionId = getModel().sessionId;
     if (sessionId === null || getModel().binary !== 'present') return;
+    // A full round of an open that may have the engine starts it instead:
+    // its hello names the verbs.
+    if (only === undefined && engineWanted()) {
+      if (startEngine(sessionId)) return;
+    } else if (only === undefined) noteFeed();
     if (getModel().verbs === null) await readVerbs();
     // A stop (the pane closed) ends the round: no query after it, no tick,
     // no marker; the next start's first answers are the baseline.
     const gen = generation;
     const model = getModel();
-    const running = turnRunning(model);
-    const wanted = QUERY_VERBS.filter(
-      (verb) =>
-        isSupported(model, verb) &&
-        // A tick during a turn is the coach's: the slow verbs wait for its end.
-        !(running && IDLE_ONLY_VERBS.includes(verb)) &&
-        // The overview's charts are read only while body 1 shows them.
-        (!SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model)) &&
-        (only === undefined || only.includes(verb)),
-    );
+    const wanted = wantedVerbs(model, only);
     // A tick counts when a verb answered: a verb that failed is named on
     // its own, and the pane is stale only once none answers. The round is
     // timed: a slow one stretches the interval.
@@ -438,6 +497,132 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     poller.reschedule();
     await updateStale();
     await writeMarker($, getModel());
+  };
+
+  // ---- The engine (#76).
+  let link: EngineLink | null = null;
+  // The engine failed in this open: the pane polls until the next start.
+  let engineFailed: DownWhy | null = null;
+  // `$.process` has no `open` (before 2.1.337): never tried again.
+  let noOpen = false;
+  // The want last sent: one is sent only when it changed.
+  let lastWant: string | null = null;
+  // `queryNow` callers waiting for the engine's next round.
+  let roundWaiters: (() => void)[] = [];
+
+  const engineMode = (): boolean => link !== null && link.state() !== 'off';
+  const engineOff = (): boolean => $.engineOff?.() ?? false;
+  const engineWanted = (): boolean => $.child !== undefined && !noOpen && engineFailed === null && !engineOff();
+
+  const setFeed = (feed: Feed): void => {
+    const now = getModel().feed;
+    if (now.kind === feed.kind && (now.kind === 'engine' || (feed.kind === 'poll' && now.why === feed.why))) return;
+    dispatch({ type: 'feed', feed });
+  };
+  // Why a round is polled.
+  const noteFeed = (): void => {
+    if (engineFailed !== null) setFeed({ kind: 'poll', why: engineFailed });
+    else if (engineOff()) setFeed({ kind: 'poll', why: 'off' });
+    else setFeed({ kind: 'poll', why: 'no process.open' });
+  };
+
+  const want = (): Want => {
+    const model = getModel();
+    return {
+      verbs: wantedVerbs(model),
+      maxTurns: model.bodyColumns === null ? null : maxTurnsFor(model.bodyColumns),
+      busy: model.turn.state === 'busy',
+      shown: !isPaused,
+    };
+  };
+  // Sends the want when it changed; whether it did.
+  const sendWant = (): boolean => {
+    if (link === null || !engineMode()) return false;
+    const text = wantText(want());
+    if (text === lastWant) return false;
+    lastWant = text;
+    link.send(text);
+    return true;
+  };
+
+  const wakeWaiters = (): void => {
+    const waiters = roundWaiters;
+    roundWaiters = [];
+    for (const wake of waiters) wake();
+  };
+
+  const onMessage = (m: EngineMessage): void => {
+    void handle(m).catch((err: unknown) => $.ui.log(`cctop: engine answer failed: ${err instanceof Error ? err.message : String(err)}`));
+  };
+
+  const handle = async (m: EngineMessage): Promise<void> => {
+    if (!active) return;
+    if (m.kind === 'hello') {
+      dispatch({ type: 'verbs', verbs: QUERY_VERBS.filter((verb) => m.verbs.includes(verb)), isRoundSupported: true });
+      sendWant();
+      return;
+    }
+    asked += 1;
+    const seq = asked;
+    let ok = false;
+    if (m.kind === 'round') {
+      const failedVerbs = Object.keys(m.errors) as QueryVerb[];
+      applyRound(m.answered, m.answers, m.errors, failedVerbs, seq);
+      // A line from the engine is its tick: a beat says it is still there.
+      ok = true;
+      if (m.answered.length > 0 || failedVerbs.length > 0) dispatch({ type: 'round.timed', ms: m.ms });
+    } else {
+      failed('round', m.error);
+      const model = getModel();
+      for (const verb of wantedVerbs(model)) {
+        if (model.query[verb] === undefined) dispatch({ type: 'query.failed', verb, error: m.error });
+      }
+    }
+    wakeWaiters();
+    const now = await $.clock.now();
+    if (!active) return;
+    dispatch({ type: 'tick', at: now, ok });
+    poller.reschedule();
+    await updateStale();
+    await writeMarker($, getModel());
+  };
+
+  const onDown = (why: DownWhy, detail: string): void => {
+    engineFailed = why;
+    lastWant = null;
+    wakeWaiters();
+    if (!active) return;
+    $.ui.log(`cctop: engine unavailable (${why}: ${detail}), polling`);
+    setFeed({ kind: 'poll', why });
+    void writeMarker($, getModel()).catch(() => undefined);
+    poller.reschedule();
+    if (!isPaused) void poller.tick();
+  };
+
+  // Starts the engine for this open; false when `$.process` has no `open`.
+  const startEngine = (sessionId: string): boolean => {
+    const child = $.child;
+    if (child === undefined) return false;
+    link ??= createEngineLink(child, $.clock, (text) => $.ui.log(text), { message: onMessage, down: onDown });
+    try {
+      link.start(queryKey(sessionId));
+    } catch {
+      noOpen = true;
+      setFeed({ kind: 'poll', why: 'no process.open' });
+      return false;
+    }
+    lastWant = null;
+    setFeed({ kind: 'engine' });
+    sendWant();
+    return true;
+  };
+
+  // Another session or transcript: a fresh engine, whose first round is the baseline.
+  const restartEngine = (id: string): void => {
+    lastText.clear();
+    lastWant = null;
+    wakeWaiters();
+    if (!startEngine(id)) noteFeed();
   };
 
   const poller: Poller = {
@@ -467,8 +652,17 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       generation += 1;
       timer?.cancel();
       timer = null;
+      // Closing the pane stops the engine; the next open tries it afresh.
+      if (link !== null) void link.stop();
+      engineFailed = null;
+      lastWant = null;
+      wakeWaiters();
     },
     tick(verbs) {
+      if (engineMode()) {
+        link?.send(pollText(verbs ?? null, false));
+        return Promise.resolve();
+      }
       if (inflight !== null) return Promise.resolve();
       inflight = round(verbs)
         .catch((err: unknown) => $.ui.log(`cctop: poll failed: ${err instanceof Error ? err.message : String(err)}`))
@@ -484,10 +678,26 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     async queryNow(verb) {
       const model = getModel();
       if (!active || model.sessionId === null || model.binary !== 'present' || !isSupported(model, verb)) return;
+      if (engineMode()) {
+        // The engine answers a changed want at once; an unchanged one it already has.
+        if (!sendWant()) return;
+        await new Promise<void>((resolve) => {
+          const timeout = $.clock.after(QUERY_TIMEOUT_MS, () => resolve());
+          roundWaiters.push(() => {
+            timeout.cancel();
+            resolve();
+          });
+        });
+        return;
+      }
       await query(verb, model.sessionId);
     },
     pollNow() {
       if (!active || isPaused) return;
+      if (engineMode()) {
+        link?.send(pollText(null, false));
+        return;
+      }
       if (inflight !== null) followUp = true;
       else void poller.tick();
     },
@@ -497,6 +707,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       followUp = false;
       timer?.cancel();
       timer = null;
+      // Hidden: the engine computes nothing on its own, it answers polls.
+      sendWant();
     },
     resume() {
       if (!active || !isPaused) return;
@@ -506,6 +718,11 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         .now()
         .then((now) => {
           startedAt = now;
+          if (engineMode()) {
+            sendWant();
+            link?.send(pollText(null, false));
+            return;
+          }
           // A round in flight (the turn end's) is followed by a full one.
           poller.pollNow();
         })
@@ -514,6 +731,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     paused: () => isPaused,
     reschedule() {
       if (!active || isPaused) return;
+      // The engine's cadence follows the turn state too.
+      sendWant();
       const ms = pollInterval(getModel(), getModel().lastRoundMs);
       if (timer !== null && timerMs === ms) return;
       timer?.cancel();
@@ -521,11 +740,18 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       // Stale is judged beside the tick so a hung query still flips it.
       timer = $.clock.every(ms, () => {
         void updateStale().catch((err: unknown) => $.ui.log(`cctop: clock failed: ${err instanceof Error ? err.message : String(err)}`));
-        void poller.tick();
+        // The engine computes on its own: the timer only judges stale.
+        if (!engineMode()) void poller.tick();
       });
     },
     running: () => active,
     sync,
+    lease() {
+      if (engineMode()) link?.send(LEASE_TEXT);
+    },
+    fresh(verbs) {
+      if (engineMode()) link?.send(pollText(verbs, true));
+    },
   };
   return poller;
 }

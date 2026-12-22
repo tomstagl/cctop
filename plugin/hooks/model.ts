@@ -87,7 +87,15 @@ export type SessionFacts = {
 /** What `$.agent.limits()` said: how many agents run at once, how deep they nest, whether they may run in the background. */
 export type AgentLimits = { concurrent: number; depth: number; isBackgroundEnabled: boolean };
 
+/**
+ * Where the pane's figures come from (#76): one `cctop serve` process, or
+ * polling with `cctop query` and why. The marker carries it for `cctop pane status`.
+ */
+export type Feed = { kind: 'engine' } | { kind: 'poll'; why: 'off' | 'no process.open' | 'no serve' | 'no hello' | 'exited' };
+
 export type Model = {
+  /** Where the figures come from: the engine, or polling and why. */
+  feed: Feed;
   /** What the pane knows of picture-or-cells (charts.ts); null until `initCharts` has read the environment. */
   charts: ChartsInfo | null;
   /** The last `$.session.usage()` answer and when it was read. */
@@ -225,6 +233,8 @@ export type Action =
   // One poller tick ended; `ok` when a verb it called answered.
   | { type: 'tick'; at: number; ok: boolean }
   | { type: 'stale'; stale: boolean }
+  // Where the figures come from now: the engine, or polling and why.
+  | { type: 'feed'; feed: Feed }
   // The engine asked for the pane's tree: it is being drawn, here and this wide.
   | { type: 'render'; at: number; placement: Placement; bodyColumns: number; viewportColumns: number | null }
   | { type: 'visibility'; visibility: Visibility }
@@ -254,6 +264,7 @@ export function breakdownDue(model: Model, now: number): boolean {
 
 export function initialModel(): Model {
   return {
+    feed: { kind: 'poll', why: 'no process.open' },
     charts: null,
     usage: null,
     usageAt: null,
@@ -470,6 +481,8 @@ export function reduce(model: Model, action: Action): Model {
       return action.ok ? { ...model, queryAt: action.at } : model;
     case 'stale':
       return model.stale === action.stale ? model : { ...model, stale: action.stale };
+    case 'feed':
+      return JSON.stringify(model.feed) === JSON.stringify(action.feed) ? model : { ...model, feed: action.feed };
     case 'render':
       return {
         ...model,
@@ -522,6 +535,7 @@ export function reduce(model: Model, action: Action): Model {
  * key does not compile until it is labelled here; when unsure, `drawn`.
  */
 export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
+  feed: 'books',
   charts: 'drawn',
   usage: 'drawn',
   usageAt: 'books',

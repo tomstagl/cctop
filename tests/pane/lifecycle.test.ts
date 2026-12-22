@@ -234,6 +234,8 @@ function expectedMarker(rest: Record<string, unknown>): Record<string, unknown> 
     facts: { agentLimits: { concurrent: 20, depth: 3, isBackgroundEnabled: true } },
     // HOME only in the fake environment: no terminal named, the wasm compiled.
     charts: { mode: 'cells', why: 'unknown', wasm: 'ok' },
+    // No `$.process.open` in the fake: the pane polls (#76).
+    feed: { kind: 'poll', why: 'no process.open' },
     ...rest,
   };
 }
