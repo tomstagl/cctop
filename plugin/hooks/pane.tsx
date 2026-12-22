@@ -570,7 +570,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     // An engine that draws (#77) draws every chart: the pane waits for its
     // pictures at this width and cell rather than call the wasm, and keeps
     // what is on screen meanwhile.
-    const engineDrawing = model.feed.kind === 'engine' && model.engineDraws && columns <= 1024;
+    const engineDrawing = model.feed.kind === 'engine' && model.engineDraws && columns >= 1 && columns <= 1024;
     if (engineDrawing) {
       const want = modeOf(model) === 'image' ? cell : null;
       const f = model.drawnFor;

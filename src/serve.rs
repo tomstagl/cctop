@@ -100,6 +100,10 @@ pub fn parse_control(line: &str) -> Result<Control, String> {
         {
             return Err("want: cell out of 1..=64".into());
         }
+        // The width `query --columns` takes.
+        if want.columns.is_some_and(|c| !(1..=1024).contains(&c)) {
+            return Err("want: columns out of 1..=1024".into());
+        }
         return Ok(Control::Want(want));
     }
     if let Some(p) = o.get("poll") {
@@ -1081,6 +1085,8 @@ mod tests {
             );
             assert!(parse_control(&line).is_err(), "{cell} taken");
         }
+        let zero = r#"{"want":{"verbs":["overview"],"maxTurns":20,"busy":false,"shown":true,"columns":0}}"#;
+        assert!(parse_control(zero).is_err(), "0 columns taken");
         let line = r#"{"want":{"verbs":["overview"],"maxTurns":20,"busy":false,"shown":true,"columns":122,"cell":{"w":64,"h":1}}}"#;
         assert!(matches!(parse_control(line), Ok(Control::Want(_))));
     }

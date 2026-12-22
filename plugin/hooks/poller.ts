@@ -224,8 +224,8 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
 export function verbArgs(verb: QueryVerb, model: Model): string[] {
   if (verb !== 'overview' || model.bodyColumns === null) return [];
   const turns = ['--max-turns', String(maxTurnsFor(model.bodyColumns))];
-  // The binary takes 1 to 1024 columns; a wider body is drawn by the wasm.
-  return model.isColumnsSupported && model.bodyColumns <= 1024 ? [...turns, '--columns', String(model.bodyColumns)] : turns;
+  // The binary takes 1 to 1024 columns; any other body is drawn by the wasm.
+  return model.isColumnsSupported && model.bodyColumns >= 1 && model.bodyColumns <= 1024 ? [...turns, '--columns', String(model.bodyColumns)] : turns;
 }
 
 /** The picture-or-cells mode the overview's charts are drawn in now (cells before the decision). */
@@ -555,7 +555,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     // An engine that draws gets the width its charts are drawn at, and the cell for pictures (#77).
     const verbs = wantedVerbs(model);
     // Only the overview has charts: another view asks for no drawing (a width change there computes nothing).
-    const draws = model.engineDraws && verbs.includes('overview') && model.bodyColumns !== null && model.bodyColumns <= 1024;
+    const draws = model.engineDraws && verbs.includes('overview') && model.bodyColumns !== null && model.bodyColumns >= 1 && model.bodyColumns <= 1024;
     return {
       verbs,
       maxTurns: model.bodyColumns === null ? null : maxTurnsFor(model.bodyColumns),
