@@ -11,7 +11,7 @@ import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
 import { chartsRenderer, probeCharts, register } from '../../plugin/hooks/pane';
 import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
-import { overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
+import { maxTurnsFor, overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
 import { LEASE_TEXT, pollText, serveArgv } from '../../plugin/hooks/engine';
 
 const SURFACE = { columns: 160, bodyColumns: 72 };
@@ -493,6 +493,24 @@ test('an engine without draws: the wasm draws as before', async () => {
   await b.advance(1);
   await b.advance(1);
   assert.equal(chartsRenderer()?.renders, pictureJobs(overviewOf(bare)!, BODY).length);
+});
+
+test('polling pictures, a settled resize reads the overview again only for cells or new turns', async () => {
+  assert.equal(maxTurnsFor(BODY + 2), maxTurnsFor(BODY), 'the same turns fit');
+  const resized = async (env: Record<string, string>) => {
+    const b = chartsBoot(env, { children: null });
+    await b.open();
+    await b.advance(1000);
+    const asked = () => b.$.process.calls.filter((a) => a[2] === 'overview').length;
+    const before = asked();
+    b.surface.bodyColumns = BODY + 2;
+    await b.render();
+    await b.advance(400);
+    await b.advance(1000);
+    return asked() - before;
+  };
+  assert.equal(await resized({ TERM_PROGRAM: 'ghostty' }), 0, 'pictures: the wasm draws them, no process');
+  assert.equal(await resized({ TERM_PROGRAM: 'Apple_Terminal' }), 1, 'cells: drawn by cctop at the new width');
 });
 
 test('the engine exits: the poll fallback asks --columns and still calls no wasm in cell mode', async () => {

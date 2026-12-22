@@ -342,9 +342,10 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   // through many widths draws once. Meanwhile the site clips what is drawn.
   if (overviewShown(model) && model.bodyColumns !== before.bodyColumns) {
     // The read, like the pictures, a timer away: nothing is spawned from the render hook.
-    // A binary that draws the charts at the pane's width (#77) draws them again for this one.
-    // An engine that draws is told the width (the want carries it) and answers with the pictures.
-    const draws = model.isColumnsSupported || (model.feed.kind === 'engine' && model.engineDraws);
+    // A binary that draws the charts at the pane's width (#77) draws its cells again for this one
+    // (polled pictures are the wasm's: no process for them). An engine that draws is told the width
+    // (the want carries it) and answers with the pictures.
+    const draws = (model.feed.kind === 'engine' && model.engineDraws) || (model.isColumnsSupported && modeOf(model) === 'cells');
     if (before.bodyColumns === null || draws || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns)) chartsQuery = true;
     if (before.bodyColumns === null) scheduleCharts($);
     else settleResize($);
