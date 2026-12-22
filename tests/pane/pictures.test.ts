@@ -138,3 +138,87 @@ test('a new cell size redraws every picture once', async () => {
   await answer($, advance, nudged(1));
   assert.equal(wasm.renders, before + jobs.length, 'the same cell and answer: nothing drawn again');
 });
+
+// -- one send per picture per change -------------------------------------------
+
+/** A body where fixture B with as many turns as it keeps has more charts than the budget holds: some pictures, some cells. */
+const CROWDED = 204;
+const crowded = (i = 0): RawOverview => {
+  const o = nudged(i);
+  for (const c of o.charts) if (['cost_per_turn', 'cache', 'tool_calls'].includes(c.id)) c.spec.x.to = c.spec.x.from + maxTurnsFor(CROWDED) - 1;
+  return o;
+};
+
+/**
+ * What leaves the pane, per key: each blit, and each Image or Raster of a
+ * rendered tree whose source differs from what its key last carried (by a
+ * blit or by a tree). `step()` takes the blits since the last step, then
+ * renders once.
+ */
+function sends($: FakeEngine, render: () => Promise<RenderElement | undefined>) {
+  const carried = new Map<string, string>();
+  let seen = $.ui.blits.length;
+  const sourceOf = (n: Node): string => (n.type === 'Image' ? (n.props?.source as { png: string }).png : String(n.props?.cells));
+  return async (): Promise<{ counts: Map<string, number>; tree: RenderElement | undefined }> => {
+    const counts = new Map<string, number>();
+    const add = (key: string, source: string) => {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      carried.set(key, source);
+    };
+    for (const b of $.ui.blits.slice(seen) as { key: string; source?: { png: string }; cells?: string }[]) add(b.key, b.source?.png ?? String(b.cells));
+    seen = $.ui.blits.length;
+    const tree = await render();
+    for (const n of [...all(tree, 'Image'), ...all(tree, 'Raster')]) {
+      const source = sourceOf(n);
+      if (carried.get(String(n.props?.key)) !== source) add(String(n.props?.key), source);
+    }
+    return { counts, tree };
+  };
+}
+
+test('one data change: every changed picture leaves the pane once, by blit or by tree, never both', async () => {
+  const { $, advance, render } = await bootPane({ columns: CROWDED, overview: crowded() });
+  const step = sends($, render);
+  const { tree } = await step();
+  assert.ok(all(tree, 'Image').length > 0 && all(tree, 'Raster').length > 0, 'some of each');
+  for (let i = 1; i <= 5; i++) {
+    await answer($, advance, crowded(i), CROWDED);
+    await advance(300);
+    const { counts } = await step();
+    for (const [key, n] of counts) assert.ok(n <= 1, `update ${i}: ${key} sent ${n} times`);
+    for (const id of ['cost_per_turn', 'spend']) assert.equal(counts.get(`chart-${id}`), 1, `update ${i}: ${id} sent once`);
+  }
+});
+
+test('a change that resizes one chart and moves another: one render carries both, no blit', async () => {
+  const { $, advance, render } = await bootPane();
+  const step = sends($, render);
+  await step();
+  const o = nudged(3, ['cost_per_turn']);
+  const heat = o.charts.find((c) => c.id === 'tool_calls')!;
+  heat.spec.series = [...heat.spec.series, ...heat.spec.series];
+  const blits = $.ui.blits.length;
+  await answer($, advance, o);
+  const asked = $.ui.invalidates['ui.render'] ?? 0;
+  await advance(300);
+  assert.equal($.ui.blits.length, blits, 'nothing blitted');
+  assert.equal(($.ui.invalidates['ui.render'] ?? 0) - asked, 1, 'the pictures ask for one render');
+  const { counts } = await step();
+  assert.equal(counts.get('chart-cost_per_turn'), 1);
+  assert.equal(counts.get('chart-tool_calls'), 1);
+  for (const [key, n] of counts) assert.equal(n, 1, key);
+});
+
+test('a blit-only change: the next tree carries exactly what was blitted', async () => {
+  const { $, advance, render } = await bootPane();
+  await render();
+  const blits = $.ui.blits.length;
+  await answer($, advance, nudged(2));
+  const sent = $.ui.blits.slice(blits) as { key: string; source?: { png: string } }[];
+  assert.ok(sent.length > 0, 'the moved charts were blitted');
+  const tree = await render();
+  for (const b of sent) {
+    const n = all(tree, 'Image').find((x) => x.props?.key === b.key);
+    assert.equal((n?.props?.source as { png: string } | undefined)?.png, b.source?.png, b.key);
+  }
+});

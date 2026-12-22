@@ -499,10 +499,11 @@ function scheduleCharts($: EngineInterface): void {
 }
 
 // Draws the overview's pictures that changed (spec §5.4): one wasm call per
-// picture whose spec, size or mode moved since it was last drawn; a picture
-// mounted at the same kind and size is swapped in place with `$.ui.blit`,
-// anything else (a first draw, a new size, a refused blit) asks for one
-// redraw. Pictures no longer drawn are dropped. `imagePlan` keeps the tree
+// picture whose spec, size, mode or cell moved since it was last drawn. When
+// every changed picture is mounted at the same kind and size, each is
+// swapped in place with `$.ui.blit`; anything else (a first draw, a new
+// size, a refused blit) asks for one redraw, which carries every changed
+// picture, none of them blitted. Pictures no longer drawn are dropped. `imagePlan` keeps the tree
 // under what Claude Code takes: the charts past it are cells. Every picture is
 // set before the first `await`, so a render never mixes two plans.
 async function refreshCharts($: EngineInterface): Promise<void> {
@@ -523,7 +524,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
     let redraw = false;
-    const blits: Promise<void>[] = [];
+    const changed: { key: string; picture: Picture }[] = [];
     // The query's cells are drawn only until the wasm is there: its arrival is a change too.
     const source = chartRenderer === null ? 'query' : 'wasm';
     for (const job of jobs) {
@@ -538,16 +539,22 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       }
       pictures.set(job.key, { key, picture });
       const shown = mounted.get(job.key);
-      if (shown === undefined || shown.kind !== picture.kind || shown.cols !== picture.cols || shown.rows !== picture.rows) {
-        redraw = true;
-        continue;
-      }
-      blits.push(blitPicture($, job.key, picture).then((ok) => {
-        if (ok) mounted.set(job.key, picture);
-        else redraw = true;
-      }));
+      if (shown === undefined || shown.kind !== picture.kind || shown.cols !== picture.cols || shown.rows !== picture.rows) redraw = true;
+      changed.push({ key: job.key, picture });
     }
-    await Promise.all(blits);
+    // One send per picture per change (#74): when one of them needs the
+    // redraw, that one render carries them all and nothing is blitted, which
+    // would send a picture twice. Otherwise each is swapped in place.
+    if (!redraw) {
+      await Promise.all(
+        changed.map(({ key, picture }) =>
+          blitPicture($, key, picture).then((ok) => {
+            if (ok) mounted.set(key, picture);
+            else redraw = true;
+          }),
+        ),
+      );
+    }
     if (redraw && model.open) await requestRender($);
   } finally {
     chartsBusy = false;
