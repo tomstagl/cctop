@@ -1368,7 +1368,7 @@ function pollerEngine($: EngineInterface): PollerEngine {
     process: { run: (argv, init) => $.process.run(argv, init) },
     session: { id: () => $.session.id() },
     fs: { write: (path, text) => $.fs.write(path, text) },
-    ui: { log: (text) => $.ui.log(text) },
+    ui: { log: (text, options) => $.ui.log(text, options) },
     home: () => $.env.get('HOME'),
   };
 }

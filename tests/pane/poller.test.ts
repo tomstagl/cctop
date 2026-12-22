@@ -1042,7 +1042,20 @@ test('stale waits three intervals once the interval is stretched', async () => {
 function bootEngine(process: Record<string, ProcessScript> = roundScripts(), children: (argv: string[]) => 'accept' | Error = () => 'accept') {
   const $ = fakeEngine({ now: T0, process, env: { HOME: '/home/user' }, children });
   let off = false;
-  const engine: PollerEngine = { ...$, home: () => $.env.get('HOME'), child: $.process as unknown as Children, engineOff: () => off };
+  // Where each log line went: the transcript (the default) or the debug log.
+  const sinks: string[] = [];
+  const engine: PollerEngine = {
+    ...$,
+    ui: {
+      log: (text, options) => {
+        $.ui.log(text);
+        sinks.push(`${options?.to ?? 'transcript'}: ${text}`);
+      },
+    },
+    home: () => $.env.get('HOME'),
+    child: $.process as unknown as Children,
+    engineOff: () => off,
+  };
   let model: Model = reduce(initialModel(), { type: 'binary', binary: 'present' });
   let queryChanges = 0;
   const poller = createPoller(
@@ -1074,6 +1087,7 @@ function bootEngine(process: Record<string, ProcessScript> = roundScripts(), chi
     advance,
     child,
     queryChanges: () => queryChanges,
+    sinks,
     setOff: (v: boolean) => {
       off = v;
     },
@@ -1139,7 +1153,7 @@ test('an unchanged engine round causes no dispatch beyond the tick', async () =>
 });
 
 test('the engine going down falls back to polling at once', async () => {
-  const { $, poller, child, model } = bootEngine();
+  const { $, poller, child, model, sinks } = bootEngine();
   poller.start();
   await settle();
   child().out(ENGINE_HELLO + engineRound(1));
@@ -1150,6 +1164,7 @@ test('the engine going down falls back to polling at once', async () => {
   assert.deepEqual(queries($), [roundKey(POLLED).split(' ')], 'one polled round, at once');
   assert.deepEqual(model().feed, { kind: 'poll', why: 'exited' });
   assert.equal($.ui.logs.filter((l) => l.includes('engine unavailable (exited')).length, 1, $.ui.logs.join('\n'));
+  assert.deepEqual(sinks.filter((l) => l.includes('engine unavailable')).map((l) => l.split(':')[0]), ['debug'], 'not in the transcript');
   // The next round is polled again at the cadence, and no second engine starts within this open.
   $.clock.tick(10_000);
   await settle();

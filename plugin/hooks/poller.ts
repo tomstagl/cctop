@@ -592,7 +592,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     lastWant = null;
     wakeWaiters();
     if (!active) return;
-    $.ui.log(`cctop: engine unavailable (${why}: ${detail}), polling`);
+    // The debug log: an older cctop is no news for the transcript.
+    $.ui.log(`cctop: engine unavailable (${why}: ${detail}), polling`, { to: 'debug' });
     setFeed({ kind: 'poll', why });
     void writeMarker($, getModel()).catch(() => undefined);
     poller.reschedule();
@@ -604,7 +605,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   const startEngine = (sessionId: string): boolean => {
     const child = $.child;
     if (child === undefined) return false;
-    link ??= createEngineLink(child, $.clock, (text) => $.ui.log(text), { message: onMessage, down: onDown });
+    link ??= createEngineLink(child, $.clock, (text) => $.ui.log(text, { to: 'debug' }), { message: onMessage, down: onDown });
     try {
       link.start(queryKey(sessionId));
     } catch {
