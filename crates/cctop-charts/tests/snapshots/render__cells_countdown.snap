@@ -7,4 +7,7 @@ expression: "cells_text(&cells, f.cols)"
 fg
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
+bg
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaa.
+
 a #77cc77

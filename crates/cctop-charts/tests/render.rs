@@ -336,13 +336,27 @@ fn a_band_that_ends_inside_a_cell_shows_the_area_behind_it() {
     let cells = render_cells(&s, 4, 8, &t);
     let at = |row: usize| cells[row * 4];
     let cell = |ch, fg, bg| Cell { ch, fg, bg };
-    assert_eq!(at(7), cell('█', Some(t.s0), None));
+    assert_eq!(at(7), cell('█', Some(t.s0), Some(t.s0)));
     assert_eq!(at(6), cell('▄', Some(t.s0), Some(t.accent)));
-    assert_eq!(at(5), cell('█', Some(t.accent), None));
+    assert_eq!(at(5), cell('█', Some(t.accent), Some(t.accent)));
     // Where the area does not fill the cell, nothing is behind the band.
     s.series[0] = series(Role::Accent, vec![point(0.0, 1.75), point(4.0, 1.75)]);
     let cells = render_cells(&s, 4, 8, &t);
     assert_eq!(cells[6 * 4], cell('▄', Some(t.s0), None));
+}
+
+/// Not every font draws `█` to the edges of its cell (a line spacing over 1
+/// never does): with the background in the same colour no seam shows.
+#[test]
+fn a_full_cell_is_painted_to_its_edges() {
+    let mut full = 0;
+    for f in every() {
+        for c in render_cells(&f.spec, f.cols, f.rows, &Theme::DARK) {
+            assert!(c.ch != '█' || c.bg == c.fg, "{}: {c:?}", f.name);
+            full += (c.ch == '█') as usize;
+        }
+    }
+    assert!(full > 100, "{full}");
 }
 
 /// A composition with one segment per part, the last two free and held back.

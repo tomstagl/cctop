@@ -39,9 +39,12 @@ impl Grid {
         }
     }
 
-    /// Replaces one cell; off the grid is a no-op.
+    /// Replaces one cell; off the grid is a no-op. A full one gets its colour
+    /// as the background too: a font whose `█` does not reach the cell's
+    /// edges then leaves no seam.
     pub fn put(&mut self, x: usize, row: usize, ch: char, fg: Rgb, bg: Option<Rgb>) {
         if x < self.cols && row < self.rows {
+            let bg = if ch == RISE[8] { Some(fg) } else { bg };
             self.cells[row * self.cols + x] = Cell {
                 ch,
                 fg: Some(fg),

@@ -7,6 +7,9 @@ expression: "cells_text(&cells, f.cols)"
 fg
 aaabbccccccccccccccccccccccccccccccccccccccdddddddddddddddddddddddddddddddddddddddddddddddddddddddddeee
 
+bg
+aa...ccccccccccccccccccccccccccccccccccccc.............................................................
+
 a #77aacc
 b #aa77ee
 c #44cccc
