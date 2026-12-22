@@ -1237,51 +1237,82 @@ impl LineSource for crate::tail::Tailer {
     }
 }
 
+/// Where the loop's input comes from: the terminal, or a script in tests.
+pub trait Input {
+    /// The next event, waiting at most `wait`; None when none came.
+    fn next(&mut self, wait: Duration) -> std::io::Result<Option<Event>>;
+}
+
+/// The terminal's keys and resizes.
+pub struct CrosstermInput;
+
+impl Input for CrosstermInput {
+    fn next(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
+        if event::poll(wait)? {
+            return Ok(Some(event::read()?));
+        }
+        Ok(None)
+    }
+}
+
 /// Run the interactive loop until the user quits.
 pub fn run_tui(mut app: App) -> std::io::Result<()> {
     let _guard = TerminalGuard::enter()?;
-    let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
+    let backend = crate::ui::quiet::QuietBackend::new(std::io::stdout());
     let mut term = Terminal::new(backend)?;
     term.clear()?;
-    let mut last_render = Instant::now() - Duration::from_secs(1);
-    let mut dirty = true;
+    run_loop(&mut app, &mut term, &mut CrosstermInput)?;
+    app.release_advisor();
+    Ok(())
+}
+
+/// The loop (#75): transcript lines at every wake, the collectors every
+/// redraw interval whether or not anything is drawn, and a draw only when
+/// something shown may have changed (data, the clock's frame key, a key or
+/// a resize), at most once per interval except for keys. An unchanged
+/// frame writes nothing (`QuietBackend`).
+pub fn run_loop<W: Write, I: Input>(
+    app: &mut App,
+    term: &mut Terminal<crate::ui::quiet::QuietBackend<W>>,
+    input: &mut I,
+) -> std::io::Result<()> {
+    let start = Instant::now();
+    let mut pacer = crate::pacer::Pacer::new(Duration::from_millis(app.refresh_ms));
+    let mut shown: Option<FrameKey> = None;
     while !app.quit {
-        let tick = Duration::from_millis(app.refresh_ms);
+        let now = start.elapsed();
+        pacer.set_refresh(Duration::from_millis(app.refresh_ms));
         // Data first.
-        dirty |= app.pull_lines();
-        if dirty {
+        let mut changed = app.pull_lines();
+        if pacer.collect_due(now) {
+            changed |= app.collect();
+            pacer.collected(now);
+        } else if changed {
             app.state.set_clock(now_ms());
-            let _ = app.evaluate_alerts();
-        }
-        // Then input, waiting at most until the next render is due.
-        let wait = tick
-            .saturating_sub(last_render.elapsed())
-            .max(Duration::from_millis(10));
-        if event::poll(wait)? {
-            match event::read()? {
-                Event::Key(k) if k.kind != event::KeyEventKind::Release => {
-                    app.handle_key(k);
-                    dirty = true;
-                }
-                Event::Resize(_, _) => dirty = true,
-                _ => {}
-            }
+            changed |= app.evaluate_alerts();
         }
         if let Some((session, toast)) = app.take_switch() {
             app.switch_to(&session, toast);
-            dirty = true;
+            changed = true;
         }
-        // Clock-driven values (elapsed, toasts) change every tick.
-        if dirty || last_render.elapsed() >= tick {
-            app.state.set_clock(now_ms());
-            let _ = app.hot_reload_theme();
-            app.tick();
+        if changed || shown.as_ref() != Some(&app.frame_key()) {
+            pacer.change();
+        }
+        if pacer.draw_due(now) {
             term.draw(|f| app.draw(f))?;
-            last_render = Instant::now();
-            dirty = false;
+            shown = Some(app.frame_key());
+            pacer.drew(now);
+        }
+        // Then input, waiting at most until the next thing is due.
+        match input.next(pacer.wait(start.elapsed()))? {
+            Some(Event::Key(k)) if k.kind != event::KeyEventKind::Release => {
+                app.handle_key(k);
+                pacer.force();
+            }
+            Some(Event::Resize(_, _)) => pacer.force(),
+            _ => {}
         }
     }
-    app.release_advisor();
     Ok(())
 }
 
@@ -1784,6 +1815,159 @@ mod tests {
         let key = a.frame_key();
         a.state.set_clock(now + 600_000);
         assert_eq!(a.frame_key(), key);
+    }
+
+    /// A writer that keeps the bytes and, at each flush that sent any,
+    /// when that frame went out.
+    #[derive(Default)]
+    struct Frames {
+        bytes: Vec<u8>,
+        unflushed: usize,
+        at: Vec<Instant>,
+    }
+    impl Write for Frames {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.bytes.extend_from_slice(buf);
+            self.unflushed += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.unflushed > 0 {
+                self.at.push(Instant::now());
+                self.unflushed = 0;
+            }
+            Ok(())
+        }
+    }
+
+    fn loop_term() -> Terminal<crate::ui::quiet::QuietBackend<Frames>> {
+        Terminal::with_options(
+            crate::ui::quiet::QuietBackend::new(Frames::default()),
+            ratatui::TerminalOptions {
+                viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+            },
+        )
+        .unwrap()
+    }
+
+    /// Input from a script: each event at its offset, then `q` once the
+    /// script's time is up. It sleeps the loop's wait in real time.
+    struct Script {
+        start: Instant,
+        until: Duration,
+        events: std::collections::VecDeque<(Duration, Event)>,
+        delivered: Vec<Instant>,
+    }
+    impl Script {
+        fn new(until: Duration, events: Vec<(Duration, Event)>) -> Script {
+            Script {
+                start: Instant::now(),
+                until,
+                events: events.into(),
+                delivered: Vec::new(),
+            }
+        }
+    }
+    impl Input for Script {
+        fn next(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
+            let now = self.start.elapsed();
+            let due = self.events.front().map_or(self.until, |(t, _)| *t);
+            std::thread::sleep(wait.min(due.saturating_sub(now)));
+            let now = self.start.elapsed();
+            if self.events.front().is_some_and(|(t, _)| *t <= now) {
+                self.delivered.push(Instant::now());
+                return Ok(self.events.pop_front().map(|(_, e)| e));
+            }
+            if self.events.is_empty() && now >= self.until {
+                return Ok(Some(Event::Key(key('q'))));
+            }
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn collectors_run_while_nothing_is_drawn() {
+        use std::{cell::Cell, rc::Rc};
+        let mut a = app();
+        let runs = Rc::new(Cell::new(0));
+        a.tick_hooks
+            .push(counting(&runs, &Rc::new(Cell::new(false))));
+        a.refresh_ms = 250;
+        let mut term = loop_term();
+        run_loop(
+            &mut a,
+            &mut term,
+            &mut Script::new(Duration::from_secs(3), vec![]),
+        )
+        .unwrap();
+        assert!((10..=13).contains(&runs.get()), "{} collects", runs.get());
+        let frames = &term.backend().writer().at;
+        assert_eq!(frames.len(), 1, "only the first frame was sent");
+    }
+
+    /// One line on the source's 20th drain, nothing before or after.
+    struct Late(usize);
+    impl LineSource for Late {
+        fn drain(&mut self) -> Vec<Line> {
+            self.0 += 1;
+            if self.0 != 20 {
+                return Vec::new();
+            }
+            vec![Line::parse(r#"{"type":"custom-title","customTitle":"t"}"#).unwrap()]
+        }
+    }
+
+    #[test]
+    fn a_line_is_drawn_on_the_next_pass() {
+        let mut a = App::new(
+            app().panels,
+            Box::new(|_l, s: &mut State| s.set_toast("line")),
+        );
+        a.sources.push(Box::new(Late(0)));
+        let mut term = loop_term();
+        run_loop(
+            &mut a,
+            &mut term,
+            &mut Script::new(Duration::from_secs(2), vec![]),
+        )
+        .unwrap();
+        let w = term.backend().writer();
+        assert_eq!(w.at.len(), 2, "the first frame, then the line's");
+        let bytes = String::from_utf8_lossy(&w.bytes);
+        assert!(bytes.contains("line"), "{bytes}");
+    }
+
+    #[test]
+    fn a_key_draws_at_once() {
+        let mut a = app();
+        let mut term = loop_term();
+        let keys = vec![
+            (Duration::from_millis(1000), Event::Key(key('?'))),
+            (Duration::from_millis(1500), Event::Key(key('?'))),
+        ];
+        let mut script = Script::new(Duration::from_secs(2), keys);
+        run_loop(&mut a, &mut term, &mut script).unwrap();
+        let frames = &term.backend().writer().at;
+        assert_eq!(frames.len(), 3, "the first frame, then one per key");
+        for (key_at, frame_at) in script.delivered.iter().zip(&frames[1..]) {
+            let lag = frame_at.duration_since(*key_at);
+            assert!(lag < Duration::from_millis(20), "{lag:?}");
+        }
+    }
+
+    #[test]
+    fn an_idle_ended_session_writes_nothing() {
+        let mut a = attached("fixtures/session-a.jsonl", false);
+        let mut term = loop_term();
+        run_loop(
+            &mut a,
+            &mut term,
+            &mut Script::new(Duration::from_secs(2), vec![]),
+        )
+        .unwrap();
+        let w = term.backend().writer();
+        assert!(w.bytes.len() > 1_000);
+        assert_eq!(w.at.len(), 1, "only the first frame was sent");
     }
 
     #[test]
