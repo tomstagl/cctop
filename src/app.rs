@@ -1287,7 +1287,8 @@ pub fn run_loop<W: Write, I: Input>(
         if pacer.collect_due(now) {
             changed |= app.collect();
             pacer.collected(now);
-        } else if changed {
+        } else if changed || pacer.is_forced() {
+            // A key's frame reads the clock of the key.
             app.state.set_clock(now_ms());
             changed |= app.evaluate_alerts();
         }
@@ -1993,6 +1994,22 @@ mod tests {
             let lag = frame_at.duration_since(*key_at);
             assert!(lag < Duration::from_millis(20), "{lag:?}");
         }
+    }
+
+    /// Review of #75, 1: a key's frame reads the clock of the key, not of
+    /// the last collect (up to the 2 s interval old).
+    #[test]
+    fn a_key_frame_reads_the_clock_of_the_key() {
+        let mut a = app();
+        a.refresh_ms = 2000;
+        let mut term = loop_term();
+        let started = now_ms();
+        let keys = vec![(Duration::from_millis(1000), Event::Key(key('?')))];
+        let mut script = Script::new(Duration::from_millis(1500), keys);
+        run_loop(&mut a, &mut term, &mut script).unwrap();
+        assert_eq!(term.backend().writer().at.len(), 2);
+        let read = a.state.now_ms - started;
+        assert!(read >= 900, "the key's frame read the clock {read} ms in");
     }
 
     #[test]

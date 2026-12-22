@@ -59,6 +59,11 @@ impl Pacer {
         self.forced = true;
     }
 
+    /// A key or a resize is owed a frame.
+    pub fn is_forced(&self) -> bool {
+        self.forced
+    }
+
     pub fn draw_due(&self, now: Duration) -> bool {
         self.forced || self.pending && self.next_draw().is_none_or(|t| now >= t)
     }
