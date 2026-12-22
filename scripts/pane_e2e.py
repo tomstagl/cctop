@@ -18,7 +18,7 @@
     scripts/pane_e2e.py redraw --charts cells       # Claude Code's CPU per full redraw of the overview (resizes, minus Tools' own)
     scripts/pane_e2e.py redraw --charts image --feed poll --n 6   # the same for pictures, polling
     options (memory): --polls N (fresh polls, 30), --seconds N (shown and idle, 60), --rounds N (`query round` runs, 6)
-    options: --tree DIR (another checkout), --bin FILE (another binary), --jobs N (panes at once, check),
+    options: --tree DIR (another checkout), --bin FILE (another binary), --jobs N (panes at once, check, 2),
              --env K=V (into Claude Code's environment; repeatable), --feed engine|poll (check: the marker must say so)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`);
@@ -1404,7 +1404,7 @@ def main():
     p.add_argument("--charts", choices=["auto", "cells", "image"], default="cells")
     p.add_argument("--seconds", type=int, help="default 80; memory: 60")
     p.add_argument("--preset", choices=sorted(PICTURE_PRESETS), default="kitty")
-    p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--jobs", type=int, default=2)
     p.add_argument("--env", action="append", default=[], help="K=V into Claude Code's environment (check)")
     p.add_argument("--feed", choices=["engine", "poll"])
     p.add_argument("--append", help="engine: the file whose lines are appended (default fixture A)")
