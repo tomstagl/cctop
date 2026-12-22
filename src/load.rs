@@ -260,6 +260,11 @@ impl Session {
         true
     }
 
+    /// The transcript it reads.
+    pub fn transcript(&self) -> &Path {
+        &self.transcript
+    }
+
     /// The state now, with everything read so far kept.
     pub fn state(&mut self) -> State {
         let told = self.told.clone();
@@ -378,6 +383,11 @@ impl Kept {
             .0
             .get_or_insert_with(|| Session::open(&transcript, info, usize::MAX));
         Ok(session.state())
+    }
+
+    /// The transcript the kept session reads, once one was opened.
+    pub fn transcript(&self) -> Option<&Path> {
+        self.0.as_ref().map(Session::transcript)
     }
 }
 
@@ -531,6 +541,19 @@ pub(crate) mod tests {
         /// (each test runs on its own).
         pub(crate) static LOADS: std::cell::RefCell<Vec<PathBuf>> =
             const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    #[test]
+    fn kept_names_its_transcript() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-b.jsonl");
+        let target = Target {
+            session: Some(path.to_string_lossy().into_owned()),
+            ..Target::default()
+        };
+        let mut kept = Kept::default();
+        assert_eq!(kept.transcript(), None);
+        kept.state(&target).unwrap();
+        assert_eq!(kept.transcript(), Some(path.as_path()));
     }
 
     #[test]

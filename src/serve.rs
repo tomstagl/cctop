@@ -4,9 +4,13 @@
 //! what `cctop query <verb>` prints at the same moment: both go through
 //! [`crate::query::answer_round`]. The protocol is in `docs/serve.md`.
 
+use std::collections::HashMap;
+use std::path::Path;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{json, Map, Value};
+
+pub use crate::load::Target;
 
 /// How often the loop looks at the transcript and its parent.
 pub const WATCH_MS: u64 = 250;
@@ -201,13 +205,211 @@ impl Schedule {
     }
 }
 
+/// What one computation has to say: the answers that changed since they were
+/// last sent, every verb's error, and which verbs answered.
+#[derive(Debug, Clone, Default)]
+pub struct Round {
+    pub answers: Map<String, Value>,
+    pub errors: Map<String, Value>,
+    pub answered: Vec<String>,
+    /// An error appeared or went away since the last round of these verbs.
+    errors_moved: bool,
+}
+
+impl Round {
+    /// Whether the pane has anything to learn from it.
+    pub fn is_news(&self) -> bool {
+        !self.answers.is_empty() || self.errors_moved
+    }
+
+    pub fn to_message(&self, seq: u64, ms: u64) -> Value {
+        json!({
+            "kind": "round",
+            "seq": seq,
+            "ms": ms,
+            "answers": self.answers,
+            "errors": self.errors,
+            "answered": self.answered,
+        })
+    }
+}
+
+/// One kept session and what was last sent for each verb.
+pub struct Answers {
+    kept: crate::load::Kept,
+    target: Target,
+    /// Each verb's answer as last sent, compact.
+    sent: HashMap<String, String>,
+    /// Each verb's error as last seen.
+    errors: HashMap<String, Value>,
+}
+
+impl Answers {
+    pub fn new(target: Target) -> Answers {
+        Answers {
+            kept: Default::default(),
+            target,
+            sent: HashMap::new(),
+            errors: HashMap::new(),
+        }
+    }
+
+    /// The state now and every verb in `verbs`, as `cctop query round` answers
+    /// them; only answers whose compact text differs from the last one sent
+    /// for that verb go in `answers`. `Err` when the session cannot be
+    /// loaded; a panic in the load is caught and is an `Err` too.
+    pub fn round(&mut self, verbs: &[String], max_turns: usize) -> Result<Round, String> {
+        let (kept, target) = (&mut self.kept, &self.target);
+        let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut state = kept.state(target).map_err(|e| e.to_string())?;
+            crate::query::take_advice(&mut state);
+            Ok::<_, String>(crate::query::answer_round(&mut state, verbs, max_turns))
+        }));
+        let value = match loaded {
+            Ok(v) => v?,
+            Err(_) => {
+                // What was read may be half applied: start over next time.
+                self.kept = Default::default();
+                return Err("the session's load panicked".into());
+            }
+        };
+        let mut round = Round::default();
+        let answers = value["answers"].as_object().cloned().unwrap_or_default();
+        let errors = value["errors"].as_object().cloned().unwrap_or_default();
+        for verb in verbs {
+            if let Some(answer) = answers.get(verb) {
+                round.answered.push(verb.clone());
+                let text = answer.to_string();
+                if self.sent.get(verb) != Some(&text) {
+                    self.sent.insert(verb.clone(), text);
+                    round.answers.insert(verb.clone(), answer.clone());
+                }
+            }
+            let error = errors.get(verb);
+            if error.is_some() {
+                // Sent in full once it answers again.
+                self.sent.remove(verb);
+            }
+            if error != self.errors.get(verb) {
+                round.errors_moved = true;
+                match error {
+                    Some(e) => self.errors.insert(verb.clone(), e.clone()),
+                    None => self.errors.remove(verb),
+                };
+            }
+        }
+        round.errors = errors;
+        Ok(round)
+    }
+
+    /// Forget what was sent for `verbs` (all when `None`): they come in full
+    /// next time.
+    pub fn forget(&mut self, verbs: Option<&[String]>) {
+        match verbs {
+            None => self.sent.clear(),
+            Some(verbs) => {
+                for v in verbs {
+                    self.sent.remove(v);
+                }
+            }
+        }
+    }
+
+    /// Verbs no longer wanted are forgotten, so wanting them again sends them.
+    pub fn keep_only(&mut self, verbs: &[String]) {
+        self.sent.retain(|v, _| verbs.contains(v));
+    }
+
+    pub fn transcript(&self) -> Option<&Path> {
+        self.kept.transcript()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn s(secs: f64) -> Duration {
         Duration::from_secs_f64(secs)
+    }
+
+    fn fixture(name: &str) -> Answers {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        Answers::new(Target {
+            session: Some(path.to_string_lossy().into_owned()),
+            ..Target::default()
+        })
+    }
+
+    fn all() -> Vec<String> {
+        crate::query::VERBS.iter().map(|v| v.to_string()).collect()
+    }
+
+    fn keys(r: &Round) -> Vec<&str> {
+        r.answers.keys().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn the_first_round_sends_every_verb_and_the_next_none() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        let r = a.round(&all(), 50).unwrap();
+        assert_eq!(r.answers.len(), 14, "{:?}", r.errors);
+        assert_eq!(r.answered.len(), 14);
+        assert!(r.is_news());
+        let r = a.round(&all(), 50).unwrap();
+        assert!(r.answers.is_empty(), "{:?}", keys(&r));
+        assert_eq!(r.answered.len(), 14);
+        assert!(!r.is_news());
+        let m = r.to_message(7, 12);
+        assert_eq!(m["kind"], "round");
+        assert_eq!(m["seq"], 7);
+        assert_eq!(m["ms"], 12);
+        assert_eq!(m["answered"].as_array().unwrap().len(), 14);
+    }
+
+    #[test]
+    fn a_new_max_turns_sends_the_overview_alone() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        a.round(&all(), 50).unwrap();
+        // Fixture B has more than three turns.
+        let r = a.round(&all(), 3).unwrap();
+        assert_eq!(keys(&r), ["overview"]);
+    }
+
+    #[test]
+    fn forget_and_keep_only_resend() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        a.round(&all(), 50).unwrap();
+        a.forget(Some(&["coach".to_string()]));
+        assert_eq!(keys(&a.round(&all(), 50).unwrap()), ["coach"]);
+        a.keep_only(&["summary".to_string()]);
+        let r = a.round(&["summary".into(), "coach".into()], 50).unwrap();
+        assert_eq!(keys(&r), ["coach"]);
+        a.forget(None);
+        assert_eq!(a.round(&all(), 50).unwrap().answers.len(), 14);
+    }
+
+    #[test]
+    fn an_unknown_verb_is_an_error_not_a_panic() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        let r = a.round(&["nope".into()], 50).unwrap();
+        assert!(r.errors["nope"].as_str().unwrap().contains("no such verb"));
+        assert!(r.answered.is_empty());
+        assert!(r.is_news());
+        let r = a.round(&["nope".into()], 50).unwrap();
+        assert!(r.errors.contains_key("nope"));
+        assert!(!r.is_news(), "the same error again is no news");
+    }
+
+    #[test]
+    fn answers_name_their_transcript() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        assert_eq!(a.transcript(), None);
+        a.round(&["summary".into()], 50).unwrap();
+        assert!(a
+            .transcript()
+            .unwrap()
+            .ends_with("fixtures/session-b.jsonl"));
     }
 
     #[test]
