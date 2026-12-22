@@ -225,6 +225,34 @@ fn marker_str<'a>(inputs: &'a Inputs, key: &str) -> Option<&'a str> {
     inputs.marker.as_ref()?.get(key)?.as_str()
 }
 
+/// The marker's `feed` (#76): one `cctop serve` process, or polling and why.
+/// Absent from a module older than the engine, which says nothing.
+fn feed_check(inputs: &Inputs) -> Option<Check> {
+    let f = inputs.marker.as_ref()?.get("feed")?;
+    if f.get("kind")?.as_str()? == "engine" {
+        return Some(check(
+            "feed",
+            Verdict::Ok,
+            "data from one cctop serve process",
+            None,
+        ));
+    }
+    let why = match f.get("why").and_then(|v| v.as_str()) {
+        Some("no serve") => "this cctop has no serve: update it",
+        Some("off") => "CCTOP_PANE_ENGINE=off",
+        Some("no process.open") => "this Claude Code cannot hold a process open",
+        Some("exited") => "the engine exited; the next open tries again",
+        Some("no hello") => "the engine did not answer",
+        _ => "",
+    };
+    let text = if why.is_empty() {
+        "data polled with cctop query".to_string()
+    } else {
+        format!("data polled with cctop query ({why})")
+    };
+    Some(check("feed", Verdict::Ok, text, None))
+}
+
 /// The marker's `charts`: `{mode, why, wasm, fix?}`. Absent from a module
 /// older than the charts, which says nothing.
 fn charts_check(inputs: &Inputs) -> Option<Check> {
@@ -532,6 +560,9 @@ pub fn report(inputs: &Inputs) -> Report {
     // 7b. Pictures or cells, as the pane decided (US-006 of PRD 9).
     if loaded {
         if let Some(c) = charts_check(inputs) {
+            checks.push(c);
+        }
+        if let Some(c) = feed_check(inputs) {
             checks.push(c);
         }
     }
@@ -1109,6 +1140,48 @@ mod tests {
             .checks
             .iter()
             .all(|c| c.id != "charts"));
+    }
+
+    #[test]
+    fn status_names_the_feed() {
+        let line = |feed: serde_json::Value| {
+            let mut i = ready_inputs();
+            i.marker.as_mut().unwrap()["feed"] = feed;
+            report(&i).checks.into_iter().find(|c| c.id == "feed")
+        };
+        let c = line(serde_json::json!({"kind": "engine"})).unwrap();
+        assert_eq!(c.verdict, Verdict::Ok);
+        assert_eq!(c.text, "data from one cctop serve process");
+        let poll = |why: &str| {
+            line(serde_json::json!({"kind": "poll", "why": why}))
+                .unwrap()
+                .text
+        };
+        assert_eq!(
+            poll("no serve"),
+            "data polled with cctop query (this cctop has no serve: update it)"
+        );
+        assert_eq!(
+            poll("off"),
+            "data polled with cctop query (CCTOP_PANE_ENGINE=off)"
+        );
+        assert_eq!(
+            poll("no process.open"),
+            "data polled with cctop query (this Claude Code cannot hold a process open)"
+        );
+        assert_eq!(
+            poll("exited"),
+            "data polled with cctop query (the engine exited; the next open tries again)"
+        );
+        assert_eq!(
+            poll("no hello"),
+            "data polled with cctop query (the engine did not answer)"
+        );
+        // An older module writes no feed: nothing is said.
+        assert!(report(&ready_inputs())
+            .checks
+            .iter()
+            .all(|c| c.id != "feed"));
     }
 
     fn marker(open: bool, visibility: &str, heartbeat_offset_ms: i64) -> serde_json::Value {
