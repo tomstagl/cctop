@@ -1131,7 +1131,7 @@ test('with the engine no cctop query process starts', async () => {
   await settle();
   assert.deepEqual(child().argv, serveArgv(SESSION));
   assert.deepEqual(model().feed, { kind: 'engine' });
-  assert.equal(child().sent[0], wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true }));
+  assert.equal(child().sent[0], wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0 }));
   child().out(ENGINE_HELLO + engineRound(1));
   await settle();
   assert.deepEqual(model().verbs, [...QUERY_VERBS], 'the verbs come from the hello');
@@ -1210,9 +1210,9 @@ test('paused sends shown false and no poll; a hidden turn end polls coach and su
   poller.resume();
   await settle();
   assert.deepEqual(child().sent, [
-    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: false }),
+    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: false, columns: null, cell: null, frames: 0 }),
     pollText(HIDDEN_VERBS, false),
-    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true }),
+    wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0 }),
   ]);
 });
 
@@ -1245,7 +1245,7 @@ test('queryNow sends a want with the new maxTurns and resolves on the next round
   let done = false;
   const asked = poller.queryNow('overview').then(() => (done = true));
   await settle();
-  assert.equal(child().sent.at(-1), wantText({ verbs: POLLED, maxTurns: maxTurnsFor(72), busy: false, shown: true }));
+  assert.equal(child().sent.at(-1), wantText({ verbs: POLLED, maxTurns: maxTurnsFor(72), busy: false, shown: true, columns: null, cell: null, frames: 0 }));
   assert.equal(done, false);
   child().out(engineRound(2, POLLED, []));
   await asked;

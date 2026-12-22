@@ -5,7 +5,9 @@
 // pane sends is raised as `process.spawn` where other mods can see it, so it
 // is verbs, numbers and booleans only: never session text.
 import type { Timer } from 'claude-code';
-import { QUERY_VERBS, type QueryData, type QueryVerb } from './model';
+import type { CellPx, Drawn } from './charts';
+import { QUERY_VERBS, type DrawnFor, type QueryData, type QueryVerb } from './model';
+import { drawnOf } from './views/overview-charts';
 
 /** One read of a held child: a piece of either pipe, or its exit. */
 export type Piece =
@@ -21,12 +23,27 @@ export type Children = {
   close(args: { token: unknown }): Promise<void>;
 };
 
-/** What the pane wants answered, and how often (busy) and whether at all (shown). */
-export type Want = { verbs: readonly QueryVerb[]; maxTurns: number | null; busy: boolean; shown: boolean };
+/**
+ * What the pane wants answered, and how often (busy) and whether at all
+ * (shown); for an engine that draws (#77), the body width its charts are
+ * drawn at (null: none drawn), the cell's pixels for pictures (null: cells)
+ * and the in-between frames a changed chart brings (#80; 0 until then).
+ */
+export type Want = { verbs: readonly QueryVerb[]; maxTurns: number | null; busy: boolean; shown: boolean; columns: number | null; cell: CellPx | null; frames: number };
 
 export type EngineMessage =
-  | { kind: 'hello'; version: string; verbs: string[] }
-  | { kind: 'round'; seq: number; ms: number; answers: QueryData; errors: Partial<Record<QueryVerb, string>>; answered: QueryVerb[] }
+  | { kind: 'hello'; version: string; verbs: string[]; draws: string[] }
+  | {
+      kind: 'round';
+      seq: number;
+      ms: number;
+      answers: QueryData;
+      errors: Partial<Record<QueryVerb, string>>;
+      answered: QueryVerb[];
+      /** The overview's charts whose drawing changed, by key; null: the box is gone (#77). */
+      pictures?: Record<string, Drawn | null>;
+      drawnFor?: DrawnFor;
+    }
   | { kind: 'failed'; seq: number; ms: number; error: string };
 
 /** How long the engine has to say hello before the pane polls instead. */
@@ -70,6 +87,14 @@ const isVerb = (v: unknown): v is QueryVerb => typeof v === 'string' && (QUERY_V
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+/** What a round's pictures were drawn for, or undefined when it says none. */
+function drawnForOf(v: unknown): DrawnFor | undefined {
+  if (!isObject(v) || !isNumber(v.columns)) return undefined;
+  if (v.cell === null || v.cell === undefined) return { columns: v.columns, cell: null };
+  if (!isObject(v.cell) || !isNumber(v.cell.w) || !isNumber(v.cell.h)) return undefined;
+  return { columns: v.columns, cell: { w: v.cell.w, h: v.cell.h } };
+}
+
 /** One line of the engine's, or null when it is none the pane knows (a newer engine's). */
 export function parseEngineLine(line: string): EngineMessage | null {
   let v: unknown;
@@ -81,7 +106,8 @@ export function parseEngineLine(line: string): EngineMessage | null {
   if (!isObject(v)) return null;
   if (v.kind === 'hello') {
     if (typeof v.version !== 'string' || !Array.isArray(v.verbs)) return null;
-    return { kind: 'hello', version: v.version, verbs: v.verbs.filter((x): x is string => typeof x === 'string') };
+    const draws = Array.isArray(v.draws) ? v.draws.filter((x): x is string => typeof x === 'string') : [];
+    return { kind: 'hello', version: v.version, verbs: v.verbs.filter((x): x is string => typeof x === 'string'), draws };
   }
   if (v.kind === 'round') {
     if (!isNumber(v.seq) || !isNumber(v.ms) || !isObject(v.answers)) return null;
@@ -90,7 +116,20 @@ export function parseEngineLine(line: string): EngineMessage | null {
     const errors: Partial<Record<QueryVerb, string>> = {};
     if (isObject(v.errors)) for (const [verb, error] of Object.entries(v.errors)) if (isVerb(verb)) errors[verb] = String(error);
     const answered = Array.isArray(v.answered) ? v.answered.filter(isVerb) : [];
-    return { kind: 'round', seq: v.seq, ms: v.ms, answers, errors, answered };
+    const drawnFor = drawnForOf(v.drawnFor);
+    if (drawnFor === undefined) return { kind: 'round', seq: v.seq, ms: v.ms, answers, errors, answered };
+    // A malformed picture is left out; null (a box gone) is kept.
+    const pictures: Record<string, Drawn | null> = {};
+    if (isObject(v.pictures)) {
+      for (const [key, d] of Object.entries(v.pictures)) {
+        if (d === null) pictures[key] = null;
+        else {
+          const drawn = drawnOf(d);
+          if (drawn !== undefined) pictures[key] = drawn;
+        }
+      }
+    }
+    return { kind: 'round', seq: v.seq, ms: v.ms, answers, errors, answered, pictures, drawnFor };
   }
   if (v.kind === 'failed') {
     if (!isNumber(v.seq) || !isNumber(v.ms) || typeof v.error !== 'string') return null;
@@ -101,7 +140,8 @@ export function parseEngineLine(line: string): EngineMessage | null {
 
 /** The want line, its keys in a fixed order. */
 export function wantText(want: Want): string {
-  return `${JSON.stringify({ want: { verbs: want.verbs, maxTurns: want.maxTurns, busy: want.busy, shown: want.shown } })}\n`;
+  const { verbs, maxTurns, busy, shown, columns, cell, frames } = want;
+  return `${JSON.stringify({ want: { verbs, maxTurns, busy, shown, columns, cell, frames } })}\n`;
 }
 
 /** A poll: these verbs now (all wanted ones when null); `fresh` sends them in full. */

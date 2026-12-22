@@ -9,7 +9,9 @@ import type { ProcessRunResult, RenderElement } from 'claude-code';
 import { fakeEngine, fakeOn, hostReload, paneRender, type FakeChild, type FakeEngine, type ProcessScript } from './harness';
 import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
-import { register } from '../../plugin/hooks/pane';
+import { chartsRenderer, register } from '../../plugin/hooks/pane';
+import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
+import { overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
 import { LEASE_TEXT, pollText, serveArgv } from '../../plugin/hooks/engine';
 
 const SURFACE = { columns: 160, bodyColumns: 72 };
@@ -227,4 +229,251 @@ test('a snooze asks the engine for the coach afresh', async () => {
   await settle();
   assert.ok(b.$.process.calls.some((a) => a.includes('--snooze') && a.includes('A23')), JSON.stringify(b.$.process.calls));
   assert.ok(child.sent.includes(pollText(['coach'], true)), child.sent.join(''));
+});
+
+// -- #77: the charts from the engine ----------------------------------------
+
+const CHART_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'];
+const CHART_HELP = `Commands:\n${CHART_VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n      --columns <COLUMNS>  The asker's width\n`;
+const BODY = 105;
+type RawChart = { id: string; spec: { kind: string; series: { points: { y: number }[] }[] }; bar?: { kind: string }; drawn?: Drawn; bar_drawn?: Drawn };
+type RawOverview = { charts: RawChart[] };
+
+/** Fixture B's overview as a binary with `--columns 105` answers it, and the same without its drawings (what the engine's answer carries). */
+function cols105(): { full: RawOverview; bare: RawOverview; drawn: Map<string, Drawn> } {
+  const full = fixture<RawOverview>('overview-cols105-b');
+  const drawn = new Map<string, Drawn>();
+  const bare = JSON.parse(JSON.stringify(full)) as RawOverview;
+  for (const c of bare.charts) {
+    if (c.drawn) drawn.set(c.drawn.key, c.drawn);
+    if (c.bar_drawn) drawn.set(c.bar_drawn.key, c.bar_drawn);
+    delete c.drawn;
+    delete c.bar_drawn;
+  }
+  return { full, bare, drawn };
+}
+
+let localP: Promise<ChartRenderer> | null = null;
+/** A renderer of the test's own: the engine's stand-in, apart from the pane's. */
+function local(): Promise<ChartRenderer> {
+  localP ??= (async () => {
+    const bytes = readFileSync(join(__dirname, '..', '..', '..', 'plugin', 'hooks', 'charts.wasm'));
+    const wa = (globalThis as unknown as { WebAssembly: { compile(b: Uint8Array): Promise<WebAssembly.Module> } }).WebAssembly;
+    return instantiateCharts(await wa.compile(bytes));
+  })();
+  return localP;
+}
+
+function chartsBoot(env: Record<string, string>, opts: { children?: Boot['children'] } = {}) {
+  const { full } = cols105();
+  const process: Record<string, ProcessScript> = {
+    'cctop --version': ok('cctop 0.12.0\n'),
+    'cctop query --help': ok(CHART_HELP),
+    'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
+    [`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY}`]: ok(JSON.stringify(full)),
+  };
+  for (const verb of CHART_VERBS.filter((v) => v !== 'overview')) {
+    process[`cctop query ${verb} --session ${SESSION} --surface pane`] = ok(JSON.stringify(fixture(verb === 'dashboard' ? 'dashboard-b' : (verb as (typeof QUERY_FIXTURES)[number]))));
+  }
+  const $ = fakeEngine({
+    now: T0,
+    env: { HOME: '/home/user', ...env },
+    process,
+    files: { [MANIFEST]: manifest },
+    children: opts.children === undefined ? () => 'accept' : (opts.children ?? undefined),
+  });
+  const surface = { columns: 200, bodyColumns: BODY };
+  const { on, dispatch } = fakeOn($, { surface });
+  register(on, {});
+  const advance = async (ms: number) => {
+    $.clock.tick(ms);
+    for (let i = 0; i < 8; i++) await settle();
+  };
+  const render = () => dispatch<RenderElement>('ui.render', paneRender('cctop', surface.columns, { bodyColumns: surface.bodyColumns }));
+  const open = async () => {
+    await dispatch('session.start', { cwd: '/p', surface: 'terminal', isInteractive: true }, () => ({ cwd: '/p' }));
+    for (let i = 0; i < 4; i++) await settle();
+    await dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: 'person' });
+    for (let i = 0; i < 4; i++) await settle();
+    await render();
+    await advance(1);
+  };
+  const child = () => $.children?.opened.at(-1) as FakeChild;
+  const wants = () => child().sent.filter((t) => t.startsWith('{"want"')).map((t) => (JSON.parse(t) as { want: Record<string, unknown> }).want);
+  const hello = (draws: string[] | undefined) =>
+    child().out(`${JSON.stringify({ kind: 'hello', schema: 1, version: '0.12.0', verbs: CHART_VERBS, ...(draws ? { draws } : {}) })}\n`);
+  let seq = 0;
+  const round = (answers: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+    seq += 1;
+    child().out(`${JSON.stringify({ kind: 'round', seq, ms: 20, answers, errors: {}, answered: Object.keys(answers), ...extra })}\n`);
+  };
+  /** Every other verb's answer from the fixtures, and the overview as `overview`. */
+  const answers = (overview: unknown) => {
+    const out: Record<string, unknown> = { overview };
+    for (const verb of CHART_VERBS.filter((v) => v !== 'overview')) out[verb] = fixture(verb === 'dashboard' ? 'dashboard-b' : (verb as (typeof QUERY_FIXTURES)[number]));
+    return out;
+  };
+  return { $, surface, advance, render, open, child, wants, hello, round, answers };
+}
+
+const chartNodes = (tree: unknown, type: string): { props?: Record<string, unknown> }[] => {
+  const out: { props?: Record<string, unknown> }[] = [];
+  const walk = (n: unknown) => {
+    if (n === null || typeof n !== 'object') return;
+    if (Array.isArray(n)) return n.forEach(walk);
+    const node = n as { type?: unknown; props?: Record<string, unknown>; children?: unknown };
+    if (node.type === type && typeof node.props?.key === 'string' && (node.props.key as string).startsWith('chart-')) out.push(node);
+    walk(node.children);
+    walk(node.props?.children);
+  };
+  walk(tree);
+  return out;
+};
+
+test('with an engine that draws, the want carries the width and, for pictures, the cell', async () => {
+  const cells = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await cells.open();
+  cells.hello(['cells', 'png']);
+  await cells.advance(1);
+  assert.deepEqual(
+    [cells.wants().at(-1)?.columns, cells.wants().at(-1)?.cell, cells.wants().at(-1)?.frames],
+    [BODY, null, 0],
+  );
+  const pictures = chartsBoot({ TERM_PROGRAM: 'ghostty' });
+  await pictures.open();
+  pictures.hello(['cells', 'png']);
+  await pictures.advance(1);
+  pictures.round(pictures.answers(cols105().bare));
+  await pictures.advance(1);
+  await pictures.advance(1);
+  assert.deepEqual(pictures.wants().at(-1)?.cell, { w: 16, h: 32 }, 'the cell, once a charts pass read it');
+  const old = chartsBoot({ TERM_PROGRAM: 'ghostty' });
+  await old.open();
+  old.hello(undefined);
+  await old.advance(1);
+  assert.equal(old.wants().at(-1)?.columns, null, 'an engine that does not draw is asked for no drawing');
+});
+
+test('engine cells: the pane mounts the engine\'s cells and calls no wasm', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare, drawn } = cols105();
+  b.round(b.answers(bare), { pictures: Object.fromEntries(drawn), drawnFor: { columns: BODY, cell: null } });
+  await b.advance(1);
+  await b.advance(1);
+  assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
+  const rasters = chartNodes(await b.render(), 'Raster');
+  assert.ok(rasters.length >= 6, String(rasters.length));
+  for (const r of rasters) assert.equal(r.props?.cells, drawn.get(r.props?.key as string)?.cells, String(r.props?.key));
+  assert.deepEqual(b.$.process.calls.filter((a) => a[2] === 'overview'), [], 'no query process for the overview');
+});
+
+/** The engine's pictures at 16 × 32 px a cell: PNGs for the planned boxes, cells for the rest, drawn by the test's own renderer. */
+async function enginePictures(bare: RawOverview, columns: number): Promise<Record<string, Drawn>> {
+  const r = await local();
+  const jobs = pictureJobs(overviewOf(bare)!, columns);
+  const plan = imagePlan(jobs, 'image', { w: 16, h: 32 });
+  const out: Record<string, Drawn> = {};
+  for (const j of jobs) {
+    out[j.key] = plan.has(j.key)
+      ? { key: j.key, cols: j.cols, rows: j.rows, png: r.png(j.spec, j.cols, j.rows, { w: 16, h: 32 })!, cell: { w: 16, h: 32 } }
+      : { key: j.key, cols: j.cols, rows: j.rows, cells: r.cells(j.spec, j.cols, j.rows)! };
+  }
+  return out;
+}
+
+test('engine pictures: Ghostty mounts the engine\'s PNGs, no wasm call, each sent once', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'ghostty', CCTOP_PANE_TRACE: '1' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare } = cols105();
+  b.round(b.answers(bare));
+  await b.advance(1);
+  await b.advance(1);
+  const pictures = await enginePictures(bare, BODY);
+  b.round({}, { pictures, drawnFor: { columns: BODY, cell: { w: 16, h: 32 } } });
+  await b.advance(1);
+  await b.advance(1);
+  const tree = await b.render();
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
+  const images = chartNodes(tree, 'Image');
+  assert.ok(images.length > 0);
+  for (const img of images) assert.equal((img.props?.source as { png: string }).png, pictures[img.props?.key as string]?.png, String(img.props?.key));
+  const sends = b.$.ui.logs.filter((l) => l.startsWith('cctop: send '));
+  const keys = sends.map((l) => l.split(' ')[3]);
+  assert.equal(new Set(keys).size, keys.length, `each picture sent once: ${keys.join(', ')}`);
+  assert.equal(keys.length, images.length);
+});
+
+test('a round that changes one picture blits that one alone', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare, drawn } = cols105();
+  b.round(b.answers(bare), { pictures: Object.fromEntries(drawn), drawnFor: { columns: BODY, cell: null } });
+  await b.advance(1);
+  await b.advance(1);
+  await b.render();
+  const spend = drawn.get('chart-spend')!;
+  const other = drawn.get('chart-cost_per_turn')!;
+  // Another drawing of the same size stands for a changed spend chart.
+  const moved = { ...spend, cells: (await local()).cells({ ...bare.charts.find((c) => c.id === 'spend')!.spec, kind: 'bars' }, spend.cols, spend.rows) ?? other.cells };
+  b.round({}, { pictures: { 'chart-spend': moved }, drawnFor: { columns: BODY, cell: null } });
+  await b.advance(1);
+  await b.advance(1);
+  assert.equal(b.$.ui.blits.length, 1);
+  const blit = b.$.ui.blits[0] as { key: string; cells?: string };
+  assert.deepEqual([blit.key, blit.cells], ['chart-spend', moved.cells]);
+  assert.equal(chartsRenderer()?.renders, 0);
+});
+
+test('until the engine drew for this width and cell, the wasm is not called', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare, drawn } = cols105();
+  b.round(b.answers(bare), { pictures: Object.fromEntries(drawn), drawnFor: { columns: BODY - 1, cell: null } });
+  await b.advance(1);
+  await b.advance(1);
+  assert.equal(chartsRenderer()?.renders, 0);
+  assert.equal(chartNodes(await b.render(), 'Raster').length, 0, 'nothing drawn for another width');
+  b.round({}, { pictures: Object.fromEntries(drawn), drawnFor: { columns: BODY, cell: null } });
+  await b.advance(1);
+  await b.advance(1);
+  assert.ok(chartNodes(await b.render(), 'Raster').length >= 6, 'mounted once drawn for this width');
+  assert.equal(chartsRenderer()?.renders, 0);
+});
+
+test('an engine without draws: the wasm draws as before', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(undefined);
+  await b.advance(1);
+  const { bare } = cols105();
+  b.round(b.answers(bare));
+  await b.advance(1);
+  await b.advance(1);
+  assert.equal(chartsRenderer()?.renders, pictureJobs(overviewOf(bare)!, BODY).length);
+});
+
+test('the engine exits: the poll fallback asks --columns and still calls no wasm in cell mode', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  b.child().exit(1);
+  for (let i = 0; i < 6; i++) await settle();
+  await b.advance(1);
+  await b.advance(10_000);
+  await b.advance(1);
+  const asked = b.$.process.calls.filter((a) => a[2] === 'overview').map((a) => a.join(' '));
+  assert.ok(asked.includes(`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY}`), asked.join('\n'));
+  assert.equal(chartsRenderer()?.renders, 0);
+  assert.ok(chartNodes(await b.render(), 'Raster').length >= 6);
 });

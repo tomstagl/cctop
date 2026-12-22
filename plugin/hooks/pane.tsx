@@ -343,7 +343,9 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   if (overviewShown(model) && model.bodyColumns !== before.bodyColumns) {
     // The read, like the pictures, a timer away: nothing is spawned from the render hook.
     // A binary that draws the charts at the pane's width (#77) draws them again for this one.
-    if (before.bodyColumns === null || model.isColumnsSupported || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns)) chartsQuery = true;
+    // An engine that draws is told the width (the want carries it) and answers with the pictures.
+    const draws = model.isColumnsSupported || (model.feed.kind === 'engine' && model.engineDraws);
+    if (before.bodyColumns === null || draws || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns)) chartsQuery = true;
     if (before.bodyColumns === null) scheduleCharts($);
     else settleResize($);
   }
@@ -502,7 +504,8 @@ function overviewChanged($: EngineInterface, before: Model): void {
   if (!overviewShown(model)) return;
   const opened = !overviewShown(before);
   if (opened) chartsQuery = true;
-  if (opened || model.query.overview !== before.query.overview || model.charts !== before.charts) scheduleCharts($);
+  // The engine's pictures (#77) are a change too, as is the engine starting or stopping to draw.
+  if (opened || model.query.overview !== before.query.overview || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws) scheduleCharts($);
 }
 
 // (Re)arms the resize settle: the refresh waits until the width has held
@@ -555,10 +558,24 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     const cell = await readCellPixels($);
     // A resize began while the pixels were read: the settle draws, once.
     if (resizeTimer !== null) return;
+    if (model.cellPx === null || model.cellPx.w !== cell.w || model.cellPx.h !== cell.h) {
+      apply($, { type: 'charts.cell', cell });
+      // An engine that draws pictures is told the cell (the want carries it).
+      poller?.reschedule();
+    }
     const o = overviewOf(model.query.overview);
     const columns = model.bodyColumns;
     if (!overviewShown(model) || o === null || columns === null) return;
-    const jobs = pictureJobs(o, columns);
+    // An engine that draws (#77) draws every chart: the pane waits for its
+    // pictures at this width and cell rather than call the wasm, and keeps
+    // what is on screen meanwhile.
+    const engineDrawing = model.feed.kind === 'engine' && model.engineDraws && columns <= 1024;
+    if (engineDrawing) {
+      const want = modeOf(model) === 'image' ? cell : null;
+      const f = model.drawnFor;
+      if (f === null || f.columns !== columns || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) return;
+    }
+    const jobs = pictureJobs(o, columns, engineDrawing ? new Map(Object.entries(model.drawn)) : undefined);
     const plan = imagePlan(jobs, modeOf(model), cell);
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
@@ -573,7 +590,8 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       // `cctop`'s own drawing of this box (#77): no wasm call.
       const native = nativePicture(job, mode, cell);
       const source = native !== null ? 'native' : fallback;
-      const key = `${pictureKey(job, mode, cell)}:${source}`;
+      // A drawing of `cctop`'s is its own key: a new one for the same spec is drawn too.
+      const key = `${pictureKey(job, mode, cell)}:${source}` + (native === null ? '' : `:${native.kind === 'image' ? native.png : native.cells}`);
       if (pictures.get(job.key)?.key === key) continue;
       count[source] += 1;
       const picture = native ?? drawPicture(chartRenderer, job, mode, cell);

@@ -19,7 +19,7 @@
 // into functions declared in pane.tsx, so it receives `PollerEngine`, the
 // slice of `$` it uses, built there by a top-level function.
 import type { EngineInterface, Timer } from 'claude-code';
-import { chartsMarker } from './charts';
+import { chartsDecision, chartsMarker, type ChartsMode } from './charts';
 import { createEngineLink, LEASE_TEXT, pollText, wantText, type Children, type DownWhy, type EngineLink, type EngineMessage, type Want } from './engine';
 import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
 import { maxTurnsFor } from './views/overview-charts';
@@ -226,6 +226,11 @@ export function verbArgs(verb: QueryVerb, model: Model): string[] {
   const turns = ['--max-turns', String(maxTurnsFor(model.bodyColumns))];
   // The binary takes 1 to 1024 columns; a wider body is drawn by the wasm.
   return model.isColumnsSupported && model.bodyColumns <= 1024 ? [...turns, '--columns', String(model.bodyColumns)] : turns;
+}
+
+/** The picture-or-cells mode the overview's charts are drawn in now (cells before the decision). */
+function chartsModeOf(model: Model): ChartsMode {
+  return model.charts === null ? 'cells' : chartsDecision(model.charts).mode;
 }
 
 /**
@@ -547,11 +552,16 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
 
   const want = (): Want => {
     const model = getModel();
+    // An engine that draws gets the width its charts are drawn at, and the cell for pictures (#77).
+    const draws = model.engineDraws && model.bodyColumns !== null && model.bodyColumns <= 1024;
     return {
       verbs: wantedVerbs(model),
       maxTurns: model.bodyColumns === null ? null : maxTurnsFor(model.bodyColumns),
       busy: model.turn.state === 'busy',
       shown: !isPaused,
+      columns: draws ? model.bodyColumns : null,
+      cell: draws && chartsModeOf(model) === 'image' ? model.cellPx : null,
+      frames: 0,
     };
   };
   // Sends the want when it changed; whether it did.
@@ -577,7 +587,9 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   const handle = async (m: EngineMessage): Promise<void> => {
     if (!active) return;
     if (m.kind === 'hello') {
-      dispatch({ type: 'verbs', verbs: QUERY_VERBS.filter((verb) => m.verbs.includes(verb)), isRoundSupported: true });
+      dispatch({ type: 'engine.hello', draws: m.draws });
+      // An engine that draws is a binary whose `query` takes `--columns`: the poll after it, if any, asks with it.
+      dispatch({ type: 'verbs', verbs: QUERY_VERBS.filter((verb) => m.verbs.includes(verb)), isRoundSupported: true, isColumnsSupported: m.draws.includes('cells') });
       sendWant();
       return;
     }
@@ -587,6 +599,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     if (m.kind === 'round') {
       const failedVerbs = Object.keys(m.errors) as QueryVerb[];
       applyRound(m.answered, m.answers, m.errors, failedVerbs, seq);
+      // The charts the engine drew (#77): merged, a timer away from the charts pass.
+      if (m.drawnFor !== undefined) dispatch({ type: 'round', answers: {}, answered: [], pictures: m.pictures ?? {}, drawnFor: m.drawnFor });
       // A line from the engine is its tick: a beat says it is still there.
       ok = true;
       if (m.answered.length > 0 || failedVerbs.length > 0) dispatch({ type: 'round.timed', ms: m.ms });

@@ -3,7 +3,7 @@
 // views draw the model. Kept pure so it is testable from plain data.
 import type { RenderElement, SessionUsage } from 'claude-code';
 import type { LiveAgent } from './agentmap';
-import type { ChartsInfo, Probe } from './charts';
+import type { CellPx, ChartsInfo, Drawn, Probe } from './charts';
 
 export type TurnState = 'idle' | 'busy' | 'waiting';
 export type View = 'coach' | 'overview' | 'tools' | 'agents' | 'files' | 'events' | 'advisor';
@@ -93,9 +93,20 @@ export type AgentLimits = { concurrent: number; depth: number; isBackgroundEnabl
  */
 export type Feed = { kind: 'engine' } | { kind: 'poll'; why: 'off' | 'no process.open' | 'no serve' | 'no hello' | 'exited' };
 
+/** What the engine's pictures were drawn for: the pane's body width and, for pictures, the cell's pixels (#77). */
+export type DrawnFor = { columns: number; cell: CellPx | null };
+
 export type Model = {
   /** Where the figures come from: the engine, or polling and why. */
   feed: Feed;
+  /** Whether the engine's hello said it draws the charts (#77). */
+  engineDraws: boolean;
+  /** The overview's charts as the engine drew them, by picture key; merged from each round's `pictures`. */
+  drawn: Readonly<Record<string, Drawn>>;
+  /** What `drawn` was drawn for; null before the engine drew. */
+  drawnFor: DrawnFor | null;
+  /** The pixels a PNG gives one cell, as the last charts pass read them; null before one. */
+  cellPx: CellPx | null;
   /** What the pane knows of picture-or-cells (charts.ts); null until `initCharts` has read the environment. */
   charts: ChartsInfo | null;
   /** The last `$.session.usage()` answer and when it was read. */
@@ -229,7 +240,11 @@ export type Action =
   | { type: 'query.failed'; verb: QueryVerb; error: string }
   // One round's answers: `answers` holds the verbs whose answer changed,
   // `answered` every verb that answered (its error, if any, is cleared).
-  | { type: 'round'; answers: QueryData; answered: readonly QueryVerb[] }
+  | { type: 'round'; answers: QueryData; answered: readonly QueryVerb[]; pictures?: Readonly<Record<string, Drawn | null>>; drawnFor?: DrawnFor }
+  // The engine's hello: whether it draws the charts.
+  | { type: 'engine.hello'; draws: readonly string[] }
+  // The cell's pixels the pictures are drawn at, read by a charts pass.
+  | { type: 'charts.cell'; cell: CellPx }
   // How long the last full round took: a slow one stretches the poll interval.
   | { type: 'round.timed'; ms: number }
   // One poller tick ended; `ok` when a verb it called answered.
@@ -256,6 +271,24 @@ export type Action =
   | { type: 'agents.live'; agents: LiveAgent[] }
   | { type: 'agents.viewed'; id: string | null };
 
+/**
+ * The engine's pictures after a round's: merged by key (`null` drops one).
+ * Drawn for another width or cell, they replace what was there: the engine
+ * sends every picture again then. Null when nothing moves.
+ */
+function drawnAfter(model: Model, pictures: Readonly<Record<string, Drawn | null>> | undefined, drawnFor: DrawnFor | undefined): Pick<Model, 'drawn' | 'drawnFor'> | null {
+  if (drawnFor === undefined) return null;
+  const same = model.drawnFor !== null && model.drawnFor.columns === drawnFor.columns && JSON.stringify(model.drawnFor.cell) === JSON.stringify(drawnFor.cell);
+  const entries = Object.entries(pictures ?? {});
+  if (same && entries.length === 0) return null;
+  const drawn: Record<string, Drawn> = same ? { ...model.drawn } : {};
+  for (const [key, d] of entries) {
+    if (d === null) delete drawn[key];
+    else drawn[key] = d;
+  }
+  return { drawn, drawnFor: same ? model.drawnFor : drawnFor };
+}
+
 /** The least time between two reads of /context's breakdown for the spool. */
 export const BREAKDOWN_DEBOUNCE_MS = 15_000;
 
@@ -267,6 +300,10 @@ export function breakdownDue(model: Model, now: number): boolean {
 export function initialModel(): Model {
   return {
     feed: { kind: 'poll', why: 'no process.open' },
+    engineDraws: false,
+    drawn: {},
+    drawnFor: null,
+    cellPx: null,
     charts: null,
     usage: null,
     usageAt: null,
@@ -452,6 +489,8 @@ export function reduce(model: Model, action: Action): Model {
         query: {},
         queryAt: null,
         queryErrors: {},
+        drawn: {},
+        drawnFor: null,
         stale: false,
         contextHistory: [],
         coachToasted: null,
@@ -472,10 +511,17 @@ export function reduce(model: Model, action: Action): Model {
     case 'round': {
       const changed = Object.keys(action.answers) as QueryVerb[];
       const queryErrors = without(model.queryErrors, [...changed, ...action.answered]);
+      const pictures = drawnAfter(model, action.pictures, action.drawnFor);
       // Nothing new and no error to clear: the same model, so nothing is drawn again.
-      if (changed.length === 0 && queryErrors === model.queryErrors) return model;
-      return { ...model, query: changed.length === 0 ? model.query : { ...model.query, ...action.answers }, queryErrors };
+      if (changed.length === 0 && queryErrors === model.queryErrors && pictures === null) return model;
+      return { ...model, query: changed.length === 0 ? model.query : { ...model.query, ...action.answers }, queryErrors, ...(pictures ?? {}) };
     }
+    case 'engine.hello': {
+      const draws = action.draws.includes('cells');
+      return model.engineDraws === draws ? model : { ...model, engineDraws: draws };
+    }
+    case 'charts.cell':
+      return model.cellPx !== null && model.cellPx.w === action.cell.w && model.cellPx.h === action.cell.h ? model : { ...model, cellPx: action.cell };
     case 'query.failed':
       return model.queryErrors[action.verb] === action.error ? model : { ...model, queryErrors: { ...model.queryErrors, [action.verb]: action.error } };
     case 'round.timed':
@@ -485,7 +531,8 @@ export function reduce(model: Model, action: Action): Model {
     case 'stale':
       return model.stale === action.stale ? model : { ...model, stale: action.stale };
     case 'feed':
-      return JSON.stringify(model.feed) === JSON.stringify(action.feed) ? model : { ...model, feed: action.feed };
+      // Another feed: the engine's pictures are its own, and go with it.
+      return JSON.stringify(model.feed) === JSON.stringify(action.feed) ? model : { ...model, feed: action.feed, engineDraws: false, drawn: {}, drawnFor: null };
     case 'render':
       return {
         ...model,
@@ -539,6 +586,10 @@ export function reduce(model: Model, action: Action): Model {
  */
 export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
   feed: 'books',
+  engineDraws: 'books',
+  drawn: 'books',
+  drawnFor: 'books',
+  cellPx: 'books',
   charts: 'drawn',
   usage: 'drawn',
   usageAt: 'books',
