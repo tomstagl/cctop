@@ -46,6 +46,7 @@ pub mod replay;
 pub mod report;
 pub mod requests;
 pub mod series;
+pub mod serve;
 pub mod split;
 pub mod spool_sweep;
 pub mod status;
