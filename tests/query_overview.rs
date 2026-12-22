@@ -120,3 +120,95 @@ fn a_growing_parent_is_not_read_again_within_a_minute() {
     assert_ne!(overview(), first);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// `cctop query <args>` on fixture B at a fixed clock, with a private HOME.
+fn query_at(args: &[&str]) -> serde_json::Value {
+    let home = std::env::temp_dir().join(format!(
+        "cctop-it-columns-{}-{}",
+        std::process::id(),
+        args.join("_").replace(['/', ','], "-")
+    ));
+    std::fs::create_dir_all(&home).unwrap();
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/session-b.jsonl");
+    let out = Command::new(env!("CARGO_BIN_EXE_cctop"))
+        .arg("query")
+        .args(args)
+        .args(["--session", fixture])
+        .env("HOME", &home)
+        .env("CCTOP_HOME", home.join(".cctop"))
+        .env("CCTOP_FAKE_NOW", "1789990000000")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// `--max-turns` the pane sends beside `--columns 122` (the TUI's `max_turns`).
+const TURNS_122: &str = "20";
+
+#[test]
+fn columns_draws_every_chart_at_the_panes_box() {
+    let v = query_at(&["overview", "--columns", "122", "--max-turns", TURNS_122]);
+    let charts = v["charts"].as_array().unwrap();
+    assert_eq!(charts.len(), 5);
+    for c in charts {
+        let d = &c["drawn"];
+        let (cols, rows) = (d["cols"].as_u64().unwrap(), d["rows"].as_u64().unwrap());
+        assert_eq!(d["key"], format!("chart-{}", c["id"].as_str().unwrap()));
+        assert_eq!(
+            d["cells"].as_str().unwrap().len() as u64,
+            cols * rows * 16,
+            "{}",
+            c["id"]
+        );
+        assert!(d.get("png").is_none());
+        assert!(
+            c["fallback_cells"]["cells"].is_string(),
+            "kept for older plugins"
+        );
+    }
+    assert!(
+        charts[0]["bar_drawn"]["cells"].is_string(),
+        "the context bar"
+    );
+    for c in charts.iter().filter(|c| c["id"] != "context") {
+        let warm = c["id"] == "cache" && c["note"].is_string();
+        assert_eq!(c.get("bar_drawn").is_some(), warm, "{}", c["id"]);
+    }
+    let plain = query_at(&["overview", "--max-turns", TURNS_122]);
+    assert!(plain["charts"][0].get("drawn").is_none());
+}
+
+#[test]
+fn round_with_columns_answers_the_same_overview() {
+    let one = query_at(&["overview", "--columns", "122", "--max-turns", TURNS_122]);
+    let round = query_at(&[
+        "round",
+        "--verbs",
+        "overview,summary",
+        "--columns",
+        "122",
+        "--max-turns",
+        TURNS_122,
+    ]);
+    assert_eq!(round["answers"]["overview"], one);
+}
+
+#[test]
+fn query_help_lists_columns() {
+    let out = Command::new(env!("CARGO_BIN_EXE_cctop"))
+        .args(["query", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        help.lines()
+            .any(|l| l.trim_start().starts_with("--columns <COLUMNS>")),
+        "{help}"
+    );
+}

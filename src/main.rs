@@ -115,6 +115,12 @@ struct QueryArgs {
     /// the coach's fire records when no dashboard runs.
     #[arg(long, global = true, value_parser = ["query", "pane"])]
     surface: Option<String>,
+    /// The asker's width: the pane's body columns make the overview carry
+    /// each chart drawn as cells at the size the pane draws it there
+    /// (`drawn`, `bar_drawn`); `coach --line` fits its line to it (L0 at
+    /// ≥ 80, L1 at ≥ 40, L2 below; 80 when not given).
+    #[arg(long, global = true, value_parser = clap::value_parser!(u16).range(1..=1024))]
+    columns: Option<u16>,
 }
 
 #[derive(Subcommand, Debug, Clone)]
@@ -160,9 +166,6 @@ enum QueryWhat {
         /// Print the one-line status form instead of JSON.
         #[arg(long)]
         line: bool,
-        /// Columns for `--line` (L0 at ≥ 80, L1 at ≥ 40, L2 below).
-        #[arg(long, default_value_t = 80)]
-        columns: usize,
         /// Snooze this rule for five turns first (queued while the
         /// dashboard runs).
         #[arg(long, value_name = "RULE")]
@@ -776,21 +779,26 @@ fn query(q: QueryArgs) {
         QueryWhat::Explain { metric_id } => qy::explain(metric_id),
         QueryWhat::Config => qy::config(&cctop::config::Config::load()),
         QueryWhat::Lineage => qy::lineage(&load_state(&q.attach)),
-        QueryWhat::Coach {
-            line: true,
-            columns,
-            ..
-        } => {
+        QueryWhat::Coach { line: true, .. } => {
             let state = load_state_lines(&q.attach, q.lines);
-            emit(&format!("{}\n", qy::coach_line(&state, *columns)));
+            let columns = q.columns.map_or(80, usize::from);
+            emit(&format!("{}\n", qy::coach_line(&state, columns)));
             return;
         }
         what => {
             let mut state = load_state_lines(&q.attach, q.lines);
             qy::take_advice(&mut state);
+            let mut draw = q
+                .columns
+                .map(|c| cctop::pane_draw::PaneDraw::new(c, None, 0));
             match what {
                 QueryWhat::Round { verbs, max_turns } => {
-                    let round = qy::answer_round(&mut state, verbs, *max_turns as usize);
+                    let round = qy::answer_round_drawn(
+                        &mut state,
+                        verbs,
+                        *max_turns as usize,
+                        draw.as_mut(),
+                    );
                     // Not indented: the pane takes at most 4 MiB from a process.
                     emit(&format!("{round}\n"));
                     return;
@@ -804,7 +812,7 @@ fn query(q: QueryArgs) {
                 QueryWhat::Dashboard => qy::dashboard(&state),
                 QueryWhat::Overview { max_turns } => {
                     state.refresh_lineage();
-                    qy::overview(&state, *max_turns as usize)
+                    qy::overview_drawn(&state, *max_turns as usize, draw.as_mut())
                 }
                 QueryWhat::Coach {
                     snooze,

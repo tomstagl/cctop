@@ -8,9 +8,11 @@
 //! a node test compares the pin with the pane's own functions; a box that
 //! does not match is drawn by the pane's wasm, as before.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::overview::{Chart, Overview};
+use crate::overview::{Chart, ChartSpec, Overview, Raster};
 use crate::ui::overview_view::{chart_size, countdown_width, dims, layout, COUNTDOWN, GUTTER};
 
 /// Below this many body columns every chart is one row of cells (the pane's `SPARKLINE`).
@@ -163,6 +165,127 @@ pub fn plan(boxes: &[PaneBox], cell: Option<CellPx>) -> Vec<String> {
     out
 }
 
+/// A chart drawn at its box: cells as the pane's Raster takes them, or a
+/// PNG (base64) at `cell` pixels a cell for its Image.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Drawn {
+    pub key: String,
+    pub cols: u16,
+    pub rows: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cells: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub png: Option<String>,
+    /// The pixels a cell has in `png`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell: Option<CellPx>,
+    /// In-between cells from the drawing before to this one (#80), the
+    /// last being `cells`; only when asked.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub frames: Vec<String>,
+}
+
+/// What a box was last drawn from: its spec, size and whether as a PNG.
+struct Memo {
+    spec: ChartSpec,
+    cols: u16,
+    rows: u16,
+    png: bool,
+    drawn: Drawn,
+}
+
+/// Draws the overview's charts at the pane's boxes for one body width (and,
+/// for pictures, one cell size), keeping each drawing until its spec, box
+/// or mode moves.
+pub struct PaneDraw {
+    columns: u16,
+    cell: Option<CellPx>,
+    frames: u8,
+    memo: HashMap<String, Memo>,
+    rendered: usize,
+}
+
+impl PaneDraw {
+    /// For a pane `columns` wide; `cell` asks for pictures where the plan
+    /// lets them be (cells otherwise); `frames` for #80's in-between frames.
+    pub fn new(columns: u16, cell: Option<CellPx>, frames: u8) -> PaneDraw {
+        PaneDraw {
+            columns,
+            cell,
+            frames,
+            memo: HashMap::new(),
+            rendered: 0,
+        }
+    }
+
+    pub fn columns(&self) -> u16 {
+        self.columns
+    }
+
+    pub fn cell(&self) -> Option<CellPx> {
+        self.cell
+    }
+
+    pub fn frames(&self) -> u8 {
+        self.frames
+    }
+
+    /// How many boxes the last [`PaneDraw::draw`] rendered, not reused.
+    pub fn rendered(&self) -> usize {
+        self.rendered
+    }
+
+    /// Fills every chart's `drawn` and `bar_drawn` at its box. A box whose
+    /// spec, size and mode did not move since the last call keeps its
+    /// drawing; a box that is gone is forgotten.
+    pub fn draw(&mut self, o: &mut Overview) {
+        let boxes = boxes(o, self.columns);
+        self.rendered = 0;
+        let mut memo = HashMap::with_capacity(boxes.len());
+        for b in &boxes {
+            let c = &o.charts[b.chart];
+            let spec = if b.bar {
+                c.bar.as_ref().unwrap_or(&c.spec)
+            } else {
+                &c.spec
+            };
+            let png = false;
+            let kept = self.memo.remove(&b.key).filter(|m| {
+                m.png == png && m.cols == b.cols && m.rows == b.rows && m.spec == *spec
+            });
+            let m = match kept {
+                Some(m) => m,
+                None => {
+                    self.rendered += 1;
+                    Memo {
+                        spec: spec.clone(),
+                        cols: b.cols,
+                        rows: b.rows,
+                        png,
+                        drawn: Drawn {
+                            key: b.key.clone(),
+                            cols: b.cols,
+                            rows: b.rows,
+                            cells: Some(Raster::of(spec, b.cols, b.rows).cells),
+                            png: None,
+                            cell: None,
+                            frames: Vec::new(),
+                        },
+                    }
+                }
+            };
+            let c = &mut o.charts[b.chart];
+            if b.bar {
+                c.bar_drawn = Some(m.drawn.clone());
+            } else {
+                c.drawn = Some(m.drawn.clone());
+            }
+            memo.insert(b.key.clone(), m);
+        }
+        self.memo = memo;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +362,76 @@ mod tests {
             at += i + 1;
         }
         assert!(keys.len() >= 5, "{keys:?}");
+    }
+
+    fn spec_of<'a>(o: &'a Overview, b: &PaneBox) -> &'a ChartSpec {
+        let c = &o.charts[b.chart];
+        if b.bar {
+            c.bar.as_ref().unwrap()
+        } else {
+            &c.spec
+        }
+    }
+
+    #[test]
+    fn drawn_cells_are_render_cells_at_the_box() {
+        let mut o = overview_at(122);
+        let mut d = PaneDraw::new(122, None, 0);
+        d.draw(&mut o);
+        let b = boxes(&o, 122);
+        assert!(b.len() >= 6, "{b:?}");
+        for x in &b {
+            let c = &o.charts[x.chart];
+            let drawn = if x.bar { &c.bar_drawn } else { &c.drawn };
+            let drawn = drawn
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} not drawn", x.key));
+            assert_eq!(
+                (drawn.key.as_str(), drawn.cols, drawn.rows),
+                (x.key.as_str(), x.cols, x.rows)
+            );
+            assert_eq!(
+                drawn.cells.as_deref(),
+                Some(Raster::of(spec_of(&o, x), x.cols, x.rows).cells.as_str()),
+                "{}",
+                x.key
+            );
+            assert!(drawn.png.is_none() && drawn.cell.is_none() && drawn.frames.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_unchanged_box_is_not_drawn_again() {
+        let base = overview_at(122);
+        let n = boxes(&base, 122).len();
+        let mut d = PaneDraw::new(122, None, 0);
+        let mut o = base.clone();
+        d.draw(&mut o);
+        assert_eq!(d.rendered(), n);
+        let mut o = base.clone();
+        d.draw(&mut o);
+        assert_eq!(d.rendered(), 0);
+        assert!(
+            o.charts.iter().all(|c| c.drawn.is_some()),
+            "reused, still filled"
+        );
+        let mut o = base.clone();
+        let p = &mut o.charts[0].spec.series[0].points;
+        let last = p.len() - 1;
+        p[last].y += 1.0;
+        d.draw(&mut o);
+        assert_eq!(d.rendered(), 1);
+    }
+
+    #[test]
+    fn without_a_draw_the_answer_has_no_drawn() {
+        let s = fixture("fixtures/session-b.jsonl");
+        let text = crate::query::overview(&s, 50).to_string();
+        assert!(!text.contains("\"drawn\""), "drawn in the plain answer");
+        assert!(
+            !text.contains("\"bar_drawn\""),
+            "bar_drawn in the plain answer"
+        );
     }
 
     #[test]

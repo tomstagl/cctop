@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 
 type Exports = {
   memory: { buffer: ArrayBuffer };
@@ -101,6 +102,44 @@ test('the wasm draws the overview cells of fixture B exactly as the Rust side wr
     assert.equal(text.length, c.cells.length, `${c.name}: length`);
     assert.equal(text, c.cells, `${c.name}: cells differ from the Rust render_cells`);
   }
+});
+
+// Done when 2 of #77: the cells `cctop` draws (`--columns`, the engine) and
+// the wasm's are the same bytes, for every POC fixture at its own size and
+// every box of every fixture and width the Rust side pins
+// (crates/cctop-charts/tests/fixtures/poc-cells.json, tests/pane/fixtures/pane-boxes.json).
+test('native and wasm cells are identical for every chart fixture', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const poc: { name: string; cols: number; rows: number; sha256: string }[] = JSON.parse(
+    readFileSync(join(root, 'crates', 'cctop-charts', 'tests', 'fixtures', 'poc-cells.json'), 'utf8'),
+  );
+  assert.equal(poc.length, fixtures.length);
+  for (const f of fixtures) {
+    const want = poc.find((p) => p.name === f.name);
+    assert.ok(want && want.cols === f.cols && want.rows === f.rows, `${f.name}: pinned at its size`);
+    assert.equal(sha(ascii(render(f, 1, 1))), want.sha256, `${f.name}: POC cells`);
+  }
+  type Spec = { kind: string };
+  type Pin = {
+    overviews: { charts: { id: string; spec: Spec; bar?: Spec }[] }[];
+    entries: { fixture: string; columns: number; overview: number; boxes: { key: string; cols: number; rows: number; sha256: string }[] }[];
+  };
+  const pin: Pin = JSON.parse(readFileSync(join(root, 'tests', 'pane', 'fixtures', 'pane-boxes.json'), 'utf8'));
+  let compared = 0;
+  for (const e of pin.entries) {
+    const charts = pin.overviews[e.overview]!.charts;
+    for (const b of e.boxes) {
+      const bar = b.key.endsWith('-bar');
+      const id = b.key.slice('chart-'.length, bar ? -'-bar'.length : undefined);
+      const c = charts.find((x) => x.id === id);
+      const spec = bar ? c?.bar : c?.spec;
+      assert.ok(spec, `${e.fixture} at ${e.columns}: ${b.key} has no spec`);
+      const text = ascii(render({ name: b.key, cols: b.cols, rows: b.rows, spec }, 1, 1));
+      assert.equal(sha(text), b.sha256, `${e.fixture} at ${e.columns}: ${b.key} at ${b.cols} x ${b.rows}`);
+      compared += 1;
+    }
+  }
+  assert.ok(compared > 200, `only ${compared} boxes compared`);
 });
 
 test('a bad spec, kind or size is refused with an empty result', () => {

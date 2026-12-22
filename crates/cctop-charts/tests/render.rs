@@ -397,3 +397,31 @@ fn each_chart_renders_in_under_30_ms() {
         assert!(best.as_millis() < 30, "{}: {best:?}", wide.name);
     }
 }
+
+/// The native cells of every POC fixture, as the Raster takes them, pinned by
+/// hash in `tests/fixtures/poc-cells.json`: `tests/pane/charts-wasm.test.ts`
+/// checks the wasm's mode-1 text against the same hashes (#77).
+/// `CCTOP_PINS_UPDATE=1 cargo test -p cctop-charts --test render` rewrites it.
+#[test]
+fn poc_cells_are_pinned() {
+    let got: Vec<serde_json::Value> = poc()
+        .iter()
+        .map(|f| {
+            let cells = cctop_charts::encode_cells(&render_cells(&f.spec, f.cols, f.rows));
+            serde_json::json!({"name": f.name, "cols": f.cols, "rows": f.rows, "sha256": sha256(&cells)})
+        })
+        .collect();
+    let text = serde_json::to_string_pretty(&got).unwrap() + "\n";
+    let pin = format!(
+        "{}/tests/fixtures/poc-cells.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    if std::env::var_os("CCTOP_PINS_UPDATE").is_some() {
+        std::fs::write(&pin, &text).unwrap();
+        return;
+    }
+    assert!(
+        std::fs::read_to_string(&pin).unwrap_or_default() == text,
+        "poc-cells.json is stale: run CCTOP_PINS_UPDATE=1 cargo test -p cctop-charts --test render"
+    );
+}

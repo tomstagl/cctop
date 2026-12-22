@@ -77,6 +77,13 @@ pub struct Chart {
     /// beside the countdown in `note` (#72).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until_ms: Option<i64>,
+    /// `spec` drawn at the box the pane draws it in (`cctop query
+    /// --columns`, `cctop serve`): [`crate::pane_draw::PaneDraw`] fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<crate::pane_draw::Drawn>,
+    /// The same for `bar`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bar_drawn: Option<crate::pane_draw::Drawn>,
 }
 
 /// Cells as the pane's Raster element takes them: `cells` is the base64 of
@@ -456,6 +463,8 @@ fn context(state: &State) -> Chart {
         bar_legend,
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
         until_ms: None,
     }
 }
@@ -699,6 +708,8 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
         until_ms: None,
     }
 }
@@ -954,6 +965,8 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
         until_ms: None,
     }
 }
@@ -1111,6 +1124,8 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
         until_ms: until,
     }
 }
@@ -1273,6 +1288,8 @@ fn tool_calls(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
         until_ms: None,
     }
 }

@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use crate::advisor;
 use crate::ledger;
 use crate::metrics::{cost, registry};
+use crate::pane_draw::PaneDraw;
 use crate::ui::fmt;
 use crate::ui::State;
 use crate::workflow_runs;
@@ -795,7 +796,14 @@ pub fn dashboard(state: &State) -> Value {
 /// chain cost (PRD 4) is [`State::chain_usd`]: the caller reads the
 /// ancestors first ([`State::refresh_lineage`]).
 pub fn overview(state: &State, max_turns: usize) -> Value {
-    let o = crate::overview::build_with(
+    overview_drawn(state, max_turns, None)
+}
+
+/// [`overview`] with each chart also drawn at the pane's box (`drawn`,
+/// `bar_drawn`) when a [`PaneDraw`] is given (`cctop query --columns`,
+/// `cctop serve`, #77).
+pub fn overview_drawn(state: &State, max_turns: usize, draw: Option<&mut PaneDraw>) -> Value {
+    let mut o = crate::overview::build_with(
         state,
         &crate::overview::Options {
             max_turns,
@@ -803,6 +811,9 @@ pub fn overview(state: &State, max_turns: usize) -> Value {
             fallback_cells: true,
         },
     );
+    if let Some(draw) = draw {
+        draw.draw(&mut o);
+    }
     serde_json::to_value(o).unwrap_or(Value::Null)
 }
 
@@ -836,6 +847,16 @@ pub const VERBS: [&str; 14] = [
 /// What a verb without arguments answers. The overview shows the chain's cost
 /// only when its ancestors were read ([`State::refresh_lineage`]).
 pub fn answer(state: &State, verb: &str, max_turns: usize) -> Result<Value, String> {
+    answer_drawn(state, verb, max_turns, None)
+}
+
+/// [`answer`], the overview drawn by `draw` when given ([`overview_drawn`]).
+pub fn answer_drawn(
+    state: &State,
+    verb: &str,
+    max_turns: usize,
+    draw: Option<&mut PaneDraw>,
+) -> Result<Value, String> {
     if !VERBS.contains(&verb) {
         return Err(format!("{verb}: no such verb in this cctop version"));
     }
@@ -847,7 +868,7 @@ pub fn answer(state: &State, verb: &str, max_turns: usize) -> Result<Value, Stri
         "agents" => agents(state),
         "advice" => advice(state),
         "dashboard" => dashboard(state),
-        "overview" => overview(state, max_turns),
+        "overview" => overview_drawn(state, max_turns, draw),
         "coach" => coach(state, None),
         "prefix" => prefix(state),
         "sources" => sources(state),
@@ -880,18 +901,41 @@ pub fn answer_round(state: &mut State, verbs: &[String], max_turns: usize) -> Va
     answer_round_with(state, verbs, max_turns, State::refresh_lineage)
 }
 
+/// [`answer_round`] with the overview drawn by `draw` when given
+/// ([`overview_drawn`]): `cctop query round --columns` and `cctop serve`.
+pub fn answer_round_drawn(
+    state: &mut State,
+    verbs: &[String],
+    max_turns: usize,
+    draw: Option<&mut PaneDraw>,
+) -> Value {
+    answer_round_drawn_with(state, verbs, max_turns, draw, State::refresh_lineage)
+}
+
 /// [`answer_round`] with the lineage read given (tests read a folder of their own).
 pub fn answer_round_with(
     state: &mut State,
     verbs: &[String],
     max_turns: usize,
+    read_lineage: impl FnMut(&mut State),
+) -> Value {
+    answer_round_drawn_with(state, verbs, max_turns, None, read_lineage)
+}
+
+fn answer_round_drawn_with(
+    state: &mut State,
+    verbs: &[String],
+    max_turns: usize,
+    mut draw: Option<&mut PaneDraw>,
     mut read_lineage: impl FnMut(&mut State),
 ) -> Value {
     if verbs.iter().any(|v| v == "overview") {
         read_lineage(state);
     }
     let state = &*state;
-    round(verbs, |verb| answer(state, verb, max_turns))
+    round(verbs, |verb| {
+        answer_drawn(state, verb, max_turns, draw.as_deref_mut())
+    })
 }
 
 /// The `--max-budget-usd` budget with its ratio and halt ETA (`null` without one).

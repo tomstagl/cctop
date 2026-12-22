@@ -37,6 +37,10 @@ declare module 'node:path' {
   export function join(...parts: string[]): string;
 }
 
+declare module 'node:crypto' {
+  export function createHash(algorithm: 'sha256'): { update(data: string): { digest(encoding: 'hex'): string } };
+}
+
 declare var __dirname: string;
 
 // Bare timers for a test that has to let promise chains settle.

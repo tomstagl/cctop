@@ -1,0 +1,44 @@
+[
+  {
+    "cols": 98,
+    "name": "context",
+    "rows": 8,
+    "sha256": "83030645bb2dd4460e0091150a9412d82df7f915f41666fa2283ebc4e1e5a11e"
+  },
+  {
+    "cols": 103,
+    "name": "composition",
+    "rows": 1,
+    "sha256": "97ee7499ca3a92430fd1fab1f0c0c967405a829266b19dca0b5a04f932831ddd"
+  },
+  {
+    "cols": 46,
+    "name": "spend",
+    "rows": 8,
+    "sha256": "6100d0d4162a02e730dcd088980bb8bab01db6a50774b82d61305fa6be2932cf"
+  },
+  {
+    "cols": 42,
+    "name": "cost_per_turn",
+    "rows": 8,
+    "sha256": "663d6d1de4dfb434222fcb980690918416f94f6106b069bbb21c766ba8bdaf40"
+  },
+  {
+    "cols": 42,
+    "name": "cache",
+    "rows": 2,
+    "sha256": "63d626e501838208a958b6e6ddc4220eb7aa90330d90bd7b6b336397ecf9c31b"
+  },
+  {
+    "cols": 30,
+    "name": "countdown",
+    "rows": 1,
+    "sha256": "269e024a25d8048d2f79d0ed3dbf95b52ed2d1506d67dccd63b57f25075f97dc"
+  },
+  {
+    "cols": 28,
+    "name": "tool_calls",
+    "rows": 6,
+    "sha256": "509acb7401f7b0d2e9fea00990811c70e2620e09d2fa7c1da7e87e9ba85fd7cf"
+  }
+]
