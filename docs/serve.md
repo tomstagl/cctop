@@ -55,7 +55,8 @@ its text) and counts as a lease.
 
 ## Charts
 
-With `columns` in the want (the pane's body width; null or absent: none),
+With `columns` in the want (the pane's body width, sent only while the
+overview is among the verbs; null or absent: none),
 the engine draws every chart of the overview at the box the pane gives it at
 that width, the same boxes `cctop query overview --columns N` draws at
 (`src/pane_draw.rs`, pinned against the pane's own `pictureJobs` and
