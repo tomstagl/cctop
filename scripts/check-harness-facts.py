@@ -17,6 +17,12 @@ Prints one line per fact (`ok`, `DIFF`, `missing`) and the model catalog,
 and exits 1 when anything differs or a probe finds nothing — the person
 then re-reads that constant by hand and bumps READ_FROM. Nothing in here
 writes.
+
+Since 2.1.339 the native executable ships bytecode only: names survive in its
+string tables, the numbers beside them do not, so none of these literals can
+be read. The script then checks the one figure Claude Code still prints, the
+"Autocompact buffer" row of `/context` (no model call, no login), and exits 3
+when it agrees: every other constant is unverified, so READ_FROM stays.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -380,6 +387,48 @@ def probe_teams(facts: str, r: Report) -> None:
     r.add("teams::MEMBER_HAS_SESSION_ID", "false", str(any("sessionId" in m for m in members)).lower())
 
 
+# ------------------------------------------------------- without the source
+SOURCE_NOT_SHIPPED = 3
+
+
+def context_buffer() -> tuple[float, float] | None:
+    """`(tokens, rounding slack)` of the installed claude's `/context`
+    "Autocompact buffer" row. A temp HOME and an environment without Claude
+    Code's own variables, so no setting of this machine moves the threshold."""
+    claude = shutil.which("claude")
+    if claude is None:
+        return None
+    env = {k: v for k, v in os.environ.items() if not re.match(r"(CLAUDE|ANTHROPIC|DISABLE_(AUTO_)?COMPACT)", k)}
+    with tempfile.TemporaryDirectory() as home:
+        env.update(HOME=home, CLAUDE_CONFIG_DIR=home)
+        try:
+            out = subprocess.run([claude, "-p", "/context"], capture_output=True, text=True, check=False, env=env, cwd=home, stdin=subprocess.DEVNULL, timeout=60)
+        except subprocess.TimeoutExpired:
+            return None
+    m = re.search(r"Autocompact buffer\s*\|\s*([0-9.]+)(k?)\s*\|", out.stdout)
+    if not m:
+        return None
+    return (float(m.group(1)) * 1000, 500.0) if m.group(2) else (float(m.group(1)), 0.5)
+
+
+def check_without_source(facts: str, observe: bool) -> int:
+    want = rust_consts(facts, "autocompact")
+    reserve = num(want["OUTPUT_RESERVE_TOKENS"])
+    buffer = num(want["BUFFER_TOKENS"])
+    print("check-harness-facts: this executable ships no JavaScript source (bytecode only, since 2.1.339): the literals cannot be read from it")
+    seen = context_buffer() if observe else None
+    if seen is None:
+        print("check-harness-facts: and `claude -p /context` gave no \"Autocompact buffer\" row to check instead", file=sys.stderr)
+        return 1
+    tokens, slack = seen
+    if abs(tokens - (reserve + buffer)) > slack:
+        print(f"  DIFF    /context autocompact buffer  {reserve + buffer:.0f} (OUTPUT_RESERVE_TOKENS + BUFFER_TOKENS) → {tokens:.0f}", file=sys.stderr)
+        return 1
+    print(f"  ok      /context autocompact buffer  {tokens:.0f} = OUTPUT_RESERVE_TOKENS + BUFFER_TOKENS")
+    print("check-harness-facts: every other constant is unverified on this version; leave READ_FROM where it is")
+    return SOURCE_NOT_SHIPPED
+
+
 # -------------------------------------------------------------------- main
 def probe_compaction(text: str, facts: str, r: Report) -> None:
     """The compaction summary's first sentence (and the handover's): user-facing
@@ -429,6 +478,11 @@ def main() -> int:
     probe_context_suggestions(text, facts, r)
     probe_compaction(text, facts, r)
     rows = probe_catalog(text, facts, r)
+    # No VERSION literal, no model catalog and not one number: the source is
+    # gone, not reworded. Anything short of that is a probe to re-anchor.
+    numbers = [row for row in r.rows if not row[1].startswith("compaction::")]
+    if says is None and not rows and all(row[0] == "missing" for row in numbers):
+        return check_without_source(facts, observe=args.bundle is None)
     probe_teams(facts, r)
     r.print()
 

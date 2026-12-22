@@ -33,6 +33,9 @@ echo "check-plugin-types: $dts matches claude $claude_version"
 # A warning while the lag is small, a failure past FACTS_MAX_LAG patch
 # releases (Claude Code ships about one a day): the re-verification is
 # `scripts/check-harness-facts.py` (`make check-facts`), then the bump.
+# Since 2.1.339 the native executable ships no source to read them from (that
+# script exits 3): the lag cannot be closed, so past the limit it warns, as
+# long as the one figure Claude Code still prints agrees with ours.
 FACTS_MAX_LAG=${FACTS_MAX_LAG:-5}
 facts=src/harness_facts.rs
 facts_version=$(grep -oE 'READ_FROM: &str = "[0-9]+\.[0-9]+\.[0-9]+"' "$facts" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
@@ -42,6 +45,12 @@ if [ -n "$facts_version" ] && [ "$(printf '%s\n%s\n' "$facts_version" "$claude_v
   if [ "${facts_version%.*}" = "${claude_version%.*}" ]; then lag=$((claude_patch - facts_patch)); else lag=999; fi
   what="re-verify the constants: python3 scripts/check-harness-facts.py (autocompact arithmetic, /usage weights, /context thresholds, the model catalog's effort_cost_index, the teams module: docs/teams.md), re-read the first-seen map against the corpus, then bump READ_FROM"
   if [ "$lag" -gt "$FACTS_MAX_LAG" ]; then
+    probe=$(python3 -I scripts/check-harness-facts.py 2>&1) && probe_exit=0 || probe_exit=$?
+    if [ "$probe_exit" -eq 3 ]; then
+      echo "check-plugin-types: warning: $facts was read from Claude Code $facts_version, this machine has $claude_version ($lag releases behind), which ships no source to re-read it from; the /context autocompact buffer still agrees, every other constant is unverified since $facts_version" >&2
+      exit 0
+    fi
+    echo "$probe" | tail -5 >&2
     echo "check-plugin-types: $facts was read from Claude Code $facts_version, this machine has $claude_version ($lag releases behind, more than $FACTS_MAX_LAG) — $what" >&2
     exit 1
   fi
