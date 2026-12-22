@@ -13,11 +13,14 @@
     scripts/pane_e2e.py pictures --preset kitty     # the pictures that reach the terminal: at mount, per change, per resize
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
+    scripts/pane_e2e.py memory                      # `cctop serve` alone on fixture W (50+ subagents): RSS, peak, CPU; no Claude Code
+    scripts/pane_e2e.py memory --session big.jsonl --agents 0   # the same row for another session
+    options (memory): --polls N (fresh polls, 30), --seconds N (shown and idle, 60), --rounds N (`query round` runs, 6)
     options: --tree DIR (another checkout), --bin FILE (another binary), --jobs N (panes at once, check),
              --env K=V (into Claude Code's environment; repeatable), --feed engine|poll (check: the marker must say so)
 
-It needs `claude`, `tmux` and a release build (`cargo build --release`). It
-needs no login and makes no model call: Claude Code runs in a private tmux
+It needs `claude`, `tmux` and a release build (`cargo build --release`);
+`memory` needs the build alone. It needs no login and makes no model call: Claude Code runs in a private tmux
 server with an empty HOME and CLAUDE_CONFIG_DIR, so nothing on this machine is
 read or written. A stand-in named `cctop`, first on PATH, replaces the session
 id the pane asks for with the fixture's path and runs the real binary; for
@@ -952,6 +955,139 @@ def new_engine(pane, old, seconds):
     return None
 
 
+def maxrss_mb(usage):
+    """`ru_maxrss` in MB: bytes on macOS, KB on Linux."""
+    return usage.ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
+
+
+def reap(proc):
+    """Waits for `proc` and returns its own rusage (not every child's)."""
+    _, status, usage = os.wait4(proc.pid, 0)
+    # os.waitstatus_to_exitcode is 3.9+; this runs on 3.7 too.
+    proc.returncode = os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status)
+    return usage
+
+
+def check_memory(binary, session, polls_n, seconds, rounds, min_agents):
+    """The engine alone, the way docs/serve.md's "Memory and CPU" table is
+    measured (#76): `cctop serve` with `HOME` in a temporary folder and every
+    verb wanted; the first round's time and the RSS after it, the RSS after
+    `polls_n` fresh polls, the CPU of `seconds` shown and idle, the peak RSS
+    of its life; then `cctop query round` over the same verbs `rounds` times
+    (the polled minute), their CPU and each one's peak. No Claude Code.
+    Fails when the session has fewer than `min_agents` subagents."""
+    problems, lines = [], []
+    home = tempfile.mkdtemp(prefix="cctop-memory-")
+    env = {k: v for k, v in os.environ.items() if k not in ("CCTOP_HOME", "CCTOP_FAKE_NOW", "CCTOP_SERVE_LEASE_MS")}
+    env["HOME"] = home
+    now = Path(session).with_suffix(".now")
+    if now.is_file():
+        env["CCTOP_FAKE_NOW"] = now.read_text().strip()
+    proc = None
+    try:
+        out = subprocess.run([str(binary), "query", "agents", "--session", str(session)],
+                             env=env, capture_output=True, text=True)
+        agents = len(json.loads(out.stdout).get("agents") or []) if out.returncode == 0 else None
+        if agents is None:
+            problems.append(f"cctop query agents failed: {out.stderr.strip()[:200]}")
+        elif agents < min_agents:
+            problems.append(f"{agents} subagents; the measurement needs {min_agents} or more")
+        proc = subprocess.Popen([str(binary), "serve", "--session", str(session), "--surface", "pane"],
+                                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        got = []
+        cond = threading.Condition()
+
+        def read():
+            for line in proc.stdout:
+                with cond:
+                    got.append(json.loads(line))
+                    cond.notify_all()
+            with cond:
+                got.append(None)
+                cond.notify_all()
+
+        threading.Thread(target=read, daemon=True).start()
+
+        def next_line(after, secs):
+            end = time.time() + secs
+            with cond:
+                while len(got) <= after and time.time() < end:
+                    cond.wait(end - time.time())
+                return got[after] if len(got) > after else None
+
+        def send(obj):
+            proc.stdin.write(json.dumps(obj) + "\n")
+            proc.stdin.flush()
+
+        def answered_round(after, secs):
+            """The first round past line `after` that answered a verb: (index, line)."""
+            i = after
+            while True:
+                m = next_line(i, secs)
+                if m is None:
+                    return i, None
+                i += 1
+                if m.get("kind") == "failed":
+                    return i, m
+                if m.get("kind") == "round" and m.get("answered"):
+                    return i, m
+
+        hello = next_line(0, 10)
+        if not hello or hello.get("kind") != "hello":
+            problems.append(f"no hello from cctop serve: {hello}")
+            return lines, problems
+        verbs = hello["verbs"]
+        send({"want": {"verbs": verbs, "maxTurns": None, "busy": False, "shown": True}})
+        seen, first = answered_round(1, 120)
+        if not first or first.get("kind") != "round":
+            problems.append(f"no first round: {first}")
+            return lines, problems
+        time.sleep(0.2)
+        rss_first = rss_kb(proc.pid) / 1024
+        for _ in range(polls_n):
+            send({"poll": {"verbs": None, "fresh": True}})
+            seen, m = answered_round(seen, 120)
+            if not m or m.get("kind") != "round":
+                problems.append(f"a fresh poll got no round: {m}")
+                return lines, problems
+        time.sleep(0.2)
+        rss_polled = rss_kb(proc.pid) / 1024
+        cpu0 = cpu_seconds(proc.pid)
+        # The pane's heartbeat: without a line for 60 s the engine ends its lease.
+        end = time.time() + seconds
+        while time.time() < end:
+            send({"lease": True})
+            time.sleep(min(10, max(0, end - time.time())))
+        if proc.poll() is not None:
+            problems.append(f"the engine exited while shown and idle ({proc.returncode})")
+            return lines, problems
+        cpu_idle = cpu_seconds(proc.pid) - cpu0
+        proc.stdin.close()
+        peak = maxrss_mb(reap(proc))
+        proc = None
+        cpu_q, peak_q = 0.0, 0.0
+        for _ in range(rounds):
+            q = subprocess.Popen([str(binary), "query", "round", "--verbs", ",".join(verbs), "--session", str(session)],
+                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            u = reap(q)
+            if q.returncode != 0:
+                problems.append(f"cctop query round exited {q.returncode}")
+            cpu_q += u.ru_utime + u.ru_stime
+            peak_q = max(peak_q, maxrss_mb(u))
+        lines.append(f"{Path(session).name}: {agents} subagents, {len(verbs)} verbs")
+        lines.append("| session | first round | RSS after it | RSS after %d fresh polls | peak | CPU, %d s shown and idle | `query round` × %d |"
+                     % (polls_n, seconds, rounds))
+        lines.append(f"| {Path(session).name} | {first.get('ms')} ms | {rss_first:.1f} MB | {rss_polled:.1f} MB | {peak:.1f} MB"
+                     f" | {cpu_idle:.2f} s | {cpu_q:.2f} s, peak {peak_q:.1f} MB each |")
+        return lines, problems
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def check_engine(tree, binary, session, append, polled=False):
     """`cctop serve` in the real pane (#76): the engine runs, five appends of
     20 lines each reach the pane, and no engine is left after the pane is
@@ -1160,7 +1296,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "engine"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "engine", "memory"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -1169,13 +1305,18 @@ def main():
     p.add_argument("--rows", type=int, default=50)
     p.add_argument("--session")
     p.add_argument("--charts", choices=["auto", "cells", "image"], default="cells")
-    p.add_argument("--seconds", type=int, default=80)
+    p.add_argument("--seconds", type=int, help="default 80; memory: 60")
     p.add_argument("--preset", choices=sorted(PICTURE_PRESETS), default="kitty")
     p.add_argument("--jobs", type=int, default=4)
     p.add_argument("--env", action="append", default=[], help="K=V into Claude Code's environment (check)")
     p.add_argument("--feed", choices=["engine", "poll"])
     p.add_argument("--append", help="engine: the file whose lines are appended (default fixture A)")
+    p.add_argument("--polls", type=int, default=30, help="memory: fresh polls after the first round")
+    p.add_argument("--rounds", type=int, default=6, help="memory: `cctop query round` runs to compare")
+    p.add_argument("--agents", type=int, default=50, help="memory: fewest subagents the session must have")
     a = p.parse_args()
+    if a.seconds is None:
+        a.seconds = 60 if a.what == "memory" else 80
     extra_env = dict(kv.split("=", 1) for kv in a.env)
     binary = a.bin or Path(a.tree) / "target/release/cctop"
     if not os.access(binary, os.X_OK):
@@ -1213,6 +1354,13 @@ def main():
         for line in lines:
             print(f"       {line}")
         print(f"{'FAIL' if problems else 'ok  '} engine, {Path(session).name}" + "".join(f"\n       {x}" for x in problems))
+        sys.exit(1 if problems else 0)
+    if a.what == "memory":
+        session = a.session or Path(a.tree) / "fixtures/session-w.jsonl"
+        lines, problems = check_memory(binary, session, a.polls, a.seconds, a.rounds, a.agents)
+        for line in lines:
+            print(f"       {line}")
+        print(f"{'FAIL' if problems else 'ok  '} memory, {Path(session).name}" + "".join(f"\n       {x}" for x in problems))
         sys.exit(1 if problems else 0)
     if a.what == "autocompact":
         # One Claude Code at a time: each case is a fresh start.
