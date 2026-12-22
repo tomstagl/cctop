@@ -1992,7 +1992,9 @@ mod tests {
         assert_eq!(frames.len(), 3, "the first frame, then one per key");
         for (key_at, frame_at) in script.delivered.iter().zip(&frames[1..]) {
             let lag = frame_at.duration_since(*key_at);
-            assert!(lag < Duration::from_millis(20), "{lag:?}");
+            // Waiting for the interval would be 250 ms; 100 ms leaves room
+            // for a loaded CI runner.
+            assert!(lag < Duration::from_millis(100), "{lag:?}");
         }
     }
 
