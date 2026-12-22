@@ -11,6 +11,8 @@
     scripts/pane_e2e.py quiet --seconds 60          # idle with the pane open: no byte on its side but a clock step's
     scripts/pane_e2e.py hidden --seconds 60         # /diff hides the pane: no query; /diff again: a full round at once
     scripts/pane_e2e.py pictures --preset kitty     # the pictures that reach the terminal: at mount, per change, per resize
+    scripts/pane_e2e.py pictures --preset iterm-default   # local iTerm2 with nothing set: cells, no picture on the wire
+    scripts/pane_e2e.py theme                       # the charts' colours in a dark and a light theme, and after `/theme`
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
     scripts/pane_e2e.py memory                      # `cctop serve` alone on fixture W (50+ subagents): RSS, peak, CPU; no Claude Code
@@ -19,7 +21,8 @@
     scripts/pane_e2e.py redraw --charts image --feed poll --n 6   # the same for pictures, polling
     options (memory): --polls N (fresh polls, 30), --seconds N (shown and idle, 60), --rounds N (`query round` runs, 6)
     options: --tree DIR (another checkout), --bin FILE (another binary), --jobs N (panes at once, check, 2),
-             --env K=V (into Claude Code's environment; repeatable), --feed engine|poll (check: the marker must say so)
+             --env K=V (into Claude Code's environment; repeatable), --feed engine|poll (check: the marker must say so),
+             --theme NAME (shot: Claude Code's theme, dark)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`);
 `memory` needs the build alone. It needs no login and makes no model call: Claude Code runs in a private tmux
@@ -39,6 +42,7 @@ that names itself kitty or iTerm2 when tmux asks), the only way Claude Code
 writes pictures inside tmux.
 """
 import argparse
+import base64
 import fcntl
 import hashlib
 import html
@@ -187,7 +191,7 @@ class Pane:
     """One Claude Code with the pane docked. Use as a context manager."""
 
     def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True, live=False, git=False, bytes=False,
-                 passthrough=False, outer=None, count_open=False):  # fmt: skip
+                 passthrough=False, outer=None, count_open=False, theme="dark", tmux=True):  # fmt: skip
         """`settings` is merged into Claude Code's settings.json, `args` go on its
         command line; with `pane=False` it stops once the plugin is loaded:
         no `/cctop-pane`, no queries. With `live=True` the fixture reads as a
@@ -201,9 +205,13 @@ class Pane:
         `focus-events` on. `outer` (`kitty(0.35.2)`, `iTerm2 3.5.10`) attaches
         a client through a pty that gives that name when tmux asks the outer
         terminal (XTVERSION): Claude Code writes pictures inside tmux only for
-        a known outer terminal."""
+        a known outer terminal. `theme` is Claude Code's own. With
+        `tmux=False` it does not learn that it runs inside tmux (no `TMUX`),
+        so it takes `TERM_PROGRAM` at its word: truecolor for iTerm.app, where
+        inside tmux it writes 256 colours."""
         self.tree, self.cols, self.rows, self.pane, self.live, self.bytes = Path(tree), cols, rows, pane, live, bytes
         self.passthrough, self.outer, self.count_open = passthrough, outer, count_open
+        self.theme, self.tmux = theme, tmux
         self.client = None
         self.dir = Path(tempfile.mkdtemp(prefix="cctop-e2e-"))
         self.socket = self.dir.name
@@ -231,7 +239,7 @@ class Pane:
         shutil.copytree(self.tree / "plugin", self.dir / "plugin")
         work = self.dir.resolve() / "work"
         (self.dir / "config/settings.json").write_text(json.dumps({"tui": "fullscreen", **settings}))
-        config = {"hasCompletedOnboarding": True, "theme": "dark", "projects": {str(work): {"hasTrustDialogAccepted": True}}}
+        config = {"hasCompletedOnboarding": True, "theme": self.theme, "projects": {str(work): {"hasTrustDialogAccepted": True}}}
         if dock:
             # The dock as a person drags it: without it the pane's body stops at 89 columns.
             config["pluginPanes"] = {"dockColumns": dock}
@@ -275,11 +283,12 @@ class Pane:
             **env,
         }
         # env -i: no credentials, provider switches or terminal names leak in.
-        # TMUX is kept, as any program started inside tmux sees it.
+        # TMUX is kept, as any program started inside tmux sees it (unless `tmux=False`).
         words = " ".join(f"'{k}={v}'" for k, v in values.items())
+        inside = ' "TMUX=$TMUX" "TMUX_PANE=$TMUX_PANE"' if self.tmux else ""
         run = self.dir / "run.sh"
         run.write_text(
-            f"#!/bin/bash\ncd '{work}'\nexec env -i {words} \"TMUX=$TMUX\" \"TMUX_PANE=$TMUX_PANE\" '{claude}'"
+            f"#!/bin/bash\ncd '{work}'\nexec env -i {words}{inside} '{claude}'"
             f" --debug-file '{self.log}' --strict-mcp-config --mcp-config '{{\"mcpServers\":{{}}}}'"
             f" --plugin-dir '{self.dir}/plugin'{''.join(' ' + shlex.quote(a) for a in args)}\n"
         )
@@ -523,7 +532,7 @@ class Pane:
         out.with_suffix(".txt").write_text(self.text())
         out.with_suffix(".ansi").write_text(ansi)
         page = out.with_suffix(".html")
-        page.write_text(to_html(ansi))
+        page.write_text(to_html(ansi, self.theme.startswith("light")))
         chrome = next((c for c in CHROMES if shutil.which(c)), None)
         if chrome:
             subprocess.run(
@@ -545,8 +554,8 @@ def xterm(n):
     return "#" + "".join(f"{0 if v == 0 else 55 + 40 * v:02x}" for v in (n // 36, n // 6 % 6, n % 6))
 
 
-def to_html(ansi):
-    """Captured ANSI as a page with one fixed-size box per cell, so block characters tile as in a terminal."""
+def styled(ansi):
+    """Captured ANSI as rows of `(character, fg, bg, bold, dim, inverse)`; a colour is `#rrggbb`, or None for the terminal's own."""
     fg = bg = None
     bold = dim = inverse = False
     rows = []
@@ -554,10 +563,7 @@ def to_html(ansi):
         row = []
         for m in re.finditer(r"\x1b\[([0-9;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|([^\x1b])", line):
             if m.group(2):
-                ink, ground = (bg or "#17191c", fg or "#d6d9de") if inverse else (fg or "#d6d9de", bg)
-                style = f"color:{ink}" + (f";background:{ground}" if ground else "")
-                style += (";font-weight:700" if bold else "") + (";opacity:.6" if dim else "")
-                row.append(f'<i style="{style}">{html.escape(m.group(2))}</i>')
+                row.append((m.group(2), fg, bg, bold, dim, inverse))
                 continue
             if m.group(1) is None:
                 continue
@@ -588,12 +594,51 @@ def to_html(ansi):
                     fg = xterm(c - 30 if c < 40 else c - 82)
                 elif 40 <= c <= 47 or 100 <= c <= 107:
                     bg = xterm(c - 40 if c < 50 else c - 92)
+        rows.append(row)
+    return rows
+
+
+def to_html(ansi, light=False):
+    """Captured ANSI as a page with one fixed-size box per cell, so block characters tile as in a terminal."""
+    paper, text = ("#f1f3f6", "#1a212c") if light else ("#17191c", "#d6d9de")
+    rows = []
+    for line in styled(ansi):
+        row = []
+        for ch, fg, bg, bold, dim, inverse in line:
+            ink, ground = (bg or paper, fg or text) if inverse else (fg or text, bg)
+            style = f"color:{ink}" + (f";background:{ground}" if ground else "")
+            style += (";font-weight:700" if bold else "") + (";opacity:.6" if dim else "")
+            row.append(f'<i style="{style}">{html.escape(ch)}</i>')
         rows.append("<div>" + "".join(row) + "</div>")
     css = (
-        "body{margin:0;background:#17191c;font:15px/18px Menlo,monospace}div{height:18px;white-space:pre;display:flex}"
+        f"body{{margin:0;background:{paper};font:15px/18px Menlo,monospace}}div{{height:18px;white-space:pre;display:flex}}"
         "i{font-style:normal;flex:none;width:9px;height:18px;overflow:hidden}"
     )
     return f"<meta charset=utf8><style>{css}</style>" + "".join(rows)
+
+
+def as_256(colour):
+    """What Claude Code makes of a Raster's colour at 256: rounded to 12 bits,
+    then the nearest of the cube and the grey ramp, the later of two as near
+    (docs/claude-code-panels.md; the Rust twin is `colour::xterm256`)."""
+    rgb = [(int(colour[i:i + 2], 16) + 8) // 17 * 17 for i in (1, 3, 5)]
+    near = lambda n: sum((a - int(xterm(n)[i:i + 2], 16)) ** 2 for a, i in zip(rgb, (1, 3, 5)))
+    return xterm(min(range(16, 256), key=lambda n: (near(n), -n)))
+
+
+def palette_of(tree, side):
+    """The charts' colours on a `dark` or `light` background, read from the renderer's own source."""
+    text = (Path(tree) / "crates/cctop-charts/src/theme.rs").read_text()
+    block = text.split(f"pub const {side.upper()}: Theme")[1].split("};")[0]
+    block = re.sub(r"\bbg: \([^)]*\)", "", block)
+    return {"#" + "".join(m).lower() for m in re.findall(r"\(0x(\w\w), 0x(\w\w), 0x(\w\w)\)", block)}
+
+
+def chart_glyphs(tree):
+    """The characters charts and their keys are drawn with."""
+    text = (Path(tree) / "crates/cctop-charts/src/lib.rs").read_text()
+    m = re.search(r'pub const GLYPHS: &str = "([^"]+)"', text)
+    return set((m.group(1) if m else "▀▄") + "■●") - {" "}
 
 
 # (terminal columns, charts, the session when the pane opens, the dock's width
@@ -665,6 +710,8 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
                     f.writelines(source[700:])
                 if not pane.wait(lambda _: "142k" in pane.body() and pane.body() != before, 60):
                     problems.append("data appended to the session does not reach the pane")
+            if not problems and cols == 140 and charts == "cells":
+                problems += cells_as_queried(pane, binary)
             got = ((pane.marker() or {}).get("feed") or {}).get("kind")
             if feed is not None and got != feed:
                 problems.append(f"the marker's feed is {(pane.marker() or {}).get('feed')}, expected {feed}")
@@ -682,6 +729,33 @@ def draws_charts(binary):
     """Whether this `cctop` draws the pane's charts itself: its `query` takes `--columns` (#77)."""
     out = subprocess.run([binary, "query", "--help"], capture_output=True, text=True, timeout=30).stdout
     return "--columns" in out
+
+
+def cells_as_queried(pane, binary):
+    """The context chart and its bar on screen against what `cctop query
+    overview` draws for the pane's width: the same characters, row for row."""
+    body = (pane.marker() or {}).get("bodyColumns")
+    turns = re.findall(r'"maxTurns":(\d+)', pane.serve_in())
+    if not draws_charts(binary) or not body or not turns:
+        return []
+    env = {**os.environ, "HOME": str(pane.dir / "home"), "CLAUDE_CONFIG_DIR": str(pane.dir / "config"), "CCTOP_HOME": str(pane.dir / "cctop")}
+    argv = [str(binary), "query", "overview", "--session", str(pane.session), "--max-turns", turns[-1], "--columns", str(body)]
+    missing = []
+    for _ in range(5):
+        overview = json.loads(subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env).stdout)
+        context = overview["charts"][0]
+        rows = []
+        for drawn in (context.get("bar_drawn"), context["drawn"]):
+            if drawn:
+                raw = base64.b64decode(drawn["cells"])
+                text = "".join(chr(int.from_bytes(raw[i:i + 4], "little")) for i in range(0, len(raw), 12))
+                rows += [text[i:i + drawn["cols"]].rstrip() for i in range(0, len(text), drawn["cols"])]
+        screen = pane.body().split("\n")
+        missing = [row for row in rows if row.strip() and not any(line.endswith(row) for line in screen)]
+        if not missing:
+            return []
+        time.sleep(2)
+    return [f"{len(missing)} of {len(rows)} rows of the context chart are not what `cctop query --columns {body}` draws, first: {missing[0]!r}"]
 
 
 def charts_drawn_by(binary, charts, feed, mode, passes):
@@ -813,12 +887,92 @@ def check_quiet(tree, binary, session, seconds):
     return said, problems
 
 
+def chart_colours(pane, glyphs):
+    """The colours of the chart and key glyphs right of the divider: `{colour: characters}`."""
+    out = {}
+    for row in styled(pane.ansi()):
+        edge = next((i for i, cell in enumerate(row) if cell[0] == "│"), None)
+        for ch, fg, bg, *_ in row[edge + 1:] if edge is not None else []:
+            if ch in glyphs:
+                for colour in (fg, bg):
+                    if colour or colour is fg:
+                        out.setdefault(colour, set()).add(ch)
+    return out
+
+
+def check_theme(tree, binary, theme, tmux):
+    """The charts in Claude Code's `theme`: every colour of a chart or key
+    glyph is of the palette for its side, exactly in truecolor (`tmux=False`),
+    as its 256-colour entry inside tmux. With `auto` the pane draws for a dark
+    one; then `/theme` picks the light mode and the open pane follows."""
+    problems, said = [], []
+    glyphs = chart_glyphs(tree)
+    env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({} if tmux else {"TERM_PROGRAM": "iTerm.app"})}
+
+    def side_shown(pane, side):
+        """What is wrong with the pane as one drawn for `side`."""
+        got = ((pane.marker() or {}).get("charts") or {}).get("palette")
+        if got != side:
+            return [f"the marker's palette is {got}, expected {side}"], 0
+        want = palette_of(tree, side)
+        want = {as_256(c) for c in want} if tmux else want
+        seen = chart_colours(pane, glyphs)
+        wrong = {c: "".join(sorted(chars)) for c, chars in seen.items() if c not in want}
+        out = [f"colours that are not the {side} palette's: {wrong}"] if wrong else []
+        if len(seen) < 5:
+            out.append(f"only {len(seen)} colours seen: the check proves nothing")
+        return out, len(seen)
+
+    def until(pane, side, seconds):
+        end = time.time() + seconds
+        while True:
+            wrong, n = side_shown(pane, side)
+            if not wrong or time.time() > end:
+                return wrong, n
+            time.sleep(0.5)
+
+    with Pane(tree, binary, 140, 60, None, env, theme=theme, tmux=tmux) as pane:
+        pane.click("Overview")
+        pane.wait(lambda _: "Cost per turn" in pane.body(), 30)
+        side = "light" if theme.startswith("light") else "dark"
+        wrong, n = until(pane, side, 15)
+        problems += wrong
+        said.append(f"{n} colours, all of the {side} palette" if not wrong else f"{n} colours")
+        if theme == "auto" and not wrong:
+            pane.command("/theme", r"Light mode")
+            for _ in range(12):
+                if any("❯" in line and re.search(r"Light mode\s*✔?\s*$", line.split("│")[0]) for line in pane.text().split("\n")):
+                    break
+                pane._tmux("send-keys", "Down")
+                time.sleep(0.5)
+            else:
+                raise RuntimeError(f"pane_e2e: no light mode in /theme; the screen:\n{pane.text()}")
+            pane._tmux("send-keys", "Enter")
+            picked = time.time()
+            wrong, n = until(pane, "light", 10)
+            problems += [f"after /theme: {x}" for x in wrong]
+            said.append(f"after /theme {n} colours of the light palette in {time.time() - picked:.1f} s")
+        wasm = sum(p[0] for p in charts_passes(pane._log()))
+        if draws_charts(binary) and wasm:
+            problems.append(f"the wasm drew {wasm} charts: cctop should have")
+        broken = pane.broken()
+        if broken:
+            problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    return "; ".join(said), problems
+
+
+# `theme`: Claude Code's theme, and whether it knows it is inside tmux (then
+# it writes 256 colours, else truecolor).
+THEMES = [("dark", True), ("light", True), ("dark", False), ("light", False), ("auto", True)]
+
+
 # `pictures` presets: the pane's environment, the outer terminal tmux is told
-# about, and whether pictures are expected.
+# about, whether pictures are expected, and whether Claude Code knows of tmux.
 PICTURE_PRESETS = {
-    "kitty": ({"KITTY_WINDOW_ID": "1"}, "kitty(0.35.2)", True),
-    "iterm": ({"TERM_PROGRAM": "iTerm.app", "CCTOP_PANE_CHARTS": "image"}, "iTerm2 3.5.10", True),
-    "ghostty-tmux": ({"TERM_PROGRAM": "ghostty"}, "ghostty 1.2.3", False),
+    "kitty": ({"KITTY_WINDOW_ID": "1"}, "kitty(0.35.2)", True, True),
+    "iterm": ({"TERM_PROGRAM": "iTerm.app", "CCTOP_PANE_CHARTS": "image"}, "iTerm2 3.5.10", True, True),
+    "iterm-default": ({"TERM_PROGRAM": "iTerm.app"}, "iTerm2 3.5.10", False, False),
+    "ghostty-tmux": ({"TERM_PROGRAM": "ghostty"}, "ghostty 1.2.3", False, True),
 }
 
 
@@ -851,14 +1005,14 @@ def check_pictures(tree, binary, preset):
        sends twice (the plugin's, failed);
     3. a resize in three steps 100 ms apart: the passes of sends after it;
     4. no broken line in the debug log."""
-    env, outer, pictures = PICTURE_PRESETS[preset]
+    env, outer, pictures, tmux = PICTURE_PRESETS[preset]
     problems, said = [], []
     source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
         first.writelines(source[:700])
         first.flush()
         with Pane(tree, binary, 140, 50, first.name, {**env, "CCTOP_PANE_TRACE": "1"}, live=True, bytes=True, count_open=True,
-                  passthrough=True, outer=outer) as pane:  # fmt: skip
+                  passthrough=True, outer=outer, tmux=tmux) as pane:  # fmt: skip
             def sent(since, until=None):
                 out = []
                 for line in pane._log().split("\n"):
@@ -885,6 +1039,8 @@ def check_pictures(tree, binary, preset):
                 problems.append(f"{len(mount)} pictures reached the terminal where cells were expected")
             charts = (pane.marker() or {}).get("charts")
             said.append(f"marker charts {charts}")
+            if preset == "iterm-default" and [(charts or {}).get(k) for k in ("mode", "why")] != ["cells", "terminal"]:
+                problems.append("local iTerm2 with nothing set: the marker should say cells, terminal")
             # 2. One turn.
             appended = int(time.time() * 1000)
             with pane.session.open("a") as f:
@@ -1393,7 +1549,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -1412,6 +1568,7 @@ def main():
     p.add_argument("--rounds", type=int, default=6, help="memory: `cctop query round` runs to compare")
     p.add_argument("--agents", type=int, default=50, help="memory: fewest subagents the session must have")
     p.add_argument("--n", type=int, default=6, help="redraw: resizes per view")
+    p.add_argument("--theme", default="dark", help="shot: Claude Code's theme")
     a = p.parse_args()
     if a.seconds is None:
         a.seconds = 60 if a.what == "memory" else 80
@@ -1421,7 +1578,7 @@ def main():
         sys.exit(f"pane_e2e: no binary at {binary}: cargo build --release")
     if a.what == "shot":
         env = {} if a.charts == "auto" else {"CCTOP_PANE_CHARTS": a.charts}
-        with Pane(a.tree, binary, a.cols, a.rows, a.session, env) as pane:
+        with Pane(a.tree, binary, a.cols, a.rows, a.session, env, theme=a.theme) as pane:
             for view in VIEWS:
                 if pane.click(view):
                     pane._settle()
@@ -1443,6 +1600,20 @@ def main():
         said, problems = check_pictures(a.tree, binary, a.preset)
         print(f"{'FAIL' if problems else 'ok  '} pictures, {a.preset}: {said}" + "".join(f"\n       {x}" for x in problems))
         sys.exit(1 if problems else 0)
+    if a.what == "theme":
+        # One Claude Code at a time.
+        failed = False
+        for theme, tmux in THEMES:
+            name = f"theme {theme}, {'256 colours' if tmux else 'truecolor'}"
+            if a.only not in name:
+                continue
+            try:
+                said, problems = check_theme(a.tree, binary, theme, tmux)
+            except RuntimeError as e:
+                said, problems = "", [str(e)]
+            failed |= bool(problems)
+            print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
+        sys.exit(1 if failed else 0)
     if a.what in ("quiet", "hidden"):
         session = a.session or Path(a.tree) / "fixtures/session-a.jsonl"
         check = check_quiet if a.what == "quiet" else check_hidden
