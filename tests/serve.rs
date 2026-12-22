@@ -321,8 +321,10 @@ fn answers_a_poll_and_sends_nothing_unchanged() {
     assert!(s.next(3.0).is_none(), "nothing changed, nothing sent");
     let t = Instant::now();
     s.poll(None, false);
-    let r = s.round(2.0);
-    assert!(t.elapsed() < Duration::from_secs(2));
+    // A busy cadence round may be running when the poll comes: room for a
+    // loaded runner's debug build.
+    let r = s.round(5.0);
+    assert!(t.elapsed() < Duration::from_secs(5));
     assert_eq!(r["answers"], json!({}));
     assert_eq!(r["answered"].as_array().unwrap().len(), 14);
     assert!(r["seq"].as_u64().unwrap() > first["seq"].as_u64().unwrap());
@@ -471,7 +473,8 @@ fn the_lease_ends_a_silent_engine() {
     let mut s = home.serve_with(&session, &[("CCTOP_SERVE_LEASE_MS", "1500")]);
     s.hello();
     s.want(&["summary"], None, false, true);
-    let status = s.ended(4.0).expect("it ended without a lease");
+    // The debug build's cold load, then the 1.5 s lease.
+    let status = s.ended(8.0).expect("it ended without a lease");
     assert!(status.success(), "{status:?}");
     assert!(s.stderr().contains("lease expired"));
 
@@ -494,12 +497,15 @@ fn the_lease_ends_a_silent_engine() {
 fn leases_sent_during_a_long_round_keep_the_engine() {
     let home = Home::new("lease-long");
     let session = path(&fixture("session-w.jsonl"));
-    let mut s = home.serve_with(&session, &[("CCTOP_SERVE_LEASE_MS", "150")]);
+    // 400 ms: under the debug build's first round of fixture W (about
+    // 840 ms here), and a lease every 100 ms leaves room for a stalled
+    // test thread on a loaded runner.
+    let mut s = home.serve_with(&session, &[("CCTOP_SERVE_LEASE_MS", "400")]);
     s.hello();
     s.want(&VERBS, None, false, true);
     let t = Instant::now();
-    while t.elapsed() < Duration::from_secs(4) {
-        std::thread::sleep(Duration::from_millis(40));
+    while t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(100));
         s.send(json!({"lease": true}));
         assert!(
             s.child.try_wait().unwrap().is_none(),
