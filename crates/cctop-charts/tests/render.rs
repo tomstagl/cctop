@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use cctop_charts::{
-    encode_png, encode_png_limited, render_cells, render_rgba, Cell, ChartSpec, Kind, Rgb, Theme,
-    LOWER_HALF, MAX_PIXELS, PALETTE_MAX, UPPER_HALF,
+    encode_png, encode_png_limited, encode_png_small, render_cells, render_rgba, Cell, ChartSpec,
+    Kind, Rgb, Theme, LOWER_HALF, MAX_PIXELS, PALETTE_MAX, UPPER_HALF,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -424,4 +424,68 @@ fn poc_cells_are_pinned() {
         std::fs::read_to_string(&pin).unwrap_or_default() == text,
         "poc-cells.json is stale: run CCTOP_PINS_UPDATE=1 cargo test -p cctop-charts --test render"
     );
+}
+
+// -- #77: the engine's smaller PNG ------------------------------------------
+
+#[test]
+fn small_png_decodes_to_the_same_pixels() {
+    for f in poc() {
+        for scale in [1, 2] {
+            let (w, h) = px(&f, scale);
+            let rgba = render_rgba(&f.spec, w, h, &Theme::DARK);
+            let small = encode_png_small(&rgba, w, h);
+            let fast = encode_png_limited(&rgba, w, h);
+            assert!(
+                decoded(&small, w, h) == decoded(&fast, w, h),
+                "{} @{scale}x",
+                f.name
+            );
+        }
+    }
+}
+
+#[test]
+fn small_png_is_never_larger_than_the_fast_one() {
+    let (mut small_total, mut fast_total) = (0, 0);
+    for f in poc() {
+        for scale in [1, 2] {
+            let (w, h) = px(&f, scale);
+            let rgba = render_rgba(&f.spec, w, h, &Theme::DARK);
+            let (small, fast) = (
+                encode_png_small(&rgba, w, h).len(),
+                encode_png_limited(&rgba, w, h).len(),
+            );
+            assert!(small <= fast, "{} @{scale}x: {small} > {fast}", f.name);
+            small_total += small;
+            fast_total += fast;
+        }
+    }
+    assert!(small_total < fast_total, "{small_total} vs {fast_total}");
+}
+
+#[test]
+fn small_png_stays_under_the_bound() {
+    for f in poc() {
+        for scale in [1, 2] {
+            let (w, h) = px(&f, scale);
+            let rgba = render_rgba(&f.spec, w, h, &Theme::DARK);
+            assert!(
+                encode_png_small(&rgba, w, h).len() <= png_bound(w, h),
+                "{} @{scale}x",
+                f.name
+            );
+        }
+    }
+    // The noise of `a_picture_that_does_not_compress_takes_exactly_the_bound`.
+    let (w, h) = (640u32, 256u32);
+    let mut n = 1u32;
+    let rgba: Vec<u8> = (0..w * h)
+        .flat_map(|_| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let c = (n >> 16) % 256;
+            [c as u8, (c >> 8) as u8, 7, 200]
+        })
+        .collect();
+    assert!(encode_png_small(&rgba, w, h).len() <= png_bound(w, h));
 }

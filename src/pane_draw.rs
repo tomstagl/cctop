@@ -185,13 +185,38 @@ pub struct Drawn {
     pub frames: Vec<String>,
 }
 
-/// What a box was last drawn from: its spec, size and whether as a PNG.
+/// What a box was last drawn from: its spec, size and, for a PNG, the cell.
 struct Memo {
     spec: ChartSpec,
     cols: u16,
     rows: u16,
-    png: bool,
+    png: Option<CellPx>,
     drawn: Drawn,
+}
+
+/// `spec` drawn at `cols` × `rows`: a PNG at `png` pixels a cell (the
+/// stronger compression, `encode_png_small`), else cells.
+fn drawn(key: &str, spec: &ChartSpec, cols: u16, rows: u16, png: Option<CellPx>) -> Drawn {
+    let mut d = Drawn {
+        key: key.to_string(),
+        cols,
+        rows,
+        cells: None,
+        png: None,
+        cell: None,
+        frames: Vec::new(),
+    };
+    match png {
+        Some(cell) => {
+            let (w, h) = (cols as u32 * cell.w, rows as u32 * cell.h);
+            let rgba = cctop_charts::render_rgba(spec, w, h, &cctop_charts::Theme::DARK);
+            let bytes = cctop_charts::encode_png_small(&rgba, w, h);
+            d.png = Some(String::from_utf8(cctop_charts::base64(&bytes)).unwrap_or_default());
+            d.cell = Some(cell);
+        }
+        None => d.cells = Some(Raster::of(spec, cols, rows).cells),
+    }
+    d
 }
 
 /// Draws the overview's charts at the pane's boxes for one body width (and,
@@ -240,6 +265,7 @@ impl PaneDraw {
     /// drawing; a box that is gone is forgotten.
     pub fn draw(&mut self, o: &mut Overview) {
         let boxes = boxes(o, self.columns);
+        let planned = plan(&boxes, self.cell);
         self.rendered = 0;
         let mut memo = HashMap::with_capacity(boxes.len());
         for b in &boxes {
@@ -249,7 +275,7 @@ impl PaneDraw {
             } else {
                 &c.spec
             };
-            let png = false;
+            let png = self.cell.filter(|_| planned.contains(&b.key));
             let kept = self.memo.remove(&b.key).filter(|m| {
                 m.png == png && m.cols == b.cols && m.rows == b.rows && m.spec == *spec
             });
@@ -262,15 +288,7 @@ impl PaneDraw {
                         cols: b.cols,
                         rows: b.rows,
                         png,
-                        drawn: Drawn {
-                            key: b.key.clone(),
-                            cols: b.cols,
-                            rows: b.rows,
-                            cells: Some(Raster::of(spec, b.cols, b.rows).cells),
-                            png: None,
-                            cell: None,
-                            frames: Vec::new(),
-                        },
+                        drawn: drawn(&b.key, spec, b.cols, b.rows, png),
                     }
                 }
             };
@@ -421,6 +439,54 @@ mod tests {
         p[last].y += 1.0;
         d.draw(&mut o);
         assert_eq!(d.rendered(), 1);
+    }
+
+    /// The bytes of standard base64 (the crate encodes, the test decodes).
+    fn unbase64(text: &str) -> Vec<u8> {
+        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = Vec::new();
+        let (mut n, mut bits) = (0u32, 0);
+        for c in text.bytes().filter(|c| *c != b'=') {
+            n = (n << 6) | A.iter().position(|a| *a == c).unwrap() as u32;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((n >> bits) as u8);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_planned_box_is_a_small_png_at_the_cell() {
+        let mut o = overview_at(140);
+        let mut d = PaneDraw::new(140, Some(CELL), 0);
+        d.draw(&mut o);
+        let b = boxes(&o, 140);
+        let planned = plan(&b, Some(CELL));
+        assert!(!planned.is_empty());
+        for x in &b {
+            let c = &o.charts[x.chart];
+            let drawn = if x.bar { &c.bar_drawn } else { &c.drawn };
+            let drawn = drawn.as_ref().unwrap();
+            if planned.contains(&x.key) {
+                let png = unbase64(drawn.png.as_deref().unwrap());
+                assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{}", x.key);
+                let w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+                let h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+                assert_eq!(
+                    (w, h),
+                    (x.cols as u32 * 16, x.rows as u32 * 32),
+                    "{}",
+                    x.key
+                );
+                assert_eq!(drawn.cell, Some(CELL));
+                assert!(drawn.cells.is_none());
+                assert!(png.len() as u64 <= png_bound(x.cols.max(x.widest), x.rows, CELL));
+            } else {
+                assert!(drawn.cells.is_some() && drawn.png.is_none(), "{}", x.key);
+            }
+        }
     }
 
     #[test]

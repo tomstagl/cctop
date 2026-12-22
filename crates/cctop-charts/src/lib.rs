@@ -18,7 +18,7 @@ mod theme;
 // The exports are wasm32 only; the drawing behind them is tested on the host too.
 #[cfg(any(target_arch = "wasm32", test))]
 mod wasm;
-pub use raster::encode_cells;
+pub use raster::{base64, encode_cells};
 
 pub use grid::{LOWER_HALF, UPPER_HALF};
 pub use palette::PALETTE_MAX;
@@ -66,7 +66,7 @@ pub fn render_rgba(spec: &ChartSpec, px_w: u32, px_h: u32, theme: &Theme) -> Vec
 /// four bytes a pixel otherwise. Empty when the buffer's length is not
 /// `w * h * 4` or a side is 0.
 pub fn encode_png(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
-    encode(rgba, w, h, false)
+    encode(rgba, w, h, false, FAST)
 }
 
 /// [`encode_png`], always one byte a pixel, so that the file is at most a
@@ -74,10 +74,45 @@ pub fn encode_png(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
 /// more than [`PALETTE_MAX`] colours the rarest become the nearest of the
 /// others.
 pub fn encode_png_limited(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
-    encode(rgba, w, h, true)
+    encode(rgba, w, h, true, FAST)
 }
 
-fn encode(rgba: &[u8], w: u32, h: u32, limit: bool) -> Vec<u8> {
+/// [`encode_png_limited`] with a stronger deflate level, for the native
+/// engine (`cctop serve`, #77), never the wasm, which runs without a JIT.
+/// The same pixels; on fixture B's planned pictures at 140 columns 12.6 KB
+/// instead of 557 KB, the slowest chart 4.2 ms instead of 2.6 ms (release
+/// build). Of `Balanced` and `High`, each without and with adaptive filters,
+/// `Balanced` without filters was both the smallest and the fastest.
+///
+/// Pixels that do not compress come out larger at that level than stored as
+/// they are, which is what the fast level does with them: then the fast one
+/// is taken, so the pane's `pngBound` holds for both.
+pub fn encode_png_small(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let small = encode(rgba, w, h, true, SMALL);
+    // One byte a pixel and one a line: more than that did not compress.
+    let raw = h as usize * (w as usize + 1);
+    if small.len() > raw {
+        let fast = encode(rgba, w, h, true, FAST);
+        if fast.len() < small.len() {
+            return fast;
+        }
+    }
+    small
+}
+
+/// How the wasm and the pictures of [`encode_png`] compress: fast, without
+/// filters (plugin code runs without a JIT).
+const FAST: (png::Compression, png::Filter) = (png::Compression::Fast, png::Filter::NoFilter);
+/// How [`encode_png_small`] compresses.
+const SMALL: (png::Compression, png::Filter) = (png::Compression::Balanced, png::Filter::NoFilter);
+
+fn encode(
+    rgba: &[u8],
+    w: u32,
+    h: u32,
+    limit: bool,
+    how: (png::Compression, png::Filter),
+) -> Vec<u8> {
     if w == 0 || h == 0 || rgba.len() as u64 != w as u64 * h as u64 * 4 {
         return Vec::new();
     }
@@ -88,8 +123,8 @@ fn encode(rgba: &[u8], w: u32, h: u32, limit: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, w, h);
     enc.set_depth(png::BitDepth::Eight);
-    enc.set_compression(png::Compression::Fast);
-    enc.set_filter(png::Filter::NoFilter);
+    enc.set_compression(how.0);
+    enc.set_filter(how.1);
     let pixels: Vec<u8>;
     let data = if picture.fits_palette() {
         let colours = picture.colours.iter().map(|c| c.to_le_bytes());
