@@ -8,6 +8,7 @@ import { probeCharts, register } from '../../plugin/hooks/pane';
 import {
   chartCells,
   chartsChoice,
+  cellPx,
   chartsMarker,
   DEFAULT_CELL,
   decideCharts,
@@ -249,6 +250,18 @@ test('cells() gives the same text as before, through TextDecoder', async () => {
     ex.free(out, 4 + len);
     assert.equal(renderer.cells(c.spec, 46, 8), refLatin1(raw), c.id);
   }
+});
+
+test('cellPx keeps 32 px a row and takes the width from the cell\'s proportion', () => {
+  assert.deepEqual(cellPx(undefined), { w: 16, h: 32 });
+  assert.deepEqual(cellPx({ width: 8, height: 17 }), { w: 15, h: 32 });
+  assert.deepEqual(cellPx({ width: 16, height: 34 }), { w: 15, h: 32 }, 'points or device pixels: the same proportion');
+  assert.deepEqual(cellPx({ width: 7, height: 16 }), { w: 14, h: 32 });
+  assert.deepEqual(cellPx({ width: 10, height: 10 }), { w: 16, h: 32 }, 'clamped: never wider than today');
+  assert.deepEqual(cellPx({ width: 4, height: 20 }), { w: 12, h: 32 }, 'clamped');
+  assert.deepEqual(cellPx({ width: 0, height: 0 }), DEFAULT_CELL);
+  assert.deepEqual(cellPx({ width: Number.NaN, height: 17 }), DEFAULT_CELL);
+  assert.deepEqual(cellPx({ width: 8, height: Number.POSITIVE_INFINITY }), DEFAULT_CELL);
 });
 
 test('pictureKey is the text the picture is drawn from', () => {

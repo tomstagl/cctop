@@ -30,7 +30,7 @@ import {
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
-import { PROBE_KEY, PROBE_PNG, chartsDecision, drawPicture, imagePlan, needsProbe, pictureKey, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
+import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, needsProbe, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
@@ -114,6 +114,8 @@ let model: Model = initialModel();
 // already: once per session, and never retried in a loop (the next turn
 // simply tries again).
 let breakdownFailureLogged = false;
+// Whether this session's failed `cellPixels` read is logged already: once.
+let cellFailureLogged = false;
 // charts.wasm, compiled and instantiated once per session.start (null until
 // then, and for good when it would not load: the query's cells are drawn).
 let chartRenderer: ChartRenderer | null = null;
@@ -510,11 +512,14 @@ async function refreshCharts($: EngineInterface): Promise<void> {
   }
   chartsBusy = true;
   try {
+    if (!overviewShown(model)) return;
+    // The cell's pixels first: every picture of this pass is drawn at them.
+    const cell = await readCellPixels($);
     const o = overviewOf(model.query.overview);
     const columns = model.bodyColumns;
     if (!overviewShown(model) || o === null || columns === null) return;
     const jobs = pictureJobs(o, columns);
-    const plan = imagePlan(jobs, modeOf(model));
+    const plan = imagePlan(jobs, modeOf(model), cell);
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
     let redraw = false;
@@ -523,9 +528,9 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     const source = chartRenderer === null ? 'query' : 'wasm';
     for (const job of jobs) {
       const mode: ChartsMode = plan.has(job.key) ? 'image' : 'cells';
-      const key = `${pictureKey(job, mode)}:${source}`;
+      const key = `${pictureKey(job, mode, cell)}:${source}`;
       if (pictures.get(job.key)?.key === key) continue;
-      const picture = drawPicture(chartRenderer, job, mode);
+      const picture = drawPicture(chartRenderer, job, mode, cell);
       if (picture === null) {
         pictures.delete(job.key);
         redraw = true;
@@ -550,6 +555,25 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       chartsAgain = false;
       scheduleCharts($);
     }
+  }
+}
+
+// The pixels a PNG gives one cell, from the engine's `cellPixels` (the size
+// of a cell as the terminal said it; none in tmux, nor before 2.1.353, which
+// has no such value). The cast is for the 2.1.332 types. A failed read is
+// 16 × 32, logged once per session.
+async function readCellPixels($: EngineInterface): Promise<CellPx> {
+  try {
+    const read = (await $.state.get({ plugin: "engine", key: "cellPixels" } as never)) as unknown as { value?: unknown } | undefined;
+    const v = read?.value as { width?: unknown; height?: unknown } | null | undefined;
+    if (v === null || typeof v !== 'object' || typeof v.width !== 'number' || typeof v.height !== 'number') return DEFAULT_CELL;
+    return cellPx({ width: v.width, height: v.height });
+  } catch (err) {
+    if (!cellFailureLogged) {
+      cellFailureLogged = true;
+      $.ui.log(`cctop: cellPixels unreadable, pictures at 16 × 32 px a cell: ${String(err)}`);
+    }
+    return DEFAULT_CELL;
   }
 }
 
@@ -1701,6 +1725,7 @@ export const register: Register = (on) => {
   stopChartTimers();
   probeTries = 0;
   probeMounted = false;
+  cellFailureLogged = false;
   chartsQuery = false;
 
   // The command is declared once the session is ready; session.start is
@@ -1712,6 +1737,7 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const check = await selfCheck($);
     breakdownFailureLogged = false;
+    cellFailureLogged = false;
     await readNotifyEnv($);
     apply($, { type: 'session.start', at: check.now, selfCheck: check.problems.length === 0 ? 'ok' : check.problems.join('; ') });
     poller = makePoller($);

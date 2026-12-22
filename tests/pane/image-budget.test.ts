@@ -7,10 +7,12 @@ import {
   IMAGE_MAX_CELLS,
   IMAGE_RESERVE,
   IMAGE_SOURCE_LIMIT,
+  DEFAULT_CELL,
   drawPicture,
   imagePlan,
   instantiateCharts,
   pngBound,
+  type CellPx,
   type ChartRenderer,
   type Picture,
   type PictureJob,
@@ -72,12 +74,15 @@ test('the overview fixtures are found', () => {
 
 test('pngBound is never below a real PNG, and equals one that does not compress', async () => {
   const wasm = await renderer();
-  for (const name of OVERVIEWS) {
-    for (const columns of WIDTHS) {
-      for (const job of pictureJobs(load(name), columns).filter(fitsAnImage)) {
-        const real = bytesOf(drawPicture(wasm, job, 'image'));
-        assert.ok(real > 0, `${name} ${columns} ${job.key}: no PNG`);
-        assert.ok(real <= pngBound(job.cols, job.rows), `${name} ${columns} ${job.key}: ${real} bytes`);
+  const cells: CellPx[] = [DEFAULT_CELL, { w: 12, h: 32 }, { w: 15, h: 32 }];
+  for (const cell of cells) {
+    for (const name of OVERVIEWS) {
+      for (const columns of WIDTHS) {
+        for (const job of pictureJobs(load(name), columns).filter(fitsAnImage)) {
+          const real = bytesOf(drawPicture(wasm, job, 'image', cell));
+          assert.ok(real > 0, `${cell.w}x${cell.h} ${name} ${columns} ${job.key}: no PNG`);
+          assert.ok(real <= pngBound(job.cols, job.rows, cell), `${cell.w}x${cell.h} ${name} ${columns} ${job.key}: ${real} bytes`);
+        }
       }
     }
   }
@@ -89,6 +94,22 @@ test('pngBound is never below a real PNG, and equals one that does not compress'
   const palette = new DataView(png.buffer, png.byteOffset).getUint32(33) / 3;
   assert.ok(palette > 0 && palette <= 256, String(palette));
   assert.equal(png.length + (256 - palette) * 4, pngBound(spend.cols, spend.rows));
+});
+
+test('no cell size draws a larger picture than 16×32: the budget and the 190-column rule hold for every cell', () => {
+  for (let w = 12; w <= 16; w++) {
+    const cell: CellPx = { w, h: 32 };
+    for (const name of OVERVIEWS) {
+      for (const [form, make] of FORMS) {
+        for (let columns = 60; columns <= 190; columns++) {
+          const jobs = pictureJobs(make(name, columns), columns);
+          const images = jobs.filter(fitsAnImage);
+          assert.equal(imagePlan(jobs, 'image', cell).size, images.length, `${w} px ${name} ${form} ${columns}`);
+          for (const j of jobs) assert.ok(pngBound(j.cols, j.rows, cell) <= pngBound(j.cols, j.rows), `${w} px ${j.key}`);
+        }
+      }
+    }
+  }
 });
 
 test('the worst case of the planned pictures stays under the limit at every width, for every fixture', () => {

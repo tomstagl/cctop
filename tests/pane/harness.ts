@@ -254,6 +254,8 @@ export type FakeExtras = {
   agent: { scripted: ScriptedAgentLimits; live: AgentInfo[] };
   command: { registered: CommandSpec[] };
   env: { values: Record<string, string> };
+  /** `$.state.get`: what it answers by `plugin/key` (unset is `undefined` at version 0), whether it rejects, and every `plugin/key` read. */
+  state: { values: Map<string, unknown>; fail: boolean; gets: string[] };
 };
 
 export type FakeEngine = EngineInterface & FakeExtras;
@@ -298,6 +300,8 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
   };
 
   const presses = new Map<string, () => void>();
+  const stateValues = new Map<string, unknown>();
+  const stateGets: string[] = [];
   const elements = fakeElements(presses);
   const invalidates: Record<string, number> = {};
   const openIds = new Set<string>();
@@ -560,6 +564,16 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
       submit: async () => {
         throw new Error('fakeEngine: prompt.submit is never called by cctop');
       },
+    },
+    state: {
+      values: stateValues,
+      fail: false,
+      gets: stateGets,
+      get: (async (ref: { plugin: string; key: string }) => {
+        stateGets.push(`${ref.plugin}/${ref.key}`);
+        if (engine.state.fail) throw new Error('fakeEngine: state.get failed');
+        return { value: stateValues.get(`${ref.plugin}/${ref.key}`), version: 0 };
+      }) as unknown as EngineInterface['state']['get'],
     },
     env: {
       values: env,

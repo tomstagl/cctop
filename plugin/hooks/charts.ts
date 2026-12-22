@@ -318,6 +318,22 @@ export type CellPx = { w: number; h: number };
 /** Where the terminal says nothing of its cells: 16 × 32 px, twice an 8 × 16 cell. */
 export const DEFAULT_CELL: CellPx = { w: 8 * PNG_SCALE, h: 16 * PNG_SCALE };
 
+/**
+ * The pixels a PNG gives one cell, from what the terminal says of its cells
+ * (`cellPixels`): the proportion, not the density. A row stays 32 px, so the
+ * sharpness is today's; the width follows the cell's shape, between 12 and
+ * 16 px, so no picture is larger than at 16 × 32 and the budget holds. A
+ * terminal that reports points and one that reports device pixels give the
+ * same. Nothing said, or nothing usable: 16 × 32.
+ */
+export function cellPx(pixels: { width: number; height: number } | undefined): CellPx {
+  if (pixels === undefined) return DEFAULT_CELL;
+  const { width, height } = pixels;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return DEFAULT_CELL;
+  const h = DEFAULT_CELL.h;
+  return { w: Math.min(16, Math.max(12, Math.round((h * width) / height))), h };
+}
+
 /** The widest and tallest an `Image` may be (the d.ts: columns and rows 1 to 255); a wider box is drawn as cells. */
 export const IMAGE_MAX_CELLS = 255;
 
@@ -330,13 +346,13 @@ export const IMAGE_RESERVE = 64 * 1024;
 /** Everything a PNG carries beside its pixels: signature, IHDR, IDAT and IEND framing (57), the zlib header and checksum (6), and a full palette with its alphas (12 + 768, 12 + 256). */
 const PNG_FRAMING = 57 + 6 + 780 + 268;
 
-/** The most bytes a PNG of `cols` × `rows` cells can take, whatever is drawn in it. */
-export function pngBound(cols: number, rows: number): number {
+/** The most bytes a PNG of `cols` × `rows` cells can take at `cell`, whatever is drawn in it. */
+export function pngBound(cols: number, rows: number, cell: CellPx = DEFAULT_CELL): number {
   // encode_png_limited (crates/cctop-charts) keeps a picture to 256 colours
   // and writes one byte a pixel and one before each line, and stores the data
   // in blocks of 65535 (5 bytes each) when compressing does not make it
   // smaller: no picture is larger than that.
-  const raw = rows * 16 * PNG_SCALE * (cols * 8 * PNG_SCALE + 1);
+  const raw = rows * cell.h * (cols * cell.w + 1);
   return raw + Math.ceil(raw / 65535) * 5 + PNG_FRAMING;
 }
 
@@ -353,13 +369,13 @@ const fitsImage = (job: PictureJob): boolean => !job.cells && widestOf(job) <= I
  * that moves with every poll, so a chart near the edge would flip between
  * picture and cells. This way the choice changes only when a box does.
  */
-export function imagePlan(jobs: readonly PictureJob[], mode: ChartsMode): ReadonlySet<string> {
+export function imagePlan(jobs: readonly PictureJob[], mode: ChartsMode, cell: CellPx = DEFAULT_CELL): ReadonlySet<string> {
   const plan = new Set<string>();
   if (mode !== 'image') return plan;
   let left = IMAGE_SOURCE_LIMIT - IMAGE_RESERVE;
   for (const job of jobs) {
     if (!fitsImage(job)) continue;
-    const bytes = pngBound(widestOf(job), job.rows);
+    const bytes = pngBound(widestOf(job), job.rows, cell);
     if (bytes > left) continue;
     left -= bytes;
     plan.add(job.key);
@@ -368,14 +384,14 @@ export function imagePlan(jobs: readonly PictureJob[], mode: ChartsMode): Readon
 }
 
 /**
- * The picture for one job: a PNG in image mode (one wasm call) when the box
+ * The picture for one job: a PNG at `cell` in image mode (one wasm call) when the box
  * is one an `Image` can take, else cells at the job's size (one wasm call),
  * else the query's cells when they are no taller than the box (the sparkline
  * form keeps its one row), cut to the box's width; null when there is none of these.
  */
-export function drawPicture(renderer: ChartRenderer | null, job: PictureJob, mode: ChartsMode): Picture | null {
+export function drawPicture(renderer: ChartRenderer | null, job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL): Picture | null {
   if (mode === 'image' && renderer !== null && fitsImage(job)) {
-    const png = renderer.png(job.spec, job.cols, job.rows, DEFAULT_CELL);
+    const png = renderer.png(job.spec, job.cols, job.rows, cell);
     if (png !== null) return { kind: 'image', png, cols: job.cols, rows: job.rows };
   }
   const cells = renderer?.cells(job.spec, job.cols, job.rows) ?? null;
