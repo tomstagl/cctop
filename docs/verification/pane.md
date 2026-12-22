@@ -1107,8 +1107,9 @@ hooks are off or before its module is accepted.
     pty, fixture A read as ended, 120 × 40) counted 0 bytes in 60 s idle; the
     build before #75 sent 5,325 bytes in the same minute, all colour resets
     and hide-cursor codes. Five lines appended to a copy of fixture B were
-    on screen in 23–51 ms. At `+` to 2000 ms a second line 100 ms after the
-    first was drawn 2.0 s after it, at `-` to 100 ms 0.15 s after it. What
+    on screen in 23–51 ms. A line appended 100 ms after a frame waits for
+    the interval since that frame: 2.0 s at `+` to 2000 ms, 0.15 s at `-`
+    to 100 ms (the interval is a cap counted from the last frame). What
     iTerm2, Ghostty and Terminal.app show is a person's check.
 
 ### Run notes (automated, 2026-09-14)
