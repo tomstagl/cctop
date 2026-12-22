@@ -4,7 +4,7 @@
 // the engine's own events (model.ts) and, when the binary is installed, from
 // `cctop query` through the poller (poller.ts). The views (views/*.tsx) draw
 // the model; the Overview is the default.
-import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, SessionMeasureInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
+import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, RenderNode, SessionMeasureInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
 import {
   BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
@@ -171,6 +171,11 @@ let statusPinned = false;
 // and what has been sent so far.
 let notifyOn = false;
 let notifyState: NotifyState = initialNotifyState();
+// The send trace (CCTOP_PANE_TRACE=1, read at session.start): one debug-log
+// line per picture leaving the pane, and what each key last carried, so a
+// tree is charged only for a source its key did not have. Off: nothing kept.
+let traceOn = false;
+const traceCarried = new Map<string, string>();
 // One pane-side timer per booked rate-limit reset (key `reset-5h` / `reset-7d`):
 // a terminal ignores `at` and raises a notification at once, so the wait is
 // ours and the notification is sent only when the reset arrives.
@@ -622,6 +627,7 @@ function blitPicture($: EngineInterface, key: string, picture: Picture): Promise
     picture.kind === 'image'
       ? { requestId: PANE_ID, key, source: { png: picture.png }, columns: picture.cols, rows: picture.rows }
       : { requestId: PANE_ID, key, cells: picture.cells, columns: picture.cols, rows: picture.rows };
+  traceSend($, 'blit', key, picture.kind === 'image' ? picture.png : picture.cells);
   return $.ui.blit(args).then(
     (answer) => answer.deny === undefined,
     (err: unknown) => {
@@ -714,6 +720,51 @@ function readNotifyEnv($: EngineInterface): Promise<void> {
     .catch((err: unknown) => $.ui.log(`cctop: env read failed: ${String(err)}`));
 }
 
+// `CCTOP_PANE_TRACE=1` turns the send trace on; read once per session.start.
+function readTraceEnv($: EngineInterface): Promise<void> {
+  return $.env
+    .get("CCTOP_PANE_TRACE")
+    .then((value) => {
+      traceOn = value === '1';
+      traceCarried.clear();
+    })
+    .catch((err: unknown) => $.ui.log(`cctop: env read failed: ${String(err)}`));
+}
+
+// The first 8 hex digits of the SHA-256 of `text` (the base64 as it leaves
+// the plugin). A built-in; it runs only while tracing.
+async function sha8(text: string): Promise<string> {
+  const subtle = (globalThis as unknown as { crypto: { subtle: { digest(a: string, d: Uint8Array): Promise<ArrayBuffer> } } }).crypto.subtle;
+  const bytes = new (globalThis as unknown as { TextEncoder: new () => { encode(s: string): Uint8Array } }).TextEncoder().encode(text);
+  const digest = new Uint8Array(await subtle.digest('SHA-256', bytes));
+  let hex = '';
+  for (const b of digest.subarray(0, 4)) hex += b.toString(16).padStart(2, '0');
+  return hex;
+}
+
+// One trace line for a picture leaving the pane (#74), to the debug log only:
+// `cctop: send blit|tree <key> <bytes>B <sha8> <epoch ms>`. A no-op while off.
+// The hash runs off the caller (a render hook among them).
+function traceSend($: EngineInterface, how: 'blit' | 'tree', key: string, data: string): void {
+  if (!traceOn) return;
+  traceCarried.set(key, data);
+  const at = Date.now();
+  void sha8(data).then(
+    (hash) => $.ui.log(`cctop: send ${how} ${key} ${data.length}B ${hash} ${at}`, { to: 'debug' }),
+    (err: unknown) => $.ui.log(`cctop: send trace unavailable: ${String(err)}`, { to: 'debug' }),
+  );
+}
+
+// Every `Image` of a returned tree whose source its key did not carry yet.
+function traceTree($: EngineInterface, tree: RenderNode): void {
+  if (!traceOn || typeof tree === 'string') return;
+  const node = tree as { type?: unknown; props?: { key?: unknown; source?: { png?: unknown } }; children?: RenderNode[] };
+  if (node.type === 'Image' && typeof node.props?.key === 'string' && typeof node.props.source?.png === 'string') {
+    if (traceCarried.get(node.props.key) !== node.props.source.png) traceSend($, 'tree', node.props.key, node.props.source.png);
+  }
+  for (const child of node.children ?? []) traceTree($, child);
+}
+
 // What the terminal says of itself, one literal `$.env.get` each (the
 // validator reads the names off the source). Unset and empty are absent.
 async function readChartsEnv($: EngineInterface, config: string | undefined): Promise<ChartsEnv> {
@@ -791,6 +842,7 @@ export async function probeCharts($: EngineInterface, requestId: string, key: st
   if (model.charts === null || model.charts.probe !== 'unknown') return;
   try {
     probeTries += 1;
+    traceSend($, 'blit', key, png);
     const answer = await $.ui.blit({ requestId, key, source: { png } });
     const probe = probeOf(answer);
     if (probe === 'unknown') return;
@@ -1739,6 +1791,8 @@ export const register: Register = (on) => {
   statusPinned = false;
   notifyOn = false;
   notifyState = initialNotifyState();
+  traceOn = false;
+  traceCarried.clear();
   clearResetTimers();
   agentsAsked.clear();
   invalidatedAt = null;
@@ -1770,6 +1824,7 @@ export const register: Register = (on) => {
     breakdownFailureLogged = false;
     cellFailureLogged = false;
     await readNotifyEnv($);
+    await readTraceEnv($);
     apply($, { type: 'session.start', at: check.now, selfCheck: check.problems.length === 0 ? 'ok' : check.problems.join('; ') });
     poller = makePoller($);
     await $.command.register({
@@ -1996,6 +2051,7 @@ export const register: Register = (on) => {
       const tree = buildPane($, e, now);
       model = { ...model, lastTree: tree };
       probeAfterRender($);
+      traceTree($, tree);
       return tree;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

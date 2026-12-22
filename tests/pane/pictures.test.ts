@@ -327,3 +327,63 @@ test('a reload or a close during the settle cancels it', async () => {
   assert.equal(two.$.clock.pending(), 0, 'closed: no timer left');
 });
 
+
+// -- the send trace --------------------------------------------------------------
+
+const TRACE = /^cctop: send (blit|tree) (\S+) (\d+)B ([0-9a-f]{8}) (\d{13})$/;
+
+async function sha8(text: string): Promise<string> {
+  const subtle = (globalThis as unknown as { crypto: { subtle: { digest(a: string, d: Uint8Array): Promise<ArrayBuffer> } } }).crypto.subtle;
+  const d = new Uint8Array(await subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return [...d.subarray(0, 4)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+test('CCTOP_PANE_TRACE=1 logs every send once, with its size and hash', async () => {
+  const { $, advance, render } = await bootPane({ env: { CCTOP_PANE_TRACE: '1' } });
+  // What each key carried, by blit or by tree; the sends this test expects.
+  const carried = new Map<string, string>();
+  const want: { how: string; key: string; data: string }[] = [];
+  const takeTree = (tree: RenderElement | undefined) => {
+    for (const n of all(tree, 'Image')) {
+      const key = String(n.props?.key);
+      const png = (n.props?.source as { png: string }).png;
+      if (carried.get(key) !== png) want.push({ how: 'tree', key, data: png });
+      carried.set(key, png);
+    }
+  };
+  takeTree(await render());
+  await advance(400);
+  const blits = $.ui.blits.length;
+  await answer($, advance, nudged(2));
+  for (const b of $.ui.blits.slice(blits) as { key: string; source?: { png: string }; cells?: string }[]) {
+    const data = b.source?.png ?? String(b.cells);
+    want.push({ how: 'blit', key: b.key, data });
+    carried.set(b.key, data);
+  }
+  assert.ok($.ui.blits.length > blits, 'the change was blitted');
+  takeTree(await render());
+  await advance(1);
+  const lines = $.ui.logs.filter((l) => l.startsWith('cctop: send'));
+  for (const l of lines) assert.match(l, TRACE);
+  const got = lines.map((l) => {
+    const m = TRACE.exec(l)!;
+    return { how: m[1]!, key: m[2]!, bytes: Number(m[3]), hash: m[4]! };
+  });
+  // The hashes finish in any order; each line carries the time of its send.
+  const line = (how: string, key: string, bytes: number, hash: string) => `${how} ${key} ${bytes}B ${hash}`;
+  const expected = await Promise.all(want.map(async (w) => line(w.how, w.key, w.data.length, await sha8(w.data))));
+  assert.deepEqual(
+    got.map((g) => line(g.how, g.key, g.bytes, g.hash)).sort(),
+    expected.sort(),
+    'one line per send, with its size and hash: the tree once, then each blit; the tree after the blits carries nothing new',
+  );
+});
+
+test('without CCTOP_PANE_TRACE nothing is traced', async () => {
+  const { $, advance, render } = await bootPane();
+  await render();
+  await answer($, advance, nudged(2));
+  await render();
+  await advance(1);
+  assert.deepEqual($.ui.logs.filter((l) => l.startsWith('cctop: send')), []);
+});
