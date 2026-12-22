@@ -88,6 +88,22 @@ compress): on fixture B at 16 × 32 px a cell, 557,273 B → 12,648 B at 140
 columns and 744,832 B → 13,074 B at 190, 4.2 and 5.4 ms against 2.6 and 3.4
 ms (release build).
 
+**What a full redraw costs Claude Code** (`pane_e2e.py redraw`: one pane at
+140 columns on fixture B, six resizes between 180 and 140 columns with Tools
+shown, then six with the Overview shown; the difference over six is what the
+plugin spends drawing every chart again). Measured 2026-12-22 on the same
+Intel Core i7-9750H Mac (macOS 26.7), release builds, Claude Code 2.1.354:
+
+| charts | base (`charts.wasm` draws), engine | base, polling | #77, engine | #77, polling (`--columns`) |
+|---|---|---|---|---|
+| cells | 0.237 s | 0.298 s | 0.072 s (wasm=0) | 0.130 s (wasm=0) |
+| pictures | 1.348 s | 1.372 s | 0.073 s (wasm=0) | 1.465 s (wasm=18: polling, the pictures are still the wasm's) |
+
+The base is the branch before #77 (`c765ba8`); `wasm=` is the sum of the
+pane's `cctop: charts pass` trace (`CCTOP_PANE_TRACE=1`) over the run.
+`pane_e2e.py check` fails a cell-mode or engine layout whose trace shows a
+wasm call, and an older `cctop` (no `--columns`) whose trace shows none.
+
 ## When it computes
 
 Shown: every 2 s while the pane says busy, every 10 s otherwise, and as soon
