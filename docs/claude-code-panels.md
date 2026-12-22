@@ -267,6 +267,20 @@ dark. Limits: 2000 nodes and depth 32 per tree, 10 000 characters per text,
 100 000 per tree. A Text may nest Texts for inline styling, so a whole row of
 segments is one truncating Text.
 
+### 5.7 Gates
+
+- Function hooks load when `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` is set (any
+  value the env parser reads as true) **or** GrowthBook `tengu_plugin_hooks_modules`
+  is on (default off). `claude --debug` logs the source
+  (`overridden by the CLAUDE_CODE_ENABLE_FUNCTION_HOOKS environment variable`,
+  `from GrowthBook …`, `from the default …`).
+- Also off under `--bare`, safe mode, `disableAllHooks`, or when the hooks
+  worker (one Bun worker for all plugins) crashed three times in a session.
+- The diff panel's kill switch is `tengu_jazzy_ripple` (absent → panel enabled).
+- `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE` has nothing to do with panels: it
+  only forces transcript writing in a `CLAUDE_CODE_CHILD_SESSION` so
+  `--resume` can find it.
+
 ### 5.8 Pictures on the wire
 
 Read on Claude Code 2.1.354 with `scripts/pane_e2e.py pictures` (#74): the
@@ -305,21 +319,12 @@ session, `CCTOP_PANE_TRACE=1` on, every byte the pane writes counted.
 - **A resize:** three steps 100 ms apart drew one pass of the plugin's
   (the 2 charts whose box changed), after the settle. Claude Code itself
   re-sent the pictures already shown on each render it drew meanwhile:
-  5 on kitty, 9 on iTerm2 (3 pictures, 3 renders).
-
-### 5.7 Gates
-
-- Function hooks load when `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` is set (any
-  value the env parser reads as true) **or** GrowthBook `tengu_plugin_hooks_modules`
-  is on (default off). `claude --debug` logs the source
-  (`overridden by the CLAUDE_CODE_ENABLE_FUNCTION_HOOKS environment variable`,
-  `from GrowthBook …`, `from the default …`).
-- Also off under `--bare`, safe mode, `disableAllHooks`, or when the hooks
-  worker (one Bun worker for all plugins) crashed three times in a session.
-- The diff panel's kill switch is `tengu_jazzy_ripple` (absent → panel enabled).
-- `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE` has nothing to do with panels: it
-  only forces transcript writing in a `CLAUDE_CODE_CHILD_SESSION` so
-  `--resume` can find it.
+  5 on kitty, 9 on iTerm2 (3 pictures, 3 renders). With five steps 200 ms
+  apart on kitty, the plugin again sent one pass (2 pictures, after the
+  settle) and the wire carried 11: 9 re-sends at Claude Code's renders
+  during the drag. How many depends on where those renders fall: the build
+  before #74 showed the same re-sends on iTerm2, and none in one kitty run
+  whose renders bunched after the drag. That part is Claude Code's too.
 
 ## 6. Config keys touched (`~/.claude.json` unless noted)
 
