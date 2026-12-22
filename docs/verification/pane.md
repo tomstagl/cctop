@@ -1151,6 +1151,14 @@ hooks are off or before its module is accepted.
     `wasm=0`.
     Claude Code version:
     Result: pending
+    Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness,
+    not a pass): `scripts/pane_e2e.py check` (all 11 layouts, on the
+    engine) and `check --feed poll --only cells` show `wasm=0` in every
+    charts pass; the build before #77's `cctop` with this plugin shows
+    `wasm=` above 0 (the fallback draws). `pictures --preset kitty`: one
+    send per changed picture. A full redraw of the Overview cost Claude
+    Code 0.072 s in cells and 0.073 s in pictures on the engine (0.237 s
+    and 1.348 s before); figures in `docs/serve.md`.
 
 ### Run notes (automated, 2026-09-14)
 
