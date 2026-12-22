@@ -12,6 +12,7 @@
 
 use std::io::{self, Write};
 
+use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use ratatui::backend::{Backend, ClearType, CrosstermBackend, WindowSize};
@@ -41,6 +42,15 @@ impl<W: Write> QuietBackend<W> {
     /// The writer (tests read the bytes from it).
     pub fn writer(&self) -> &W {
         &self.writer
+    }
+
+    /// Inside a frame the cursor codes wait for the frame's own flush, so
+    /// a frame leaves in one write; alone they go out at once.
+    fn flush_outside_a_frame(&mut self) -> io::Result<()> {
+        if self.open {
+            return Ok(());
+        }
+        self.writer.flush()
     }
 
     /// ratatui's crossterm backend over the same writer: it turns cells
@@ -78,7 +88,8 @@ impl<W: Write> Backend for QuietBackend<W> {
             return Ok(());
         }
         self.cursor_shown = Some(false);
-        self.ct().hide_cursor()
+        queue!(self.writer, Hide)?;
+        self.flush_outside_a_frame()
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
@@ -87,7 +98,8 @@ impl<W: Write> Backend for QuietBackend<W> {
         }
         self.cursor_shown = Some(true);
         self.cursor_at = None;
-        self.ct().show_cursor()
+        queue!(self.writer, Show)?;
+        self.flush_outside_a_frame()
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
@@ -100,7 +112,8 @@ impl<W: Write> Backend for QuietBackend<W> {
             return Ok(());
         }
         self.cursor_at = Some(p);
-        self.ct().set_cursor_position(p)
+        queue!(self.writer, MoveTo(p.x, p.y))?;
+        self.flush_outside_a_frame()
     }
 
     fn clear(&mut self) -> io::Result<()> {
@@ -213,6 +226,47 @@ mod tests {
         draw(&mut t, "hello", Some((3, 1)));
         let new = &t.backend().writer()[first..];
         assert!(count(new, b"\x1b[2;4H") == 1, "{new:?}");
+    }
+
+    /// Counts the flushes that sent bytes.
+    #[derive(Default)]
+    struct Flushes(Vec<u8>, usize, usize);
+    impl Write for Flushes {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(buf);
+            self.1 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if self.1 > 0 {
+                self.2 += 1;
+                self.1 = 0;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_frame_leaves_in_one_flush() {
+        let mut t = Terminal::with_options(
+            QuietBackend::new(Flushes::default()),
+            TerminalOptions {
+                viewport: Viewport::Fixed(Rect::new(0, 0, 20, 3)),
+            },
+        )
+        .unwrap();
+        // The first frame hides the cursor, the second shows and moves it.
+        t.draw(|f| f.render_widget(Paragraph::new("one"), f.area()))
+            .unwrap();
+        t.draw(|f| {
+            f.render_widget(Paragraph::new("two"), f.area());
+            f.set_cursor_position((1, 1));
+        })
+        .unwrap();
+        assert_eq!(t.backend().writer().2, 2);
+        // Alone, a cursor code still goes out at once.
+        t.hide_cursor().unwrap();
+        assert_eq!(t.backend().writer().2, 3);
     }
 
     #[test]
