@@ -757,12 +757,7 @@ fn query(q: QueryArgs) {
             qy::take_advice(&mut state);
             match what {
                 QueryWhat::Round { verbs, max_turns } => {
-                    let round = qy::round(verbs, |verb| {
-                        if verb == "overview" {
-                            state.refresh_lineage();
-                        }
-                        qy::answer(&state, verb, *max_turns as usize)
-                    });
+                    let round = qy::answer_round(&mut state, verbs, *max_turns as usize);
                     // Not indented: the pane takes at most 4 MiB from a process.
                     emit(&format!("{round}\n"));
                     return;

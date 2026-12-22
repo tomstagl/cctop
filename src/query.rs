@@ -873,6 +873,27 @@ pub fn round(verbs: &[String], mut answer: impl FnMut(&str) -> Result<Value, Str
     json!({"schema": 1, "answers": answers, "errors": errors})
 }
 
+/// Several verbs over one state, as `cctop query round` prints them: the
+/// lineage is read once, before the overview, and only when it is asked.
+/// `cctop query round` and `cctop serve` both answer through this.
+pub fn answer_round(state: &mut State, verbs: &[String], max_turns: usize) -> Value {
+    answer_round_with(state, verbs, max_turns, State::refresh_lineage)
+}
+
+/// [`answer_round`] with the lineage read given (tests read a folder of their own).
+pub fn answer_round_with(
+    state: &mut State,
+    verbs: &[String],
+    max_turns: usize,
+    mut read_lineage: impl FnMut(&mut State),
+) -> Value {
+    if verbs.iter().any(|v| v == "overview") {
+        read_lineage(state);
+    }
+    let state = &*state;
+    round(verbs, |verb| answer(state, verb, max_turns))
+}
+
 /// The `--max-budget-usd` budget with its ratio and halt ETA (`null` without one).
 fn budget_value(state: &State) -> Value {
     let (Some((used, total, remaining)), Some((text, ratio, eta))) =
@@ -1068,6 +1089,40 @@ mod tests {
                 .as_path(),
         );
         s
+    }
+
+    /// A round reads the lineage only when the overview is asked, and once,
+    /// before it; each answer is what the verb answers on its own.
+    #[test]
+    fn answer_round_reads_the_lineage_only_for_the_overview() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-s.jsonl");
+        let load = || {
+            crate::load::state_from(&path, crate::ui::state::SessionInfo::from_transcript(&path))
+        };
+        let root = std::env::temp_dir().join(format!("cctop-round-lineage-{}", std::process::id()));
+        let read =
+            |s: &mut State| s.refresh_lineage_with(&root, &mut crate::lineage::Cache::in_memory());
+        let mut s = load();
+        assert!(s.lineage_due().is_some(), "fixture S is derived");
+        let v = answer_round_with(&mut s, &["summary".into()], 50, read);
+        assert!(s.ancestors_usd.is_none());
+        assert_eq!(v["answers"]["summary"], answer(&s, "summary", 50).unwrap());
+        assert_eq!(v["schema"], 1);
+        let mut reads = 0;
+        let v = answer_round_with(&mut s, &["summary".into(), "overview".into()], 50, |s| {
+            reads += 1;
+            read(s)
+        });
+        assert_eq!(reads, 1);
+        assert!(s.ancestors_usd.is_some());
+        assert!(s.lineage_due().is_none());
+        assert_eq!(
+            v["answers"]["overview"],
+            answer(&s, "overview", 50).unwrap()
+        );
+        assert_eq!(v["answers"]["summary"], answer(&s, "summary", 50).unwrap());
+        assert!(v["errors"].as_object().unwrap().is_empty());
     }
 
     /// Every listed verb has an answer, and nothing else answers.
