@@ -523,11 +523,7 @@ fn fixtures() -> Vec<PathBuf> {
 }
 
 impl Home {
-    /// What `cctop query <args>` prints for `session`, parsed.
-    fn query(&self, args: &[&str], session: &str) -> Value {
-        self.query_with(args, session, &[])
-    }
-
+    /// What `cctop query <args>` prints for `session` with `env`, parsed.
     fn query_with(&self, args: &[&str], session: &str, env: &[(&str, &str)]) -> Value {
         let out = self
             .cctop(session)
