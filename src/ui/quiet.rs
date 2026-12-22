@@ -27,7 +27,7 @@ pub struct QuietBackend<W: Write> {
     cursor_at: Option<Position>,
     /// A synchronized update was opened by `draw` and is closed by `flush`.
     open: bool,
-    /// Frames that changed a cell, each one synchronized update.
+    /// Synchronized updates closed: frames that changed a cell.
     updates: u64,
 }
 
@@ -62,6 +62,15 @@ impl<W: Write> QuietBackend<W> {
         self.writer.flush()
     }
 
+    /// Open the frame's synchronized update, once; `flush` closes it.
+    fn open_update(&mut self) -> io::Result<()> {
+        if !self.open {
+            queue!(self.writer, BeginSynchronizedUpdate)?;
+            self.open = true;
+        }
+        Ok(())
+    }
+
     /// ratatui's crossterm backend over the same writer: it turns cells
     /// and commands into bytes exactly as before.
     fn ct(&mut self) -> CrosstermBackend<&mut W> {
@@ -78,11 +87,7 @@ impl<W: Write> Backend for QuietBackend<W> {
         if content.peek().is_none() {
             return Ok(());
         }
-        if !self.open {
-            queue!(self.writer, BeginSynchronizedUpdate)?;
-            self.open = true;
-            self.updates += 1;
-        }
+        self.open_update()?;
         // Printing cells moves the terminal's cursor.
         self.cursor_at = None;
         self.ct().draw(content)
@@ -127,11 +132,17 @@ impl<W: Write> Backend for QuietBackend<W> {
     }
 
     fn clear(&mut self) -> io::Result<()> {
+        // A clear opens the update the next frame's flush closes (ratatui
+        // clears on a resize, then draws): never a blank screen between.
+        self.open_update()?;
         self.cursor_at = None;
         self.ct().clear()
     }
 
     fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
+        // A clear opens the update the next frame's flush closes (ratatui
+        // clears on a resize, then draws): never a blank screen between.
+        self.open_update()?;
         self.cursor_at = None;
         self.ct().clear_region(clear_type)
     }
@@ -149,6 +160,9 @@ impl<W: Write> Backend for QuietBackend<W> {
         if self.open {
             queue!(self.writer, EndSynchronizedUpdate)?;
             self.open = false;
+            // Counted as it closes: a clear before the loop's first frame
+            // opens the update that frame closes.
+            self.updates += 1;
         }
         self.writer.flush()
     }
@@ -295,14 +309,33 @@ mod tests {
     fn the_first_frame_writes_its_cells() {
         let mut t = term();
         t.clear().unwrap();
-        let cleared = len(&t);
+        let updates = t.backend().updates();
         draw(&mut t, "hello", None);
-        let new = &t.backend().writer()[cleared..];
-        assert!(new.starts_with(BEGIN), "{new:?}");
+        assert_eq!(
+            t.backend().updates(),
+            updates + 1,
+            "the frame after a clear counts"
+        );
+        let all = t.backend().writer();
+        assert_eq!(count(all, b"hello"), 1, "{all:?}");
+    }
+
+    /// Review of #75, 3: a clear (ratatui's on a resize, ours at the
+    /// start) and the frame drawn after it are one synchronized update,
+    /// so the terminal never shows the blank screen between them.
+    #[test]
+    fn a_clear_and_the_frame_after_it_are_one_update() {
+        let mut t = term();
+        draw(&mut t, "hello", None);
+        let before = len(&t);
+        t.clear().unwrap();
+        draw(&mut t, "world", None);
+        let new = &t.backend().writer()[before..];
+        let at = |needle: &[u8]| new.windows(needle.len()).position(|w| w == needle);
+        // ratatui may move the cursor first; the clear itself is inside.
+        assert!(at(BEGIN) < at(b"\x1b[J"), "{new:?}");
         assert!(new.ends_with(END), "{new:?}");
-        assert_eq!(count(new, b"hello"), 1, "{new:?}");
-        assert!(!t.backend().writer()[..cleared]
-            .windows(BEGIN.len())
-            .any(|w| w == BEGIN));
+        assert_eq!(count(new, BEGIN), 1, "{new:?}");
+        assert_eq!(count(new, b"world"), 1, "{new:?}");
     }
 }
