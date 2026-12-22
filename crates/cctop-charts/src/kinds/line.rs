@@ -4,17 +4,19 @@
 //! The first series is the line. Any later series is a band under it (the
 //! context's fixed prefix): filled flat, with no line of its own.
 //!
-//! Cells: each column samples the series at its centre and fills up to the
-//! value, bands over the line's fill (at least their bottom pixel); past the line's end the forecast fills
-//! in its colour at 40 %; thresholds are dashed across on alternate columns
-//! over everything, so a budget stays visible once the line passes it; a
-//! marker fills its column up to the marker in its colour. `now` is not
-//! drawn in cells (the line's end is now); a picture gives it a dot.
+//! Cells: each column samples the series at its centre and rises to the
+//! value in eighths. A band lies over the area, at least an eighth high, its
+//! top never on a cell's edge, so that it ends in a gap or against the area
+//! behind it. Past the line's end the forecast rises in every second column
+//! in the ramp's quietest step. A threshold is a dash on the other columns,
+//! over everything, so a budget stays visible once the line passes it. A
+//! marker is a line from its value to the axis. `now` is not drawn in cells
+//! (the line's end is now); a picture gives it a dot.
 
 use super::{col_of, frac, row_of, value_at};
 use crate::canvas::{circle, polyline, solid, vertical, Canvas};
-use crate::grid::Grid;
-use crate::spec::{ChartSpec, Point};
+use crate::grid::{Grid, RISE};
+use crate::spec::{ChartSpec, Point, Rgb};
 use crate::theme::Theme;
 
 /// How the area under the line is filled in a picture.
@@ -36,14 +38,13 @@ fn sorted(points: &[Point]) -> Vec<Point> {
 }
 
 pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
-    let (w, h) = (g.w, g.h);
+    let (w, h) = (g.cols, g.rows);
     if w == 0 || h == 0 {
         return;
     }
     let span_x = spec.x.to - spec.x.from;
     let x_at = |c: usize| spec.x.from + (c as f64 + 0.5) / w as f64 * span_x;
-    // A pixel row is filled when its centre is at or under the value.
-    let filled = |py: usize, v: f64| (h - py) as f64 - 0.5 <= frac(v, &spec.y) * h as f64;
+    let eighths = |v: f64| (frac(v, &spec.y).clamp(0.0, 1.0) * (h * 8) as f64).round() as usize;
     let series: Vec<(Vec<Point>, _)> = spec
         .series
         .iter()
@@ -55,8 +56,7 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
         .fold(f64::MIN, f64::max);
 
     if let Some(f) = &spec.forecast {
-        let colour = t.quiet();
-        for c in 0..w {
+        for c in (0..w).step_by(2) {
             let x = x_at(c);
             if x < f.from.x || x > f.to.x || x <= end {
                 continue;
@@ -67,35 +67,33 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
                 1.0
             };
             let v = f.from.y + (f.to.y - f.from.y) * k;
-            for py in 0..h {
-                if filled(py, v) {
-                    g.set(c, py, colour);
-                }
-            }
+            g.rise(c, eighths(v), t.quiet());
         }
     }
-    for (i, (points, colour)) in series.iter().enumerate() {
-        for c in 0..w {
+    for c in 0..w {
+        // How high the column is filled by the series before.
+        let mut under = 0;
+        for (i, (points, colour)) in series.iter().enumerate() {
             let Some(v) = value_at(points, x_at(c)) else {
                 continue;
             };
-            for py in 0..h {
-                if filled(py, v) {
-                    g.set(c, py, *colour);
-                }
+            let n = eighths(v);
+            if i == 0 {
+                g.rise(c, n, *colour);
+                under = n;
+                continue;
             }
-            // A band thinner than half a pixel still shows its bottom row.
-            if i > 0 && v > spec.y.from {
-                g.set(c, h - 1, *colour);
+            if v > spec.y.from {
+                band(g, c, n.max(1), under, *colour);
+                under = under.max(n);
             }
         }
     }
     for th in &spec.thresholds {
         let f = frac(th.y, &spec.y);
         if (0.0..=1.0).contains(&f) {
-            let py = row_of(f, h);
-            for c in (0..w).step_by(2) {
-                g.set(c, py, t.role(th.role));
+            for c in (1..w).step_by(2) {
+                g.put(c, row_of(f, h), '━', t.role(th.role), None);
             }
         }
     }
@@ -106,7 +104,20 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
         let y =
             m.y.or_else(|| series.iter().find_map(|(p, _)| value_at(p, m.x)));
         let Some(y) = y else { continue };
-        g.column(c, row_of(frac(y, &spec.y), h), h, t.role(m.role));
+        for row in row_of(frac(y, &spec.y), h)..h {
+            g.put(c, row, '┃', t.role(m.role), None);
+        }
+    }
+}
+
+/// A band `n` eighths high in column `c`, over an area `under` eighths high.
+fn band(g: &mut Grid, c: usize, n: usize, under: usize, colour: Rgb) {
+    let n = if n % 8 == 0 && under > n { n - 1 } else { n };
+    let top = g.rows - n.div_ceil(8);
+    let behind = g.at(c, top);
+    g.rise(c, n, colour);
+    if n % 8 != 0 && behind.ch == RISE[8] {
+        g.put(c, top, RISE[n % 8], colour, behind.fg);
     }
 }
 

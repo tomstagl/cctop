@@ -3,7 +3,7 @@
 //! A `dim` segment is space nothing uses (free) and is drawn as the track;
 //! a `crit` segment is space held back (the buffer).
 
-use super::frac;
+use super::{frac, track};
 use crate::canvas::{rect, rounded, solid, Canvas};
 use crate::grid::Grid;
 use crate::spec::{ChartSpec, Role};
@@ -32,20 +32,39 @@ fn segments(spec: &ChartSpec) -> Vec<(f64, f64, Role)> {
     out
 }
 
+/// Cells: each segment starts on a cell of its own and ends at its share in
+/// eighths, never on a cell's edge, so there is always a gap to the next one.
+/// Free space is the low track, the reserve a checker.
 pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
-    let w = g.w;
-    for c in 0..w {
-        g.column(c, 0, g.h, t.track);
-    }
-    // Rounded edges tile the width; a segment that rounds to nothing still
-    // gets one column while there is room.
-    let mut end = 0;
-    for (_, b, role) in segments(spec) {
-        let start = end;
-        end = ((b * w as f64).round() as usize).max(start + 1).min(w);
-        for c in start..end {
-            g.column(c, 0, g.h, colour(t, role));
+    let width = g.cols * 8;
+    let segments = segments(spec);
+    let n = segments.len();
+    // Every row is the same; the cell the next segment starts in.
+    let mut start = 0;
+    for (i, (_, b, role)) in segments.into_iter().enumerate() {
+        if start >= g.cols {
+            break;
         }
+        // At least half a cell, and a cell left for each segment to come.
+        let room = g.cols.saturating_sub(n - 1 - i) * 8;
+        let end = ((b * width as f64).round() as usize)
+            .min(room)
+            .max(start * 8 + 4);
+        let next = end.div_ceil(8);
+        for row in 0..g.rows {
+            match role {
+                Role::Dim => track(g, row, start, next, t),
+                Role::Crit => (start..next).for_each(|x| g.put(x, row, '▚', t.crit, None)),
+                _ => {
+                    let end = if end % 8 == 0 { end - 1 } else { end };
+                    g.run(row, start, end - start * 8, t.role(role));
+                }
+            }
+        }
+        start = next;
+    }
+    for row in 0..g.rows {
+        track(g, row, start, g.cols, t);
     }
 }
 

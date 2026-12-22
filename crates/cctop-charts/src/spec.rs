@@ -21,7 +21,7 @@ pub enum Kind {
     Bars,
     /// The cache: one cell per turn, coloured by role.
     Pills,
-    /// Tool calls: one row per series, one cell per turn, brighter = more.
+    /// Tool calls: one row per series, one cell per turn, taller = more.
     Heat,
     /// The window's composition: one segment per series, in order.
     StackedBar,
@@ -188,16 +188,20 @@ impl ChartSpec {
 /// sRGB, 0–255 per channel.
 pub type Rgb = (u8, u8, u8);
 
-/// One terminal cell of a chart drawn in half-blocks. A colour of `None` is
-/// the terminal's default (nothing painted there), so an empty part of a
-/// chart shows whatever the surface sits on. By what the two halves hold:
+/// One terminal cell of a chart: a character of [`crate::GLYPHS`] and its
+/// colours. A colour of `None` is the terminal's default (nothing painted
+/// there), so an empty part of a chart shows whatever the surface sits on.
 ///
-/// | upper   | lower   | `ch` | `fg`  | `bg`  |
-/// |---------|---------|------|-------|-------|
-/// | painted | painted | `▀`  | upper | lower |
-/// | painted | empty   | `▀`  | upper | None  |
-/// | empty   | painted | `▄`  | lower | None  |
-/// | empty   | empty   | ` `  | None  | None  |
+/// | what                             | `ch`            | `fg`  | `bg`  |
+/// |----------------------------------|-----------------|-------|-------|
+/// | nothing                          | ` `             | None  | None  |
+/// | a full cell                      | `█`             | mark  | None  |
+/// | the end of a bar or an area      | `▁`…`▇` `▏`…`▉` | mark  | None  |
+/// | a band's top inside an area      | `▁`…`▇`         | band  | area  |
+/// | a marker on a one-row pill       | `▀`             | marker| pill  |
+/// | rebuilt, failed, the reserve     | `▚` `▖`         | mark  | None  |
+/// | a helper agent's turn            | `▐` `▗`         | mark  | None  |
+/// | a limit, a compaction            | `━` `┃`         | mark  | None  |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
     pub ch: char,

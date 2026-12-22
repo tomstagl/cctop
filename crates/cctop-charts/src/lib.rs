@@ -1,4 +1,4 @@
-//! cctop's chart renderer: one [`ChartSpec`] drawn either as half-block
+//! cctop's chart renderer: one [`ChartSpec`] drawn either as
 //! terminal cells ([`render_cells`], for the TUI and the pane's Raster) or
 //! as an antialiased picture ([`render_rgba`] then [`encode_png_limited`], for the
 //! pane's Image). Both come from the same code and the same spec, so the
@@ -21,19 +21,24 @@ mod theme;
 mod wasm;
 pub use raster::{base64, encode_cells};
 
-pub use grid::{LOWER_HALF, UPPER_HALF};
 pub use palette::PALETTE_MAX;
 pub use spec::{
     Axis, Cell, ChartSpec, Forecast, Kind, Marker, Point, Rgb, Role, Series, Threshold,
 };
 pub use theme::{Palette, Theme, STEPS};
 
+/// Every character a chart's cells use: half, quadrant and eighth blocks and
+/// two box drawing lines, which every target terminal has glyphs for. No
+/// braille, sextants, octants or shades: some terminals lack or restyle them.
+pub const GLYPHS: &str = " ▀▄█▌▐▖▗▚▁▂▃▅▆▇▏▎▍▋▊▉━┃";
+
 /// The largest picture [`render_rgba`] draws, in pixels (16 MiB of RGBA).
 pub const MAX_PIXELS: u64 = 4 << 20;
 
-/// The chart as `cols` × `rows` cells, row-major, two pixels per cell
-/// (upper and lower half; [`Cell`] lists the glyphs). Every painted colour
-/// is one of `theme`'s, all 12-bit; what nothing paints is `None`, the
+/// The chart as `cols` × `rows` cells, row-major, drawn in eighths of
+/// a cell with [`GLYPHS`] only ([`Cell`] says which means what). Every mark
+/// has a shape of its own, so a chart reads without colour. Every colour is
+/// one of `theme`'s, all 12-bit; what nothing paints is `None`, the
 /// terminal's default. A spec with a non-finite number draws an empty chart.
 pub fn render_cells(spec: &ChartSpec, cols: u16, rows: u16, theme: &Theme) -> Vec<Cell> {
     let mut g = grid::Grid::new(cols, rows);

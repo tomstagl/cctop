@@ -3,42 +3,42 @@
     "cols": 98,
     "name": "context",
     "rows": 8,
-    "sha256": "d6a8521563e4d27b04ac6f480765b171d44799b1e569af5d08e68ae7c9ed1cf4"
+    "sha256": "897346384e0979b536a9fae47bdc739b26b9f4aa58e047d7c9b4a9fc766813b5"
   },
   {
     "cols": 103,
     "name": "composition",
     "rows": 1,
-    "sha256": "0d006efa64e90eda3a69665388bd8fbbcf992a3c8714deb494be8142d4319d93"
+    "sha256": "a1c67774078125500aaf6dbab8a11e121cad09b477770226d0dc74bd534717c6"
   },
   {
     "cols": 46,
     "name": "spend",
     "rows": 8,
-    "sha256": "b32aa63ed9f702389a08e480b79527821f90d21ee791e21ccf53dd95242a3eae"
+    "sha256": "dd7b6466a6ebb40850d78ee960f60ba162d6852a8df6f8eceb07e8bd5ea4b9e6"
   },
   {
     "cols": 42,
     "name": "cost_per_turn",
     "rows": 8,
-    "sha256": "88944f49a0288fb1bf4968f797b1dc0142c451c800f2deca73e7d6c8a6595bd4"
+    "sha256": "ee91d6637b6916bd2b4d11fd76e3d14ef3d2e1ce591e9bb4738655ee44174d69"
   },
   {
     "cols": 42,
     "name": "cache",
     "rows": 2,
-    "sha256": "240b52f4187249acaf529789852c8c7c9783eb32edadf50d5e8dbdca622bb99a"
+    "sha256": "33542c139bcee52d741a46275a3eecdc26d51de43b8b34556aa09f27947edb18"
   },
   {
     "cols": 30,
     "name": "countdown",
     "rows": 1,
-    "sha256": "24e11ce2ef1c95d1be132a07f7302a630df53d68d6e81afd65a2841bb663a02c"
+    "sha256": "a7a34114e5cd8331e92c0af9603f42714ba4a360722a702a8b9066fdf0d3b757"
   },
   {
     "cols": 28,
     "name": "tool_calls",
     "rows": 6,
-    "sha256": "9d703b4bc5d485b8547bfe62a1d74e563f57e34a3d122d724565419d6c37040f"
+    "sha256": "4d1f9a01c2c04daa6640169aaa3cca9b064838a877bdd25022420e20034dd50d"
   }
 ]

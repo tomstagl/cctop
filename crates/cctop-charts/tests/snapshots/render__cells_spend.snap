@@ -1,23 +1,25 @@
 ---
 source: crates/cctop-charts/tests/render.rs
-expression: "pixels_text(&cells, f.cols)"
+expression: "cells_text(&cells, f.cols)"
 ---
-..............................................
-.............................................a
-b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.baba
-......................................aaaaaaaa
-...................................aaaaaaaaaaa
-................................aaaaaaaaaaaaaa
-..............................caaaaaaaaaaaaaaa
-............................cccaaaaaaaaaaaaaaa
-.......................d.ccccccaaaaaaaaaaaaaaa
-......................cdcccccccaaaaaaaaaaaaaaa
-.....................ccdcccccccaaaaaaaaaaaaaaa
-..................cccccdcccccccaaaaaaaaaaaaaaa
-............cccccccccccdcccccccaaaaaaaaaaaaaaa
-.....e.ccccccccccccccccdcccccccaaaaaaaaaaaaaaa
-....cecccccccccccccccccdcccccccaaaaaaaaaaaaaaa
-.ccccecccccccccccccccccdcccccccaaaaaaaaaaaaaaa
+............................................▂.
+.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━▂━▅━▇━█━
+................................▂.▅.▇.█.█.█.█.
+...........................▁▃▅▇.█.█.█.█.█.█.█.
+......................▃┃▅▆█████.█.█.█.█.█.█.█.
+...............▁▁▂▃▄▅██┃███████.█.█.█.█.█.█.█.
+.....┃▁▂▃▄▅▅▆▇█████████┃███████.█.█.█.█.█.█.█.
+▂▃▃▅▇┃█████████████████┃███████.█.█.█.█.█.█.█.
+
+fg
+............................................a.
+.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.babababab
+................................a.a.a.a.a.a.a.
+...........................cccc.a.a.a.a.a.a.a.
+......................cdccccccc.a.a.a.a.a.a.a.
+...............ccccccccdccccccc.a.a.a.a.a.a.a.
+.....ecccccccccccccccccdccccccc.a.a.a.a.a.a.a.
+cccccecccccccccccccccccdccccccc.a.a.a.a.a.a.a.
 
 a #007788
 b #ddaa44

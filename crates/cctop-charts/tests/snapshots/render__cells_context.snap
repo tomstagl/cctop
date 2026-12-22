@@ -1,23 +1,35 @@
 ---
 source: crates/cctop-charts/tests/render.rs
-expression: "pixels_text(&cells, f.cols)"
+expression: "cells_text(&cells, f.cols)"
 ---
-a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.
-...........................................................................................bbbbbbb
-...................................................................................bbbbbbbbbbbbbbb
-............................................................................bbbbbbbbbbbbbbbbbbbbbb
-....................................................................bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-............................................................bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-.....................................................bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-.............................................bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-.....................................bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-..............................bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-..........................ccccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-......................ccccccccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-.................cccccccccccccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-...........cccccccccccccccccccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-.....cccccccccccccccccccccccccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-ddddddddddddddddddddddddddddddbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━.━▁━▂━▃━▄━▅━
+..........................................................................▁.▂.▃.▅.▆.▇.█.█.█.█.█.█.
+..........................................................▁.▂.▃.▄.▅.▆.▇.█.█.█.█.█.█.█.█.█.█.█.█.█.
+..........................................▁.▂.▃.▄.▅.▆.▇.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.
+.............................▁▂.▃.▅.▆.▇.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.
+....................▁▂▃▃▄▅▆▇███.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.
+.........▁▂▂▃▄▄▅▆▆▇████████████.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.
+▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.█.
+
+fg
+.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.abababababa
+..........................................................................b.b.b.b.b.b.b.b.b.b.b.b.
+..........................................................b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.
+..........................................b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.
+.............................cb.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.
+....................ccccccccccb.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.
+.........cccccccccccccccccccccb.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.
+ddddddddddddddddddddddddddddddb.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.
+
+bg
+..................................................................................................
+..................................................................................................
+..................................................................................................
+..................................................................................................
+..................................................................................................
+..................................................................................................
+..................................................................................................
+.......ccccccccccccccccccccccc....................................................................
 
 a #ddaa44
 b #007788

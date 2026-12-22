@@ -1,6 +1,6 @@
 //! Cost per turn: one bar per turn from the baseline, coloured by the
 //! point's role (a helper agent, a cache rebuild) or the series'. A marker
-//! (`over_200k`) lights the top of its turn's bar.
+//! (`over_200k`) sits on top of its turn's bar.
 
 use super::{frac, Slots};
 use crate::canvas::{circle, polyline, rounded_top, solid, vertical, Canvas};
@@ -20,34 +20,47 @@ fn bars(spec: &ChartSpec) -> Vec<(usize, f64, Role)> {
         .collect()
 }
 
+/// Cells: solid and in eighths for a turn; a cache rebuild (`crit`) is a
+/// checker and a helper agent's turn (`s1`) a stripe, both in half cells, so
+/// they are told apart without colour.
 pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     let slots = Slots::of(&spec.x);
-    let h = g.h;
-    let height = |v: f64| {
-        let f = frac(v, &spec.y).clamp(0.0, 1.0);
-        let n = (f * h as f64).round() as usize;
-        if n == 0 && v > spec.y.from {
-            1
-        } else {
-            n
-        }
+    let rows = g.rows;
+    // How many of `steps` a value is high; any value at all shows.
+    let steps = |v: f64, steps: usize| {
+        let n = (frac(v, &spec.y).clamp(0.0, 1.0) * steps as f64).round() as usize;
+        n.max((v > spec.y.from) as usize)
     };
-    let all = bars(spec);
-    for (i, v, role) in &all {
-        let n = height(*v);
-        for c in slots.cols(*i, g.w) {
-            g.column(c, h - n, h, t.role(*role));
+    let eighths = |v: f64| steps(v, rows * 8);
+    let halves = |v: f64| steps(v, rows * 2);
+    // Each turn's bar as the cells it reaches into, for the marker above it.
+    let mut tops = Vec::new();
+    for (i, v, role) in bars(spec) {
+        let (e, h, c) = (eighths(v), halves(v), t.role(role));
+        let patterned = matches!(role, Role::Crit | Role::S1);
+        tops.push((
+            i,
+            if patterned {
+                h.div_ceil(2)
+            } else {
+                e.div_ceil(8)
+            },
+        ));
+        for x in slots.cols(i, g.cols) {
+            match role {
+                Role::Crit => g.textured(x, h, '▚', '▖', c),
+                Role::S1 => g.textured(x, h, '▐', '▗', c),
+                _ => g.rise(x, e, c),
+            }
         }
     }
     for m in &spec.markers {
         let Some(i) = slots.index(m.x) else { continue };
-        let n = all
-            .iter()
-            .find(|b| b.0 == i)
-            .map_or(0, |b| height(b.1))
-            .max(1);
-        for c in slots.cols(i, g.w) {
-            g.set(c, h - n, t.role(m.role));
+        let top = tops.iter().find(|b| b.0 == i).map_or(0, |b| b.1);
+        // The row above the bar, or the top one of a bar that fills them all.
+        let row = rows.saturating_sub(top + 1);
+        for x in slots.cols(i, g.cols) {
+            g.put(x, row, '━', t.role(m.role), None);
         }
     }
 }

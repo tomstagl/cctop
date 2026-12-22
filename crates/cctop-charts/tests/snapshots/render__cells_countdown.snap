@@ -1,9 +1,10 @@
 ---
 source: crates/cctop-charts/tests/render.rs
-expression: "pixels_text(&cells, f.cols)"
+expression: "cells_text(&cells, f.cols)"
 ---
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaab
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaab
+█████████████████████████████▌
+
+fg
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 a #77cc77
-b #333333

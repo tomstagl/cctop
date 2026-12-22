@@ -9,8 +9,9 @@ use std::fmt::Write as _;
 
 use cctop_charts::colour::twelve_bit;
 use cctop_charts::{
-    encode_png, encode_png_limited, encode_png_small, render_cells, render_rgba, Cell, ChartSpec,
-    Kind, Rgb, Theme, LOWER_HALF, MAX_PIXELS, PALETTE_MAX, UPPER_HALF,
+    encode_png, encode_png_limited, encode_png_small, render_cells, render_rgba, Axis, Cell,
+    ChartSpec, Forecast, Kind, Marker, Point, Rgb, Role, Series, Theme, Threshold, GLYPHS,
+    MAX_PIXELS, PALETTE_MAX,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -43,38 +44,46 @@ fn px(f: &Fixture, scale: u32) -> (u32, u32) {
     (f.cols as u32 * 8 * scale, f.rows as u32 * 16 * scale)
 }
 
-/// A cell's two pixels, (upper, lower), read back through its glyph;
-/// `None` is unpainted (the terminal's default).
-fn halves(c: &Cell) -> (Option<Rgb>, Option<Rgb>) {
-    match c.ch {
-        UPPER_HALF => (c.fg, c.bg),
-        LOWER_HALF => (None, c.fg),
-        _ => (None, None),
-    }
+const PALETTES: [(&str, Theme); 2] = [("dark", Theme::DARK), ("light", Theme::LIGHT)];
+
+/// The characters alone, one line a row: what a chart says without colour.
+fn glyphs(cells: &[Cell], cols: u16) -> String {
+    cells
+        .chunks(cols as usize)
+        .map(|row| row.iter().map(|c| c.ch).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
-/// Cells as pixels, two text lines per cell row, one letter per colour
-/// (`.` unpainted), the colours listed below.
-fn pixels_text(cells: &[Cell], cols: u16) -> String {
-    let mut names: BTreeMap<Rgb, char> = BTreeMap::new();
+/// Cells as text: the glyph rows (`.` for a blank cell), then the `fg` rows
+/// and, where a cell has one, the `bg` rows, one letter per colour, and the
+/// colours listed below.
+fn cells_text(cells: &[Cell], cols: u16) -> String {
     let mut order: Vec<Rgb> = Vec::new();
     let mut letter = |c: Option<Rgb>| -> char {
         let Some(c) = c else { return '.' };
-        let next = (b'a' + order.len() as u8) as char;
-        *names.entry(c).or_insert_with(|| {
+        let i = order.iter().position(|o| *o == c).unwrap_or_else(|| {
             order.push(c);
-            next
-        })
+            order.len() - 1
+        });
+        (b'a' + i as u8) as char
     };
-    let mut out = String::new();
-    for row in cells.chunks(cols as usize) {
-        let upper: String = row.iter().map(|c| letter(halves(c).0)).collect();
-        let lower: String = row.iter().map(|c| letter(halves(c).1)).collect();
-        writeln!(out, "{upper}\n{lower}").unwrap();
+    let mut rows = |of: &dyn Fn(&Cell) -> Option<Rgb>| -> String {
+        cells
+            .chunks(cols as usize)
+            .map(|r| r.iter().map(|c| letter(of(c))).collect::<String>() + "\n")
+            .collect()
+    };
+    let fg = rows(&|c| c.fg);
+    let bg = rows(&|c| c.bg);
+    let mut out = format!("{}\n\nfg\n{fg}", glyphs(cells, cols).replace(' ', "."));
+    if cells.iter().any(|c| c.bg.is_some()) {
+        write!(out, "\nbg\n{bg}").unwrap();
     }
     out.push('\n');
-    for c in &order {
-        writeln!(out, "{} #{:02x}{:02x}{:02x}", names[c], c.0, c.1, c.2).unwrap();
+    for (i, c) in order.iter().enumerate() {
+        let name = (b'a' + i as u8) as char;
+        writeln!(out, "{name} #{:02x}{:02x}{:02x}", c.0, c.1, c.2).unwrap();
     }
     out
 }
@@ -108,44 +117,300 @@ fn every_kind_has_a_fixture() {
 fn cells_per_kind() {
     for f in poc() {
         let cells = render_cells(&f.spec, f.cols, f.rows, &Theme::DARK);
-        insta::assert_snapshot!(format!("cells_{}", f.name), pixels_text(&cells, f.cols));
+        insta::assert_snapshot!(format!("cells_{}", f.name), cells_text(&cells, f.cols));
+    }
+}
+
+fn axis(from: f64, to: f64) -> Axis {
+    Axis {
+        from,
+        to,
+        unit: String::new(),
+    }
+}
+
+fn point(x: f64, y: f64) -> Point {
+    Point { x, y, role: None }
+}
+
+fn series(role: Role, points: Vec<Point>) -> Series {
+    Series {
+        name: String::new(),
+        role,
+        points,
+    }
+}
+
+fn marker(kind: &str, x: f64, row: Option<usize>, role: Role) -> Marker {
+    Marker {
+        kind: kind.into(),
+        x,
+        y: None,
+        row,
+        role,
+    }
+}
+
+/// One bar per value, turns from 1, on an axis from 0 to `top`.
+fn bars(values: &[f64], top: f64) -> ChartSpec {
+    let mut s = ChartSpec::new(Kind::Bars, axis(1.0, values.len() as f64), axis(0.0, top));
+    let points = values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| point(i as f64 + 1.0, *v))
+        .collect();
+    s.series.push(series(Role::Accent, points));
+    s
+}
+
+fn progress(x: f64, top: f64) -> ChartSpec {
+    let mut s = ChartSpec::new(Kind::Progress, axis(0.0, top), axis(0.0, 1.0));
+    s.series.push(series(Role::Ok, vec![point(x, 1.0)]));
+    s
+}
+
+#[test]
+fn bars_step_in_eighths_upwards() {
+    let spec = bars(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0], 64.0);
+    let text = glyphs(&render_cells(&spec, 9, 8, &Theme::DARK), 9);
+    insta::assert_snapshot!("eighths_up", text.replace(' ', "."));
+    let rows: Vec<&str> = text.lines().collect();
+    assert_eq!(rows[7], "▁▂▃▄▅▆▇██");
+    assert_eq!(rows[6], "        ▁");
+}
+
+#[test]
+fn runs_step_in_eighths_sideways() {
+    let rows: Vec<String> = (1..=8)
+        .map(|x| {
+            glyphs(
+                &render_cells(&progress(x as f64, 80.0), 10, 1, &Theme::DARK),
+                10,
+            )
+        })
+        .collect();
+    insta::assert_snapshot!("eighths_sideways", rows.join("\n"));
+    let first: String = rows.iter().map(|r| r.chars().next().unwrap()).collect();
+    assert_eq!(first, "▏▎▍▌▋▊▉█");
+    for r in &rows {
+        assert_eq!(r.chars().skip(1).collect::<String>(), "▁".repeat(9));
     }
 }
 
 #[test]
-fn cells_use_the_four_glyph_forms_in_twelve_bit_colours() {
-    for f in every() {
-        let cells = render_cells(&f.spec, f.cols, f.rows, &Theme::DARK);
-        assert_eq!(cells.len(), f.cols as usize * f.rows as usize, "{}", f.name);
-        let mut empty = 0;
-        for c in &cells {
-            // painted/painted ▀ fg bg · painted/empty ▀ fg · empty/painted
-            // ▄ fg · empty/empty ' ' — nothing else.
-            let form = match (c.ch, c.fg, c.bg) {
-                (UPPER_HALF, Some(_), _) => true,
-                (LOWER_HALF, Some(_), None) => true,
-                (' ', None, None) => {
-                    empty += 1;
-                    true
+fn cells_use_only_portable_glyphs() {
+    for (name, theme) in &PALETTES {
+        let mut pairs = std::collections::BTreeSet::new();
+        for f in every() {
+            for rows in [f.rows, 1] {
+                let cells = render_cells(&f.spec, f.cols, rows, theme);
+                assert_eq!(cells.len(), f.cols as usize * rows as usize, "{}", f.name);
+                for c in &cells {
+                    assert!(GLYPHS.contains(c.ch), "{name} {}: {c:?}", f.name);
+                    if c.ch == ' ' {
+                        assert_eq!((c.fg, c.bg), (None, None), "{name} {}", f.name);
+                    } else {
+                        assert!(c.fg.is_some(), "{name} {}: {c:?}", f.name);
+                    }
+                    for rgb in [c.fg, c.bg].into_iter().flatten() {
+                        assert_eq!(twelve_bit(rgb), rgb, "{name} {}: {c:?}", f.name);
+                        assert_ne!(rgb, theme.bg, "{}: the background is never painted", f.name);
+                    }
+                    pairs.insert((c.fg, c.bg));
                 }
-                _ => false,
-            };
-            assert!(form, "{}: {c:?}", f.name);
-            for rgb in [c.fg, c.bg].into_iter().flatten() {
-                assert_eq!(twelve_bit(rgb), rgb, "{}: {c:?}", f.name);
-                assert_ne!(
-                    rgb,
-                    Theme::DARK.bg,
-                    "{}: the background is never painted",
-                    f.name
-                );
+                // Charts with open space leave it to the terminal.
+                if rows > 1 && !matches!(f.spec.kind, Kind::StackedBar | Kind::Progress) {
+                    assert!(cells.iter().any(|c| c.ch == ' '), "{}", f.name);
+                }
             }
         }
-        // Charts with open space leave it to the terminal.
-        if !matches!(f.spec.kind, Kind::StackedBar | Kind::Progress | Kind::Heat) {
-            assert!(empty > 0, "{}", f.name);
-        }
+        // Claude Code holds 1,024 pairs for everything on screen.
+        assert!(pairs.len() <= 64, "{name}: {} colour pairs", pairs.len());
     }
+}
+
+/// The columns of a chart as strings, top to bottom.
+fn columns(spec: &ChartSpec, cols: u16, rows: u16) -> Vec<String> {
+    let cells = render_cells(spec, cols, rows, &Theme::DARK);
+    (0..cols as usize)
+        .map(|x| {
+            (0..rows as usize)
+                .map(|y| cells[y * cols as usize + x].ch)
+                .collect()
+        })
+        .collect()
+}
+
+fn distinct(v: &[String]) -> usize {
+    v.iter().collect::<std::collections::BTreeSet<_>>().len()
+}
+
+/// #78: no chart relies on colour alone. Only the characters are compared.
+#[test]
+fn a_mark_is_told_apart_without_colour() {
+    // Bars of one height: a turn, a cache rebuild, a helper agent, past 200k.
+    for (value, rows) in [(5.0, 8), (4.0, 4), (8.0, 8), (0.1, 8), (8.0, 1)] {
+        let mut b = bars(&[value; 4], 8.0);
+        b.series[0].points[1].role = Some(Role::Crit);
+        b.series[0].points[2].role = Some(Role::S1);
+        b.markers.push(marker("over_200k", 4.0, None, Role::Warn));
+        let c = columns(&b, 4, rows);
+        assert_eq!(distinct(&c), 4, "{value} at {rows}: {c:?}");
+    }
+    // Pills: reused, rebuilt, no call, thinking dropped.
+    let mut p = ChartSpec::new(Kind::Pills, axis(1.0, 4.0), axis(0.0, 1.0));
+    p.series.push(series(
+        Role::Ok,
+        (1..=4).map(|x| point(x as f64, 1.0)).collect(),
+    ));
+    p.series[0].points[1].role = Some(Role::Crit);
+    p.series[0].points[2].role = Some(Role::Dim);
+    p.markers
+        .push(marker("thinking_dropped", 4.0, None, Role::Warn));
+    for rows in [1, 2] {
+        let c = columns(&p, 4, rows);
+        assert_eq!(distinct(&c), 4, "{rows} rows: {c:?}");
+    }
+    // The heat map: eight levels and a failure.
+    let mut h = ChartSpec::new(Kind::Heat, axis(1.0, 9.0), axis(0.0, 8.0));
+    let calls = |x: i32| x.min(8) as f64;
+    h.series.push(series(
+        Role::Accent,
+        (1..=9).map(|x| point(x as f64, calls(x))).collect(),
+    ));
+    h.markers.push(marker("failed", 9.0, Some(0), Role::Crit));
+    let c = columns(&h, 9, 1);
+    assert_eq!(distinct(&c), 9, "{c:?}");
+}
+
+#[test]
+fn a_line_charts_parts_are_told_apart_without_colour() {
+    // Turns 0 to 10 of 20: an area at 6 of 8 over a band whose top would
+    // sit on a cell edge, a forecast to 7, a limit above, a compaction at 4.
+    let mut s = ChartSpec::new(Kind::AreaForecast, axis(0.0, 20.0), axis(0.0, 8.0));
+    s.series.push(series(
+        Role::Accent,
+        vec![point(0.0, 6.0), point(10.0, 6.0)],
+    ));
+    s.series
+        .push(series(Role::S0, vec![point(0.0, 2.0), point(10.0, 2.0)]));
+    s.forecast = Some(Forecast {
+        from: point(10.0, 6.0),
+        to: point(20.0, 7.0),
+        low: 6.0,
+        high: 7.0,
+        role: Role::Accent,
+    });
+    s.thresholds.push(Threshold {
+        name: String::new(),
+        y: 7.5,
+        role: Role::Warn,
+    });
+    s.markers.push(Marker {
+        y: Some(5.9),
+        ..marker("compaction", 4.0, None, Role::Crit)
+    });
+    let c = columns(&s, 20, 8);
+    // Even and odd columns: the limit is on the odd ones only.
+    assert_eq!(c[0], "  ████▇█", "the area over a band that ends in a gap");
+    assert_eq!(c[1], "━ ████▇█");
+    assert_eq!(c[4], "  ┃┃┃┃┃┃", "the compaction");
+    // Every second column of what is only expected, none of it like the area.
+    assert!(
+        c[12].trim_start().chars().skip(1).all(|g| g == '█'),
+        "{c:?}"
+    );
+    assert_eq!(c[13], "━       ");
+    assert_eq!(c[17], "━       ");
+    assert!(c[18].contains('█'));
+}
+
+#[test]
+fn a_band_that_ends_inside_a_cell_shows_the_area_behind_it() {
+    let mut s = ChartSpec::new(Kind::AreaForecast, axis(0.0, 4.0), axis(0.0, 8.0));
+    s.series
+        .push(series(Role::Accent, vec![point(0.0, 6.0), point(4.0, 6.0)]));
+    s.series
+        .push(series(Role::S0, vec![point(0.0, 1.5), point(4.0, 1.5)]));
+    let t = Theme::DARK;
+    let cells = render_cells(&s, 4, 8, &t);
+    let at = |row: usize| cells[row * 4];
+    let cell = |ch, fg, bg| Cell { ch, fg, bg };
+    assert_eq!(at(7), cell('█', Some(t.s0), None));
+    assert_eq!(at(6), cell('▄', Some(t.s0), Some(t.accent)));
+    assert_eq!(at(5), cell('█', Some(t.accent), None));
+    // Where the area does not fill the cell, nothing is behind the band.
+    s.series[0] = series(Role::Accent, vec![point(0.0, 1.75), point(4.0, 1.75)]);
+    let cells = render_cells(&s, 4, 8, &t);
+    assert_eq!(cells[6 * 4], cell('▄', Some(t.s0), None));
+}
+
+/// A composition with one segment per part, the last two free and held back.
+fn composition(parts: &[(f64, Role)]) -> ChartSpec {
+    let total = parts.iter().map(|p| p.0).sum();
+    let mut s = ChartSpec::new(Kind::StackedBar, axis(0.0, total), axis(0.0, 1.0));
+    for (v, role) in parts {
+        s.series.push(series(*role, vec![point(0.0, *v)]));
+    }
+    s
+}
+
+#[test]
+fn a_compositions_segments_are_countable_without_colour() {
+    let spec = composition(&[
+        (16.0, Role::S0),
+        (8.0, Role::S1),
+        (12.0, Role::Warn),
+        (24.0, Role::S2),
+        (1.0, Role::S0),
+    ]);
+    for cols in [61u16, 30, 100, 17] {
+        let text = glyphs(&render_cells(&spec, cols, 1, &Theme::DARK), cols);
+        // A segment ends at a cell that is not full: count those.
+        let ends = text.chars().filter(|c| "▏▎▍▌▋▊▉".contains(*c)).count();
+        assert_eq!(ends, 5, "{cols}: {text}");
+    }
+    // Free space and the reserve are neither a segment nor each other.
+    let spec = composition(&[(30.0, Role::S0), (50.0, Role::Dim), (20.0, Role::Crit)]);
+    let text = glyphs(&render_cells(&spec, 10, 1, &Theme::DARK), 10);
+    assert_eq!(text, "██▉▁▁▁▁▁▚▚");
+}
+
+#[test]
+fn the_free_space_is_no_mark() {
+    for (_, t) in &PALETTES {
+        let track = Cell {
+            ch: '▁',
+            fg: Some(t.track),
+            bg: None,
+        };
+        let spec = composition(&[(30.0, Role::S0), (70.0, Role::Dim)]);
+        let cells = render_cells(&spec, 10, 1, t);
+        assert!(cells[3..].iter().all(|c| *c == track), "{cells:?}");
+        let cells = render_cells(&progress(20.0, 100.0), 10, 1, t);
+        assert!(cells[2..].iter().all(|c| *c == track), "{cells:?}");
+        assert_ne!(cells[1], track);
+    }
+}
+
+#[test]
+fn cells_in_one_row_show_every_tool() {
+    // Six tools, each called in a turn of its own; turn 7 has no call.
+    let mut h = ChartSpec::new(Kind::Heat, axis(1.0, 7.0), axis(0.0, 1.0));
+    for tool in 1..=6 {
+        let points = (1..=7)
+            .map(|x| point(x as f64, (x == tool) as u8 as f64))
+            .collect();
+        h.series.push(series(Role::Accent, points));
+    }
+    let text = glyphs(&render_cells(&h, 7, 1, &Theme::DARK), 7);
+    assert_eq!(text, "██████ ");
+    // Of tools that share the row, the one with the most calls is shown.
+    h.y.to = 8.0;
+    h.series[0].points[0].y = 8.0;
+    h.series[1].points[0].y = 1.0;
+    let text = glyphs(&render_cells(&h, 7, 1, &Theme::DARK), 7);
+    assert_eq!(text, "█▁▁▁▁▁ ");
 }
 
 #[test]
@@ -325,38 +590,38 @@ fn label_fields_are_never_drawn() {
 
 #[test]
 fn degenerate_specs_draw_an_empty_or_partial_chart_without_panicking() {
-    for f in every() {
-        let mut empty = f.spec.clone();
-        empty.series.clear();
-        empty.markers.clear();
-        empty.forecast = None;
-        empty.thresholds.clear();
-        let mut flat = f.spec.clone();
-        flat.x.to = flat.x.from;
-        flat.y.to = flat.y.from;
-        let mut nan = f.spec.clone();
-        nan.y.to = f64::NAN;
-        let mut far = f.spec.clone();
-        far.x.to = 1e300;
-        for spec in [&empty, &flat, &nan, &far] {
-            for (cols, rows) in [(1, 1), (3, 1), (f.cols, f.rows)] {
-                let cells = render_cells(spec, cols, rows, &Theme::DARK);
-                assert_eq!(cells.len(), cols as usize * rows as usize);
-                let rgba = render_rgba(spec, cols as u32 * 8, rows as u32 * 16, &Theme::DARK);
-                assert_eq!(rgba.len(), cols as usize * rows as usize * 8 * 16 * 4);
+    for (_, theme) in &PALETTES {
+        for f in every() {
+            let mut empty = f.spec.clone();
+            empty.series.clear();
+            empty.markers.clear();
+            empty.forecast = None;
+            empty.thresholds.clear();
+            let mut flat = f.spec.clone();
+            flat.x.to = flat.x.from;
+            flat.y.to = flat.y.from;
+            let mut nan = f.spec.clone();
+            nan.y.to = f64::NAN;
+            let mut far = f.spec.clone();
+            far.x.to = 1e300;
+            for spec in [&empty, &flat, &nan, &far] {
+                for (cols, rows) in [(1, 1), (3, 1), (f.cols, f.rows)] {
+                    let cells = render_cells(spec, cols, rows, theme);
+                    assert_eq!(cells.len(), cols as usize * rows as usize);
+                    let rgba = render_rgba(spec, cols as u32 * 8, rows as u32 * 16, theme);
+                    assert_eq!(rgba.len(), cols as usize * rows as usize * 8 * 16 * 4);
+                }
             }
+            // A non-finite spec draws nothing at all.
+            let blank = render_cells(&nan, f.cols, f.rows, theme);
+            assert!(blank
+                .iter()
+                .all(|c| c.ch == ' ' && c.fg.is_none() && c.bg.is_none()));
+            assert!(render_rgba(&nan, 64, 32, theme).iter().all(|b| *b == 0));
+            assert!(render_cells(&f.spec, 0, 4, theme).is_empty());
+            assert!(render_cells(&f.spec, 4, 0, theme).is_empty());
+            assert!(render_rgba(&f.spec, 0, 16, theme).is_empty());
         }
-        // A non-finite spec draws nothing at all.
-        let blank = render_cells(&nan, f.cols, f.rows, &Theme::DARK);
-        assert!(blank
-            .iter()
-            .all(|c| c.ch == ' ' && c.fg.is_none() && c.bg.is_none()));
-        assert!(render_rgba(&nan, 64, 32, &Theme::DARK)
-            .iter()
-            .all(|b| *b == 0));
-        assert!(render_cells(&f.spec, 0, 4, &Theme::DARK).is_empty());
-        assert!(render_cells(&f.spec, 4, 0, &Theme::DARK).is_empty());
-        assert!(render_rgba(&f.spec, 0, 16, &Theme::DARK).is_empty());
     }
 }
 

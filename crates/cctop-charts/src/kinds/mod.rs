@@ -39,6 +39,14 @@ pub(crate) fn picture(spec: &ChartSpec, c: &mut Canvas, t: &Theme) {
     }
 }
 
+/// The part of a one-row bar that holds nothing: a low line in the cells
+/// `from..to`.
+fn track(g: &mut Grid, row: usize, from: usize, to: usize, t: &Theme) {
+    for x in from..to {
+        g.put(x, row, '▁', t.track, None);
+    }
+}
+
 /// Where `v` falls in the axis's domain, 0 at `from` and 1 at `to`
 /// (unclamped). An empty domain puts everything at 0.
 fn frac(v: f64, a: &Axis) -> f64 {
@@ -57,7 +65,7 @@ fn col_of(f: f64, w: usize) -> Option<usize> {
         .then(|| ((f * w as f64) as usize).min(w.saturating_sub(1)))
 }
 
-/// The pixel row (of `h`, 0 on top) a fraction of the height falls in.
+/// The row (of `h`, 0 on top) a fraction of the height falls in.
 fn row_of(f: f64, h: usize) -> usize {
     let up = ((f.clamp(0.0, 1.0) * h as f64) as usize).min(h.saturating_sub(1));
     h.saturating_sub(1) - up

@@ -1,69 +1,81 @@
-//! The cell canvas: `cols` × `rows * 2` pixels, two per cell, each painted
-//! or left empty, cut into half-block cells (see [`Cell`] for the glyphs).
+//! The cell canvas: `cols` × `rows` character cells, each blank or one of
+//! [`crate::GLYPHS`]. Heights and widths step in eighths of a cell.
 
 use crate::spec::{Cell, Rgb};
 
-/// The upper half block: `fg` paints the upper pixel, `bg` the lower.
-pub const UPPER_HALF: char = '▀';
-/// The lower half block: `fg` paints the lower pixel over an empty upper.
-pub const LOWER_HALF: char = '▄';
+/// A cell filled from the bottom, by eighths.
+pub(crate) const RISE: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+/// A cell filled from the left, by eighths.
+pub(crate) const RUN: [char; 9] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
+
+const BLANK: Cell = Cell {
+    ch: ' ',
+    fg: None,
+    bg: None,
+};
 
 pub(crate) struct Grid {
-    pub w: usize,
-    pub h: usize,
-    px: Vec<Option<Rgb>>,
+    pub cols: usize,
+    pub rows: usize,
+    cells: Vec<Cell>,
 }
 
 impl Grid {
     pub fn new(cols: u16, rows: u16) -> Grid {
-        let (w, h) = (cols as usize, rows as usize * 2);
+        let (cols, rows) = (cols as usize, rows as usize);
         Grid {
-            w,
-            h,
-            px: vec![None; w * h],
+            cols,
+            rows,
+            cells: vec![BLANK; cols * rows],
         }
     }
 
-    /// Paint one pixel; outside the canvas is a no-op.
-    pub fn set(&mut self, x: usize, y: usize, c: Rgb) {
-        if x < self.w && y < self.h {
-            self.px[y * self.w + x] = Some(c);
+    /// The cell at column `x` of `row`, 0 on top; blank off the grid.
+    pub fn at(&self, x: usize, row: usize) -> Cell {
+        if x < self.cols && row < self.rows {
+            self.cells[row * self.cols + x]
+        } else {
+            BLANK
         }
     }
 
-    /// Paint pixel rows `y0..y1` of column `x`.
-    pub fn column(&mut self, x: usize, y0: usize, y1: usize, c: Rgb) {
-        for y in y0..y1.min(self.h) {
-            self.set(x, y, c);
+    /// Replaces one cell; off the grid is a no-op.
+    pub fn put(&mut self, x: usize, row: usize, ch: char, fg: Rgb, bg: Option<Rgb>) {
+        if x < self.cols && row < self.rows {
+            self.cells[row * self.cols + x] = Cell {
+                ch,
+                fg: Some(fg),
+                bg,
+            };
+        }
+    }
+
+    /// A solid column `eighths` high from the bottom.
+    pub fn rise(&mut self, x: usize, eighths: usize, c: Rgb) {
+        for up in 0..eighths.div_ceil(8).min(self.rows) {
+            let n = (eighths - up * 8).min(8);
+            self.put(x, self.rows - 1 - up, RISE[n], c, None);
+        }
+    }
+
+    /// A patterned column `halves` half cells high from the bottom: `full` in
+    /// the cells it fills, `half` in one it fills to the middle.
+    pub fn textured(&mut self, x: usize, halves: usize, full: char, half: char, c: Rgb) {
+        for up in 0..halves.div_ceil(2).min(self.rows) {
+            let ch = if halves - up * 2 >= 2 { full } else { half };
+            self.put(x, self.rows - 1 - up, ch, c, None);
+        }
+    }
+
+    /// A solid run in `row`, `eighths` long from the start of cell `from`.
+    pub fn run(&mut self, row: usize, from: usize, eighths: usize, c: Rgb) {
+        for i in 0..eighths.div_ceil(8) {
+            self.put(from + i, row, RUN[(eighths - i * 8).min(8)], c, None);
         }
     }
 
     /// Row-major cells.
     pub fn into_cells(self) -> Vec<Cell> {
-        let mut out = Vec::with_capacity(self.w * self.h / 2);
-        for row in 0..self.h / 2 {
-            for x in 0..self.w {
-                let upper = self.px[2 * row * self.w + x];
-                let lower = self.px[(2 * row + 1) * self.w + x];
-                out.push(match (upper, lower) {
-                    (Some(_), _) => Cell {
-                        ch: UPPER_HALF,
-                        fg: upper,
-                        bg: lower,
-                    },
-                    (None, Some(_)) => Cell {
-                        ch: LOWER_HALF,
-                        fg: lower,
-                        bg: None,
-                    },
-                    (None, None) => Cell {
-                        ch: ' ',
-                        fg: None,
-                        bg: None,
-                    },
-                });
-            }
-        }
-        out
+        self.cells
     }
 }

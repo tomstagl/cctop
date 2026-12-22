@@ -69,6 +69,10 @@ test('every kind renders a PNG under 2 MiB, at 1x and 2x, of the size asked for'
 });
 
 test('every kind renders cells the Raster takes: base64 of u32 triplets, painted somewhere', () => {
+  // The renderer's own list: block elements and box drawing every target terminal draws (#78).
+  const lib = readFileSync(join(root, 'crates', 'cctop-charts', 'src', 'lib.rs'), 'utf8');
+  const allowed = new Set([...(/pub const GLYPHS: &str = "([^"]+)"/.exec(lib)?.[1] ?? '')].map((c) => c.codePointAt(0)!));
+  assert.ok(allowed.size > 20, 'GLYPHS in lib.rs');
   for (const f of fixtures) {
     const text = ascii(render(f, 1, 1));
     assert.equal(text.length, f.cols * f.rows * 16, `${f.name}: base64 length for ${f.cols * f.rows} cells`);
@@ -79,7 +83,7 @@ test('every kind renders cells the Raster takes: base64 of u32 triplets, painted
     let painted = 0;
     for (let i = 0; i < f.cols * f.rows; i++) {
       const [cp, fg, bg] = [w.getUint32(i * 12, true), w.getUint32(i * 12 + 4, true), w.getUint32(i * 12 + 8, true)];
-      assert.ok(cp === 0x20 || cp === 0x2580 || cp === 0x2584, `${f.name}: cell ${i} glyph ${cp.toString(16)}`);
+      assert.ok(allowed.has(cp), `${f.name}: cell ${i} glyph ${cp.toString(16)}`);
       for (const c of [fg, bg]) assert.ok(c === 0x01000000 || c <= 0xffffff, `${f.name}: cell ${i} colour ${c.toString(16)}`);
       if (fg !== 0x01000000 || bg !== 0x01000000) painted++;
     }
