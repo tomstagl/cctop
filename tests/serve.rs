@@ -764,3 +764,147 @@ fn a_growing_live_session_answers_what_a_fresh_query_prints() {
         same(&mut s, &format!("context spool at step {step}"));
     }
 }
+
+// -- #77: the engine draws the overview's charts ---------------------------
+
+/// Fixture B's clock as `tests/pane_boxes.rs` pins it: its newest line.
+fn b_now() -> String {
+    std::fs::read_to_string(fixture("session-b.jsonl"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| {
+            v["timestamp"]
+                .as_str()
+                .and_then(cctop::metrics::cost::parse_ts_ms)
+        })
+        .max()
+        .unwrap()
+        .to_string()
+}
+
+fn want_drawn(s: &mut Serve, columns: u16, cell: Value) {
+    s.send(
+        json!({"want": {"verbs": ["overview"], "maxTurns": 20, "busy": false, "shown": true,
+        "columns": columns, "cell": cell, "frames": 0}}),
+    );
+}
+
+#[test]
+fn the_engine_draws_what_query_round_columns_draws() {
+    let home = Home::new("drawn");
+    let session = path(&fixture("session-b.jsonl"));
+    let now = b_now();
+    let env: &[(&str, &str)] = &[("CCTOP_FAKE_NOW", &now)];
+    let mut s = home.serve_with(&session, env);
+    let hello = s.hello();
+    assert_eq!(
+        hello["draws"],
+        json!(["cells", "png"]),
+        "the hello says it draws"
+    );
+    want_drawn(&mut s, 122, Value::Null);
+    let r = s.round(60.0);
+    assert_eq!(r["drawnFor"], json!({"columns": 122, "cell": null}));
+    let overview = &r["answers"]["overview"];
+    assert!(
+        !overview.to_string().contains("\"drawn\""),
+        "no drawn in the engine's overview"
+    );
+    let round = home.query_with(
+        &[
+            "round",
+            "--verbs",
+            "overview",
+            "--columns",
+            "122",
+            "--max-turns",
+            "20",
+        ],
+        &session,
+        env,
+    );
+    let mut want = serde_json::Map::new();
+    for c in round["answers"]["overview"]["charts"].as_array().unwrap() {
+        for field in ["drawn", "bar_drawn"] {
+            if let Some(d) = c.get(field) {
+                want.insert(d["key"].as_str().unwrap().to_string(), d.clone());
+            }
+        }
+    }
+    let pictures = r["pictures"].as_object().unwrap();
+    assert_eq!(pictures.len(), want.len());
+    for (key, d) in pictures {
+        assert_eq!(d["cells"], want[key]["cells"], "{key}");
+    }
+}
+
+#[test]
+fn the_engine_sends_pngs_for_the_planned_boxes() {
+    let home = Home::new("pngs");
+    let session = path(&fixture("session-b.jsonl"));
+    let now = b_now();
+    let mut s = home.serve_with(&session, &[("CCTOP_FAKE_NOW", &now)]);
+    s.hello();
+    want_drawn(&mut s, 122, json!({"w": 16, "h": 32}));
+    let r = s.round(60.0);
+    let pin: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pane/fixtures/pane-boxes.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let entry = pin["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["fixture"] == "b" && e["columns"] == 122)
+        .unwrap();
+    let mut planned: Vec<&str> = entry["plan"]["16x32"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    planned.sort();
+    let pictures = r["pictures"].as_object().unwrap();
+    let mut pngs: Vec<&str> = pictures
+        .iter()
+        .filter(|(_, d)| d["png"].is_string())
+        .map(|(k, _)| k.as_str())
+        .collect();
+    pngs.sort();
+    assert!(!pngs.is_empty());
+    assert_eq!(pngs, planned);
+    for (key, d) in pictures {
+        match d["png"].as_str() {
+            Some(png) => {
+                assert!(png.starts_with("iVBORw0KGgo"), "{key}");
+                assert_eq!(d["cell"], json!({"w": 16, "h": 32}));
+            }
+            None => assert!(d["cells"].is_string(), "{key}"),
+        }
+    }
+}
+
+#[test]
+fn an_old_want_gets_no_pictures() {
+    let home = Home::new("oldwant");
+    let mut s = home.serve(&path(&fixture("session-b.jsonl")));
+    s.hello();
+    s.want(&["overview", "summary"], Some(20), false, true);
+    let r = s.round(60.0);
+    assert!(
+        r.get("pictures").is_none() && r.get("drawnFor").is_none(),
+        "{}",
+        r.as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    assert!(r["answers"]["overview"]["charts"].is_array());
+    assert!(!r["answers"]["overview"].to_string().contains("\"drawn\""));
+}
