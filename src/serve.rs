@@ -325,6 +325,250 @@ impl Answers {
     }
 }
 
+/// Why the engine ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    StdinClosed,
+    StdoutBroken,
+    Orphaned,
+    LeaseExpired,
+}
+
+impl Exit {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Exit::StdinClosed => "stdin closed",
+            Exit::StdoutBroken => "stdout broken",
+            Exit::Orphaned => "its parent is gone",
+            Exit::LeaseExpired => "lease expired",
+        }
+    }
+}
+
+/// The lease: `LEASE_MS`, or `CCTOP_SERVE_LEASE_MS` in a debug build (tests).
+fn lease() -> Duration {
+    let knob = cfg!(debug_assertions)
+        .then(|| std::env::var("CCTOP_SERVE_LEASE_MS").ok())
+        .flatten()
+        .and_then(|v| v.parse().ok());
+    ms(knob.unwrap_or(LEASE_MS))
+}
+
+fn parent_pid() -> i32 {
+    // SAFETY: getppid has no preconditions and cannot fail.
+    unsafe { libc::getppid() }
+}
+
+/// A file's length and change time, to tell that it grew.
+fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+/// The loop's state between two wakes.
+struct Engine<W: std::io::Write> {
+    out: W,
+    started: std::time::Instant,
+    answers: Answers,
+    schedule: Schedule,
+    want: Option<Want>,
+    seq: u64,
+    /// The transcript's stamp at the last computation.
+    seen: Option<(u64, std::time::SystemTime)>,
+    /// The error last sent in a `failed`, until a round answers.
+    failure: Option<String>,
+}
+
+impl<W: std::io::Write> Engine<W> {
+    fn now(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    fn write(&mut self, value: &Value) -> Result<(), Exit> {
+        write_line(&mut self.out, value).map_err(|_| Exit::StdoutBroken)?;
+        let now = self.now();
+        self.schedule.sent(now);
+        Ok(())
+    }
+
+    fn max_turns(&self) -> usize {
+        self.want
+            .as_ref()
+            .and_then(|w| w.max_turns)
+            .unwrap_or(crate::overview::DEFAULT_MAX_TURNS)
+    }
+
+    /// Computes `verbs` and writes the round when it is news, `always`, or
+    /// a beat is due.
+    fn compute(&mut self, verbs: &[String], always: bool) -> Result<(), Exit> {
+        let start = self.now();
+        let seen = self.answers.transcript().and_then(stamp);
+        let result = self.answers.round(verbs, self.max_turns());
+        let took = self.now().saturating_sub(start);
+        self.schedule.computed(start, took);
+        self.seen = self.answers.transcript().and_then(stamp).or(seen);
+        self.seq += 1;
+        let took_ms = took.as_millis() as u64;
+        match result {
+            Ok(round) => {
+                self.failure = None;
+                if always || round.is_news() || self.schedule.beat_due(self.now()) {
+                    self.write(&round.to_message(self.seq, took_ms))?;
+                }
+            }
+            Err(error) => {
+                if always
+                    || self.failure.as_deref() != Some(error.as_str())
+                    || self.schedule.beat_due(self.now())
+                {
+                    self.write(
+                        &json!({"kind": "failed", "seq": self.seq, "ms": took_ms, "error": error}),
+                    )?;
+                }
+                self.failure = Some(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn wanted(&self) -> Vec<String> {
+        self.want
+            .as_ref()
+            .map(|w| w.verbs.clone())
+            .unwrap_or_default()
+    }
+
+    fn control(&mut self, control: Control) -> Result<(), Exit> {
+        match control {
+            Control::Want(want) => {
+                if self.want.as_ref() == Some(&want) {
+                    return Ok(());
+                }
+                let before = self.want.replace(want.clone());
+                self.answers.keep_only(&want.verbs);
+                self.schedule.set(want.busy, want.shown);
+                // New verbs, turns, or shown again: answer at once.
+                let moved = before.as_ref().is_none_or(|b| {
+                    b.verbs != want.verbs || b.max_turns != want.max_turns || !b.shown
+                });
+                if want.shown && moved {
+                    self.compute(&want.verbs, false)?;
+                }
+            }
+            Control::Poll { verbs, fresh } => {
+                let verbs = verbs.unwrap_or_else(|| self.wanted());
+                if fresh {
+                    self.answers.forget(Some(&verbs));
+                }
+                self.compute(&verbs, true)?;
+            }
+            Control::Lease | Control::Closed => {}
+        }
+        Ok(())
+    }
+
+    fn wake(&mut self) -> Result<(), Exit> {
+        if self.want.is_none() {
+            return Ok(());
+        }
+        let now = self.now();
+        let grew = self
+            .answers
+            .transcript()
+            .is_some_and(|t| stamp(t) != self.seen);
+        if self.schedule.due(now, grew) {
+            let verbs = self.wanted();
+            return self.compute(&verbs, false);
+        }
+        if self.schedule.beat_due(now) {
+            let beat = Round::default().to_message(self.seq, 0);
+            self.write(&beat)?;
+        }
+        Ok(())
+    }
+}
+
+/// Writes hello at once, then answers until one of [`Exit`]'s reasons. stdin
+/// is read on a thread of its own; this thread waits for its lines at most
+/// until the next computation, beat or watch.
+pub fn run<W: std::io::Write>(
+    target: Target,
+    input: impl std::io::BufRead + Send + 'static,
+    out: W,
+) -> Exit {
+    let parent = parent_pid();
+    let lease = lease();
+    let mut engine = Engine {
+        out,
+        started: std::time::Instant::now(),
+        answers: Answers::new(target),
+        schedule: Schedule::new(),
+        want: None,
+        seq: 0,
+        seen: None,
+        failure: None,
+    };
+    let hello = json!({
+        "kind": "hello",
+        "schema": 1,
+        "version": env!("CARGO_PKG_VERSION"),
+        "verbs": crate::query::VERBS,
+    });
+    if write_line(&mut engine.out, &hello).is_err() {
+        return Exit::StdoutBroken;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in input.lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let control = parse_control(&line).unwrap_or_else(|_| {
+                // Never its text: it may hold what other mods should not see.
+                eprintln!("cctop serve: ignored a line of {} bytes", line.len());
+                Control::Lease
+            });
+            if tx.send(control).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(Control::Closed);
+    });
+    let mut last_input = engine.now();
+    loop {
+        let now = engine.now();
+        let wait = if engine.want.is_some() {
+            engine.schedule.wait(now)
+        } else {
+            ms(WATCH_MS)
+        };
+        let step = match rx.recv_timeout(wait) {
+            Ok(Control::Closed) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Exit::StdinClosed
+            }
+            Ok(control) => {
+                last_input = engine.now();
+                engine.control(control)
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(()),
+        };
+        if let Err(exit) = step {
+            return exit;
+        }
+        // A parent that changed, or init from the start: nobody holds the pane.
+        if parent_pid() != parent || parent == 1 {
+            return Exit::Orphaned;
+        }
+        if engine.now().saturating_sub(last_input) >= lease {
+            return Exit::LeaseExpired;
+        }
+        if let Err(exit) = engine.wake() {
+            return exit;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

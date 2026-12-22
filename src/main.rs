@@ -59,6 +59,9 @@ enum Command {
     Pane(PaneArgs),
     /// Serve the query interface as MCP tools over stdio.
     Mcp,
+    /// Answer the query verbs for one session over stdin and stdout, sending
+    /// only what changed (the pane's engine).
+    Serve(ServeArgs),
     /// Print the current Advisor recommendations.
     Advise(AdviseArgs),
     /// Replay transcripts through the coach and count fires per rule.
@@ -233,6 +236,16 @@ struct SplitArgs {
     /// Width of the new pane as a percentage.
     #[arg(long, default_value = "45", value_parser = clap::value_parser!(u8).range(10..=90))]
     size: u8,
+}
+
+#[derive(Args, Debug, Clone)]
+struct ServeArgs {
+    /// Session id / name / pid, or a path to a fixture `.jsonl`.
+    #[arg(long, required = true)]
+    session: String,
+    /// The surface asking (`pane` for the function-hooks pane).
+    #[arg(long, value_parser = ["query", "pane"])]
+    surface: Option<String>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -438,6 +451,7 @@ fn main() {
             let original: Vec<String> = original.into_iter().skip_while(|a| a == "--").collect();
             std::process::exit(cctop::status::run_shim(&original));
         }
+        Command::Serve(a) => serve(a),
         Command::Mcp => {
             if let Err(e) = cctop::mcp::run_stdio() {
                 eprintln!("cctop mcp: {e}");
@@ -732,6 +746,19 @@ fn load_state_lines(attach: &Attach, lines: Option<usize>) -> cctop::ui::State {
             std::process::exit(cctop::discover::DiscoverError::EXIT_CODE);
         }
     }
+}
+
+fn serve(a: ServeArgs) {
+    if let Some(s) = &a.surface {
+        cctop::advisor::set_reader_surface(s);
+    }
+    let target = cctop::load::Target {
+        session: Some(a.session),
+        ..Default::default()
+    };
+    let stdin = std::io::BufReader::new(std::io::stdin());
+    let exit = cctop::serve::run(target, stdin, std::io::stdout().lock());
+    eprintln!("cctop serve: {}", exit.reason());
 }
 
 fn query(q: QueryArgs) {
