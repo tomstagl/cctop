@@ -142,6 +142,9 @@ pub struct McpServer {
     pub cpu_pct: f32,
     pub elapsed_s: u64,
     pub restarts: u32,
+    /// When it started, from the sample's time less `elapsed_s` (set by the
+    /// collector, which knows the time): its age moves with the shown clock.
+    pub started_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -215,6 +218,7 @@ impl Sampler {
                     cpu_pct: p.cpu_pct,
                     elapsed_s: p.elapsed_s,
                     restarts,
+                    started_ms: None,
                 });
             }
         }

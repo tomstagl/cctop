@@ -147,7 +147,11 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                 return false;
             }
             last = Instant::now();
-            let snap = sampler.snapshot(&crate::procs::Ps, pid, &configs);
+            let mut snap = sampler.snapshot(&crate::procs::Ps, pid, &configs);
+            // A server's age is drawn from its start, at the shown clock.
+            for m in snap.mcp.iter_mut() {
+                m.started_ms = Some(state.now_ms - m.elapsed_s as i64 * 1000);
+            }
             if let Some(m) = &snap.main {
                 state.session.cpu_pct = Some(m.cpu_pct);
                 state.session.rss_bytes = Some(m.rss_bytes);

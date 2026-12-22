@@ -157,7 +157,12 @@ impl Panel for Agents {
                     None => String::new(),
                 },
                 Some(at) => format!("idle {}", state.ages().long(now - at)),
-                None => format!("idle {}", state.ages().long(m.elapsed_s as i64 * 1000)),
+                None => {
+                    let age = m
+                        .started_ms
+                        .map_or(m.elapsed_s as i64 * 1000, |at| now - at);
+                    format!("idle {}", state.ages().long(age))
+                }
             };
             let restarts = if m.restarts > 0 {
                 format!(" ↻{}", m.restarts)
@@ -296,11 +301,13 @@ mod tests {
         assert!(out.contains("sonnet ↰62k"), "{out}");
     }
 
-    /// Review of #75, 4: an MCP server never called reads its age from ps,
-    /// which moves every second; while the clock moves by the minute it
-    /// reads whole minutes, like every other age (#72).
+    /// Review of #75, 4 and its fresh review, 5: an MCP server never called
+    /// shows its age at the shown clock, from when it started: while the
+    /// clock moves by the minute it reads whole minutes and moves with
+    /// that clock, not each second ps elapsed moves, nor at each server's
+    /// own phase.
     #[test]
-    fn an_uncalled_mcp_servers_age_reads_whole_minutes_while_idle() {
+    fn an_uncalled_mcp_servers_age_moves_with_the_shown_clock() {
         use crate::clock::tests_support::{line_ms, settled_at};
         let b = "fixtures/session-b.jsonl";
         let row = |elapsed_s: u64| {
@@ -308,6 +315,7 @@ mod tests {
             app.state = settled_at(b, 738, line_ms(b, 738) + 120_000);
             assert!(app.state.ages().minutes);
             app.state.open = Some(6);
+            let started = app.state.clock_ms() - 125_000;
             app.state.procs = Snapshot {
                 mcp: vec![McpServer {
                     name: "quiet-server".into(),
@@ -316,6 +324,7 @@ mod tests {
                     cpu_pct: 0.0,
                     elapsed_s,
                     restarts: 0,
+                    started_ms: Some(started),
                 }],
                 ..Default::default()
             };
@@ -326,7 +335,9 @@ mod tests {
                 .to_string()
         };
         assert!(!row(125).contains("2:05"), "{}", row(125));
-        assert_eq!(row(125), row(130), "the same minute reads the same");
+        // ps sampled later, past the next minute: the shown clock has not
+        // stepped, so the row reads the same.
+        assert_eq!(row(125), row(185), "it moves with the shown clock");
     }
 
     #[test]
@@ -343,6 +354,7 @@ mod tests {
                     cpu_pct: 0.0,
                     elapsed_s: 900,
                     restarts: 0,
+                    started_ms: None,
                 },
                 McpServer {
                     name: "playwright".into(),
@@ -351,6 +363,7 @@ mod tests {
                     cpu_pct: 0.0,
                     elapsed_s: 720,
                     restarts: 2,
+                    started_ms: None,
                 },
             ],
             mcp_missing: vec!["github".into()],
