@@ -157,7 +157,7 @@ impl Panel for Agents {
                     None => String::new(),
                 },
                 Some(at) => format!("idle {}", state.ages().long(now - at)),
-                None => format!("idle {}", fmt::duration_ms(m.elapsed_s as i64 * 1000)),
+                None => format!("idle {}", state.ages().long(m.elapsed_s as i64 * 1000)),
             };
             let restarts = if m.restarts > 0 {
                 format!(" ↻{}", m.restarts)
@@ -294,6 +294,39 @@ mod tests {
         // The fork's inherited context is its first own call's cache read
         // (62 690), not `fork-context-ref.contextLength` (32).
         assert!(out.contains("sonnet ↰62k"), "{out}");
+    }
+
+    /// Review of #75, 4: an MCP server never called reads its age from ps,
+    /// which moves every second; while the clock moves by the minute it
+    /// reads whole minutes, like every other age (#72).
+    #[test]
+    fn an_uncalled_mcp_servers_age_reads_whole_minutes_while_idle() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let b = "fixtures/session-b.jsonl";
+        let row = |elapsed_s: u64| {
+            let mut app = fixture_app();
+            app.state = settled_at(b, 738, line_ms(b, 738) + 120_000);
+            assert!(app.state.ages().minutes);
+            app.state.open = Some(6);
+            app.state.procs = Snapshot {
+                mcp: vec![McpServer {
+                    name: "quiet-server".into(),
+                    pid: 9001,
+                    rss_bytes: 41 << 20,
+                    cpu_pct: 0.0,
+                    elapsed_s,
+                    restarts: 0,
+                }],
+                ..Default::default()
+            };
+            let out = render_to_string(&app, 72, 70);
+            out.lines()
+                .find(|l| l.contains("quiet-server"))
+                .unwrap_or_else(|| panic!("{out}"))
+                .to_string()
+        };
+        assert!(!row(125).contains("2:05"), "{}", row(125));
+        assert_eq!(row(125), row(130), "the same minute reads the same");
     }
 
     #[test]
