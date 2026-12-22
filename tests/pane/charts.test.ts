@@ -9,18 +9,23 @@ import {
   chartCells,
   chartsChoice,
   chartsMarker,
+  DEFAULT_CELL,
   decideCharts,
+  fromBase64,
   instantiateCharts,
   ITERM_PICTURES,
   needsProbe,
+  pictureKey,
   probeOf,
   startCharts,
   toBase64,
   type ChartsEnv,
   type ChartsMode,
   type ChartsWhy,
+  type PictureJob,
   type Probe,
 } from '../../plugin/hooks/charts';
+import { fixture } from './fixture';
 
 // US-006: the decision (a pure table), the wasm wrapper on the real
 // charts.wasm, and the pane's wiring: one compile, the marker's `charts`,
@@ -133,6 +138,135 @@ test('toBase64 is standard padded base64', () => {
     assert.equal(text.length, Math.ceil(n / 3) * 4, `${n} bytes: padded`);
     assert.deepEqual([...Buffer.from(text, 'base64')], [...bytes], `${n} bytes round trip`);
   }
+});
+
+// Today's loops, kept as the reference the built-ins must match.
+function refBase64(bytes: Uint8Array): string {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = ((bytes[i] ?? 0) << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    out += abc.charAt((n >> 18) & 63) + abc.charAt((n >> 12) & 63);
+    out += i + 1 < bytes.length ? abc.charAt((n >> 6) & 63) : '=';
+    out += i + 2 < bytes.length ? abc.charAt(n & 63) : '=';
+  }
+  return out;
+}
+const refLatin1 = (bytes: Uint8Array): string => {
+  let text = '';
+  for (const b of bytes) text += String.fromCharCode(b);
+  return text;
+};
+/** Seeded bytes: a buffer per length 0…300 and one of 1 MiB. */
+function seeded(): Uint8Array[] {
+  let x = 0x2545f491;
+  const next = () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return x & 255;
+  };
+  const out = Array.from({ length: 301 }, (_, n) => Uint8Array.from({ length: n }, next));
+  out.push(Uint8Array.from({ length: 1 << 20 }, next));
+  return out;
+}
+const G = globalThis as unknown as { btoa?: unknown; atob?: unknown; TextDecoder?: unknown };
+const U8 = Uint8Array as unknown as { fromBase64?: (text: string) => Uint8Array };
+function without<T>(name: 'btoa' | 'atob', run: () => T): T {
+  const kept = G[name];
+  delete G[name];
+  try {
+    return run();
+  } finally {
+    G[name] = kept;
+  }
+}
+
+test('toBase64 takes the built-in when the runtime has one', () => {
+  let calls = 0;
+  const bytes = Uint8Array.from([1, 2, 3]) as Uint8Array & { toBase64?: () => string };
+  bytes.toBase64 = () => {
+    calls += 1;
+    return 'X';
+  };
+  assert.equal(toBase64(bytes), 'X');
+  assert.equal(calls, 1);
+});
+
+test('toBase64 without the built-in equals the old loop', () => {
+  const buffers = seeded();
+  assert.equal(typeof G.btoa, 'function', 'Node has btoa: the btoa path');
+  for (const b of buffers) assert.equal(toBase64(b), refBase64(b), `btoa, ${b.length} bytes`);
+  without('btoa', () => {
+    for (const b of buffers) assert.equal(toBase64(b), refBase64(b), `loop, ${b.length} bytes`);
+  });
+});
+
+test('fromBase64 takes Uint8Array.fromBase64 when present, else atob, and answers null for bad input on every path', () => {
+  const buffers = seeded().slice(0, 301);
+  const bad = ['a', '@@@@', 'ab=c'];
+  let calls = 0;
+  U8.fromBase64 = (text: string) => {
+    calls += 1;
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.replace(/=+$/, '').length % 4 === 1) throw new SyntaxError('not base64');
+    return new Uint8Array(Buffer.from(text, 'base64'));
+  };
+  try {
+    assert.deepEqual([...(fromBase64('AQID') ?? [])], [1, 2, 3]);
+    assert.equal(calls, 1, 'the built-in was used');
+    for (const t of bad) assert.equal(fromBase64(t), null, `built-in: ${t}`);
+  } finally {
+    delete U8.fromBase64;
+  }
+  for (const b of buffers) assert.deepEqual([...(fromBase64(refBase64(b)) ?? [0])], [...b], `atob, ${b.length} bytes`);
+  for (const t of bad) assert.equal(fromBase64(t), null, `atob: ${t}`);
+  without('atob', () => {
+    for (const b of buffers) assert.deepEqual([...(fromBase64(refBase64(b)) ?? [0])], [...b], `loop, ${b.length} bytes`);
+    for (const t of bad) assert.equal(fromBase64(t), null, `loop: ${t}`);
+  });
+});
+
+test('cells() gives the same text as before, through TextDecoder', async () => {
+  const module = await realModule();
+  const renderer = await instantiateCharts(module);
+  const ex = (await WebAssembly.instantiate(module, {})).exports as unknown as {
+    memory: { buffer: ArrayBuffer };
+    alloc(n: number): number;
+    free(p: number, n: number): void;
+    render(kind: number, p: number, n: number, cols: number, rows: number, scale: number, mode: number): number;
+  };
+  const kinds = ['area_forecast', 'cumulative_forecast', 'bars', 'pills', 'heat', 'stacked_bar', 'progress'];
+  const charts = fixture<{ charts: { id: string; spec: { kind: string } }[] }>('overview-b').charts;
+  assert.ok(charts.length > 0);
+  for (const c of charts) {
+    const json = new TextEncoder().encode(JSON.stringify(c.spec));
+    const sp = ex.alloc(json.length);
+    new Uint8Array(ex.memory.buffer, sp, json.length).set(json);
+    const out = ex.render(kinds.indexOf(c.spec.kind), sp, json.length, 46, 8, 1, 1);
+    ex.free(sp, json.length);
+    const len = new DataView(ex.memory.buffer).getUint32(out, true);
+    const raw = new Uint8Array(ex.memory.buffer, out + 4, len).slice();
+    ex.free(out, 4 + len);
+    assert.equal(renderer.cells(c.spec, 46, 8), refLatin1(raw), c.id);
+  }
+});
+
+test('pictureKey is the text the picture is drawn from', () => {
+  const job: PictureJob = { key: 'chart-spend', spec: { kind: 'bars', y: [1, 2] } as { kind: string }, cols: 40, rows: 8, cells: false };
+  const k = pictureKey(job, 'image', DEFAULT_CELL);
+  assert.equal(k, pictureKey({ ...job }, 'image', DEFAULT_CELL), 'the same job and cell: the same key');
+  assert.equal(k, `${JSON.stringify(job.spec)}|40x8|image|16x32`);
+  assert.equal(pictureKey(job, 'image'), k, 'the cell defaults to 16 × 32');
+  const others = [
+    pictureKey({ ...job, spec: { kind: 'bars', y: [1, 3] } as { kind: string } }, 'image', DEFAULT_CELL),
+    pictureKey({ ...job, cols: 41 }, 'image', DEFAULT_CELL),
+    pictureKey({ ...job, rows: 9 }, 'image', DEFAULT_CELL),
+    pictureKey(job, 'cells', DEFAULT_CELL),
+    pictureKey(job, 'image', { w: 15, h: 32 }),
+  ];
+  for (const o of others) assert.notEqual(o, k, o);
+  assert.match(pictureKey({ ...job, cells: true }, 'image', DEFAULT_CELL), /\|40x8\|cells/, 'a cells job reads cells');
+  assert.match(pictureKey(job, 'cells', DEFAULT_CELL), /\|40x8\|cells/);
 });
 
 type PocFixture = { name: string; cols: number; rows: number; spec: { kind: string } };

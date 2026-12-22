@@ -30,7 +30,7 @@ import {
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
-import { PROBE_KEY, PROBE_PNG, chartsDecision, drawPicture, imagePlan, needsProbe, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
+import { PROBE_KEY, PROBE_PNG, chartsDecision, drawPicture, imagePlan, needsProbe, pictureKey, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
@@ -118,12 +118,12 @@ let breakdownFailureLogged = false;
 // then, and for good when it would not load: the query's cells are drawn).
 let chartRenderer: ChartRenderer | null = null;
 // The overview's pictures (US-007), rendered off the render hook: by key, the
-// picture and the hash of what it was drawn from, so only a changed chart is
+// picture and the text it was drawn from (pictureKey), so only a changed chart is
 // drawn again. `mounted` is what the last render drew under each key (a
 // blit needs the same kind and size mounted), `chartsTimer` the pending
 // refresh, `chartsBusy`/`chartsAgain` one refresh at a time with one more
 // after it, `probeTimer` the probe blit waiting for the probe's Image to mount.
-let pictures = new Map<string, { hash: string; picture: Picture }>();
+let pictures = new Map<string, { key: string; picture: Picture }>();
 let mounted = new Map<string, Picture>();
 let chartsTimer: Timer | null = null;
 let chartsBusy = false;
@@ -523,15 +523,15 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     const source = chartRenderer === null ? 'query' : 'wasm';
     for (const job of jobs) {
       const mode: ChartsMode = plan.has(job.key) ? 'image' : 'cells';
-      const hash = `${pictureHash(job, mode)}:${source}`;
-      if (pictures.get(job.key)?.hash === hash) continue;
+      const key = `${pictureKey(job, mode)}:${source}`;
+      if (pictures.get(job.key)?.key === key) continue;
       const picture = drawPicture(chartRenderer, job, mode);
       if (picture === null) {
         pictures.delete(job.key);
         redraw = true;
         continue;
       }
-      pictures.set(job.key, { hash, picture });
+      pictures.set(job.key, { key, picture });
       const shown = mounted.get(job.key);
       if (shown === undefined || shown.kind !== picture.kind || shown.cols !== picture.cols || shown.rows !== picture.rows) {
         redraw = true;

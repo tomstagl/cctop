@@ -151,20 +151,50 @@ type Exports = {
   render(kind: number, ptr: number, len: number, cols: number, rows: number, scale: number, mode: number): number;
 };
 
+// The runtime's built-ins, each looked up at the call: plugin code runs
+// without a JIT, where a loop over every byte is slow (#66). Neither
+// `lib: es2023` nor the 2.1.332 d.ts declares them, so they are typed here,
+// and each has the old loop behind it.
+type Builtins = {
+  btoa?: (binary: string) => string;
+  atob?: (text: string) => string;
+  TextDecoder?: new () => { decode(bytes: Uint8Array): string };
+};
+const builtins = (): Builtins => globalThis as unknown as Builtins;
+const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+/** Bytes per `String.fromCharCode.apply`: well under any engine's argument limit. */
+const CHUNK = 0x8000;
+
 /** Standard base64 of `bytes` (the `Image` source's `png` and a Raster's cells are this). */
 export function toBase64(bytes: Uint8Array): string {
-  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const own = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
+  if (typeof own === 'function') return own.call(bytes);
+  const { btoa } = builtins();
+  if (typeof btoa === 'function') {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += CHUNK) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK) as unknown as number[]);
+    return btoa(binary);
+  }
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i] ?? 0;
     const b = bytes[i + 1] ?? 0;
     const c = bytes[i + 2] ?? 0;
     const n = (a << 16) | (b << 8) | c;
-    out += abc.charAt((n >> 18) & 63) + abc.charAt((n >> 12) & 63);
-    out += i + 1 < bytes.length ? abc.charAt((n >> 6) & 63) : '=';
-    out += i + 2 < bytes.length ? abc.charAt(n & 63) : '=';
+    out += ABC.charAt((n >> 18) & 63) + ABC.charAt((n >> 12) & 63);
+    out += i + 1 < bytes.length ? ABC.charAt((n >> 6) & 63) : '=';
+    out += i + 2 < bytes.length ? ABC.charAt(n & 63) : '=';
   }
   return out;
+}
+
+/** Bytes as text, one character a byte: the wasm's Raster cells are ASCII base64. */
+function latin1(bytes: Uint8Array): string {
+  const { TextDecoder } = builtins();
+  if (typeof TextDecoder === 'function') return new TextDecoder().decode(bytes);
+  let text = '';
+  for (const b of bytes) text += String.fromCharCode(b);
+  return text;
 }
 
 /** The chart renderer over one instantiated charts.wasm. Both answer null when the module refuses the spec. */
@@ -216,10 +246,7 @@ export async function instantiateCharts(module: WebAssembly.Module): Promise<Cha
     },
     cells: (spec, cols, rows) => {
       const bytes = call(spec, cols, rows, 1, 1);
-      if (bytes === null) return null;
-      let text = '';
-      for (const b of bytes) text += String.fromCharCode(b);
-      return text;
+      return bytes === null ? null : latin1(bytes);
     },
   };
 }
@@ -279,6 +306,12 @@ export type PictureJob = {
 
 /** PNGs are drawn at twice an assumed 8 × 16 px cell (spec §3). */
 export const PNG_SCALE = 2;
+
+/** The pixels a PNG gives one cell. */
+export type CellPx = { w: number; h: number };
+
+/** Where the terminal says nothing of its cells: 16 × 32 px, twice an 8 × 16 cell. */
+export const DEFAULT_CELL: CellPx = { w: 8 * PNG_SCALE, h: 16 * PNG_SCALE };
 
 /** The widest and tallest an `Image` may be (the d.ts: columns and rows 1 to 255); a wider box is drawn as cells. */
 export const IMAGE_MAX_CELLS = 255;
@@ -352,7 +385,24 @@ const CELL_BYTES = 12;
 
 /** The bytes of standard base64 (the inverse of `toBase64`); null when it is not base64. */
 export function fromBase64(text: string): Uint8Array | null {
-  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const own = (Uint8Array as unknown as { fromBase64?: (text: string) => Uint8Array }).fromBase64;
+  if (typeof own === 'function') {
+    try {
+      return own(text);
+    } catch {
+      return null;
+    }
+  }
+  const { atob } = builtins();
+  if (typeof atob === 'function') {
+    let binary: string;
+    try {
+      binary = atob(text);
+    } catch {
+      return null;
+    }
+    return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  }
   const body = text.replace(/=+$/, '');
   if (body.length % 4 === 1) return null;
   const out = new Uint8Array(Math.floor((body.length * 3) / 4));
@@ -360,7 +410,7 @@ export function fromBase64(text: string): Uint8Array | null {
   let bits = 0;
   let o = 0;
   for (let i = 0; i < body.length; i++) {
-    const v = abc.indexOf(body.charAt(i));
+    const v = ABC.indexOf(body.charAt(i));
     if (v < 0) return null;
     n = (n << 6) | v;
     bits += 6;
@@ -392,16 +442,12 @@ export function clipCells(cells: RasterCells, cols: number): RasterCells | null 
 }
 
 /**
- * What a picture is drawn from: the spec, the box and the mode. Two jobs
- * with the same hash draw the same picture, so only a changed hash is
- * drawn again (FNV-1a over the spec's JSON).
+ * What a picture is drawn from, as text: the spec, the box, the mode and,
+ * for a PNG, the cell's pixels. Two jobs with the same key draw the same
+ * picture, so only a changed key is drawn again. The text itself is the key:
+ * the comparison is native, where a hash would loop over every character.
  */
-export function pictureHash(job: PictureJob, mode: ChartsMode): string {
-  const text = `${JSON.stringify(job.spec)}|${job.cols}x${job.rows}|${job.cells ? 'cells' : mode}`;
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return `${h.toString(16)}:${text.length}`;
+export function pictureKey(job: PictureJob, mode: ChartsMode, cell: CellPx = DEFAULT_CELL): string {
+  const how = job.cells ? 'cells' : mode;
+  return `${JSON.stringify(job.spec)}|${job.cols}x${job.rows}|${how}` + (how === 'image' ? `|${cell.w}x${cell.h}` : '');
 }
