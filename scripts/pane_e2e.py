@@ -690,7 +690,7 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
                 # fix here: with no client attached it does not know the outer terminal.
                 pane.click("Overview")
                 want = {"mode": "cells", "why": "probe", "wasm": "ok"}
-                got = lambda: {k: v for k, v in ((pane.marker() or {}).get("charts") or {}).items() if k != "fix"}
+                got = lambda: {k: v for k, v in ((pane.marker() or {}).get("charts") or {}).items() if k in want}
                 end = time.time() + 30
                 while time.time() < end and got() != want:
                     time.sleep(0.5)
@@ -736,8 +736,10 @@ def cells_as_queried(pane, binary):
     overview` draws for the pane's width: the same characters, row for row."""
     body = (pane.marker() or {}).get("bodyColumns")
     turns = re.findall(r'"maxTurns":(\d+)', pane.serve_in())
-    if not draws_charts(binary) or not body or not turns:
+    if not draws_charts(binary):
         return []
+    if not body or not turns:
+        return ["no body width or no want with turns: the pane's cells cannot be compared"]
     env = {**os.environ, "HOME": str(pane.dir / "home"), "CLAUDE_CONFIG_DIR": str(pane.dir / "config"), "CCTOP_HOME": str(pane.dir / "cctop")}
     argv = [str(binary), "query", "overview", "--session", str(pane.session), "--max-turns", turns[-1], "--columns", str(body)]
     missing = []
