@@ -19,8 +19,11 @@ use crate::ui::State;
 
 /// Applies a transcript line to every collector in the state.
 pub type Sink = Box<dyn FnMut(&Line, &mut State)>;
-/// Clock-driven collector run before each frame.
-pub type TickHook = Box<dyn FnMut(&mut State)>;
+/// Clock-driven collector, run every redraw interval. It returns whether it
+/// may have changed what is shown: `false` only when it returned early
+/// because nothing was due or nothing arrived. When unsure, `true` (that
+/// costs a render that writes nothing, never a stale screen).
+pub type TickHook = Box<dyn FnMut(&mut State) -> bool>;
 
 pub const REFRESH_DEFAULT_MS: u64 = 250;
 pub const REFRESH_MIN_MS: u64 = 100;
@@ -226,17 +229,18 @@ impl App {
         }
     }
 
-    /// Re-read a user theme file if it changed (checked at most every 2 s).
-    pub fn hot_reload_theme(&mut self) {
+    /// Re-read a user theme file if it changed (checked at most every 2 s);
+    /// true when the theme was replaced.
+    pub fn hot_reload_theme(&mut self) -> bool {
         let due = self
             .last_theme_check
             .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
         if !due {
-            return;
+            return false;
         }
         self.last_theme_check = Some(Instant::now());
         let Some(dir) = &self.user_theme_dir else {
-            return;
+            return false;
         };
         if let Some(t) = crate::theme::Theme::user_themes(dir)
             .into_iter()
@@ -245,16 +249,39 @@ impl App {
             let t = t.for_caps(self.caps);
             if t != self.state.theme {
                 self.state.theme = t;
+                return true;
             }
         }
+        false
     }
 
-    /// Run the tick hooks (clock-driven collectors), then the alert rules.
+    /// Run the tick hooks (clock-driven collectors), then the alert rules,
+    /// on the state's own clock (headless callers and tests set it).
     pub fn tick(&mut self) {
+        let _ = self.run_hooks();
+        let _ = self.evaluate_alerts();
+    }
+
+    /// One collect of the interactive loop: the theme, every tick hook
+    /// (none skipped), then the alert rules, with the clock set before and
+    /// after (a hook may have moved what the clock step reads). True when
+    /// any of them may have changed what is shown.
+    pub fn collect(&mut self) -> bool {
+        self.state.set_clock(now_ms());
+        let mut changed = self.hot_reload_theme();
+        changed |= self.run_hooks();
+        self.state.set_clock(now_ms());
+        changed |= self.evaluate_alerts();
+        changed
+    }
+
+    /// Every tick hook, none skipped; true when any reported a change.
+    fn run_hooks(&mut self) -> bool {
+        let mut changed = false;
         for h in self.tick_hooks.iter_mut() {
-            h(&mut self.state);
+            changed |= h(&mut self.state);
         }
-        self.evaluate_alerts();
+        changed
     }
 
     /// The switch the loop owes, with the toast that explains it: the
@@ -282,10 +309,17 @@ impl App {
         self.state.set_toast(toast);
     }
 
-    /// Fire any alert whose threshold was just crossed, and refresh the advice.
-    pub fn evaluate_alerts(&mut self) {
+    /// Fire any alert whose threshold was just crossed, and refresh the
+    /// advice; true when anything shown may have changed (an alert, a
+    /// toast, an event, the advice).
+    pub fn evaluate_alerts(&mut self) -> bool {
+        let advice_before = self.state.advice.clone();
+        let view_before = self.state.advice_view.clone();
+        let assigned_before = self.exposure_assigned;
+        let mut changed = false;
         let fired = self.alerts.evaluate(&self.state);
         if !fired.is_empty() {
+            changed = true;
             // Desktop notifications are the coach's three cases: none on
             // the control arm.
             crate::alerts::deliver(
@@ -303,12 +337,15 @@ impl App {
                 self.advisor.snooze(rule, turn, now)
             };
             self.state.set_toast(toast);
+            changed = true;
         }
         if std::mem::take(&mut self.state.advice_acting) {
             self.advisor.acting();
+            changed = true;
         }
         for toast in self.advisor.poll_requests(turn, now) {
             self.state.set_toast(toast);
+            changed = true;
         }
         self.advisor.surface = match self.state.view {
             crate::ui::state::View::Coach => "tui-coach",
@@ -318,6 +355,7 @@ impl App {
         self.assign_exposure();
         self.advisor.evaluate(&self.state);
         for ev in self.advisor.drain_events() {
+            changed = true;
             // A NOW-class promotion is the one toast the coach raises,
             // once per human turn — never on the control arm.
             if ev.text.starts_with("NOW ")
@@ -353,6 +391,10 @@ impl App {
         if self.state.advice_index >= self.state.advice.len() {
             self.state.advice_index = 0;
         }
+        changed
+            || self.exposure_assigned != assigned_before
+            || self.state.advice != advice_before
+            || self.state.advice_view != view_before
     }
 
     /// Attach the advisor to the session's persisted state under `home`
@@ -1183,7 +1225,7 @@ pub fn run_tui(mut app: App) -> std::io::Result<()> {
         dirty |= app.pull_lines();
         if dirty {
             app.state.set_clock(now_ms());
-            app.evaluate_alerts();
+            let _ = app.evaluate_alerts();
         }
         // Then input, waiting at most until the next render is due.
         let wait = tick
@@ -1206,7 +1248,7 @@ pub fn run_tui(mut app: App) -> std::io::Result<()> {
         // Clock-driven values (elapsed, toasts) change every tick.
         if dirty || last_render.elapsed() >= tick {
             app.state.set_clock(now_ms());
-            app.hot_reload_theme();
+            let _ = app.hot_reload_theme();
             app.tick();
             term.draw(|f| app.draw(f))?;
             last_render = Instant::now();
@@ -1582,6 +1624,62 @@ mod tests {
         let mut b = app();
         b.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(b.quit);
+    }
+
+    /// A hook that counts its runs and reports what `says` holds.
+    fn counting(
+        runs: &std::rc::Rc<std::cell::Cell<usize>>,
+        says: &std::rc::Rc<std::cell::Cell<bool>>,
+    ) -> TickHook {
+        let (runs, says) = (runs.clone(), says.clone());
+        Box::new(move |_s: &mut State| {
+            runs.set(runs.get() + 1);
+            says.get()
+        })
+    }
+
+    #[test]
+    fn collect_reports_what_its_hooks_report() {
+        use std::{cell::Cell, rc::Rc};
+        let mut a = app();
+        let runs = Rc::new(Cell::new(0));
+        let never = Rc::new(Cell::new(false));
+        let says = Rc::new(Cell::new(false));
+        a.tick_hooks.push(counting(&runs, &never));
+        a.tick_hooks.push(counting(&Rc::new(Cell::new(0)), &says));
+        let _ = a.collect(); // the first may report the advice it set up
+        assert!(!a.collect());
+        assert_eq!(runs.get(), 2);
+        says.set(true);
+        assert!(a.collect());
+        assert_eq!(runs.get(), 3);
+    }
+
+    #[test]
+    fn collect_runs_every_hook_even_after_one_reports_a_change() {
+        use std::{cell::Cell, rc::Rc};
+        let mut a = app();
+        let (first, second) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        a.tick_hooks
+            .push(counting(&first, &Rc::new(Cell::new(true))));
+        a.tick_hooks
+            .push(counting(&second, &Rc::new(Cell::new(false))));
+        assert!(a.collect());
+        assert_eq!((first.get(), second.get()), (1, 1));
+    }
+
+    #[test]
+    fn evaluate_alerts_is_quiet_when_nothing_moves() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-a.jsonl");
+        let mut a = app();
+        crate::attach::attach_headless(
+            &mut a,
+            &path,
+            crate::ui::state::SessionInfo::from_fixture(&path),
+        );
+        let _ = a.evaluate_alerts();
+        assert!(!a.evaluate_alerts());
     }
 
     #[test]

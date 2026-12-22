@@ -45,12 +45,15 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     let mut last_git = Instant::now() - Duration::from_secs(10);
     let base_commit = crate::files::head_commit(&app.state.session.cwd);
     app.tick_hooks.push(Box::new(move |state: &mut State| {
+        let before = (state.session.alive, state.session.ended_at_ms);
         state.session.refresh_alive(state.now_ms);
         if !state.session.alive && state.session.ended_at_ms.is_none() {
             state.session.ended_at_ms = state.last_line_at_ms;
         }
+        let mut changed = before != (state.session.alive, state.session.ended_at_ms);
         if last_git.elapsed() >= Duration::from_secs(5) && state.work_dir().is_dir() {
             last_git = Instant::now();
+            changed = true;
             if let Some(g) = crate::git::info(state.work_dir()) {
                 state.session.git_branch = g.branch;
                 state.session.git_dirty = g.dirty;
@@ -70,6 +73,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                 ));
             }
         }
+        changed
     }));
 
     // CLAUDE.md files and memory index for the prefix inspector, every 30 s.
@@ -80,7 +84,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             last_scan = Instant::now();
             let cwd = state.session.cwd.clone();
             state.prefix.scan(&cwd, home.as_deref());
+            return true;
         }
+        false
     }));
 
     if !live {
@@ -96,19 +102,21 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     let mut failed: Option<String> = None;
     app.tick_hooks.push(Box::new(move |state: &mut State| {
         use std::sync::mpsc::TryRecvError;
+        let mut changed = false;
         if let Some((parent, rx)) = &reading {
             match rx.try_recv() {
                 Ok(usd) => state.ancestors_usd = Some((parent.clone(), usd, crate::app::now_ms())),
-                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => failed = Some(parent.clone()),
             }
             reading = None;
+            changed = true;
         }
         let Some(ask) = state.lineage_due() else {
-            return;
+            return changed;
         };
         let Some(parent) = ask.parent.clone().filter(|p| failed.as_ref() != Some(p)) else {
-            return;
+            return changed;
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
@@ -120,8 +128,12 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             });
         match spawned {
             Ok(_) => reading = Some((parent, rx)),
-            Err(_) => failed = Some(parent),
+            Err(_) => {
+                failed = Some(parent);
+                changed = true;
+            }
         }
+        changed
     }));
 
     // Process tree once a second.
@@ -131,7 +143,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         let mut last = Instant::now() - Duration::from_secs(5);
         app.tick_hooks.push(Box::new(move |state: &mut State| {
             if last.elapsed() < Duration::from_secs(1) {
-                return;
+                return false;
             }
             last = Instant::now();
             let snap = sampler.snapshot(&crate::procs::Ps, pid, &configs);
@@ -141,6 +153,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             }
             state.mcp_exited = sampler.exited.clone();
             state.procs = snap;
+            true
         }));
     }
     // The registry every 2 s: other live sessions (they share the rate
@@ -177,15 +190,19 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                     state.rotated_to = rotated_entry(&sessions, my_pid, &state.session.session_id);
                 }
             }
+            return true;
         }
+        false
     }));
     // Hook spool.
     let cctop_home = crate::status::cctop_dir();
     let mut hooks = crate::hooks::Watcher::new(&cctop_home, &app.state.session.session_id);
     app.tick_hooks.push(Box::new(move |state: &mut State| {
-        for ev in hooks.poll() {
-            state.apply_hook(&ev);
+        let events = hooks.poll();
+        for ev in &events {
+            state.apply_hook(ev);
         }
+        !events.is_empty()
     }));
     // The pane marker's `facts` (data rules, screen reader): the pane
     // rewrites them when they change, so they are read again every few seconds.
@@ -195,7 +212,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         if facts_at.elapsed() >= Duration::from_secs(3) {
             facts_at = Instant::now();
             state.load_pane_facts();
+            return true;
         }
+        false
     }));
     if let Some(v) = crate::claude_home::read() {
         app.state.apply_claude_home(&v);
@@ -210,7 +229,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             if read_at.elapsed() >= Duration::from_secs(5) {
                 read_at = Instant::now();
                 state.refresh_autocompact();
+                return true;
             }
+            false
         }));
     }
     // `~/.claude/usage-data`: Claude Code's own analysis, at attach and
@@ -222,7 +243,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             if last.elapsed() >= Duration::from_secs(30) {
                 last = Instant::now();
                 state.refresh_insights(&dir);
+                return true;
             }
+            false
         }));
     }
     // The advisor's snoozes and fire records, shared with `query` and the
@@ -235,7 +258,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         let mut last = Instant::now() - Duration::from_secs(10);
         app.tick_hooks.push(Box::new(move |state: &mut State| {
             if last.elapsed() < Duration::from_secs(2) {
-                return;
+                return false;
             }
             last = Instant::now();
             let rows = tailer.poll();
@@ -243,6 +266,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                 let (id, cwd) = (state.session.session_id.clone(), state.session.cwd.clone());
                 state.history.absorb(&rows, &id, &cwd);
             }
+            !rows.is_empty()
         }));
     }
     // Status-line samples.
@@ -251,8 +275,10 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         if status.poll() {
             if let Some(s) = status.latest.as_ref() {
                 state.apply_status(s, &status.series_5h);
+                return true;
             }
         }
+        false
     }));
     // The pane's context-breakdown spool.
     app.tick_hooks
@@ -265,7 +291,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                 last = Instant::now();
                 let dir_tasks = crate::tasks::load(&dir);
                 state.refresh_tasks(dir_tasks);
+                return true;
             }
+            false
         }));
     }
     // Subagents (workflow agents included), their journals, the team.
@@ -273,10 +301,13 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     let subagents_dir = session_dir.join("subagents");
     let mut last_journal = Instant::now() - Duration::from_secs(10);
     app.tick_hooks.push(Box::new(move |state: &mut State| {
+        let mut changed = false;
         if agents.poll() || state.agents.len() < agents.agents.len() {
             state.merge_agents(&agents.agents);
+            changed = true;
         }
         if last_journal.elapsed() >= Duration::from_secs(5) {
+            changed = true;
             last_journal = Instant::now();
             state.workflow_journals = crate::agents::workflow_journals(&subagents_dir);
             state.workflow_records = crate::workflow_runs::read_records(
@@ -285,6 +316,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                 &state.workflow_records,
             );
         }
+        changed
     }));
     if let Some(teams) = crate::agents::teams_dir() {
         app.state.teammates = crate::agents::teammates(&teams, &app.state.session.session_id);
@@ -309,12 +341,18 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     let mut idle_seen = std::collections::HashMap::new();
     app.tick_hooks.push(Box::new(move |state: &mut State| {
         let now = state.clock_ms();
-        team.poll(&mut state.team, &state.tools.agent_spawns, now);
+        let mut changed = team.poll(&mut state.team, &state.tools.agent_spawns, now);
         // `TeammateIdle` is spooled under the teammate's own session id.
         if let Some(t) = state.team.as_mut() {
+            // A spool that grew is read again: it may move an idle mark.
+            let seen_before = idle_seen.clone();
             t.note_idle_from_spools(&idle_spool_dir, &mut idle_seen);
+            changed |= idle_seen != seen_before;
         }
+        // The hook spool's idle marks reach the state through the hook
+        // collector, which reports them in the same collect.
         state.sync_teammate_idle();
+        changed
     }));
     // The transcript itself.
     if let Ok(t) = crate::tail::Tailer::open(transcript) {
@@ -329,7 +367,9 @@ fn spool_hook(home: &Path, session_id: &str) -> crate::app::TickHook {
     Box::new(move |state: &mut State| {
         if let Some(s) = spool.poll() {
             state.apply_context_spool(s);
+            return true;
         }
+        false
     })
 }
 
@@ -452,7 +492,7 @@ mod tests {
         std::fs::write(crate::context_spool::path_in(&home, NEW), body(22)).unwrap();
         for (id, want) in [(OLD, 11), (NEW, 22)] {
             let mut state = State::new(crate::metrics::cost::Pricing::default());
-            spool_hook(&home, id)(&mut state);
+            let _ = spool_hook(&home, id)(&mut state);
             assert_eq!(
                 state.context_spool.unwrap().capture.used_tokens,
                 want,

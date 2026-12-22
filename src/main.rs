@@ -688,8 +688,10 @@ fn run(args: RunArgs) {
                             let d = d.clone();
                             drop(st);
                             state.apply_otel(&d);
+                            return true;
                         }
                     }
+                    false
                 }));
             }
             Err(e) if required => {
