@@ -596,7 +596,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     setFeed({ kind: 'poll', why });
     void writeMarker($, getModel()).catch(() => undefined);
     poller.reschedule();
-    if (!isPaused) void poller.tick();
+    // A round now: after the one that started the engine, if it still runs.
+    poller.pollNow();
   };
 
   // Starts the engine for this open; false when `$.process` has no `open`.
@@ -740,8 +741,11 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       // Stale is judged beside the tick so a hung query still flips it.
       timer = $.clock.every(ms, () => {
         void updateStale().catch((err: unknown) => $.ui.log(`cctop: clock failed: ${err instanceof Error ? err.message : String(err)}`));
-        // The engine computes on its own: the timer only judges stale.
+        // The engine computes on its own: the timer judges stale and, as a
+        // polled round would, follows the session id (`/resume`, `/branch`
+        // and `/rewind` between turns).
         if (!engineMode()) void poller.tick();
+        else void sync().catch((err: unknown) => $.ui.log(`cctop: session.id failed: ${err instanceof Error ? err.message : String(err)}`));
       });
     },
     running: () => active,

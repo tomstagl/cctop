@@ -32,6 +32,7 @@ import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
 import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, needsProbe, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
 import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
+import type { Children } from './engine';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
@@ -176,6 +177,9 @@ let notifyState: NotifyState = initialNotifyState();
 // tree is charged only for a source its key did not have. Off: nothing kept.
 let traceOn = false;
 const traceCarried = new Map<string, string>();
+// `CCTOP_PANE_ENGINE=off` (read at session.start): the pane polls instead of
+// holding one `cctop serve` open (#76).
+let engineOff = false;
 // One pane-side timer per booked rate-limit reset (key `reset-5h` / `reset-7d`):
 // a terminal ignores `at` and raises a notification at once, so the wait is
 // ours and the notification is sent only when the reset arrives.
@@ -270,6 +274,8 @@ function unhide($: EngineInterface): void {
 // where `$.ui.panes()` says the pane stands, then the probe of a quiet
 // visible pane.
 function heartbeat($: EngineInterface): void {
+  // The engine's lease: it ends itself after a minute without a line.
+  poller?.lease();
   updateMarker($);
   $.ui
     .panes()
@@ -733,6 +739,16 @@ function readNotifyEnv($: EngineInterface): Promise<void> {
     .get("CCTOP_PANE_NOTIFY")
     .then((value) => {
       notifyOn = value === '1';
+    })
+    .catch((err: unknown) => $.ui.log(`cctop: env read failed: ${String(err)}`));
+}
+
+// `CCTOP_PANE_ENGINE=off` keeps the pane on polling; read once per session.start.
+function readEngineEnv($: EngineInterface): Promise<void> {
+  return $.env
+    .get("CCTOP_PANE_ENGINE")
+    .then((value) => {
+      engineOff = value === 'off';
     })
     .catch((err: unknown) => $.ui.log(`cctop: env read failed: ${String(err)}`));
 }
@@ -1249,6 +1265,8 @@ function snoozeRule($: EngineInterface, rule: string, flag: '--snooze' | '--snoo
       const answer = JSON.parse(result.stdout) as { snooze?: unknown };
       if (typeof answer.snooze === 'string') notice($, `cctop: ${answer.snooze}`);
       apply($, { type: 'query', verb: 'coach', data: answer });
+      // The engine last sent the coach before the snooze: the next comes in full.
+      poller?.fresh(['coach']);
     })
     .catch((err: unknown) => $.ui.log(`cctop: snooze failed: ${String(err)}`));
 }
@@ -1325,10 +1343,27 @@ function announce($: EngineInterface, check: SelfCheck): Promise<void> {
   });
 }
 
+// The child calls of Claude Code 2.1.337 and later, which 2.1.332's types
+// lack. The validator lets `$.process` be neither read nor tested as a value,
+// so each call is cast where it is made; where `open` is missing the first
+// call throws a TypeError, and the poller polls (#76).
+type NewerProcess = { open: Children['open']; send: Children['send']; read: Children['read']; close: Children['close'] };
+
+function childrenOf($: EngineInterface): Children {
+  return {
+    open: (request) => ($.process as unknown as NewerProcess).open(request),
+    send: (args) => ($.process as unknown as NewerProcess).send(args),
+    read: (args) => ($.process as unknown as NewerProcess).read(args),
+    close: (args) => ($.process as unknown as NewerProcess).close(args),
+  };
+}
+
 // The slice of `$` the poller runs on: the validator follows `$` only into
 // functions declared in this file, so the calls are spelled here.
 function pollerEngine($: EngineInterface): PollerEngine {
   return {
+    child: childrenOf($),
+    engineOff: () => engineOff,
     clock: { now: () => clockNow($), every: (ms, fn) => $.clock.every(ms, fn), after: (ms, fn) => $.clock.after(ms, fn) },
     process: { run: (argv, init) => $.process.run(argv, init) },
     session: { id: () => $.session.id() },
@@ -1472,6 +1507,8 @@ function followSession($: EngineInterface): void {
       // Before the first query of a rotated session: its transcript path
       // and the limits the model dropped with the old session.
       await readSessionInfo($);
+      // The engine reads the new transcript by its path, now known.
+      if (rotated) await poller?.sync();
       if (rotated) await readAgentLimits($);
       if (!rotated || !model.open) return;
       readUsage($);
@@ -1809,6 +1846,7 @@ export const register: Register = (on) => {
   notifyOn = false;
   notifyState = initialNotifyState();
   traceOn = false;
+  engineOff = false;
   traceCarried.clear();
   clearResetTimers();
   agentsAsked.clear();
@@ -1842,6 +1880,7 @@ export const register: Register = (on) => {
     cellFailureLogged = false;
     await readNotifyEnv($);
     await readTraceEnv($);
+    await readEngineEnv($);
     apply($, { type: 'session.start', at: check.now, selfCheck: check.problems.length === 0 ? 'ok' : check.problems.join('; ') });
     poller = makePoller($);
     await $.command.register({
