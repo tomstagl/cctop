@@ -97,6 +97,10 @@ runs (`dashboard` `header.phase.glyph` is `●`).
 
 Prose that contains an age (dashboard cells, bodies and act line, coach
 lights and nudge, advice) has no moment of its own. `FIELDS` in
+`src/clock.rs` names every field that moves with the clock;
+`tests/clock_steps.rs` fails when any other field of any verb differs
+between two answers 10 s apart.
+
 `--columns N` (global, 1–1024) is the asker's width. The `overview` (and a
 `round` that asks for it) then carries each chart drawn at the box the pane
 gives it at `N` body columns: `drawn` and, for a chart with a `bar`,
@@ -106,10 +110,6 @@ they are and calls its bundled `charts.wasm` only for a box without one.
 Without `--columns` neither key is there; `fallback_cells` stays for older
 plugins. `coach --line` takes the same `--columns` (default 80; it was the
 coach's own option before).
-
-`src/clock.rs` names every field that moves with the clock;
-`tests/clock_steps.rs` fails when any other field of any verb differs
-between two answers 10 s apart.
 
 ## Subcommands
 

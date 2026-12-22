@@ -62,7 +62,8 @@ that width, the same boxes `cctop query overview --columns N` draws at
 (`src/pane_draw.rs`, pinned against the pane's own `pictureJobs` and
 `imagePlan` by `tests/pane/fixtures/pane-boxes.json`). With `cell` (the
 cell's pixels, sent only when the pane draws pictures, 1 to 64 a side as
-charts.wasm takes them; a want with any other cell is ignored) the boxes the pane's
+charts.wasm takes them; a want line with any other cell is not read and
+counts as a lease) the boxes the pane's
 image plan picks come as PNGs at that cell, the rest as cells; without it
 every box comes as cells. A chart is drawn again only when its spec, its box
 or the cell moved.
