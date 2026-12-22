@@ -55,10 +55,13 @@ its text) and counts as a lease.
 
 Shown: every 2 s while the pane says busy, every 10 s otherwise, and as soon
 as the transcript grew (one `stat` every 250 ms). Two computations are at
-least `max(1 s, 4 × the last one's duration)` apart and at most a minute.
-Hidden (`shown: false`): never on its own. It answers a `poll`, which the
-pane sends at a main turn's end for the coach and the summary, and in full
-the moment it is shown again.
+least `max(1 s, 4 × the last one's duration)` apart and at most a minute;
+the first, the full load, does not count, so a line written just after the
+pane opens waits 1 s at most. Lines appended while a round runs count as
+growth. Hidden (`shown: false`): never on its own. It answers a `poll`,
+which the pane sends at a main turn's end for the coach and the summary;
+the want with `shown: true` makes it answer the moment the pane is shown
+again.
 
 ## When it exits
 
@@ -67,9 +70,9 @@ Exit code 0, with one line on stderr naming why:
 | stderr | cause |
 |---|---|
 | `cctop serve: stdin closed` | the pane closed, or the read failed |
-| `cctop serve: stdout broken` | a write failed (or `SIGPIPE`) |
+| `cctop serve: stdout broken` | a write failed (`SIGPIPE` is ignored, so a closed pipe is a write error) |
 | `cctop serve: its parent is gone` | its parent pid changed (checked at least every 250 ms): a force-killed Claude Code whose pipe another process still holds |
-| `cctop serve: lease expired` | no line for 60 s: six missed heartbeats, as after a reload whose old copy stopped while the host kept its child |
+| `cctop serve: lease expired` | no line for 60 s, counted from the end of a round (leases sent during one wait in line): six missed heartbeats, as after a reload whose old copy stopped while the host kept its child |
 
 ## The fallback
 
@@ -90,7 +93,8 @@ and `cctop pane status` prints it: `data from one cctop serve process`, or
 `data polled with cctop query (…)`.
 
 The pane follows the session as before: a new id at a turn's start, or one
-read at the next interval while idle (`/resume`, `/branch`, `/rewind`),
+read at the next interval while idle or when the pane is shown again
+(`/resume`, `/branch`, `/rewind`, also picked while the pane was hidden),
 closes the engine and opens one for the new id. A hot reload of the plugin
 ends the old copy's engine (the host closes its children, the lease covers a
 host that does not) and the restored pane opens a new one.
