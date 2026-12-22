@@ -73,7 +73,8 @@ case "$self_check" in
   "") fail "no 'cctop: plugin … self-check' line" ;;
   *) fail "$self_check" ;;
 esac
-refused=$(grep -i 'refused' "$log" | grep -v 'auto-mode' || true)
+# `refused=0` is the MCP plugin sync's own count, not a refusal.
+refused=$(grep -i 'refused' "$log" | grep -vE 'auto-mode|refused=0([^0-9]|$)' || true)
 if [ -z "$refused" ]; then pass "nothing refused"; else fail "refused: $(echo "$refused" | head -3)"; fi
 hook_failed=$(grep 'hook failed' "$log" || true)
 if [ -z "$hook_failed" ]; then pass "no hook failed"; else fail "hook failed: $(echo "$hook_failed" | head -3)"; fi
