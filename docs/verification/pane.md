@@ -1112,6 +1112,34 @@ hooks are off or before its module is accepted.
     to 100 ms (the interval is a cap counted from the last frame). What
     iTerm2, Ghostty and Terminal.app show is a person's check.
 
+68. **No engine outlives its pane** (#76).
+    Setup: iTerm2, a session with `/cctop-pane` open; in another terminal
+    `ps -o pid,command | grep 'cctop serve'` after each of these steps:
+    `/cctop-pane close`; reopen and `/exit`; reopen and `kill -9` the
+    claude process; reopen and `/reload-plugins` (or edit the plugin under
+    `--plugin-dir`); reopen and `/clear` after a turn; `cctop pane status`
+    after reopening. Then a session of 80 MB or more with the pane open
+    through a turn.
+    Expected: no `cctop serve` left after each step (a reload's may take up
+    to 60 s, the engine's lease), exactly one while the pane is open, and
+    the status line says `data from one cctop serve process`. In the large
+    session the figures follow within about 2 s, and
+    `~/.claude/debug/latest` has no `timed out` line.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness,
+    `scripts/pane_e2e.py engine`, not a pass): one engine while open
+    (RSS 17 MB on fixture B, 25 MB on an 83 MB session); close: gone at
+    once; reopen: a new one; a hot reload (the plugin file edited): the old
+    one gone, the restored pane's running; `kill -9` of Claude Code: gone
+    within 5 s. `/clear` in a session without a turn keeps its id, so that
+    step proved nothing there (`tests/pane/engine-pane.test.ts` covers a new
+    id at a turn and one read while idle). 20 lines appended five times
+    reached the screen in 166–387 ms on the 83 MB session (the build before
+    #76, polling: 2,833–8,676 ms), 0 timeout lines. Fixture W (211
+    subagents): RSS 24 MB after the first round, 40 MB after 30 fresh
+    polls, 43 MB peak. Figures in `docs/serve.md`.
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

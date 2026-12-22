@@ -119,16 +119,22 @@ useful with nothing installed; once the `cctop` binary is found, the rest
 (the lights, the nudge, tool timings, files, agents, the Advisor) is filled in
 from `cctop query`.
 
-The pane does no work nobody sees. It runs one `cctop query round` every 2 s
-while a turn runs and every 10 s while idle, waiting longer after a slow round
-(four times its length, at most a minute); an answer that did not change is
+The pane does no work nobody sees. It holds one `cctop serve` open per open
+pane ([`docs/serve.md`](../docs/serve.md)): the engine keeps the session
+loaded, computes every 2 s while a turn runs, every 10 s while idle and as
+soon as the transcript grows, waiting longer after a slow computation (four
+times its length, at most a minute), and sends only the verbs whose answer
+changed. Where the engine is unavailable (Claude Code before 2.1.337, a
+`cctop` without `serve`, `CCTOP_PANE_ENGINE=off`, or an engine that did not
+answer) the pane runs one `cctop query round` at the same rates instead, and
+`cctop pane status` names which it runs on. An answer that did not change is
 not drawn again, and ages it prints itself read whole minutes while idle or
 waiting on you, like the binary's. The engine's figures come with Claude Code's
 own measure events and one read per main step, not on a timer. While a turn is
 busy and the pane is shown it redraws once a second, so the turn's elapsed time
 moves; that redraw reads nothing. Hidden (behind `/diff`, behind
-another pane's tab, or not placed) it stops polling: one round of the coach
-and the summary when a turn ends, so toasts and notifications still come, and
+another pane's tab, or not placed) it stops polling, and the engine computes
+nothing on its own: one round of the coach and the summary when a turn ends, so toasts and notifications still come, and
 a full round the moment it is shown again. Its marker keeps a 10 s heartbeat
 all the while, so `cctop split` and `cctop pane status` see it open.
 
@@ -145,9 +151,11 @@ Every open answers with where the pane went, so the state is never a guess:
 
 `/clear` starts a new transcript under a new session id in the same Claude
 Code process, and the plugin API fires no `session.start` for it. The pane
-reads the id again on every turn and every poll, so after a `/clear` it
-follows the new session: the old session's figures are dropped, the context
-is re-read from the engine, `cctop query` is run for the new id at once, and
+reads the id again on every turn and every poll (with `cctop serve`, every
+interval: 2 s busy, 10 s idle), so after a `/clear` it follows the new
+session: the old session's figures are dropped, the context is re-read from
+the engine, the `cctop serve` of the old id is closed and one for the new id
+opened (or `cctop query` run for it at once), and
 the marker file of the old id says `open: false` while the new id gets its
 own. Before 0.3.1 the pane kept the first id and every query then failed with
 `no session matches` for the rest of the process (issue #2).

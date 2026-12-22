@@ -151,7 +151,11 @@ Claude Code), and the coach's one-line form is pinned under the prompt. It needs
 which prerequisite is missing. The `/diff` panel and the cctop panel share one
 dock, so hide one to see the other — see
 [`docs/claude-code-panels.md`](docs/claude-code-panels.md). Falls back to the
-terminal view automatically when function hooks are off.
+terminal view automatically when function hooks are off. The pane holds one
+`cctop serve` open while it is shown or hidden ([`docs/serve.md`](docs/serve.md)),
+which keeps the session loaded and sends only what changed; on a Claude Code
+before 2.1.337, with a `cctop` without `serve`, or with
+`CCTOP_PANE_ENGINE=off`, it polls `cctop query` as before.
 
 ## Bodies
 

@@ -16,6 +16,13 @@ answers from its transcript under `~/.claude/projects/`, as an ended session
 (`session.alive: false`, `pid: null`); only an id with no transcript on disk
 exits 2.
 
+The pane does not start `cctop query` on a timer any more: it holds one
+[`cctop serve`](serve.md) open, which answers these verbs for one session over
+its stdin and stdout from a state it keeps loaded, and sends only the verbs
+whose answer changed. Each answer is the one `cctop query <verb>` prints at
+the same point in time. The pane falls back to `cctop query round` where the
+engine is unavailable.
+
 ## Value shape
 
 Every measured number is an object:
