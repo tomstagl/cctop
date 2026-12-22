@@ -725,7 +725,12 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         });
         return;
       }
-      await query(verb, model.sessionId);
+      // The help first, as a round reads it: it says whether the answer can
+      // carry the charts drawn at the pane's width (#77).
+      if (model.verbs === null) await readVerbs();
+      const now = getModel();
+      if (!active || now.sessionId === null || !isSupported(now, verb)) return;
+      await query(verb, now.sessionId);
     },
     pollNow() {
       if (!active || isPaused) return;

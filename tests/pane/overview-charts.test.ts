@@ -851,6 +851,21 @@ test('with --columns a settled new width asks the overview again at that width',
   assert.deepEqual(after.map((a) => a.join(' ')), [COLUMNS_ARGV(123)]);
 });
 
+test('a pane that opens on the Overview with a binary that lists --columns: no wasm call, from the first frame', async () => {
+  // The harness's case: the first answer comes before the width is known, without drawings.
+  const boot = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 105, 'overview', fixture('overview-b'), HELP_COLUMNS);
+  const { $, advance, render } = boot;
+  $.process.script[COLUMNS_ARGV(105)] = ok(JSON.stringify(COLS105()));
+  for (let i = 0; i < 3; i++) {
+    await render();
+    await advance(1);
+    await advance(400);
+  }
+  assert.deepEqual(overviewQueries($).at(-1), COLUMNS_ARGV(105).split(' '));
+  assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
+  assert.ok(all(await render(), 'Raster').length >= 6);
+});
+
 test('image mode in poll mode: pictures still come from the wasm, the cells-only boxes from the answer', async () => {
   // 340 columns: the context chart and its bar are wider than an Image takes, so they are cells.
   const columns = 340;

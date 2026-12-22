@@ -195,6 +195,19 @@ test('hasColumns: only a query --help that lists --columns among its options', (
   assert.equal(hasColumns(''), false);
 });
 
+test('queryNow before the help was read reads it first, so the overview is asked with --columns', async () => {
+  // A pane restored on the Overview asks for it before the first round read the help (#77).
+  const scripts = binaryScripts(HELP_COLUMNS);
+  const columns = `cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns 105`;
+  scripts[columns] = ok(JSON.stringify({ charts: [] }));
+  const from: Model = { ...reduce(initialModel(), { type: 'binary', binary: 'present' }), open: true, openedAt: T0, sessionId: SESSION, bodyColumns: 105 };
+  const { $, poller } = bootPoller(scripts, from);
+  poller.start();
+  await poller.queryNow('overview');
+  const asked = $.process.calls.map((a) => a.join(' ')).filter((c) => c.startsWith('cctop query'));
+  assert.deepEqual(asked.slice(0, 2), ['cctop query --help', columns]);
+});
+
 test('verbArgs adds --columns beside --max-turns only when the binary lists it', () => {
   const base: Model = { ...initialModel(), bodyColumns: 105 };
   assert.deepEqual(verbArgs('overview', base), ['--max-turns', '16']);
