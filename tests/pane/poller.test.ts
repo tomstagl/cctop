@@ -1172,7 +1172,7 @@ test('the engine going down falls back to polling at once', async () => {
   assert.equal($.children?.opened.length, 1);
 });
 
-test('paused sends shown false and no poll; a hidden turn end polls coach and summary; resume sends shown true and a full poll', async () => {
+test('paused sends shown false and no poll; a hidden turn end polls coach and summary; resume sends shown true, which the engine answers: no second poll', async () => {
   const { poller, child } = bootEngine();
   poller.start();
   await settle();
@@ -1190,8 +1190,26 @@ test('paused sends shown false and no poll; a hidden turn end polls coach and su
     wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: false }),
     pollText(HIDDEN_VERBS, false),
     wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true }),
-    pollText(null, false),
   ]);
+});
+
+// Fresh review of #76: a /resume or /branch picked while the pane was hidden
+// (the picker covers it) is followed when the pane is shown again, not one
+// timer interval later.
+test('a session changed while hidden is followed as the pane is shown again', async () => {
+  const { $, poller, child } = bootEngine();
+  poller.start();
+  await settle();
+  child().out(ENGINE_HELLO + engineRound(1));
+  await settle();
+  poller.pause();
+  await settle();
+  $.session.scripted.id = NEXT;
+  poller.resume();
+  await settle();
+  await settle();
+  assert.equal(child(0).closed, true);
+  assert.deepEqual(child(1).argv, serveArgv(NEXT));
 });
 
 test('queryNow sends a want with the new maxTurns and resolves on the next round', async () => {

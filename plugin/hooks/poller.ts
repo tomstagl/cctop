@@ -83,7 +83,7 @@ export type Poller = {
    * whether or not the binary is present or the poller started. `known`
    * is the id when the caller has it (session.load's `next(e)`).
    */
-  sync(known?: string): Promise<boolean>;
+  sync(): Promise<boolean>;
   /** The engine's lease, sent every heartbeat while it serves (it ends itself after a minute without a line). */
   lease(): void;
   /** These verbs in full at the engine's next answer (the pane applied one itself: a snooze's coach). */
@@ -432,8 +432,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   // matches". So the id is read again here, at every round and turn. The
   // model is switched before the markers are written, so a failing write
   // costs one round, never the switch.
-  const sync = async (known?: string): Promise<boolean> => {
-    const id = known ?? (await $.session.id());
+  const sync = async (): Promise<boolean> => {
+    const id = await $.session.id();
     const before = getModel();
     if (before.sessionId === id) {
       // The transcript path came after the engine started with the id.
@@ -721,9 +721,11 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         .then((now) => {
           startedAt = now;
           if (engineMode()) {
+            // The want with shown true (sent by reschedule) makes the engine
+            // answer at once; a session picked while hidden (/resume,
+            // /branch under the picker) starts a fresh engine instead.
             sendWant();
-            link?.send(pollText(null, false));
-            return;
+            return sync();
           }
           // A round in flight (the turn end's) is followed by a full one.
           poller.pollNow();
