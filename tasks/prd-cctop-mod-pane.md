@@ -31,7 +31,7 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 
 - A person can read every piece of advice in full and act on it with one click, and nothing is sent without them pressing Enter.
 - Every chart in the overview says whether things are fine and what to do.
-- Smooth charts in Ghostty, kitty and iTerm2; legible cell charts in Terminal.app, VS Code and plain tmux. The same words and numbers everywhere, the TUI included.
+- Smooth charts in Ghostty and kitty (iTerm2 until #78); legible cell charts everywhere else, tmux, zellij and screen included. The same words and numbers everywhere, the TUI included.
 - What PRDs 1–7 collect is visible in the pane.
 
 ## 3. User stories
@@ -96,10 +96,13 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 - [ ] Decision order:
   1. `$.env.get("CCTOP_PANE_CHARTS")` = `image` | `cells`.
   2. `[pane] charts` from `cctop query config`.
-  3. The environment: `TERM_PROGRAM` ghostty, iTerm.app or WezTerm, or `KITTY_WINDOW_ID` set → image. Apple_Terminal or vscode → cells. Unknown → image with probe.
-  4. A probe blit: a `{ deny }` naming the alt switches to cells.
+  3. Multiplexers: `ZELLIJ` or `STY` set → cells (both pass the outer terminal's variables on). `TMUX` set → cells, unless `KITTY_WINDOW_ID` is set too → image.
+  4. The terminal allowlist: kitty (`KITTY_WINDOW_ID`, or `TERM=xterm-kitty`) or Ghostty (`TERM_PROGRAM=ghostty`, or `TERM=xterm-ghostty`) → image; local iTerm2 (`TERM_PROGRAM=iTerm.app`) → image while `ITERM_PICTURES` is on; Apple_Terminal or vscode → cells. Unknown → cells; nothing is tried.
+  5. Inside tmux only, a 1-cell probe picture: a `{ deny }` naming the alt switches to cells.
 
   The decision is a pure function with a table test.
+
+  Changed by #74 (2026-12-22): step 4 was "unknown → image with a probe", which sent every unknown terminal a PNG and showed placeholder text before cells. iTerm2 switches to cells with #78; `CCTOP_PANE_CHARTS=image` opts in.
 - [ ] The marker gains `charts`, and `cctop pane status` prints it.
 - [ ] If the wasm fails to compile, the pane logs once and draws the cell version from `render_cells` output that the query carries as a fallback field. Nothing breaks.
 
@@ -177,7 +180,7 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 - FR-1: Every coach rule must have a plain-language name, and the coach object must carry full-length body, fix prompt, actions and foot.
 - FR-2: Every overview chart must carry a verdict computed by fixed rules from structural facts.
 - FR-3: Charts must render from one Rust crate: cells natively and in wasm, pictures in wasm only.
-- FR-4: The pane must choose picture or cells by override, then config, then environment, then probe.
+- FR-4: The pane must choose picture or cells by override, then config, then multiplexers, then the terminal allowlist; a probe only inside tmux.
 - FR-5: No picture may contain text; labels are terminal cells.
 - FR-6: Fill must never send, and the pane must never act on the session (no `$.turn.abort`).
 - FR-7: The act dialog must close on Esc and hold toasts while open.
@@ -207,4 +210,4 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 
 ## 8. Open questions
 
-- Whether iTerm2 shows pictures outside fullscreen. The probe handles it either way.
+- Whether iTerm2 shows pictures outside fullscreen. Answered by #74's allowlist: local iTerm2 gets pictures until #78, then cells by default, and no probe runs outside tmux.

@@ -1047,6 +1047,50 @@ hooks are off or before its module is accepted.
     before #73. What iTerm2 and Activity Monitor show is still a person's
     check.
 
+64. **Local iTerm2: pictures in the cells' proportion, as sharp as before** (#74).
+    Setup: iTerm2 3.5+ on a Retina screen, not in tmux, a live session,
+    `/cctop-pane` open on the Overview. Then the same with another font size
+    (cmd-+ twice) and once more after a turn.
+    Expected: the charts fill their boxes without letterboxing or stretched
+    lines, and are as sharp as in 0.11.0; after the font change they redraw
+    once in the new proportion.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22, Claude Code 2.1.354: `$.state.get({ plugin:
+    "engine", key: "cellPixels" })` answers no value inside tmux on 2.1.332 and
+    2.1.354, so the harness draws 16 × 32 px a cell; `cellPx` and the
+    pictures tests prove 15 × 32 for an 8 × 17 cell. What iTerm2 reports
+    outside tmux, and how sharp it looks, is a person's check.
+
+65. **Terminals off the list draw cells at once** (#74).
+    Setup: WezTerm, Alacritty, and iTerm2 over `ssh localhost`, each with a
+    live session and `/cctop-pane` open on the Overview.
+    Expected: cells from the first frame, never placeholder text in a chart's
+    box; `!cctop pane status` says `charts drawn as cells (terminal not on
+    the picture list)`.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22, Claude Code 2.1.354: `pane_e2e.py pictures
+    --preset ghostty-tmux`: 0 pictures on the wire, the marker `cells,
+    multiplexer`; the `auto-kitty` layout (kitty in a tmux without
+    passthrough) ends as `cells, probe`.
+
+66. **One data change sends each picture once** (#74).
+    Setup: iTerm2 with `CCTOP_PANE_CHARTS=image` and `CCTOP_PANE_TRACE=1`,
+    `claude --debug-file <file>`, `/cctop-pane` open on the Overview. One
+    turn, then idle for a minute.
+    Expected: per changed picture one `cctop: send` line in the debug file;
+    while idle no `cctop: send` line; the iTerm2 CPU graph quiet while idle.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22, Claude Code 2.1.354, `pane_e2e.py
+    pictures` (tmux with passthrough and a stand-in outer terminal): kitty,
+    mount 7 pictures, none twice but the probe's 92 bytes; one turn, the
+    plugin sent 5 pictures once each and the terminal got 9 (4 re-sent by
+    Claude Code when the render moved them); a resize in three steps, one
+    pass. iTerm2: the same, Claude Code re-sending 2. The build before #74
+    sent the first chart twice at mount.
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

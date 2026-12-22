@@ -267,6 +267,46 @@ dark. Limits: 2000 nodes and depth 32 per tree, 10 000 characters per text,
 100 000 per tree. A Text may nest Texts for inline styling, so a whole row of
 segments is one truncating Text.
 
+### 5.8 Pictures on the wire
+
+Read on Claude Code 2.1.354 with `scripts/pane_e2e.py pictures` (#74): the
+real pane inside tmux, 140 columns, fixture B cut at line 700 as a live
+session, `CCTOP_PANE_TRACE=1` on, every byte the pane writes counted.
+
+- **Inside tmux, Claude Code writes pictures only for a known outer
+  terminal.** It logs `tmux images: passthrough on, focus events on, kitty
+  yes|no, iTerm2 yes|no` and takes the outer terminal from tmux, which learns
+  it from the attached client's XTVERSION answer. A detached session, or
+  passthrough off, gets the `Image`'s alt, and the blit answers a deny that
+  names the alt; with no client attached it gives no `tmux-passthrough` fix.
+  2.1.332 logs the same line, and writes pictures, with a kitty client attached.
+- **Framing, kitty:** `ESC P tmux; ESC ESC _G a=T,U=1,q=2,f=100,i=<id>,c=<cols>,r=<rows>,p=1,m=1;<base64> ESC ESC \`,
+  the base64 in `m=1` chunks, then an `a=p` placement without a payload.
+  Unicode placeholders (`U=1`): every picture of the tree is transmitted,
+  on screen or not. **iTerm2:** `ESC 7`, a cursor move, `ESC ] 1337 ;
+  File=inline=1;size=<n>;width=<cols>;height=<rows>;preserveAspectRatio=1;doNotMoveCursor=1:<base64> BEL`,
+  or `MultipartFile` + `FilePart`s + `FileEnd` for a large one. Only the
+  pictures on screen are sent (at 50 rows, 3 of 5).
+- **The payload is the plugin's base64, unchanged:** the SHA-256 of what the
+  pane sends and of what reaches the terminal agree, so a trace line and a
+  wire payload can be matched by hash.
+- **At mount** each chart is sent once on this build. Before #74 the probe
+  re-sent the first chart's PNG 124 to 155 ms after the mount, in every
+  picture terminal. The 1-cell probe of #74 (inside tmux only) sends 92
+  bytes twice: once in the tree, once as its blit on kitty; iTerm2 does not
+  send a blit of an unchanged source again.
+- **Claude Code re-sends unchanged pictures when a render moves them.** A
+  render whose tree moves rows above a picture (an answer that changes text,
+  a resize) transmits the pictures again with the same bytes, though the
+  plugin sent nothing: one appended turn put 9 pictures on the wire for the
+  plugin's 5 (kitty), 4 of them Claude Code's re-sends; on iTerm2 2 of the
+  5 on the wire.
+  That part is Claude Code's.
+- **A resize:** three steps 100 ms apart drew one pass of the plugin's
+  (the 2 charts whose box changed), after the settle. Claude Code itself
+  re-sent the pictures already shown on each render it drew meanwhile:
+  5 on kitty, 9 on iTerm2 (3 pictures, 3 renders).
+
 ### 5.7 Gates
 
 - Function hooks load when `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` is set (any
