@@ -951,6 +951,37 @@ pub struct WatchStats {
     pub lines: usize,
 }
 
+/// What the config read and the head scan set on a member: poll compares
+/// it to tell whether they changed what is shown.
+type Shown = Vec<(
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<PathBuf>,
+    Option<bool>,
+    Option<i64>,
+    Option<i64>,
+)>;
+
+fn shown(team: &Option<Team>) -> Shown {
+    team.iter()
+        .flat_map(|t| t.members.values())
+        .map(|m| {
+            (
+                m.name.clone(),
+                m.agent_type.clone(),
+                m.model.clone(),
+                m.session_id.clone(),
+                m.path.clone(),
+                m.is_active,
+                m.joined_at,
+                m.known_at,
+            )
+        })
+        .collect()
+}
+
 impl TeamWatcher {
     pub fn watch(lead: Lead, layout: Layout, projects: Option<PathBuf>, pricing: Pricing) -> Self {
         let (tx, rx) = std_mpsc::channel();
@@ -1122,7 +1153,7 @@ impl TeamWatcher {
     /// and only once a team is known.
     pub fn poll(&mut self, team: &mut Option<Team>, spawns: &[AgentSpawn], now_ms: i64) -> bool {
         let mut changed = false;
-        let members_before = team.as_ref().map_or(0, |t| t.members.len());
+        let before = shown(team);
         let event = self.events.try_recv().is_ok();
         while self.events.try_recv().is_ok() {}
         if event
@@ -1176,7 +1207,8 @@ impl TeamWatcher {
                 *team = None;
             }
         }
-        changed || event || team.as_ref().map_or(0, |t| t.members.len()) != members_before
+        // The member count, and what the config and the scan set on one.
+        changed || event || shown(team) != before
     }
 }
 
@@ -1190,6 +1222,37 @@ mod tests {
     }
 
     const LEAD: &str = "afd065d3-054a-5984-b05e-c46a3fa0a9ca";
+
+    /// Fresh review of #75, 4: the config read and the head scan can
+    /// change what is shown (a member's transcript found, `isActive`)
+    /// with no directory event and no new line; poll reports it.
+    #[test]
+    fn what_config_and_scan_set_is_part_of_what_poll_reports() {
+        let mut team = Some(Team {
+            name: "session-deadbeef".into(),
+            source: Source::Transcripts,
+            members: BTreeMap::new(),
+            looked_in: Vec::new(),
+            dir_seen: true,
+        });
+        let t = team.as_mut().unwrap();
+        t.members
+            .insert("w".into(), Teammate::new("w", Pricing::bundled()));
+        let before = shown(&team);
+        team.as_mut()
+            .unwrap()
+            .members
+            .get_mut("w")
+            .unwrap()
+            .is_active = Some(false);
+        assert_ne!(shown(&team), before, "isActive");
+        let before = shown(&team);
+        let m = team.as_mut().unwrap().members.get_mut("w").unwrap();
+        m.path = Some(PathBuf::from("/x/cafe.jsonl"));
+        m.session_id = Some("cafe".into());
+        assert_ne!(shown(&team), before, "a transcript found");
+        assert_eq!(shown(&team), shown(&team.clone()));
+    }
 
     fn lead_d() -> (Lead, Vec<AgentSpawn>, i64) {
         let path = fixture("session-d");
