@@ -43,7 +43,7 @@ for (const [path, heading] of READMES) {
     assert.match(text, /kitty and Ghostty/);
     assert.equal(mode({ kitty: true }), 'image');
     assert.equal(mode({ termProgram: 'ghostty', term: 'xterm-ghostty' }), 'image');
-    assert.equal(text.includes('iTerm2 3.5+ in this release'), ITERM_PICTURES, 'iTerm2 is named as pictures exactly while ITERM_PICTURES is on');
+    assert.equal(text.includes('iTerm2 3.5+ until the finer cell charts ship'), ITERM_PICTURES, 'iTerm2 is named as pictures exactly while ITERM_PICTURES is on');
     assert.equal(mode({ termProgram: 'iTerm.app', term: 'xterm-256color' }), ITERM_PICTURES ? 'image' : 'cells');
     assert.match(text, /`CCTOP_PANE_CHARTS=image` keeps pictures/);
     assert.equal(chartsChoice({ override: 'image', termProgram: 'iTerm.app' }, 'unknown', { itermPictures: false }).mode, 'image');
