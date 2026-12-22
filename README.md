@@ -84,7 +84,9 @@ In the pane, `a` opens the act dialog (the items on the left, the selected one's
 **Terminal view.** The dashboard above, running as its own
 process (`cctop run`) in a split of your terminal multiplexer (tmux, zellij,
 WezTerm, Kitty, iTerm2). This is what `/cctop` falls back to, and what you get
-from `cctop split` directly. See [Install & attach](#install--attach).
+from `cctop split` directly. See [Install & attach](#install--attach). It
+writes to the terminal only when something it shows changes, so an idle
+dashboard lets the terminal rest; `+` / `-` set the most often that can be.
 
 **Panel view.** On a Claude Code build with function hooks enabled, `/cctop`
 docks the same dashboard *inside* Claude Code, above the prompt, drawn in

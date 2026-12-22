@@ -1091,6 +1091,26 @@ hooks are off or before its module is accepted.
     pass. iTerm2: the same, Claude Code re-sending 2. The build before #74
     sent the first chart twice at mount.
 
+67. **`cctop run` rests while idle** (#75).
+    Setup: iTerm2 with its frame-rate meter on (Preferences › Advanced,
+    "Show frame rate"), `cctop run` on a session idle after a turn, for
+    60 s; then the same with the build before #75. Then Ghostty, a busy
+    turn with `cctop run` beside it. Then Terminal.app, `cctop run` started.
+    Expected: in iTerm2 the meter falls to 0 while idle and its CPU is
+    lower than with the build before #75, which kept it drawing; the screen
+    still changes once a minute (counted from the last line). In Ghostty no
+    tearing while the turn updates the dashboard. Terminal.app shows no
+    stray character at start (nothing queries the terminal).
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22: `tests/tui_pty.rs` (the real binary in a
+    pty, fixture A read as ended, 120 × 40) counted 0 bytes in 60 s idle; the
+    build before #75 sent 5,325 bytes in the same minute, all colour resets
+    and hide-cursor codes. Five lines appended to a copy of fixture B were
+    on screen in 23–51 ms. At `+` to 2000 ms a second line 100 ms after the
+    first was drawn 2.0 s after it, at `-` to 100 ms 0.15 s after it. What
+    iTerm2, Ghostty and Terminal.app show is a person's check.
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
