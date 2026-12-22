@@ -10,6 +10,7 @@
     scripts/pane_e2e.py steady --seconds 80         # a live fixture on the real clock: the answers hold within a minute
     scripts/pane_e2e.py quiet --seconds 60          # idle with the pane open: no byte on its side but a clock step's
     scripts/pane_e2e.py hidden --seconds 60         # /diff hides the pane: no query; /diff again: a full round at once
+    scripts/pane_e2e.py pictures --preset kitty     # the pictures that reach the terminal: at mount, per change, per resize
     options: --tree DIR (another checkout), --bin FILE (another binary)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`). It
@@ -20,17 +21,30 @@ id the pane asks for with the fixture's path and runs the real binary.
 
 What it cannot show: how a real terminal draws the result. Those checks stay
 in docs/verification/pane.md, for a person.
+
+Claude Code runs inside tmux here, so the `auto` layouts get cells (#74):
+tmux is a picture terminal only with kitty outside, and the harness's tmux
+has passthrough off. `pictures` attaches a stand-in outer terminal (a pty
+that names itself kitty or iTerm2 when tmux asks), the only way Claude Code
+writes pictures inside tmux.
 """
 import argparse
+import fcntl
+import hashlib
 import html
 import json
 import os
+import pty
 import re
+import select
 import shlex
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
+import termios
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -96,6 +110,62 @@ def right_of(chunk, divider, rows, row=1, col=1):
                 return True
     return False
 CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium"]
+# tmux's passthrough wrapper (each ESC inside doubled), kitty's graphics
+# command, and iTerm2's file transfer (one piece, or a multipart one).
+TMUX_WRAP = re.compile(rb"\x1bPtmux;((?:\x1b\x1b|[^\x1b])*)\x1b\\", re.S)
+KITTY = re.compile(rb"\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\")
+ITERM = re.compile(rb"\x1b\]1337;(File|MultipartFile|FilePart|FileEnd)(?:=([^\x07\x1b]*))?(?:\x07|\x1b\\)")
+# The pane's send trace (CCTOP_PANE_TRACE=1) in the debug log.
+TRACE = re.compile(r"cctop: send (blit|tree) (\S+) (\d+)B ([0-9a-f]{8}) (\d{13})")
+
+
+def images(chunks):
+    """The pictures in what reached the terminal: `(epoch ms, protocol,
+    sha256(base64)[:8], length of the base64)`, one per picture sent.
+    Claude Code (2.1.354) wraps each in tmux's passthrough. kitty: `a=T`
+    with the payload in `m=1` chunks, then an `a=p` placement without one.
+    iTerm2: `File=…:<base64>`, or `MultipartFile` then `FilePart`s then
+    `FileEnd` for a large one."""
+    stream, starts = b"", []
+    for ms, chunk in chunks:
+        starts.append((len(stream), ms))
+        stream += chunk
+
+    def at(offset):
+        """The epoch ms of the chunk that holds byte `offset` of the stream."""
+        when = starts[0][1] if starts else 0
+        for first, ms in starts:
+            if first > offset:
+                break
+            when = ms
+        return when
+
+    out, kitty, parts = [], None, None
+    bodies = [(m.start(), m.group(1).replace(b"\x1b\x1b", b"\x1b")) for m in TMUX_WRAP.finditer(stream)] or [(0, stream)]
+    for base, body in bodies:
+        for m in KITTY.finditer(body):
+            ctrl = dict(kv.split(b"=", 1) for kv in m.group(1).split(b",") if b"=" in kv)
+            if kitty is None:
+                if ctrl.get(b"a") != b"T":
+                    continue
+                kitty = [at(base + m.start()), b""]
+            kitty[1] += m.group(2)
+            if ctrl.get(b"m", b"0") != b"1":
+                out.append((kitty[0], "kitty", hashlib.sha256(kitty[1]).hexdigest()[:8], len(kitty[1])))
+                kitty = None
+        for m in ITERM.finditer(body):
+            kind, rest = m.group(1), m.group(2) or b""
+            if kind == b"File" and b":" in rest:
+                data = rest.split(b":", 1)[1]
+                out.append((at(base + m.start()), "iterm", hashlib.sha256(data).hexdigest()[:8], len(data)))
+            elif kind == b"MultipartFile":
+                parts = [at(base + m.start()), b""]
+            elif kind == b"FilePart" and parts is not None:
+                parts[1] += rest
+            elif kind == b"FileEnd" and parts is not None:
+                out.append((parts[0], "iterm", hashlib.sha256(parts[1]).hexdigest()[:8], len(parts[1])))
+                parts = None
+    return out
 
 
 def iso_ms(stamp):
@@ -106,7 +176,8 @@ def iso_ms(stamp):
 class Pane:
     """One Claude Code with the pane docked. Use as a context manager."""
 
-    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True, live=False, git=False, bytes=False):
+    def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True, live=False, git=False, bytes=False,
+                 passthrough=False, outer=None, count_open=False):  # fmt: skip
         """`settings` is merged into Claude Code's settings.json, `args` go on its
         command line; with `pane=False` it stops once the plugin is loaded:
         no `/cctop-pane`, no queries. With `live=True` the fixture reads as a
@@ -115,8 +186,15 @@ class Pane:
         work folder is a repository with one committed file and one edit, so
         `/diff` has something to show. With `bytes=True` every chunk Claude
         Code writes to the terminal after the settle is counted in
-        `bytes.log` (`chunks()`)."""
+        `bytes.log` (`chunks()`); with `count_open=True` from before `/cctop-pane`.
+        With `passthrough=True` tmux runs with `allow-passthrough` and
+        `focus-events` on. `outer` (`kitty(0.35.2)`, `iTerm2 3.5.10`) attaches
+        a client through a pty that gives that name when tmux asks the outer
+        terminal (XTVERSION): Claude Code writes pictures inside tmux only for
+        a known outer terminal."""
         self.tree, self.cols, self.rows, self.pane, self.live, self.bytes = Path(tree), cols, rows, pane, live, bytes
+        self.passthrough, self.outer, self.count_open = passthrough, outer, count_open
+        self.client = None
         self.dir = Path(tempfile.mkdtemp(prefix="cctop-e2e-"))
         self.socket = self.dir.name
         self.log = self.dir / "debug.log"
@@ -199,7 +277,14 @@ class Pane:
         return subprocess.run(["tmux", "-L", self.socket, *args], capture_output=True, text=True, timeout=20).stdout
 
     def __enter__(self):
-        self._tmux("-f", "/dev/null", "new-session", "-d", "-x", str(self.cols), "-y", str(self.rows), str(self.dir / "run.sh"))
+        conf = "/dev/null"
+        if self.passthrough:
+            conf = self.dir / "tmux.conf"
+            conf.write_text("set -g allow-passthrough on\nset -g focus-events on\n")
+        if self.outer:
+            self._attach(conf)
+        else:
+            self._tmux("-f", str(conf), "new-session", "-d", "-x", str(self.cols), "-y", str(self.rows), str(self.dir / "run.sh"))
         # Every step waits for what it needs to see, so a busy machine makes the
         # check slower, not red. A step that never comes is this script's
         # failure (an exception), not the pane's.
@@ -207,16 +292,63 @@ class Pane:
         self._need("the plugin", lambda _: "self-check" in self._log())
         if not self.pane:
             return self
+        if self.bytes and self.count_open:
+            self._count()
         self._need("the typed command", self._typed("/cctop-pane"))
         self._tmux("send-keys", "Enter")
         self._need("the docked pane", lambda s: "│" in s)
         # `query round` is a whole round; `query events` ends one of a binary or plugin without it.
         self._need("a full round of queries", lambda _: re.search(r"^query (round|events)", self.calls(), re.M))
         self._settle()
-        if self.bytes:
-            (self.dir / "count.py").write_text(COUNTER)
-            self._tmux("pipe-pane", "-O", "-t", "0", f"python3 -u '{self.dir}/count.py' '{self.dir}/bytes.log'")
+        if self.bytes and not self.count_open:
+            self._count()
         return self
+
+    def _count(self):
+        (self.dir / "count.py").write_text(COUNTER)
+        self._tmux("pipe-pane", "-O", "-t", "0", f"python3 -u '{self.dir}/count.py' '{self.dir}/bytes.log'")
+
+    def _attach(self, conf):
+        """tmux started by a client on a pty, as a terminal starts it: the pty
+        answers tmux's XTVERSION query with `self.outer` and its device
+        attributes query, and drains the rest."""
+        env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+        env["TERM"] = "xterm-256color"
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe("tmux", ["tmux", "-L", self.socket, "-f", str(conf), "new-session", "-x", str(self.cols), "-y", str(self.rows), str(self.dir / "run.sh")], env)
+        self.client = (pid, fd, threading.Event())
+        self.resize(self.cols)
+        answer = b"\x1bP>|" + self.outer.encode() + b"\x1b\\"
+        stop = self.client[2]
+
+        def pump():
+            tail = b""
+            while not stop.is_set():
+                if not select.select([fd], [], [], 0.2)[0]:
+                    continue
+                try:
+                    seen = tail + os.read(fd, 65536)
+                except OSError:
+                    return
+                # The last bytes are kept for a query split across two reads.
+                tail = seen[-8:]
+                if b"\x1b[>q" in seen or b"\x1b[>0q" in seen:
+                    os.write(fd, answer)
+                    tail = b""
+                # tmux asks the primary device attributes too.
+                if b"\x1b[c" in seen or b"\x1b[0c" in seen:
+                    os.write(fd, b"\x1b[?62;4;22c")
+                    tail = b""
+
+        threading.Thread(target=pump, daemon=True).start()
+
+    def resize(self, cols):
+        """The terminal `cols` wide: the attached client's pty, else the window."""
+        if self.client:
+            fcntl.ioctl(self.client[1], termios.TIOCSWINSZ, struct.pack("HHHH", self.rows, cols, cols * 8, self.rows * 17))
+        else:
+            self._tmux("resize-window", "-x", str(cols))
 
     def _need(self, what, test):
         if not self.wait(test, 60):
@@ -261,6 +393,12 @@ class Pane:
 
     def __exit__(self, *_):
         self._tmux("kill-server")
+        if self.client:
+            pid, fd, stop = self.client
+            stop.set()
+            os.waitpid(pid, 0)
+            os.close(fd)
+            self.client = None
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def wait(self, test, seconds):
@@ -445,7 +583,10 @@ LAYOUTS = [
     (180, "auto", "large", None),
     (340, "image", "large", 270),
     (340, "image", "growing", 270),
+    # kitty outside a tmux without passthrough: pictures, then the probe's denial turns them to cells.
+    (140, "auto-kitty", "large", None),
 ]
+CHARTS_ENV = {"auto": {}, "auto-kitty": {"KITTY_WINDOW_ID": "1"}}
 
 
 def layout_name(cols, charts, session, dock):
@@ -464,10 +605,22 @@ def check_layout(tree, binary, cols, charts, session, dock):
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
         first.writelines(source[:700] if session == "growing" else source)
         first.flush()
-        env = {} if charts == "auto" else {"CCTOP_PANE_CHARTS": charts}
+        env = CHARTS_ENV.get(charts, {"CCTOP_PANE_CHARTS": charts})
         with Pane(tree, binary, cols, 50, first.name, env, dock) as pane:
             if not pane.wait(lambda _: "Context" in pane.body(), 30):
                 problems.append("the pane is blank")
+            elif charts == "auto-kitty":
+                # The probe runs while the overview shows pictures.
+                # Claude Code 2.1.354 denies with the alt and no `tmux-passthrough`
+                # fix here: with no client attached it does not know the outer terminal.
+                pane.click("Overview")
+                want = {"mode": "cells", "why": "probe", "wasm": "ok"}
+                got = lambda: {k: v for k, v in ((pane.marker() or {}).get("charts") or {}).items() if k != "fix"}
+                end = time.time() + 30
+                while time.time() < end and got() != want:
+                    time.sleep(0.5)
+                if got() != want:
+                    problems.append(f"kitty in tmux without passthrough: the marker's charts are {got()}, expected {want}")
             elif dock and not two_columns(pane.body()):
                 problems.append("the charts are not in two columns, so this layout proves nothing")
             elif not pane.click("Tools") or not pane.wait(lambda _: "Bash" in pane.body(), 30):
@@ -603,6 +756,125 @@ def check_quiet(tree, binary, session, seconds):
     return said, problems
 
 
+# `pictures` presets: the pane's environment, the outer terminal tmux is told
+# about, and whether pictures are expected.
+PICTURE_PRESETS = {
+    "kitty": ({"KITTY_WINDOW_ID": "1"}, "kitty(0.35.2)", True),
+    "iterm": ({"TERM_PROGRAM": "iTerm.app", "CCTOP_PANE_CHARTS": "image"}, "iTerm2 3.5.10", True),
+    "ghostty-tmux": ({"TERM_PROGRAM": "ghostty"}, "ghostty 1.2.3", False),
+}
+
+
+def repeats(found):
+    """Payloads seen more than once: `{sha8: count}`."""
+    seen = {}
+    for item in found:
+        seen[item[2]] = seen.get(item[2], 0) + 1
+    return {h: n for h, n in seen.items() if n > 1}
+
+
+def passes(stamps, gap=50):
+    """Sends grouped into passes: a pass ends where `gap` ms go by without one."""
+    groups = []
+    for t in sorted(stamps):
+        if groups and t - groups[-1][-1] <= gap:
+            groups[-1].append(t)
+        else:
+            groups.append([t])
+    return groups
+
+
+def check_pictures(tree, binary, preset):
+    """One pane at 140 columns on fixture B cut at line 700, live, inside a
+    tmux with passthrough on and a stand-in outer terminal, with the send
+    trace on. What reaches the terminal (T) against what the plugin sent (P):
+    1. at mount, payloads sent twice in the 5 s after Overview opens;
+    2. after one turn appended (lines 700 to 766), payloads T has more often
+       than P (Claude Code's re-sends, reported, not failed) and payloads P
+       sends twice (the plugin's, failed);
+    3. a resize in three steps 100 ms apart: the passes of sends after it;
+    4. no broken line in the debug log."""
+    env, outer, pictures = PICTURE_PRESETS[preset]
+    problems, said = [], []
+    source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
+        first.writelines(source[:700])
+        first.flush()
+        with Pane(tree, binary, 140, 50, first.name, {**env, "CCTOP_PANE_TRACE": "1"}, live=True, bytes=True, count_open=True,
+                  passthrough=True, outer=outer) as pane:  # fmt: skip
+            def sent(since, until=None):
+                out = []
+                for line in pane._log().split("\n"):
+                    m = TRACE.search(line)
+                    if m and int(m.group(5)) >= since and (until is None or int(m.group(5)) < until):
+                        out.append((int(m.group(5)), m.group(1), m.group(4), int(m.group(3)), m.group(2)))
+                return out
+
+            # The counter runs from before `/cctop-pane`: the mount is everything up to the append.
+            pane.click("Overview")
+            pane.wait(lambda _: "Cost per turn" in pane.body(), 30)
+            time.sleep(5)
+            mount = images(pane.chunks())
+            twice = repeats(mount)
+            # The probe's own 92-byte picture is drawn, then blitted: twice by design.
+            probe = {x[2] for x in sent(0) if x[4] == "cctop-probe"}
+            twice = {h: n for h, n in twice.items() if h not in probe}
+            if twice:
+                problems.append(f"at mount {len(twice)} payloads reached the terminal more than once: {twice}")
+            said.append(f"mount: {len(mount)} pictures ({len(sent(0))} sends of the plugin), {len(twice)} charts sent twice")
+            if pictures and not mount:
+                problems.append("no picture reached the terminal: the check proves nothing")
+            if not pictures and mount:
+                problems.append(f"{len(mount)} pictures reached the terminal where cells were expected")
+            charts = (pane.marker() or {}).get("charts")
+            said.append(f"marker charts {charts}")
+            # 2. One turn.
+            appended = int(time.time() * 1000)
+            with pane.session.open("a") as f:
+                f.writelines(source[700:766])
+            time.sleep(15)
+            changed = int(time.time() * 1000)
+            t = [i for i in images(pane.chunks()) if appended <= i[0] < changed]
+            p = sent(appended, changed)
+            p_count = {}
+            for item in p:
+                p_count[item[2]] = p_count.get(item[2], 0) + 1
+            t_count = {}
+            for item in t:
+                t_count[item[2]] = t_count.get(item[2], 0) + 1
+            # A payload on the wire more often than the plugin sent it in this window is Claude Code's.
+            resent = {h: n - p_count.get(h, 0) for h, n in t_count.items() if n > p_count.get(h, 0)}
+            doubled = {h: n for h, n in p_count.items() if n > 1}
+            said.append(
+                f"one turn: the plugin sent {len(p)} ({len(set(p_count))} payloads), the terminal got {len(t)};"
+                f" Claude Code re-sent {sum(resent.values())} ({len(resent)} payloads, {sum(1 for h in resent if h in p_count)} of them also sent by the plugin)"
+            )
+            if doubled:
+                which = [f"{x[1]} {x[4]} {x[2]} at +{x[0] - appended} ms" for x in p if x[2] in doubled]
+                problems.append(f"after one turn the plugin sent {len(doubled)} payloads more than once: {', '.join(which)}")
+            # 3. A resize.
+            resized = int(time.time() * 1000)
+            for cols in (150, 160, 170):
+                pane.resize(cols)
+                time.sleep(0.1)
+            time.sleep(3)
+            after = sent(resized)
+            groups = passes([x[0] for x in after])
+            renders = pane.renders(resized)
+            wire = [i for i in images(pane.chunks()) if i[0] >= resized]
+            mine = {x[2] for x in after}
+            said.append(
+                f"resize: {len(groups)} passes of sends ({len(after)} sends), {len(renders)} renders,"
+                f" {len(wire)} pictures on the wire ({sum(1 for i in wire if i[2] not in mine)} of them Claude Code's re-sends)"
+            )
+            if pictures and len(groups) > 1:
+                problems.append(f"a resize in three steps drew {len(groups)} passes, expected one")
+            broken = pane.broken()
+            if broken:
+                problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    return "; ".join(said), problems
+
+
 def round_verbs(line):
     """The verbs of a `query round --verbs a,b …` line, else None."""
     m = re.match(r"query round --verbs (\S+)", line)
@@ -704,7 +976,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -714,6 +986,7 @@ def main():
     p.add_argument("--session")
     p.add_argument("--charts", choices=["auto", "cells", "image"], default="cells")
     p.add_argument("--seconds", type=int, default=80)
+    p.add_argument("--preset", choices=sorted(PICTURE_PRESETS), default="kitty")
     a = p.parse_args()
     binary = a.bin or Path(a.tree) / "target/release/cctop"
     if not os.access(binary, os.X_OK):
@@ -733,6 +1006,10 @@ def main():
         print(f"{'FAIL' if problems else 'ok  '} steady, {Path(session).name}: {said}" + "".join(f"\n       {x}" for x in problems))
         for line in across:
             print(f"       across a minute {line}")
+        sys.exit(1 if problems else 0)
+    if a.what == "pictures":
+        said, problems = check_pictures(a.tree, binary, a.preset)
+        print(f"{'FAIL' if problems else 'ok  '} pictures, {a.preset}: {said}" + "".join(f"\n       {x}" for x in problems))
         sys.exit(1 if problems else 0)
     if a.what in ("quiet", "hidden"):
         session = a.session or Path(a.tree) / "fixtures/session-a.jsonl"
