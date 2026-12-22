@@ -635,7 +635,7 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
         first.writelines(source[:700] if session == "growing" else source)
         first.flush()
-        env = {**CHARTS_ENV.get(charts, {"CCTOP_PANE_CHARTS": charts}), **(extra_env or {})}
+        env = {**CHARTS_ENV.get(charts, {"CCTOP_PANE_CHARTS": charts}), **(extra_env or {}), "CCTOP_PANE_TRACE": "1"}
         with Pane(tree, binary, cols, 50, first.name, env, dock) as pane:
             if not pane.wait(lambda _: "Context" in pane.body(), 30):
                 problems.append("the pane is blank")
@@ -671,10 +671,34 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
             broken = pane.broken()
             if broken:
                 problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+            problems += charts_drawn_by(binary, charts, got, ((pane.marker() or {}).get("charts") or {}).get("mode"), charts_passes(pane._log()))
             said = pane.said()
             if said:
                 problems.append(f"{len(said)} lines written to the transcript, first: {said[0][25:260]}")
     return problems
+
+
+def draws_charts(binary):
+    """Whether this `cctop` draws the pane's charts itself: its `query` takes `--columns` (#77)."""
+    out = subprocess.run([binary, "query", "--help"], capture_output=True, text=True, timeout=30).stdout
+    return "--columns" in out
+
+
+def charts_drawn_by(binary, charts, feed, mode, passes):
+    """Who drew the charts, from the pane's `cctop: charts pass` trace (#77).
+    A `cctop` that draws: no wasm call where the pane shows cells or runs on
+    the engine (a polled picture is still the wasm's). An older one: the wasm
+    drew, so the fallback is alive. No pass at all proves nothing."""
+    if not passes:
+        return ["no `cctop: charts pass` line in the debug log: nothing says who drew the charts"]
+    wasm = sum(p[0] for p in passes)
+    if not draws_charts(binary):
+        return [] if wasm > 0 else [f"an older cctop, yet the wasm drew nothing in {len(passes)} passes: the fallback is dead"]
+    strict = feed == "engine" or charts == "cells" or (charts == "auto" and mode == "cells")
+    if strict and wasm > 0:
+        seen = " ".join(f"{w}/{n}/{q}" for w, n, q, _ in passes)
+        return [f"the wasm drew {wasm} charts in {len(passes)} passes (feed {feed}, charts {charts}, mode {mode}; wasm/native/query per pass: {seen}); cctop should have"]
+    return []
 
 
 def answers_of(folder):
