@@ -2108,7 +2108,14 @@ mod tests {
 
     #[test]
     fn an_idle_ended_session_writes_nothing() {
+        use std::{cell::Cell, rc::Rc};
         let mut a = attached("fixtures/session-a.jsonl", false);
+        // A collector that says it may have changed something on every
+        // collect: the dashboard is drawn again each time, and those frames
+        // write nothing (fresh review of #75, 6).
+        let runs = Rc::new(Cell::new(0));
+        a.tick_hooks
+            .push(counting(&runs, &Rc::new(Cell::new(true))));
         let mut term = loop_term();
         run_loop(
             &mut a,
@@ -2118,6 +2125,7 @@ mod tests {
         .unwrap();
         let w = term.backend().writer();
         assert!(w.bytes.len() > 1_000);
+        assert!(runs.get() >= 5, "{} collects drew again", runs.get());
         assert_eq!(w.at.len(), 1, "only the first frame was sent");
     }
 
