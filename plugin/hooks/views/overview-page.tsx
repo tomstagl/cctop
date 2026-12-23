@@ -484,7 +484,8 @@ function limitsRow(d: Draw): RenderElement {
   const work = rightAt(d.l.inner, workParts(d));
   const long = limitsParts(d, d.p.limits);
   const said = partsWidth(long) + 2 <= work[0] ? long : limitsParts(d, d.p.limitsShort);
-  return row(d, partsWidth(said) + 2 <= work[0] ? [[0, said], work] : [[0, said]]);
+  // The way to `5` stays; the words before it are cut.
+  return row(d, [[0, place(Math.max(0, work[0] - 2), [[0, said]])], work]);
 }
 
 function axisChart(d: Draw, id: string): RenderElement {

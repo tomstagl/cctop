@@ -364,11 +364,8 @@ impl<'t> Draw<'t> {
         } else {
             self.limits(&self.p.limits_short)
         };
-        if width_of(&limits) + 2 <= work.0 {
-            self.line(vec![(0, limits), work])
-        } else {
-            self.line(vec![(0, limits)])
-        }
+        // The way to `5` stays; the words before it are cut.
+        self.line(vec![(0, clipped(limits, work.0.saturating_sub(2))), work])
     }
 
     fn narrow<'a>(&self) -> Vec<Line<'a>> {
@@ -819,6 +816,24 @@ mod tests {
                 let watch = said[0].content.starts_with("Watch ");
                 assert_eq!(watch, five > 80.0, "{w}: {}", said[0].content);
                 assert_eq!(said[0].style, style, "{five} at {w}");
+            }
+        }
+    }
+
+    /// The way to `5` is on every page, however long the limits' words.
+    #[test]
+    fn work_keeps_its_place_beside_the_limits() {
+        let mut s = session(&[30_000]);
+        for five in [None, Some(100.0)] {
+            s.limits = five.map(|p| crate::ui::state::Limits {
+                five_hour_pct: p,
+                seven_day_pct: 100.0,
+                ..Default::default()
+            });
+            for w in 24..=130 {
+                let lines = text(&rows_of(&s, w));
+                assert!(lines.contains("5: Work"), "{five:?} at {w}:\n{lines}");
+                assert!(lines.contains("2: Limits"), "{five:?} at {w}");
             }
         }
     }
