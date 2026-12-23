@@ -208,10 +208,11 @@ pub fn lane(l: &Lane, p: &CoachPage, columns: u16, width: usize) -> Vec<(String,
         .iter()
         .filter_map(|m| Some((mark_at(p, columns, m.x).filter(|at| *at < width)?, m)))
         .collect();
-    let last = marks.last().map(|m| m.0);
-    // A mark that would touch the last one leaves it alone.
-    marks.retain(|m| Some(m.0) == last || Some(m.0 + 2) <= last);
-    marks.dedup_by_key(|m| m.0);
+    // The words are about the last mark: one that would touch it goes.
+    let newest = marks.pop();
+    let last = newest.map(|m| m.0);
+    marks.retain(|m| Some(m.0 + 2) <= last);
+    marks.extend(newest);
     let right = last.map_or(NAME, |at| at + 2);
     let left = last.map_or(0, |at| at - 1);
     let fits = |s: &str| {
@@ -906,6 +907,22 @@ mod tests {
                 assert!(found >= 1 && at <= width, "{w}: {at} of {width}: {runs:?}");
             }
         }
+    }
+
+    /// Under the name there is room for one mark: the one the words are about.
+    #[test]
+    fn of_two_marks_in_one_cell_the_newest_stays() {
+        let s = session(14, 412_000, |s, t| {
+            let out = ["1 passed, 2 failed", "3 passed, 0 failed"].get(t - 1);
+            if let Some(out) = out {
+                witness::bash(s, &format!("c{t}"), &at(t, 10), "cargo test", out, "");
+            }
+        });
+        let p = page_of(&s, 62);
+        assert_eq!(p.tests.marks.len(), 2);
+        let said = lane(&p.tests, &p, 62, 58);
+        let said: String = said.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(said, "Tests ✓ 24m ago");
     }
 
     #[test]
