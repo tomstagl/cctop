@@ -193,6 +193,8 @@ export type Model = {
   coachLight: 'context' | 'cache' | 'limits' | 'rework' | 'none' | null;
   /** The coach view: the "Up next" row open in place (its rule id); null = closed. */
   coachNext: string | null;
+  /** What the Coach view shows: its page (#88), or all that is behind `Why?`. */
+  coachBody: 'page' | 'why';
   /** The text the coach last put in the prompt box (`$.prompt.fill` said it took): the card's "nothing has been sent" line. Cleared by the next turn. */
   coachFilled: string | null;
   /** `id:fired_at_ms` of the nudge last toasted, and the turn it was toasted in (one toast per turn). */
@@ -276,6 +278,7 @@ export type Action =
   // An "Up next" row pressed: opens it, or closes it when it is the open one.
   | { type: 'coach.next'; id: string }
   | { type: 'coach.filled'; text: string | null }
+  | { type: 'coach.body'; body: 'page' | 'why' }
   | { type: 'coach.toasted'; key: string; turn: number }
   | { type: 'act.open'; id: string | null }
   | { type: 'act.close' }
@@ -368,6 +371,7 @@ export function initialModel(): Model {
     contextHistory: [],
     coachLight: null,
     coachNext: null,
+    coachBody: 'page',
     coachFilled: null,
     coachToasted: null,
     coachToastTurn: null,
@@ -515,6 +519,7 @@ export function reduce(model: Model, action: Action): Model {
         coachToasted: null,
         coachToastTurn: null,
         coachNext: null,
+        coachBody: 'page',
         coachFilled: null,
         actSel: null,
         actNote: null,
@@ -567,6 +572,8 @@ export function reduce(model: Model, action: Action): Model {
       return model.coachLight === action.light ? model : { ...model, coachLight: action.light };
     case 'coach.next':
       return { ...model, coachNext: model.coachNext === action.id ? null : action.id };
+    case 'coach.body':
+      return model.coachBody === action.body ? model : { ...model, coachBody: action.body };
     case 'coach.filled':
       return model.coachFilled === action.text ? model : { ...model, coachFilled: action.text };
     case 'act.open':
@@ -646,6 +653,7 @@ export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
   contextHistory: 'drawn',
   coachLight: 'drawn',
   coachNext: 'drawn',
+  coachBody: 'drawn',
   coachFilled: 'drawn',
   coachToasted: 'books',
   coachToastTurn: 'books',
@@ -717,6 +725,17 @@ export function outcomeText(model: Model, viewLabel?: string): string {
 export function overviewShown(model: Model): boolean {
   // The Overview view is the charts (POC 7): whatever body Console last had open.
   return model.open && model.view === 'overview' && model.placement === 'dock';
+}
+
+/**
+ * Whose charts the pane shows: the Overview's, the Coach page's (#88; only a
+ * `cctop` that sends a page has one), or nobody's.
+ */
+export function screenOf(model: Model): 'overview' | 'coach' | null {
+  if (overviewShown(model)) return 'overview';
+  const page = (model.query.coach as { page?: unknown } | null | undefined)?.page;
+  const isShown = model.open && model.view === 'coach' && model.placement === 'dock' && model.coachBody === 'page';
+  return isShown && typeof page === 'object' && page !== null ? 'coach' : null;
 }
 
 /** The detail the Overview has open, or null: the page, or a body without charts. */

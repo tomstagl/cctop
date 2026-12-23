@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { CommandRunResult, ProcessRunResult, RenderElement, RenderNode } from 'claude-code';
 import { fakeElements, fakeEngine, fakeOn, paneRender } from './harness';
 import { body, renderToText } from './render';
-import { fixture } from './fixture';
+import { fixture, older } from './fixture';
 import { initialModel, reduce, type Action, type Model } from '../../plugin/hooks/model';
 import { register } from '../../plugin/hooks/pane';
 import {
@@ -53,15 +53,15 @@ function recorder(): { actions: CoachActions; calls: Call[] } {
     light: (id) => calls.push(['light', id]),
     next: (id) => calls.push(['next', id]),
     act: (id) => calls.push(['act', id]),
+    body: (b) => calls.push(['body', b]),
   };
   return { actions, calls };
 }
 const noActions = recorder().actions;
 
 type Raw = Record<string, unknown> & { nudge: Record<string, unknown> | null; next: Record<string, unknown> | null };
-function moment(name: (typeof MOMENTS)[number]): Raw {
-  return JSON.parse(readFileSync(join(repo, 'tests', 'pane', 'fixtures', `coach-${name}.json`), 'utf8')) as Raw;
-}
+/** As a `cctop` before the page (#88) answers it: the cards, which are behind the page's `Why?` too (coach-page.test.ts). */
+const moment = (name: (typeof MOMENTS)[number]): Raw => older<Raw>(`coach-${name}`);
 
 /** A moment with its nudge replaced by `nudge` (over the waiting moment's A41). */
 function withNudge(nudge: Record<string, unknown>, name: (typeof MOMENTS)[number] = 'waiting'): Raw {
@@ -736,7 +736,7 @@ test('a fire held back in one turn is not toasted at the next turn while the pan
 
 test('the context light shows a default threshold as an estimate, as the TUI does (#95)', () => {
   // Fixture R at 2.1.353: ≈367k on a current 1M model (tests/pane/fixtures/coach-r353.json).
-  const raw = fixture<Raw>('coach-r353');
+  const raw = older<Raw>('coach-r353');
   const text = flat(draw(build(raw, { coachLight: 'context' }), 72).rows);
   assert.ok(text.includes('threshold ≈367k · ≈219k left'), text);
   assert.ok(!text.includes('967k'), text);

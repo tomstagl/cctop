@@ -21,7 +21,7 @@
 import type { EngineInterface, Timer } from 'claude-code';
 import { chartsDecision, chartsMarker, type ChartsMode } from './charts';
 import { createEngineLink, drawsCharts, LEASE_TEXT, pollText, wantText, type Children, type DownWhy, type EngineLink, type EngineMessage, type Want } from './engine';
-import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, detailOf, isSupported, overviewShown, reduce, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
+import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, detailOf, isSupported, overviewShown, reduce, screenOf, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
 import { maxTurnsFor } from './views/overview-charts';
 
 export type PollerEngine = {
@@ -225,18 +225,24 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
  * width (none before the first render: the binary's default), and, from a
  * binary that lists `--columns` and `--palette`, comes with its charts drawn
  * at that width in the theme's palette: the page's, or those of the detail
- * that is open (#79: only a binary that sent a page can have one open).
+ * that is open (#79: only a binary that sent a page can have one open). The
+ * coach comes that way while its page shows (#88), and then the overview is not asked.
  */
 export function verbArgs(verb: QueryVerb, model: Model): string[] {
+  if (verb === 'coach' && screenOf(model) === 'coach' && model.isColumnsSupported && isDrawable(model.bodyColumns)) {
+    return ['--columns', String(model.bodyColumns), '--palette', model.palette, '--body', 'coach'];
+  }
   if (verb !== 'overview' || model.bodyColumns === null) return [];
   const turns = ['--max-turns', String(maxTurnsFor(model.bodyColumns))];
-  // The binary takes 1 to 1024 columns; any other body is drawn by the wasm.
-  if (!model.isColumnsSupported || model.bodyColumns < 1 || model.bodyColumns > 1024) return turns;
+  if (!model.isColumnsSupported || !isDrawable(model.bodyColumns)) return turns;
   const detail = detailOf(model);
   return [...turns, '--columns', String(model.bodyColumns), '--palette', model.palette, ...(detail === null ? [] : ['--body', detail])];
 }
 
-/** The picture-or-cells mode the overview's charts are drawn in now (cells before the decision). */
+/** The binary takes 1 to 1024 columns; any other body is drawn by the wasm. */
+const isDrawable = (columns: number | null): columns is number => columns !== null && columns >= 1 && columns <= 1024;
+
+/** The picture-or-cells mode the charts are drawn in now (cells before the decision). */
 function chartsModeOf(model: Model): ChartsMode {
   return model.charts === null ? 'cells' : chartsDecision(model.charts).mode;
 }
@@ -562,8 +568,9 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     const model = getModel();
     // An engine that draws gets the width its charts are drawn at, and the cell for pictures (#77).
     const verbs = wantedVerbs(model);
-    // Only the overview has charts: another view asks for no drawing (a width change there computes nothing).
-    const draws = model.engineDraws && verbs.includes('overview') && model.bodyColumns !== null && model.bodyColumns >= 1 && model.bodyColumns <= 1024;
+    // Only the Overview and the Coach page have charts: another view asks for no drawing (a width change there computes nothing).
+    const screen = screenOf(model);
+    const draws = model.engineDraws && screen !== null && verbs.includes(screen) && isDrawable(model.bodyColumns);
     return {
       verbs,
       maxTurns: model.bodyColumns === null ? null : maxTurnsFor(model.bodyColumns),
@@ -573,7 +580,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       cell: draws && chartsModeOf(model) === 'image' ? model.cellPx : null,
       frames: 0,
       palette: model.palette,
-      body: draws ? detailOf(model) : null,
+      body: !draws ? null : screen === 'coach' ? 'coach' : detailOf(model),
     };
   };
   // Sends the want when it changed; whether it did.

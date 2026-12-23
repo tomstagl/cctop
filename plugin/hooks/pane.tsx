@@ -15,8 +15,8 @@ import {
   outcomeText,
   DETAILS,
   detailOf,
-  overviewShown,
   reduce,
+  screenOf,
   seatOf,
   turnRunning,
   unsupportedVerbs,
@@ -33,7 +33,7 @@ import {
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
 import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, paletteOf, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Palette, type Picture } from './charts';
-import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
+import { createPoller, verbArgs, writeMarker, type Poller, type PollerEngine } from './poller';
 import type { Children } from './engine';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
@@ -44,6 +44,7 @@ import { renderView } from './views/index';
 import { barFacts, type OverviewActions } from './views/overview';
 import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
 import { pageJobs, pageOf, pageTurns } from './views/overview-page';
+import { coachJobs, coachPageOf } from './views/coach-page';
 
 // Re-exported so the checked-in `$` contract's own version (US-009) has one
 // source (`model.ts`, already imported by both this file and the views) and
@@ -51,6 +52,9 @@ import { pageJobs, pageOf, pageTurns } from './views/overview-page';
 export { TESTED_WITH };
 
 const PANE_ID = 'cctop';
+// The rows of a docked pane's screen that are not its body (Claude Code
+// 2.1.354): its `✕` above, the prompt with its rules and hints below.
+const ROWS_AROUND = 6;
 // Painted under the pane's body: nothing, so the session's own background
 // shows through instead of the surface's grey.
 const PANE_BACKGROUND = 'transparent';
@@ -143,8 +147,9 @@ let probeTimer: Timer | null = null;
 // A new width waiting to hold for RESIZE_SETTLE_MS: while it is armed no
 // refresh runs, and every trigger folds into the one after it.
 let resizeTimer: Timer | null = null;
-// The overview's object is read again with the next refresh: its charts came
-// into view, or the turns that fit the width changed.
+// The object behind the charts on screen (the overview's or the coach's) is
+// read again with the next refresh: they came into view, or the turns that fit
+// the width changed.
 let chartsQuery = false;
 // Probe blits sent this session that came back saying nothing of the terminal.
 let probeTries = 0;
@@ -345,7 +350,7 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   // sizes, and its object again when the turns that fit changed. The first
   // width draws at once; a later one once it has held (#74), so a drag
   // through many widths draws once. Meanwhile the site clips what is drawn.
-  if (overviewShown(model) && model.bodyColumns !== before.bodyColumns) {
+  if (screenOf(model) !== null && model.bodyColumns !== before.bodyColumns) {
     // The read, like the pictures, a timer away: nothing is spawned from the render hook.
     // A binary that draws the charts at the pane's width (#77) draws its cells again for this one
     // (polled pictures are the wasm's: no process for them). An engine that draws is told the width
@@ -427,7 +432,7 @@ function replaceModel($: EngineInterface, next: Model): void {
   if (model.query.coach !== before.query.coach || (model.open && model.turn.number !== before.turn.number)) coachChanged($);
   if (model.query.coach !== before.query.coach || model.query.summary !== before.query.summary) placeNotes($, model.query.coach !== before.query.coach, model.query.summary !== before.query.summary);
   if (model.queryAt !== before.queryAt) checkFilled($);
-  overviewChanged($, before);
+  chartsChanged($, before);
   if (model.sessionId !== before.sessionId) {
     agentsAsked.clear();
     placedRows.clear();
@@ -503,20 +508,21 @@ function modeOf(m: Model): ChartsMode {
   return m.charts === null ? 'cells' : chartsDecision(m.charts).mode;
 }
 
-// What changed for the overview's charts: body 1 just came into view (its
-// verb is read at once, not at the next tick), or its object or what the
+// What changed for the charts on screen, the overview's or the coach's (#88):
+// they just came into view (their verb is read at once, not at the next tick), or their object or what the
 // pane knows of picture-or-cells, or the palette, moved while it is shown (the pictures are
 // drawn again, off the render hook; a new width is noteRender's).
-function overviewChanged($: EngineInterface, before: Model): void {
-  if (!overviewShown(model)) return;
-  const opened = !overviewShown(before);
+function chartsChanged($: EngineInterface, before: Model): void {
+  const screen = screenOf(model);
+  if (screen === null) return;
+  const opened = screenOf(before) !== screen;
   const recoloured = model.palette !== before.palette;
   // Polled, the overview's cells come drawn in the palette: read again for another one.
   // So do those of another body (#79), which an engine draws once the want names it.
-  const turned = model.body !== before.body;
+  const turned = screen === 'overview' && model.body !== before.body;
   if (opened || recoloured || turned) chartsQuery = true;
   // The engine's pictures (#77) are a change too, as is the engine starting or stopping to draw.
-  if (opened || recoloured || turned || model.query.overview !== before.query.overview || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws) scheduleCharts($);
+  if (opened || recoloured || turned || model.query[screen] !== before.query[screen] || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws) scheduleCharts($);
 }
 
 // (Re)arms the resize settle: the refresh waits until the width has held
@@ -533,7 +539,7 @@ function settleResize($: EngineInterface): void {
 
 // One refresh of the overview's pictures, a timer away: never inside a hook
 // (the render hook among them), and the triggers of one moment fold into it.
-// When asked, the overview's verb is read first, on its own. Held while a
+// When asked, the verb behind the charts is read first, on its own. Held while a
 // resize settles: the settle runs it.
 function scheduleCharts($: EngineInterface): void {
   if (chartsTimer !== null || resizeTimer !== null) return;
@@ -544,7 +550,8 @@ function scheduleCharts($: EngineInterface): void {
     const draw = () => void refreshCharts($).catch((err: unknown) => $.ui.log(`cctop: charts failed: ${String(err)}`));
     // The pictures wait for the read: drawn before it, a new set of turns
     // would be a second pass. An answer that changed nothing draws here too.
-    if (ask && poller) void poller.queryNow('overview').finally(draw);
+    const screen = screenOf(model);
+    if (ask && poller && screen !== null) void poller.queryNow(screen).finally(draw);
     else draw();
   });
 }
@@ -564,7 +571,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
   }
   chartsBusy = true;
   try {
-    if (!overviewShown(model)) return;
+    if (screenOf(model) === null) return;
     // The cell's pixels first: every picture of this pass is drawn at them.
     const cell = await readCellPixels($);
     // A resize began while the pixels were read: the settle draws, once.
@@ -574,14 +581,17 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       // An engine that draws pictures is told the cell (the want carries it).
       poller?.reschedule();
     }
+    const screen = screenOf(model);
+    const coach = screen === 'coach' ? coachPageOf(model.query.coach) : null;
     const o = overviewOf(model.query.overview);
     const page = pageOf(model.query.overview);
     const detail = detailOf(model);
     const columns = model.bodyColumns;
     const palette = model.palette;
-    if (!overviewShown(model) || o === null || columns === null) return;
+    if (screen === null || columns === null || (screen === 'coach' ? coach === null : o === null)) return;
     // The dashboard's bodies have no charts; the page's stay for the way back.
-    if (page !== null && detail === null && (model.body === 'limits' || model.body === 'work')) return;
+    if (coach === null && page !== null && detail === null && (model.body === 'limits' || model.body === 'work')) return;
+    const body = coach === null ? detail : 'coach';
     // An engine that draws (#77) draws every chart: the pane waits for its
     // pictures at this width, cell, palette and body rather than call the wasm, and keeps
     // what is on screen meanwhile.
@@ -589,7 +599,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     if (engineDrawing) {
       const want = modeOf(model) === 'image' ? cell : null;
       const f = model.drawnFor;
-      if (f === null || f.columns !== columns || f.palette !== palette || f.body !== detail || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) {
+      if (f === null || f.columns !== columns || f.palette !== palette || f.body !== body || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) {
         // The engine drew for another mode or palette (charts.info, a probe or the theme moved it): the want says so now, not at the engine's next line.
         poller?.reschedule();
         return;
@@ -597,7 +607,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     }
     const drawn = engineDrawing ? new Map(Object.entries(model.drawn)) : undefined;
     // A `cctop` without a page (before 0.12.0) keeps the overview it has, whole.
-    const jobs = page === null ? pictureJobs(o, columns, drawn) : detail === null ? pageJobs(page, columns, drawn) : pictureJobs(o, columns, drawn, DETAILS[detail]);
+    const jobs = coach !== null ? coachJobs(coach, columns, drawn) : o === null ? [] : page === null ? pictureJobs(o, columns, drawn) : detail === null ? pageJobs(page, columns, drawn) : pictureJobs(o, columns, drawn, DETAILS[detail]);
     const plan = imagePlan(jobs, modeOf(model), cell);
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
@@ -725,7 +735,7 @@ function picturesForRender(): Pictures {
 // 1-cell probe Image is drawn at the bottom of the docked pane while the
 // overview shows pictures, until the answer is in or PROBE_TRIES ran out.
 function probeShown(): boolean {
-  return model.charts !== null && needsProbe(model.charts) && probeTries < PROBE_TRIES && overviewShown(model);
+  return model.charts !== null && needsProbe(model.charts) && probeTries < PROBE_TRIES && screenOf(model) !== null;
 }
 
 // After a render that drew the probe's Image: the probe blit (§5.3) of the
@@ -1121,6 +1131,7 @@ function coachActions($: EngineInterface): CoachActions {
     },
     light: (light: LightId | 'none') => apply($, { type: 'coach.light', light }),
     next: (id) => apply($, { type: 'coach.next', id }),
+    body: (body) => apply($, { type: 'coach.body', body }),
     act: (id) => openAct($, id),
   };
 }
@@ -1329,7 +1340,7 @@ function snoozeRule($: EngineInterface, rule: string, flag: '--snooze' | '--snoo
   const id = model.sessionId;
   if (id === null) return;
   $.process
-    .run(['cctop', 'query', 'coach', flag, rule, '--session', id, '--surface', 'pane'], { timeoutMs: 5000 })
+    .run(['cctop', 'query', 'coach', flag, rule, '--session', id, '--surface', 'pane', ...verbArgs('coach', model)], { timeoutMs: 5000 })
     .then((result) => {
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}`);
       // The session rotated (`/clear`) while the binary ran: the answer is
@@ -1702,12 +1713,13 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     ...model,
     open: true,
     view: view ?? model.view,
-    // Opened, or asked for by name, the Overview is its page, never a body.
+    // Opened, or asked for by name, the Overview and the Coach are their page, never what is behind it.
     ...(!opened || view === 'overview' ? { body: 'overview' } : {}),
+    ...(!opened || view === 'coach' ? { coachBody: 'page' as const } : {}),
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
   };
-  overviewChanged($, before);
+  chartsChanged($, before);
   persistPane($);
   if (model.view === 'agents') void readAgents($);
   if (!opened) {
@@ -1757,11 +1769,11 @@ async function closePane($: EngineInterface): Promise<void> {
 }
 
 // A view-bar press: the view changes, the choice is remembered, the pane
-// redraws. The Overview opens on its page, also from one of its bodies.
+// redraws. The Overview and the Coach open on their page, also from what is behind it.
 function selectView($: EngineInterface, view: View): void {
   const before = model;
-  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}) };
-  overviewChanged($, before);
+  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}) };
+  chartsChanged($, before);
   if (view === 'agents') void readAgents($);
   persistPane($);
   invalidateNow($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
@@ -1787,10 +1799,13 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   // Raster and Image are the terminal's: elsewhere body 1 draws blank boxes.
   const charts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender() } : undefined;
   probeMounted = charts !== undefined && probeShown();
+  const bar = viewBar($, el, columns);
+  const screenRows = e.viewport?.rows;
+  const height = screenRows === undefined ? undefined : screenRows - ROWS_AROUND - bar.rows;
   return (
     <Box flexDirection="column">
-      {viewBar($, el, columns)}
-      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), ...(charts ? { charts } : {}) })}
+      {bar.el}
+      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
       {model.binary === 'missing' && <Text wrap="truncate">{INSTALL_HINT}</Text>}
       {model.stale && <Text wrap="truncate">cctop query stale</Text>}
       {failedVerbs(model).map(({ verb, error }) => (
@@ -1830,7 +1845,7 @@ function viewBar(
   $: EngineInterface,
   el: Pick<ElementTable<'terminal'>, 'Box' | 'Text' | 'Button'>,
   columns: number,
-): RenderElement {
+): { el: RenderElement; rows: number } {
   const { Box, Text, Button } = el;
   const lines: RenderElement[][] = [
     [
@@ -1896,7 +1911,7 @@ function viewBar(
       </Text>,
     );
   }
-  return (
+  const bar = (
     <Box flexDirection="column">
       {lines.map((line, i) => (
         <Box key={`view-bar-${i}`} flexDirection="row">
@@ -1905,6 +1920,7 @@ function viewBar(
       ))}
     </Box>
   );
+  return { el: bar, rows: lines.length };
 }
 // The label before the first tab: whose bar this is.
 const BAR_LEAD = 'cctop';

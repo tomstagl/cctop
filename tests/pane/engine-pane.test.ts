@@ -13,6 +13,7 @@ import { chartsRenderer, probeCharts, register } from '../../plugin/hooks/pane';
 import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
 import { DETAILS } from '../../plugin/hooks/model';
 import { maxTurnsFor, overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
+import { coachJobs, coachPageOf } from '../../plugin/hooks/views/coach-page';
 import { pageJobs, pageOf } from '../../plugin/hooks/views/overview-page';
 import { LEASE_TEXT, pollText, serveArgv } from '../../plugin/hooks/engine';
 
@@ -223,6 +224,9 @@ test('a snooze asks the engine for the coach afresh', async () => {
   await b.command('coach');
   await settle();
   await b.render();
+  b.$.ui.press('coach-page-w');
+  await settle();
+  await b.render();
   b.$.ui.press('coach-next-A23-0');
   await settle();
   await b.render();
@@ -402,6 +406,78 @@ test('engine cells: the pane mounts the engine\'s cells and calls no wasm', asyn
   assert.equal(rasters.length, 4);
   for (const r of rasters) assert.equal(r.props?.cells, drawn.get(r.props?.key as string)?.cells, String(r.props?.key));
   assert.deepEqual(b.$.process.calls.filter((a) => a[2] === 'overview'), [], 'no query process for the overview');
+});
+
+/** The Coach page the TUI's snapshot of 105 columns is drawn from, in a coach answer, and its charts as the engine draws them. */
+async function coach105(): Promise<{ answer: Record<string, unknown>; pictures: Record<string, Drawn> }> {
+  const answer = { ...fixture<Record<string, unknown>>('coach'), page: fixture<Record<string, unknown>>('coach-page-rows').coach_page_fresh_105 };
+  const r = await local();
+  const jobs = coachJobs(coachPageOf(answer)!, BODY);
+  return { answer, pictures: Object.fromEntries(jobs.map((j) => [j.key, { key: j.key, cols: j.cols, rows: j.rows, palette: 'dark' as const, cells: r.cells(j.spec, j.cols, j.rows)! }])) };
+}
+const coachRasters = (b: ReturnType<typeof chartsBoot>, tree: unknown) => {
+  const out: unknown[] = [];
+  const walk = (n: unknown): void => {
+    if (n === null || typeof n !== 'object') return;
+    if (Array.isArray(n)) return n.forEach(walk);
+    const node = n as { type?: unknown; props?: Record<string, unknown>; children?: unknown };
+    if (node.type === 'Raster' && String(node.props?.key).startsWith('coach-')) out.push(node.props?.cells);
+    walk(node.children);
+  };
+  walk(tree);
+  return out;
+};
+
+test('the coach asks for its own charts, and the Overview for its own again', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare, drawn } = cols105();
+  const { answer, pictures } = await coach105();
+  const answers = { ...b.answers(bare), coach: answer };
+  b.round(answers, { pictures: Object.fromEntries(drawn), drawnFor: { columns: BODY, cell: null, palette: 'dark', body: null } });
+  await b.advance(1);
+  assert.equal(b.wants().at(-1)?.body, null);
+  const go = async (view: string) => {
+    await b.dispatch('command.run', { command: 'cctop-pane', args: view, origin: 'person' });
+    for (let i = 0; i < 4; i++) await settle();
+    await b.render();
+    await b.advance(300);
+  };
+  await go('coach');
+  const want = b.wants().at(-1);
+  assert.deepEqual([want?.columns, want?.body, (want?.verbs as string[]).includes('overview')], [BODY, 'coach', false]);
+  // Before the engine drew them: empty boxes, and no wasm call.
+  assert.deepEqual(coachRasters(b, await b.render()), []);
+  b.round({ coach: answer }, { pictures, drawnFor: { columns: BODY, cell: null, palette: 'dark', body: 'coach' } });
+  await b.advance(1);
+  await b.advance(300);
+  assert.deepEqual(coachRasters(b, await b.render()), [pictures['coach-cost']!.cells, pictures['coach-after']!.cells]);
+  assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
+  // An age that moved: the page is drawn again, no picture is sent.
+  const blits = b.$.ui.blits?.length ?? 0;
+  const page = answer.page as { tests: { text: string } };
+  b.round({ coach: { ...answer, page: { ...page, tests: { ...page.tests, text: '5m ago, 3 edits since' } } } }, { pictures: {}, drawnFor: { columns: BODY, cell: null, palette: 'dark', body: 'coach' } });
+  await b.advance(300);
+  assert.ok(renderToText(await b.render(), BODY).some((l) => l.includes('5m ago, 3 edits since')));
+  assert.equal(b.$.ui.blits?.length ?? 0, blits);
+  // Behind `Why?` there are no charts to draw.
+  b.$.ui.press('coach-page-w');
+  await settle();
+  await b.render();
+  await b.advance(5000);
+  assert.equal(b.wants().at(-1)?.columns, null);
+  // A snooze from the page asks for the page of this width.
+  await go('coach');
+  assert.equal(b.wants().at(-1)?.body, 'coach', 'asked for by name, the coach is its page');
+  await b.render();
+  b.$.ui.press('coach-page-s');
+  await settle();
+  const argv = b.$.process.calls.find((c) => c.includes('--snooze'));
+  assert.deepEqual(argv?.slice(-6), ['--columns', String(BODY), '--palette', 'dark', '--body', 'coach']);
+  await go('overview');
+  assert.deepEqual([b.wants().at(-1)?.body, (b.wants().at(-1)?.verbs as string[]).includes('overview')], [null, true]);
 });
 
 /** The engine's pictures at 16 × 32 px a cell: PNGs for the planned boxes, cells for the rest, drawn by the test's own renderer. */

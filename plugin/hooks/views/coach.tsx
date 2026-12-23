@@ -1,5 +1,6 @@
-// The Coach view (mod-pane POC 1, spec §5.2): `cctop query coach` drawn as
-// three frames and a footer.
+// The Coach view: the page of coach-page.tsx (#88), and behind its `Why?`, or
+// from a `cctop` that sends no page, `cctop query coach` drawn as three frames
+// and a footer (mod-pane POC 1, spec §5.2).
 //
 // - The NOW card: the state line and the nudge in full — its class, plain
 //   name, age and dim rule id, the headline, the body and the evidence
@@ -20,9 +21,12 @@
 // the person takes.
 import type { ElementTable, RenderElement } from 'claude-code';
 import { failedBeforeAnswer, type Model } from '../model';
+import { backRow } from './band';
+import { coachPageOf, renderCoachPage, type TipButton } from './coach-page';
 import { ageAgo, agesOf, at, formatTokensTui, shownClock, stringAt } from './format';
 import { ACCENT, BUTTON_GAP, CRIT, OK, WARN, buttonWidth, clip, dim, lineWidth, pad, seg, textRow, width, type FrameButton, type Line, type Seg } from './frame';
-import { NEEDS_BINARY, dashboardOf, type ViewElements } from './overview';
+import { NEEDS_BINARY, dashboardOf, type OverviewCharts, type ViewElements } from './overview';
+import type { ChartElements } from './overview-charts';
 import { bodyWidth, line, panel, wrapWords, type FrameRow } from './table';
 
 /** Body columns below which a light's row keeps only its first two figures. */
@@ -314,6 +318,8 @@ export type CoachActions = {
   agents(): void;
   /** Open a light in place, or close them all (`none`). */
   light(id: LightId | 'none'): void;
+  /** The page, or what is behind its `Why?`. */
+  body(body: 'page' | 'why'): void;
   /** Open an "Up next" row in place, or close it when it is the open one. */
   next(id: string): void;
   /** Open the act dialog on this nudge (`a`, or a press on the nudge); the first item when none is named. */
@@ -697,16 +703,41 @@ function lightsFrame(c: Coach, model: Model, columns: number, actions: CoachActi
   return panel({ title: 'Session', summary: 'click a row for the detail' }, rows, columns, el);
 }
 
-export function renderCoach(model: Model, el: CoachElements, columns: number, actions: CoachActions, now: number): RenderElement {
+/** What a tip's button does, on its page and in the Overview's band. */
+export function pressTip(b: TipButton, actions: Pick<CoachActions, 'fill' | 'copy' | 'agents'>): void {
+  if (b.kind === 'fill') actions.fill(b.text);
+  else if (b.kind === 'agents') actions.agents();
+  else actions.copy(b.text, b.kind === 'copy_rule' ? 'allow_rule' : 'setting');
+}
+
+/** `charts`: the pictures and the elements they are drawn with, on a terminal; `height`: the rows the view has, where the pane knows. */
+export type CoachRoom = { charts?: OverviewCharts; height?: number };
+
+export function renderCoach(model: Model, el: CoachElements, columns: number, actions: CoachActions, now: number, room: CoachRoom = {}): RenderElement {
   const { Box } = el;
   const c = coachOf(model.query.coach);
   const p = { title: 'coach', summary: c === null ? undefined : `${c.model.replace(/^claude-/, '')} · turn ${c.turn}` };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY, { key: 'advice_saving' })], columns, el);
   if (c === null) return panel(p, [line(failedBeforeAnswer(model, 'coach') ?? 'waiting for cctop query coach…', { key: 'advice_saving' })], columns, el);
+  const page = coachPageOf(model.query.coach);
+  if (page !== null && model.coachBody === 'page') {
+    // Without the terminal's table the pictures are blank boxes, as in the Overview.
+    const bare = { ...el, Raster: el.Box, Image: el.Box } as unknown as ChartElements;
+    return renderCoachPage(page, columns, {
+      el: room.charts?.el ?? bare,
+      ...(room.charts ? { pictures: room.charts.pictures } : {}),
+      ...(room.height === undefined ? {} : { height: room.height }),
+      palette: model.palette,
+      filled: model.coachFilled,
+      actions: { press: (b) => pressTip(b, actions), fill: actions.fill, snooze: actions.snooze, why: () => actions.body('why') },
+    });
+  }
+  const back = page === null ? null : backRow('coach', 'coach', columns, el, 'rule_coach', { Button: el.Button, id: 'coach-back', onPress: () => actions.body('page') });
   const counter: Counter = { n: 1, hotkeys: true, said: { filled: false } };
   const footer = c.footer === '' ? [] : wrapWords(c.footer, columns).map((t) => textRow([dim(t)], el));
   return (
     <Box flexDirection="column">
+      {back}
       {nowCard(c, model, columns, now, actions, counter, el)}
       {upNext(c, model, columns, actions, counter.said, el)}
       {lightsFrame(c, model, columns, actions, el)}

@@ -15,7 +15,9 @@ import { fixture } from './fixture';
 
 export type PinBox = { key: string; cols: number; rows: number; widest: number; cells_only: boolean; sha256: string; sha256_light: string };
 export type PinEntry = { fixture: string; columns: number; body: keyof typeof DETAILS | null; overview: number; boxes: PinBox[]; plan: Record<string, string[]> };
-export type Pin = { overviews: unknown[]; entries: PinEntry[] };
+/** The Coach page's (#88), each with its page. */
+export type CoachEntry = { fixture: string; columns: number; page: unknown; boxes: PinBox[]; plan: Record<string, string[]> };
+export type Pin = { overviews: unknown[]; entries: PinEntry[]; coach: CoachEntry[] };
 
 export const pin = fixture<Pin>('pane-boxes');
 

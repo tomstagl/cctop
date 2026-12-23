@@ -65,6 +65,28 @@ fn long_session(dir: &Path) -> PathBuf {
     path
 }
 
+/// A session whose tip is to start fresh: 14 turns of ten calls, from 50k to
+/// 412k of context (`scripts/coach-session.py` writes the same shape).
+fn fresh_session(dir: &Path) -> PathBuf {
+    let path = dir.join("session-fresh.jsonl");
+    let mut text = String::new();
+    for i in 0..14u64 {
+        let ts = |s: u64| format!("2026-01-01T10:{:02}:{s:02}.000Z", i * 2);
+        let ctx = 50_000 + 362_000 * i * i / 169;
+        let mut lines = vec![
+            json!({"type": "user", "timestamp": ts(0), "promptSource": "typed", "message": {"role": "user", "content": "go"}}),
+        ];
+        lines.extend((0..10).map(|k| json!({"type": "assistant", "timestamp": ts(40 + k), "message": {"id": format!("r{i}-{k}"), "model": "claude-opus-5", "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "usage": {"input_tokens": 5, "cache_creation_input_tokens": 500, "cache_read_input_tokens": ctx - 505, "output_tokens": 10}}})));
+        lines.push(json!({"type": "system", "subtype": "turn_duration", "timestamp": ts(50), "durationMs": 50000}));
+        for l in lines {
+            text.push_str(&l.to_string());
+            text.push('\n');
+        }
+    }
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
 fn sha(text: &str) -> String {
     use std::fmt::Write;
     Sha256::digest(text.as_bytes())
@@ -130,6 +152,7 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
         ("d", root().join("fixtures/session-d.jsonl")),
         ("w", root().join("fixtures/session-w.jsonl")),
         ("long", long_session(home)),
+        ("fresh", fresh_session(home)),
     ];
     let (mut out, mut overviews) = (Vec::new(), Vec::<Value>::new());
     let mut coach = Vec::new();
@@ -144,6 +167,10 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
             .flat_map(|w| screens.clone().map(move |b| (w, b)))
         {
             let screen = Screen::of(body).unwrap();
+            // Only the Coach page has something of its own for it.
+            if name == "fresh" && screen != Screen::Coach {
+                continue;
+            }
             let hashes = |x: &PaneBox, spec: &ChartSpec| {
                 let of = |p| sha(&Raster::of(spec, x.cols, x.rows, p).cells);
                 json!({

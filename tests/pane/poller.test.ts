@@ -217,6 +217,12 @@ test('verbArgs adds --columns beside --max-turns only when the binary lists it',
   assert.deepEqual(verbArgs('overview', columns), ['--max-turns', '16', '--columns', '105', '--palette', 'dark']);
   assert.deepEqual(verbArgs('overview', { ...columns, palette: 'light' }).slice(-2), ['--palette', 'light']);
   for (const verb of QUERY_VERBS.filter((v) => v !== 'overview')) assert.deepEqual(verbArgs(verb, columns), [], verb);
+  // The coach while its page shows (#88), from a binary that sends one; then the overview is not asked.
+  const coach = { ...columns, view: 'coach' as const, open: true, query: { coach: { page: {} } } };
+  assert.deepEqual(verbArgs('coach', coach), ['--columns', '105', '--palette', 'dark', '--body', 'coach']);
+  for (const other of [{ isColumnsSupported: false }, { coachBody: 'why' as const }, { view: 'tools' as const }, { query: { coach: {} } }, { bodyColumns: 0 }]) {
+    assert.deepEqual(verbArgs('coach', { ...coach, ...other }), [], JSON.stringify(other));
+  }
   assert.deepEqual(verbArgs('overview', { ...columns, bodyColumns: null }), []);
   assert.deepEqual(verbArgs('overview', { ...columns, bodyColumns: 0 }), ['--max-turns', '1'], 'no --columns 0: the binary refuses it');
   // A verbs action that does not say keeps what the help said (a cut-off round falls back to single verbs).

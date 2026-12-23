@@ -36,6 +36,7 @@ const actions: CoachActions = {
   light: () => {},
   next: () => {},
   act: () => {},
+  body: () => {},
 };
 const presses = new Map<string, () => void>();
 const el = fakeElements(presses);

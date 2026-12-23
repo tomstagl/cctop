@@ -182,9 +182,25 @@ export function rasterText(p: Props, width: number): string[] {
   return out;
 }
 
-// A child laid out of the flow (`position: "absolute"`) takes no room and
-// draws nothing here: the hover areas and the readouts they reveal.
+// A child laid out of the flow (`position: "absolute"`) takes no room; the
+// hover areas and the readouts they reveal draw nothing here.
 const inFlow = (n: RenderNode): boolean => propsOf(n).position !== 'absolute';
+
+// Any other is painted over its parent's rows from `top` and `left` on.
+function overlay(body: string[], children: RenderNode[], inner: number): string[] {
+  const out = [...body];
+  for (const n of children) {
+    const p = propsOf(n);
+    if (inFlow(n) || p.hover !== undefined || p.display === 'none') continue;
+    const [top, left] = [num(p.top), num(p.left)];
+    const w = Math.min(Math.max(0, inner - left), num(p.width, inner));
+    layout({ ...(n as AnyElement), props: { ...p, position: 'relative' } } as RenderNode, w).forEach((line, i) => {
+      const under = pad(out[top + i] ?? '', left);
+      out[top + i] = under.slice(0, left) + line + under.slice(left + line.length);
+    });
+  }
+  return out;
+}
 
 function layoutBox(el: AnyElement, width: number): string[] {
   const p = el.props ?? {};
@@ -205,6 +221,7 @@ function layoutBox(el: AnyElement, width: number): string[] {
   const children = (el.children ?? []).filter(inFlow);
   const dir = p.flexDirection;
   let body = dir === 'row' || dir === 'row-reverse' ? layoutRow(dir === 'row-reverse' ? [...children].reverse() : children, inner, p) : layoutColumn(dir === 'column-reverse' ? [...children].reverse() : children, inner, p);
+  body = overlay(body, el.children ?? [], inner);
   body = [...blank(padT), ...body, ...blank(padB)];
   if (typeof p.height === 'number') body = fit(body, p.height - 2 * border);
   if (typeof p.minHeight === 'number' && body.length < p.minHeight - 2 * border) body = fit(body, p.minHeight - 2 * border);

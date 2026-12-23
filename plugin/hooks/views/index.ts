@@ -12,7 +12,7 @@ import { renderOverview, type OverviewActions, type OverviewCharts, type ViewEle
 import { renderTools } from './tools';
 
 /** What the pane hands the views that press: the Button element and the closures over `$`. */
-export type ViewActions = { el: CoachElements; coach: CoachActions; overview: OverviewActions; agents: Pick<AgentsActions, 'open' | 'jump'>; charts?: OverviewCharts };
+export type ViewActions = { el: CoachElements; coach: CoachActions; overview: OverviewActions; agents: Pick<AgentsActions, 'open' | 'jump'>; charts?: OverviewCharts; height?: number };
 
 export function renderView(
   model: Model,
@@ -25,7 +25,7 @@ export function renderView(
   if (placement !== 'dock') return renderOverview(model, el, columns, placement, now);
   switch (model.view) {
     case 'coach':
-      return actions === undefined ? renderOverview(model, el, columns, placement, now) : renderCoach(model, actions.el, columns, actions.coach, now);
+      return actions === undefined ? renderOverview(model, el, columns, placement, now) : renderCoach(model, actions.el, columns, actions.coach, now, { ...(actions.charts ? { charts: actions.charts } : {}), ...(actions.height === undefined ? {} : { height: actions.height }) });
     case 'tools':
       return renderTools(model, el, columns, now);
     case 'agents':
