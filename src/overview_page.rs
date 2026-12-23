@@ -116,26 +116,43 @@ fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
     (n > 0).then(|| sum / n as f64)
 }
 
-/// What the four charts read.
-struct Turns<'a> {
+/// What the four charts read, and the Coach page's one.
+pub(crate) struct Turns<'a> {
     state: &'a State,
     pt: PerTurn<'a>,
     /// The turns the first slot averages, and the ones with a slot each.
-    old: &'a [&'a Turn],
-    shown: &'a [&'a Turn],
+    pub(crate) old: &'a [&'a Turn],
+    pub(crate) shown: &'a [&'a Turn],
     /// The averaged slot's `x`.
-    fold: Option<f64>,
+    pub(crate) fold: Option<f64>,
     x: cctop_charts::Axis,
 }
 
-impl Turns<'_> {
-    fn spec(&self, kind: Kind, top: f64, unit: &str) -> ChartSpec {
+impl<'a> Turns<'a> {
+    /// The newest of `all` that fit `max_slots`, and the older ones.
+    pub(crate) fn of(state: &'a State, all: &'a [&'a Turn], max_slots: usize) -> Turns<'a> {
+        let cut = older(all.len(), max_slots.max(1));
+        let (old, shown) = all.split_at(cut);
+        let first = shown.first().map_or(1.0, |t| t.number as f64);
+        let last = shown.last().map_or(first, |t| t.number as f64);
+        let fold = (cut > 0 && max_slots > 1).then_some(first - 1.0);
+        Turns {
+            state,
+            pt: PerTurn::of(state, shown),
+            old: if fold.is_some() { old } else { &[] },
+            shown,
+            fold,
+            x: axis(fold.unwrap_or(first), last, "turn"),
+        }
+    }
+
+    pub(crate) fn spec(&self, kind: Kind, top: f64, unit: &str) -> ChartSpec {
         let mut s = ChartSpec::new(kind, self.x.clone(), axis(0.0, top, unit));
         s.fold = self.fold;
         s
     }
 
-    fn rebuilt(&self, turn: usize) -> bool {
+    pub(crate) fn rebuilt(&self, turn: usize) -> bool {
         self.pt.rebuilt(turn)
     }
 
@@ -154,23 +171,27 @@ impl Turns<'_> {
             None => (t.api_calls == 0).then_some(0.0),
         }
     }
+
+    /// What each slot's turn cost, the older ones' average first. A turn
+    /// without a price has no point: a $0 bar would be a claim.
+    pub(crate) fn cost_points(&self) -> Vec<Point> {
+        let old = self
+            .fold
+            .and_then(|x| Some((x, mean(self.old.iter().filter_map(|o| self.cost(o)))?)));
+        let shown = self
+            .shown
+            .iter()
+            .filter_map(|t| Some((t.number as f64, self.cost(t)?)));
+        old.into_iter()
+            .chain(shown)
+            .map(|(x, y)| point(x, y))
+            .collect()
+    }
 }
 
 pub(crate) fn page(state: &State, max_slots: usize) -> Page {
     let all: Vec<&Turn> = state.agg.turns.iter().collect();
-    let cut = older(all.len(), max_slots.max(1));
-    let (old, shown) = all.split_at(cut);
-    let first = shown.first().map_or(1.0, |t| t.number as f64);
-    let last = shown.last().map_or(first, |t| t.number as f64);
-    let fold = (cut > 0 && max_slots > 1).then_some(first - 1.0);
-    let t = Turns {
-        state,
-        pt: PerTurn::of(state, shown),
-        old: if fold.is_some() { old } else { &[] },
-        shown,
-        fold,
-        x: axis(fold.unwrap_or(first), last, "turn"),
-    };
+    let t = Turns::of(state, &all, max_slots);
     let calls = state.tools.calls.iter().collect::<Vec<_>>();
     let mut charts = vec![context(&t), cost(&t), cache(&t), tools(&t, &calls)];
     one_when(&mut charts);
@@ -478,23 +499,15 @@ fn context(t: &Turns) -> PageChart {
 }
 
 fn cost(t: &Turns) -> PageChart {
-    let old = t
-        .fold
-        .and_then(|x| Some((x, mean(t.old.iter().filter_map(|o| t.cost(o)))?)));
-    let mut points: Vec<Point> = old.iter().map(|(x, y)| point(*x, *y)).collect();
-    // A turn without a price has no bar: a $0 bar would be a claim.
-    for turn in t.shown {
-        let Some(usd) = t.cost(turn) else { continue };
-        let role = if t.rebuilt(turn.number) {
+    let mut points = t.cost_points();
+    // The average of the older turns has no mark of its own.
+    for p in points.iter_mut().filter(|p| Some(p.x) != t.fold) {
+        let turn = p.x as usize;
+        p.role = if t.rebuilt(turn) {
             Some(Role::Crit)
         } else {
-            (t.helpers(turn.number) > 0).then_some(Role::S1)
+            (t.helpers(turn) > 0).then_some(Role::S1)
         };
-        points.push(Point {
-            x: turn.number as f64,
-            y: usd,
-            role,
-        });
     }
     // The newest turn that made a call: a new prompt has cost nothing yet, and
     // a turn without a price must not show an earlier one's.

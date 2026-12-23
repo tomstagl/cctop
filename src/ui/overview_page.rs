@@ -38,6 +38,16 @@ pub enum Form {
     Beside,
 }
 
+impl Form {
+    pub fn of(columns: u16) -> Form {
+        match columns {
+            0..=59 => Form::Narrow,
+            60..=99 => Form::Stacked,
+            _ => Form::Beside,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageLayout {
     pub form: Form,
@@ -53,14 +63,11 @@ pub struct PageLayout {
 
 pub fn page_layout(columns: u16) -> PageLayout {
     let inner = (columns as usize).saturating_sub(2).max(1);
-    let (form, turn, words) = match columns {
-        0..=59 => (Form::Narrow, 2, 0),
-        60..=99 => (Form::Stacked, 3, 0),
-        _ => (
-            Form::Beside,
-            4,
-            (32 + inner.saturating_sub(103) / 4).min(48),
-        ),
+    let form = Form::of(columns);
+    let (turn, words) = match form {
+        Form::Narrow => (2, 0),
+        Form::Stacked => (3, 0),
+        Form::Beside => (4, (32 + inner.saturating_sub(103) / 4).min(48)),
     };
     let beside = if words > 0 { words + 1 } else { 0 };
     let slots = inner.saturating_sub(GUTTER + RIGHT + beside) / turn;
