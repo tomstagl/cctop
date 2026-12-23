@@ -8,7 +8,7 @@ import type { RenderElement } from 'claude-code';
 import type { Drawn, Palette, PictureJob } from '../charts';
 import { fillTexts, type Coach } from './coach';
 import { at, stringAt } from './format';
-import { ACCENT, THEME, dim, fit, seg, textRow, width, type Line, type Seg } from './frame';
+import { ACCENT, dim, fit, seg, textRow, width, type Line, type Seg } from './frame';
 import { LEVEL, PALETTES, clipChars, drawnOf, pictureEl, roleStyle, specOf, turnScope, type ChartElements, type ChartSpec, type Dims, type Level, type Pictures } from './overview-charts';
 
 // ------------------------------------------------------------------ the object
@@ -236,8 +236,8 @@ export function bandOf(coach: Coach | null): Band | null {
   return { cls: n.cls, title: n.headline, saving: n.saving.startsWith('~') ? `saves ${n.saving}` : n.saving, fill: fillTexts(n)[0] ?? n.fixPrompt, id: n.id };
 }
 
-/** The band's colour by the nudge's urgency. */
-const BAND: Record<string, string> = { NOW: THEME.red, NEXT: THEME.yellow, LATER: ACCENT };
+/** The band's colour by the nudge's urgency, from the charts' palette like all that is drawn in blocks. */
+const BAND: Record<string, 'crit' | 'warn' | 'accent'> = { NOW: 'crit', NEXT: 'warn', LATER: 'accent' };
 
 export type PageActions = {
   /** A chart's number, `2: Limits` or `5: Work` pressed: what is behind it. */
@@ -575,7 +575,7 @@ function besideRows(d: Draw): RenderElement[] {
 /** The nudge as a band across the page, its saving dropped before its words are cut. */
 function bandRows(d: Draw, b: Band): RenderElement[] {
   const w = d.l.inner;
-  const color = BAND[b.cls] ?? ACCENT;
+  const color = PALETTES[d.palette][BAND[b.cls] ?? 'accent'];
   const saving = b.saving !== '' && 2 + width(b.title) + 2 + width(b.saving) + 2 <= w ? b.saving : '';
   const title = clipChars(b.title, Math.max(1, w - 4));
   const gap = Math.max(0, w - 4 - width(title) - width(saving));

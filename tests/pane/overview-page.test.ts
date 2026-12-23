@@ -220,6 +220,15 @@ test('a nudge brings the band also when every chart is Good', async () => {
     const buttons = all(tree, 'Button').filter((b) => String(b.props?.key).startsWith('page-band-'));
     assert.deepEqual(buttons.map((b) => b.props?.key), ['page-band-p', 'page-band-s', 'page-band-w'], `${columns}`);
   }
+  // Its colour is its urgency, from the charts' palette on both backgrounds.
+  for (const palette of ['dark', 'light'] as const) {
+    for (const [cls, role] of [['NOW', 'crit'], ['NEXT', 'warn'], ['LATER', 'accent']] as const) {
+      const band = { ...bandOf(coachOf(fixture('coach-b')))!, cls };
+      const tree = renderPage(pageOf(fixture('overview-b'))!, 105, { el, band, strip: null, palette });
+      const title = all(tree, 'Text').find((t) => (t.children ?? [])[0] === band.title);
+      assert.deepEqual([title?.props?.color, title?.props?.inverse], [PALETTES[palette][role], true], `${cls} ${palette}`);
+    }
+  }
   // The control arm of the coach's own measurement sees none.
   const hidden = { ...fixture<Record<string, unknown>>('dashboard-b'), exposed: false };
   const { lines } = await view(reduce(model, { type: 'query', verb: 'dashboard', data: hidden }), 105);
