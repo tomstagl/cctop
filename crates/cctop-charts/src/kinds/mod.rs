@@ -20,7 +20,7 @@ pub(crate) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     match spec.kind {
         Kind::AreaForecast => area_forecast::cells(spec, g, t),
         Kind::CumulativeForecast => cumulative_forecast::cells(spec, g, t),
-        Kind::Bars => bars::cells(spec, g, t),
+        Kind::Bars | Kind::Hill => bars::cells(spec, g, t),
         Kind::Pills => pills::cells(spec, g, t),
         Kind::Heat => heat::cells(spec, g, t),
         Kind::StackedBar => stacked_bar::cells(spec, g, t),
@@ -33,7 +33,7 @@ pub(crate) fn picture(spec: &ChartSpec, c: &mut Canvas, t: &Theme) {
     match spec.kind {
         Kind::AreaForecast => area_forecast::picture(spec, c, t),
         Kind::CumulativeForecast => cumulative_forecast::picture(spec, c, t),
-        Kind::Bars => bars::picture(spec, c, t),
+        Kind::Bars | Kind::Hill => bars::picture(spec, c, t),
         Kind::Pills => pills::picture(spec, c, t),
         Kind::Heat => heat::picture(spec, c, t),
         Kind::StackedBar => stacked_bar::picture(spec, c, t),
@@ -74,8 +74,8 @@ fn row_of(f: f64, h: usize) -> usize {
     h.saturating_sub(1) - up
 }
 
-/// The per-turn layout of `bars`, `pills`, `heat` and `turn_area`: one slot per whole
-/// step of the x axis, `from` to `to` inclusive.
+/// The per-turn layout of `bars`, `hill`, `pills`, `heat` and `turn_area`: one slot per
+/// whole step of the x axis, `from` to `to` inclusive.
 struct Slots {
     from: f64,
     n: usize,

@@ -135,6 +135,7 @@ pub fn default_size(spec: &ChartSpec) -> (u16, u16) {
         Kind::StackedBar => (98, 1),
         Kind::Progress => (30, 1),
         Kind::TurnArea => (46, 5),
+        Kind::Hill => (46, 9),
     }
 }
 

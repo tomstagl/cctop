@@ -46,5 +46,11 @@
     "name": "context_page",
     "rows": 5,
     "sha256": "5909b6fc45ff0d6b62bca5b30bf9910fe67abc44a4a6f07d681166b0290469d1"
+  },
+  {
+    "cols": 42,
+    "name": "coach_page",
+    "rows": 9,
+    "sha256": "b4e778861422788baef26167c4d12c38485baacc9cd5eb29fd4090ab17186480"
   }
 ]

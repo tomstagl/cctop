@@ -29,7 +29,7 @@ const wasmPath = join(root, 'plugin', 'hooks', 'charts.wasm');
 const bytes = readFileSync(wasmPath);
 const ex = new WA.Instance(new WA.Module(bytes), {}).exports;
 
-const KINDS = ['area_forecast', 'cumulative_forecast', 'bars', 'pills', 'heat', 'stacked_bar', 'progress', 'turn_area'];
+const KINDS = ['area_forecast', 'cumulative_forecast', 'bars', 'pills', 'heat', 'stacked_bar', 'progress', 'turn_area', 'hill'];
 type Fixture = { name: string; cols: number; rows: number; spec: { kind: string } };
 const fixtures: Fixture[] = JSON.parse(
   readFileSync(join(root, 'crates', 'cctop-charts', 'tests', 'fixtures', 'poc.json'), 'utf8'),

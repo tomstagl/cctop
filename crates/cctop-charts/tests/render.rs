@@ -109,6 +109,7 @@ fn every_kind_has_a_fixture() {
         Kind::StackedBar,
         Kind::Progress,
         Kind::TurnArea,
+        Kind::Hill,
     ] {
         assert!(kinds.contains(&k), "{k:?}");
     }
@@ -1128,4 +1129,92 @@ fn small_png_stays_under_the_bound() {
         })
         .collect();
     assert!(encode_png_small(&rgba, w, h).len() <= png_bound(w, h));
+}
+
+/// #88: the Coach page's cost, `Warm` turns from 1 on an axis to `top`.
+fn hill(values: &[f64], top: f64) -> ChartSpec {
+    per_turn(Kind::Hill, values, top)
+}
+
+/// Turns that cost more and more: $0.46 to $2.33.
+fn rising() -> Vec<f64> {
+    (0..14).map(|i| 0.46 + 1.87 * i as f64 / 13.0).collect()
+}
+
+#[test]
+fn a_hill_has_no_gaps() {
+    let blanks = |s: &ChartSpec| {
+        let cells = render_cells(s, 42, 9, &Theme::DARK);
+        cells[8 * 42..].iter().filter(|c| c.ch == ' ').count()
+    };
+    let h = hill(&rising(), 2.33);
+    let mut b = h.clone();
+    b.kind = Kind::Bars;
+    assert_eq!((blanks(&h), blanks(&b)), (0, 14));
+    // Nor in a picture: every pixel just above the baseline is opaque, at a
+    // width the turns do not divide evenly too.
+    for w in [336u32, 341] {
+        let rgba = render_rgba(&h, w, 144, &Theme::DARK);
+        let row = 140 * w as usize * 4;
+        for x in 0..w as usize {
+            assert_eq!(rgba[row + x * 4 + 3], 255, "column {x} of {w}");
+        }
+    }
+}
+
+#[test]
+fn a_hill_warms_with_its_height() {
+    for (name, t) in &PALETTES {
+        let cells = render_cells(&hill(&rising(), 2.33), 42, 9, t);
+        let steps: Vec<usize> = (0..14)
+            .map(|i| {
+                let c = cells[8 * 42 + i * 3].fg.unwrap();
+                let last = t.warm_ramp.iter().rposition(|r| *r == c);
+                last.unwrap_or_else(|| panic!("{name}: {c:?} is not of the ramp"))
+            })
+            .collect();
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{name}: {steps:?}");
+        assert_eq!(steps[13], STEPS - 1, "{name}");
+        assert!(steps[0] < STEPS - 1, "{name}");
+    }
+}
+
+#[test]
+fn a_hills_fold_is_grey() {
+    let t = Theme::DARK;
+    let plain = hill(&rising(), 2.33);
+    let mut folded = plain.clone();
+    folded.fold = Some(1.0);
+    let (a, b) = (
+        render_cells(&plain, 42, 9, &t),
+        render_cells(&folded, 42, 9, &t),
+    );
+    assert_eq!(b[8 * 42].fg, Some(t.dim));
+    for (i, (a, b)) in a.iter().zip(&b).enumerate() {
+        if i % 42 < 3 {
+            assert_eq!(a.ch, b.ch, "cell {i}");
+            assert!(b.ch == ' ' || b.fg == Some(t.dim), "cell {i}: {b:?}");
+        } else {
+            assert_eq!(a, b, "cell {i}");
+        }
+    }
+}
+
+/// The turn after `/clear` stands on its own, at the scale of the hill.
+#[test]
+fn two_hills_on_one_axis_agree() {
+    let eighths = |s: &ChartSpec, cols: u16| -> usize {
+        let cells = render_cells(s, cols, 9, &Theme::DARK);
+        let column = (0..9).map(|r| cells[r * cols as usize].ch);
+        column
+            .map(|ch| " ▁▂▃▄▅▆▇█".chars().position(|c| c == ch).unwrap())
+            .sum()
+    };
+    let mut turns = rising();
+    turns[0] = 0.53;
+    let mut after = hill(&[0.53], 2.33);
+    after.series[0].role = Role::Accent;
+    assert_eq!(eighths(&after, 6), eighths(&hill(&turns, 2.33), 42));
+    let cells = render_cells(&after, 6, 9, &Theme::DARK);
+    assert_eq!(cells[8 * 6].fg, Some(Theme::DARK.accent));
 }

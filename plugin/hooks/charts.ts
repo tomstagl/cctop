@@ -161,7 +161,7 @@ export function chartsMarker(info: ChartsInfo): Record<string, string> {
 // is `render` with the cell's pixels given: the pane's PNGs go through it.
 
 /** Chart kinds in the index order `render` takes: the names `spec.kind` carries. */
-export const CHART_KINDS = ['area_forecast', 'cumulative_forecast', 'bars', 'pills', 'heat', 'stacked_bar', 'progress', 'turn_area'] as const;
+export const CHART_KINDS = ['area_forecast', 'cumulative_forecast', 'bars', 'pills', 'heat', 'stacked_bar', 'progress', 'turn_area', 'hill'] as const;
 
 type Exports = {
   memory: { buffer: ArrayBuffer };

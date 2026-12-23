@@ -30,6 +30,9 @@ pub enum Kind {
     /// The Overview page's context (#79): one column per turn in cells, a
     /// smooth area as a picture.
     TurnArea,
+    /// The Coach page's cost (#88): one column per turn, side by side, with
+    /// no gap and no marks.
+    Hill,
 }
 
 /// What a mark is drawn with; every renderer maps it to its theme's colour
