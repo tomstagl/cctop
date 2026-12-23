@@ -1123,8 +1123,8 @@
         "brief": {
           "level": "act",
           "metric_id": "verdict_cost_per_turn",
-          "side": "26 times a typical turn.",
-          "text": "26 times a typical turn.",
+          "side": "Lately 26 times typical.",
+          "text": "Lately 26 times typical.",
           "todo": "Do: /compact now."
         },
         "figure": "≈$10.64 so far, at API prices",

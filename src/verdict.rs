@@ -532,8 +532,14 @@ pub fn window_words(n: u64) -> String {
     }
 }
 
+/// 100 only for all of it.
+fn whole_percent(r: f64) -> u64 {
+    let n = (r * 100.0).round();
+    (if r < 1.0 { n.min(99.0) } else { n }) as u64
+}
+
 fn pct(r: f64) -> String {
-    format!("{:.0} %", r * 100.0)
+    format!("{} %", whole_percent(r))
 }
 
 // -- context --------------------------------------------------------------
@@ -562,6 +568,8 @@ pub struct ContextFacts {
     /// auto-compact window on a 1M model, a learned or configured
     /// threshold): the room is counted to the threshold, not the window.
     pub compacts_early: bool,
+    /// Autocompact is switched off: the window fills up instead.
+    pub compact_off: bool,
 }
 
 impl ContextFacts {
@@ -596,6 +604,7 @@ impl ContextFacts {
             threshold_mark: v.threshold_mark(),
             compacts_early: v.threshold < autocompact::threshold(v.window)
                 && !state.bands().disabled,
+            compact_off: state.bands().disabled,
         }
     }
 }
@@ -676,18 +685,25 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
     } = f.levels();
     let size = fmt::tokens(f.size);
     let window = window_words(f.window);
+    let end = if f.compact_off {
+        "the window is full"
+    } else {
+        "Claude Code compacts on its own"
+    };
     match level {
         Level::Act => {
-            let text = if f.size >= f.threshold {
+            let text = if f.size >= f.threshold && f.compact_off {
+                format!("{size} of {window}: almost full.")
+            } else if f.size >= f.threshold {
                 format!("{size} of {window}: past the point where Claude Code compacts on its own.")
             } else {
                 match f.turns_left {
                     Some(n) => format!(
-                        "{size} of {window}: Claude Code compacts on its own in about {}.",
+                        "{size} of {window}: {end} in about {}.",
                         turns_word(n).replace(" more", "")
                     ),
                     None => format!(
-                        "{size} of {window}: inside the last {} before Claude Code compacts on its own.",
+                        "{size} of {window}: inside the last {} before {end}.",
                         fmt::tokens(autocompact::WARN_TOKENS)
                     ),
                 }
@@ -704,7 +720,7 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
                 verdict(
                     level,
                     format!(
-                        "{size} of {window}: inside the last {} before Claude Code compacts on its own.",
+                        "{size} of {window}: inside the last {} before {end}.",
                         fmt::tokens(autocompact::WARN_TOKENS)
                     ),
                     Some("Do: /compact at the next break, not mid-task."),
@@ -714,10 +730,7 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
                 let n = f.turns_left.unwrap_or(0.0);
                 verdict(
                     level,
-                    format!(
-                        "About {} before Claude Code compacts on its own.",
-                        turns_word(n)
-                    ),
+                    format!("About {} before {end}.", turns_word(n)),
                     Some("Do: /compact at the next break, not mid-task."),
                     ID,
                 )
@@ -751,12 +764,9 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
                 "Plenty of room".to_string()
             };
             let mut text = match f.turns_left {
-                Some(n) => format!(
-                    "{lead}: about {} before Claude Code compacts on its own.",
-                    turns_word(n)
-                ),
+                Some(n) => format!("{lead}: about {} before {end}.", turns_word(n)),
                 None if f.compacts_early => format!(
-                    "{lead}: {}{} before Claude Code compacts on its own.",
+                    "{lead}: {}{} before {end}.",
                     f.threshold_mark,
                     fmt::tokens(f.threshold.saturating_sub(f.size))
                 ),
@@ -1551,10 +1561,9 @@ fn brief_same(level: Level, text: impl Into<String>, todo: &str, id: &'static st
     brief(level, text.clone(), text, todo, id)
 }
 
-/// `97%`, as the page prints a share; 100 only for all of it.
+/// `97%`, as the page prints a share.
 pub fn percent(r: f64) -> String {
-    let n = (r * 100.0).round();
-    format!("{:.0}%", if r < 1.0 { n.min(99.0) } else { n })
+    format!("{}%", whole_percent(r))
 }
 
 /// `about 12 turns`.
@@ -1568,12 +1577,12 @@ pub fn context_brief(f: &ContextFacts) -> Brief {
         return brief_same(Level::Good, "Nothing in it yet.", "", ID);
     }
     let l = f.levels();
-    let in_turns = |n: f64| format!("Auto-compact in {}.", about_turns(n));
     match l.level {
         Level::Act => {
             let text = match f.turns_left.filter(|_| f.size < f.threshold) {
-                Some(n) => in_turns(n),
-                None => "Auto-compact comes next.".into(),
+                _ if f.compact_off => "Almost full.",
+                Some(_) => "Auto-compact is near.",
+                None => "Auto-compact comes next.",
             };
             brief_same(l.level, text, "/compact now", ID)
         }
@@ -1581,8 +1590,7 @@ pub fn context_brief(f: &ContextFacts) -> Brief {
             brief_same(l.level, "Almost full.", "/compact soon", ID)
         }
         Level::Watch if l.by_turns >= Level::Watch => {
-            let n = f.turns_left.unwrap_or(0.0);
-            brief_same(l.level, in_turns(n), "/compact soon", ID)
+            brief_same(l.level, "It fills up fast.", "/compact soon", ID)
         }
         Level::Watch if l.by_size >= Level::Watch => brief(
             l.level,
@@ -1631,7 +1639,7 @@ pub fn cost_brief(s: &SpendFacts, c: &CostTurnFacts) -> Brief {
             }
             (0, _) => "No price for this model.".to_string(),
             (1, _) => "One turn so far.".to_string(),
-            (_, t) => format!("About {} a turn.", money(t.unwrap_or(0.0))),
+            (_, t) => format!("A typical turn is {}.", money(t.unwrap_or(0.0))),
         };
         return brief_same(Level::Good, text, "", id);
     }
@@ -1652,7 +1660,7 @@ pub fn cost_brief(s: &SpendFacts, c: &CostTurnFacts) -> Brief {
         ),
         Cause::Context => brief_same(
             turns.level,
-            format!("{:.0} times a typical turn.", c.ratio().unwrap_or(0.0)),
+            format!("Lately {:.0} times typical.", c.ratio().unwrap_or(0.0)),
             smaller_context(turns.level),
             id,
         ),
@@ -1937,6 +1945,7 @@ mod tests {
             messages_share: Some(0.9),
             threshold_mark: "",
             compacts_early: false,
+            compact_off: false,
         }
     }
 
@@ -2570,6 +2579,66 @@ mod tests {
 
     fn cells(s: &str) -> usize {
         s.chars().count()
+    }
+
+    /// Auto-compact switched off: neither form may announce it.
+    #[test]
+    fn nothing_compacts_on_its_own_while_auto_compact_is_off() {
+        let base = || ContextFacts {
+            compact_off: true,
+            light: Level::Act,
+            ..ctx()
+        };
+        let near = |size: u64, turns_left| ContextFacts {
+            size,
+            turns_left,
+            ..base()
+        };
+        let threshold = ctx().threshold;
+        for f in [
+            near(threshold + 1, None),
+            near(threshold - 5_000, None),
+            near(threshold - 5_000, Some(2.0)),
+            near(threshold / 2, Some(8.0)),
+            near(threshold / 4, Some(60.0)),
+            ContextFacts {
+                compacts_early: false,
+                ..near(1_000, None)
+            },
+        ] {
+            let (long, short) = (context_from(&f), context_brief(&f));
+            for text in [&long.text, &short.text, &short.side] {
+                let said = text.to_lowercase();
+                assert!(
+                    !said.contains("auto-compact") && !said.contains("compacts on its own"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    /// The figure beside the chart says how many turns are left; the sentence
+    /// says something else.
+    #[test]
+    fn the_context_sentence_leaves_the_turns_to_the_figure() {
+        for n in [1.0, 3.0, 8.0, 12.0] {
+            let b = context_brief(&ContextFacts {
+                turns_left: Some(n),
+                light: Level::Act,
+                ..ctx()
+            });
+            assert!(b.level > Level::Good, "{n}");
+            assert!(!b.text.contains("turn"), "{n}: {}", b.text);
+        }
+    }
+
+    /// 99.7 % is not all of it, on the page and behind `3` alike.
+    #[test]
+    fn a_share_is_rounded_one_way() {
+        for (r, n) in [(0.0, "0"), (0.975, "98"), (0.997, "99"), (1.0, "100")] {
+            assert_eq!(percent(r), format!("{n}%"));
+            assert_eq!(pct(r), format!("{n} %"));
+        }
     }
 
     #[test]

@@ -172,7 +172,8 @@ pub(crate) fn page(state: &State, max_slots: usize) -> Page {
         x: axis(fold.unwrap_or(first), last, "turn"),
     };
     let calls = state.tools.calls.iter().collect::<Vec<_>>();
-    let charts = vec![context(&t), cost(&t), cache(&t), tools(&t, &calls)];
+    let mut charts = vec![context(&t), cost(&t), cache(&t), tools(&t, &calls)];
+    one_when(&mut charts);
     let (limits, limits_short) = limits(state);
     Page {
         slots: slots(&t, &calls),
@@ -181,6 +182,19 @@ pub(crate) fn page(state: &State, max_slots: usize) -> Page {
         limits,
         limits_short,
         limits_level: limits_level(state),
+    }
+}
+
+/// One chart's "/compact now" makes another's "/compact soon" a "now": the
+/// page asks for one thing at one time.
+fn one_when(charts: &mut [PageChart]) {
+    const NOW: &str = "Do: /compact now.";
+    if charts.iter().any(|c| c.brief.todo.as_deref() == Some(NOW)) {
+        for c in charts {
+            if c.brief.todo.as_deref() == Some("Do: /compact soon.") {
+                c.brief.todo = Some(NOW.into());
+            }
+        }
     }
 }
 
@@ -395,7 +409,12 @@ fn context(t: &Turns) -> PageChart {
         figure,
         aside: left.as_ref().map_or(String::new(), |n| format!("{n} left")),
         aside_side: left.map_or(String::new(), |n| {
-            format!("A{} until Claude shortens the chat", &n[1..])
+            let end = if compacts {
+                "Claude shortens the chat"
+            } else {
+                "it is full"
+            };
+            format!("A{} until {end}", &n[1..])
         }),
         brief: verdict::context_brief(&facts),
         top: if top > 0.0 {
@@ -907,6 +926,42 @@ mod tests {
             assert_eq!(by(&p, "cost").aside, "", "{max}");
             assert!(p.slots.last().unwrap().readout.contains("no price"));
         }
+    }
+
+    /// Two charts that ask for a /compact ask for it equally soon.
+    #[test]
+    fn the_page_says_one_when_for_a_compact() {
+        let todo = |level, t: &str| Brief {
+            level,
+            text: String::new(),
+            side: String::new(),
+            todo: Some(t.into()),
+            metric_id: "",
+        };
+        let after = |a: &str, b: &str| {
+            let mut p = page(&session(&[30_000]), 14);
+            p.charts[0].brief = todo(Level::Watch, a);
+            p.charts[1].brief = todo(Level::Act, b);
+            one_when(&mut p.charts);
+            p.charts[0].brief.todo.clone().unwrap()
+        };
+        let (soon, now) = ("Do: /compact soon.", "Do: /compact now.");
+        assert_eq!(after(soon, now), now);
+        assert_eq!(after(soon, "Do: /clear between tasks."), soon);
+        assert_eq!(after("Do: start fresh soon.", now), "Do: start fresh soon.");
+    }
+
+    #[test]
+    fn without_auto_compact_the_turns_are_counted_to_a_full_window() {
+        let mut s = fixture("d");
+        let side = |s: &State| by(&page(s, 14), "context").aside_side.clone();
+        assert!(
+            side(&s).ends_with(" until Claude shortens the chat"),
+            "{}",
+            side(&s)
+        );
+        s.autocompact.disabled = true;
+        assert!(side(&s).ends_with(" until it is full"), "{}", side(&s));
     }
 
     #[test]

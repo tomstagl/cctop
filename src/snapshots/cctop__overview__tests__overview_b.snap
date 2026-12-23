@@ -1028,8 +1028,8 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
         "aside_side": "",
         "brief": {
           "level": "good",
-          "text": "About $2.07 a turn.",
-          "side": "About $2.07 a turn.",
+          "text": "A typical turn is $2.07.",
+          "side": "A typical turn is $2.07.",
           "todo": null,
           "metric_id": "verdict_cost_per_turn"
         },

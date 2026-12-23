@@ -17,7 +17,7 @@ expression: "render_to_string(&app, 85, 24)"
  0        ▇▇ ██ ██ ██ ▚▚ ▇▇
 
  4: Cost     $18.75 so far, at API prices                            last turn $0.36
- Good   About $2.07 a turn.
+ Good   A typical turn is $2.07.
  $9.26             ██
              ▂▂    ██
              ██    ██

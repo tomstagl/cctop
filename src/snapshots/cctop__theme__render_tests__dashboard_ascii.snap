@@ -9,7 +9,7 @@ expression: text
  > Edited 1 src file, no test/build run yet
 --- context ----------- 1: detail  .  0: home  .  ? keys ---
  1: Context  396k of 1M                 about 12 turns left
- Watch  Auto-compact in about 12 turns. Do: /compact soon.
+ Watch  It fills up fast. Do: /compact now.
  400k                                            #*
           - - - - - - - - - - - - - - - - - - __-## 300k
                                            ## ## ##
@@ -17,7 +17,7 @@ expression: text
  0        ## ## ##       ##       ## ## ## ## ## ##
 
  4: Cost     ~$10.03 so far, at API prices  last turn $4.07
- Act    6 times a typical turn. Do: /compact now.
+ Act    Lately 6 times typical. Do: /compact now.
  $4.07                                           ##
                                                  ##
                                            ==    ##

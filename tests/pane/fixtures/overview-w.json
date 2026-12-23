@@ -696,8 +696,8 @@
         "brief": {
           "level": "watch",
           "metric_id": "verdict_context",
-          "side": "Auto-compact in about 12 turns.",
-          "text": "Auto-compact in about 12 turns.",
+          "side": "It fills up fast.",
+          "text": "It fills up fast.",
           "todo": "Do: /compact soon."
         },
         "figure": "757k of 1M",
@@ -803,8 +803,8 @@
         "brief": {
           "level": "good",
           "metric_id": "verdict_cost_per_turn",
-          "side": "About $14.93 a turn.",
-          "text": "About $14.93 a turn.",
+          "side": "A typical turn is $14.93.",
+          "text": "A typical turn is $14.93.",
           "todo": null
         },
         "figure": "≈$128.21 so far, at API prices",

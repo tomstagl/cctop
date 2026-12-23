@@ -97,16 +97,16 @@ What the Overview page says beside each chart, from the same facts and at the sa
 | context | Good | plenty of room, no forecast yet | Plenty of room. | Plenty of room. | — |
 | context | Good | plenty of room, compacts early (auto 400K) | Plenty of room. | Plenty of room. | — |
 | context | Good | plenty of room, MCP small, conversation dominates | Plenty of room. | Plenty of room. | — |
-| context | Watch | turns left within the watch band | Auto-compact in about 12 turns. | Auto-compact in about 12 turns. | Do: /compact soon. |
+| context | Watch | turns left within the watch band | It fills up fast. | It fills up fast. | Do: /compact soon. |
 | context | Watch | window large | Every call re-reads all of it. | Every call re-reads it. | Do: start fresh soon. |
 | context | Watch | MCP schemas large | MCP tools take 40k a call. | MCP tools take 40k a call. | Do: trim them in /mcp. |
 | context | Act | inside the last 20k before autocompact | Auto-compact comes next. | Auto-compact comes next. | Do: /compact now. |
-| context | Act | few turns left | Auto-compact in about 3 turns. | Auto-compact in about 3 turns. | Do: /compact now. |
+| context | Act | few turns left | Auto-compact is near. | Auto-compact is near. | Do: /compact now. |
 | context | Act | past the autocompact threshold | Auto-compact comes next. | Auto-compact comes next. | Do: /compact now. |
 | spend | Good | no price for the model | No price for this model. | No price for this model. | — |
 | spend | Good | nothing spent | Nothing spent yet. | Nothing spent yet. | — |
-| spend | Good | steady rate | About $0.60 a turn. | About $0.60 a turn. | — |
-| spend | Good | no spend in the last 15 minutes | About $0.60 a turn. | About $0.60 a turn. | — |
+| spend | Good | steady rate | A typical turn is $0.60. | A typical turn is $0.60. | — |
+| spend | Good | no spend in the last 15 minutes | A typical turn is $0.60. | A typical turn is $0.60. | — |
 | spend | Watch | rate in the watch band, last jump a helper agent | $0.50 a minute. | $0.50 a minute. | Do: /clear between tasks. |
 | spend | Watch | rate in the watch band, last jump a cache rebuild | $0.50 a minute. | $0.50 a minute. | Do: /clear between tasks. |
 | spend | Watch | rate in the watch band, no jump | $0.50 a minute. | $0.50 a minute. | Do: /clear between tasks. |
@@ -117,9 +117,9 @@ What the Overview page says beside each chart, from the same facts and at the sa
 | spend | Watch | account spend limit in the watch band | 85% of the spend limit used. | 85% of the limit used. | Do: only what matters. |
 | cost_per_turn | Good | no priced turn | Nothing spent yet. | Nothing spent yet. | — |
 | cost_per_turn | Good | one turn | One turn so far. | One turn so far. | — |
-| cost_per_turn | Good | steady turns | About $0.60 a turn. | About $0.60 a turn. | — |
-| cost_per_turn | Watch | latest turns dear, the context re-sent | 3 times a typical turn. | 3 times a typical turn. | Do: /clear between tasks. |
-| cost_per_turn | Act | latest turns far dearer, the context re-sent | 6 times a typical turn. | 6 times a typical turn. | Do: /compact now. |
+| cost_per_turn | Good | steady turns | A typical turn is $0.60. | A typical turn is $0.60. | — |
+| cost_per_turn | Watch | latest turns dear, the context re-sent | Lately 3 times typical. | Lately 3 times typical. | Do: /clear between tasks. |
+| cost_per_turn | Act | latest turns far dearer, the context re-sent | Lately 6 times typical. | Lately 6 times typical. | Do: /compact now. |
 | cost_per_turn | Act | latest turns far dearer, helper agents, requests past 200k | Helper agents took $5.20. | Helpers took $5.20. | Do: narrow their tasks. |
 | cost_per_turn | Watch | latest turns dear, cache rebuilds | Cache rebuilds took $2.80. | Rebuilds took $2.80. | Do: keep the cache warm. |
 | cache | Good | first turn | The first turn fills it. | The first turn fills it. | — |

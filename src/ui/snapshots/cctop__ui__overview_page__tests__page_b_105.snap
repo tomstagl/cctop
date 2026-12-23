@@ -10,7 +10,7 @@ expression: text(&lines)
  0        ███ ███ ███ ███ ▚▚▚ ███
 
  $9.26                ███               4: Cost  $18.75, at API prices
-              ▂▂▂     ███               Good   About $2.07 a turn.
+              ▂▂▂     ███               Good   A typical turn is $2.07.
               ███     ███
           ▂▂▂ ███     ███
  $0       ███ ███ ▁▁▁ ███ ███ ▂▂▂              ▚ rebuilt, failed

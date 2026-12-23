@@ -288,6 +288,7 @@ pub(crate) fn examples() -> Vec<Row> {
         messages_share: None,
         threshold_mark: "",
         compacts_early: false,
+        compact_off: false,
     };
     v.push(row(
         "context",

@@ -3820,8 +3820,8 @@
         "brief": {
           "level": "good",
           "metric_id": "verdict_cost_per_turn",
-          "side": "About $0.05 a turn.",
-          "text": "About $0.05 a turn.",
+          "side": "A typical turn is $0.05.",
+          "text": "A typical turn is $0.05.",
           "todo": null
         },
         "figure": "≈$16.18 so far, at API prices",

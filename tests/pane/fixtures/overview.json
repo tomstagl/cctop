@@ -1194,9 +1194,9 @@
         "brief": {
           "level": "watch",
           "metric_id": "verdict_context",
-          "side": "Auto-compact in about 12 turns.",
-          "text": "Auto-compact in about 12 turns.",
-          "todo": "Do: /compact soon."
+          "side": "It fills up fast.",
+          "text": "It fills up fast.",
+          "todo": "Do: /compact now."
         },
         "figure": "396k of 1M",
         "figure_side": "396k of 1M",
@@ -1297,8 +1297,8 @@
         "brief": {
           "level": "act",
           "metric_id": "verdict_cost_per_turn",
-          "side": "6 times a typical turn.",
-          "text": "6 times a typical turn.",
+          "side": "Lately 6 times typical.",
+          "text": "Lately 6 times typical.",
           "todo": "Do: /compact now."
         },
         "figure": "≈$10.03 so far, at API prices",
