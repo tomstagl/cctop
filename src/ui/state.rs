@@ -40,7 +40,9 @@ pub struct SessionInfo {
     pub started_at_ms: Option<i64>,
     /// False once the pid is gone; values freeze and the header shows ENDED.
     pub alive: bool,
-    /// When the session was seen ended (epoch ms).
+    /// The time of the last line read, once the session is not alive
+    /// (`State::note_end`); when it was seen ended, for a transcript without
+    /// a timed line. Epoch ms.
     pub ended_at_ms: Option<i64>,
     /// Rate-limit tier from `~/.claude.json` (`oauthAccount.userRateLimitTier`).
     pub tier: Option<String>,
@@ -281,7 +283,8 @@ impl SessionInfo {
         }
     }
 
-    /// Re-check liveness; on the first miss, freeze the clock at `now_ms`.
+    /// Re-check liveness; on the first miss, stop the clock at `now_ms`
+    /// until `State::note_end` puts it at the last line.
     pub fn refresh_alive(&mut self, now_ms: i64) {
         let Some(pid) = self.pid else {
             return;
@@ -2205,6 +2208,15 @@ impl State {
         .into_iter()
         .flatten()
         .max()
+    }
+
+    /// An ended session's clock stands at its last line, however many were
+    /// read so far: called again after every read that may bring more.
+    /// Without a line that has a time, the end stays where it was.
+    pub fn note_end(&mut self) {
+        if !self.session.alive && self.last_line_at_ms.is_some() {
+            self.session.ended_at_ms = self.last_line_at_ms;
+        }
     }
 
     /// Whether the clock moves: a live session, or a fixture read at a

@@ -539,6 +539,7 @@ impl App {
         for line in batch {
             self.feed(line);
         }
+        self.state.note_end();
         any
     }
 
@@ -560,6 +561,7 @@ impl App {
                 self.state.lines_seen += 1;
             }
             self.state.paused_pending = 0;
+            self.state.note_end();
         }
     }
 

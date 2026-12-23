@@ -48,9 +48,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     app.tick_hooks.push(Box::new(move |state: &mut State| {
         let before = (state.session.alive, state.session.ended_at_ms);
         state.session.refresh_alive(state.now_ms);
-        if !state.session.alive && state.session.ended_at_ms.is_none() {
-            state.session.ended_at_ms = state.last_line_at_ms;
-        }
+        state.note_end();
         let mut changed = before != (state.session.alive, state.session.ended_at_ms);
         // Every 5 s, and at once for a file edited for the first time.
         let is_due =
@@ -457,9 +455,7 @@ pub fn attach_headless_prefix(app: &mut App, transcript: &Path, info: SessionInf
         &app.state.workflow_journals,
         &[],
     );
-    if app.state.session.ended_at_ms.is_none() && !app.state.session.alive {
-        app.state.session.ended_at_ms = app.state.last_line_at_ms;
-    }
+    app.state.note_end();
     app.state.team = crate::load::load_team(transcript, &app.state);
     if let Some(t) = app.state.team.as_mut() {
         t.note_idle_from_spools(
@@ -607,5 +603,103 @@ mod tests {
         let mut state = busy_state();
         refresh_own_status(&mut state, &[], None);
         assert_eq!(state.session.status, SessionStatus::Busy);
+    }
+
+    /// A transcript read a part at a time, as a large one is by the tailer.
+    struct Parts(std::collections::VecDeque<Vec<crate::transcript::Line>>);
+    impl LineSource for Parts {
+        fn drain(&mut self) -> Vec<crate::transcript::Line> {
+            self.0.pop_front().unwrap_or_default()
+        }
+    }
+
+    fn in_parts(name: &str, parts: usize) -> (PathBuf, App) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join(name);
+        let mut app = App::new(Vec::new(), Box::new(|l, s: &mut State| s.apply(l)));
+        attach(&mut app, &path, SessionInfo::from_fixture(&path), false);
+        let lines = crate::transcript::parse_file(&path).unwrap();
+        let size = lines.len().div_ceil(parts);
+        let parts = lines.chunks(size).map(<[_]>::to_vec).collect();
+        app.sources.push(Box::new(Parts(parts)));
+        (path, app)
+    }
+
+    #[test]
+    fn an_ended_session_read_in_parts_ends_at_its_last_line() {
+        let (path, mut app) = in_parts("session-b.jsonl", 4);
+        app.collect();
+        let mut ends = Vec::new();
+        while app.pull_lines() {
+            let s = &app.state;
+            assert_eq!(s.session.ended_at_ms, s.last_line_at_ms);
+            assert_eq!(s.clock_ms(), s.last_line_at_ms.unwrap());
+            ends.push(s.session.ended_at_ms);
+            app.collect();
+        }
+        assert_eq!(ends.len(), 4);
+        assert!(ends.windows(2).all(|w| w[0] < w[1]), "{ends:?}");
+        let query = crate::load::state_from(&path, SessionInfo::from_fixture(&path));
+        assert_eq!(app.state.session.ended_at_ms, query.session.ended_at_ms);
+    }
+
+    #[test]
+    fn an_ended_session_reads_as_the_query_does() {
+        for name in ["session-b.jsonl", "session-r.jsonl", "session-t.jsonl"] {
+            let (path, mut app) = in_parts(name, 3);
+            app.collect();
+            while app.pull_lines() {
+                app.collect();
+            }
+            let query = crate::load::state_from(&path, SessionInfo::from_fixture(&path));
+            let cache = |s: &State| {
+                let c = s.cache_clock().unwrap();
+                (c.remaining_ms, c.approx, s.cache_expires_at_ms())
+            };
+            assert!(cache(&query).0 > 0, "{name}: a cache time to compare");
+            assert_eq!(cache(&app.state), cache(&query), "{name}");
+            let spend = |s: &State| {
+                let v = crate::query::overview(s, 60);
+                (
+                    v["charts"][1]["figure"].clone(),
+                    v["charts"][1]["spec"]["forecast"].clone(),
+                )
+            };
+            assert!(spend(&query).1.is_object(), "{name}: a forecast to compare");
+            assert_eq!(spend(&app.state), spend(&query), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_session_that_ends_while_watched_ends_at_its_last_line() {
+        let (_, mut app) = in_parts("session-b.jsonl", 2);
+        app.state.session.alive = true;
+        app.state.session.pid = Some(4_194_000);
+        assert!(app.pull_lines());
+        assert_eq!(app.state.session.ended_at_ms, None, "still running");
+        app.collect();
+        assert!(!app.state.session.alive);
+        assert_eq!(app.state.session.ended_at_ms, app.state.last_line_at_ms);
+        // What it wrote last is read after its process was seen gone.
+        let before = app.state.session.ended_at_ms;
+        assert!(app.pull_lines());
+        assert!(app.state.session.ended_at_ms > before);
+        assert_eq!(app.state.session.ended_at_ms, app.state.last_line_at_ms);
+    }
+
+    #[test]
+    fn lines_read_while_paused_move_the_end_when_shown() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (_, mut app) = in_parts("session-b.jsonl", 2);
+        app.pull_lines();
+        let half = app.state.session.ended_at_ms;
+        let p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
+        app.handle_key(p);
+        assert!(app.pull_lines());
+        assert_eq!(app.state.session.ended_at_ms, half);
+        app.handle_key(p);
+        assert!(app.state.session.ended_at_ms > half);
+        assert_eq!(app.state.session.ended_at_ms, app.state.last_line_at_ms);
     }
 }

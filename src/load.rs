@@ -361,9 +361,7 @@ impl Session {
         if let Some(teams) = crate::agents::teams_dir() {
             state.teammates = crate::agents::teammates(&teams, &state.session.session_id);
         }
-        if !state.session.alive {
-            state.session.ended_at_ms = state.last_line_at_ms;
-        }
+        state.note_end();
         state.team = read_team(&mut self.team, &transcript, &state);
         if let Some(t) = state.team.as_mut() {
             t.note_idle_from_spools(
