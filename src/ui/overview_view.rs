@@ -35,20 +35,22 @@ const NAME_MAX: usize = 12;
 pub const TOTALS: usize = 6;
 
 /// A chart's or a key's glyph on a terminal without block elements: marks
-/// with different shapes stay different, heights keep three steps.
+/// with different shapes stay different, heights keep three steps, and a bar's
+/// segment that ends inside a cell ends in `|` or `]`, never in a full one.
 fn ascii(ch: char) -> char {
     match ch {
         ' ' => ' ',
         '▁' | '▂' | '▃' => '_',
         '▄' | '▅' | '▆' => '=',
         '▏' | '▎' | '▍' | '▌' => '|',
+        '▋' | '▊' | '▉' => ']',
         '▚' => '%',
         '▐' | '▖' | '▗' => ':',
         '━' => '-',
         '┃' => '!',
         '▀' => '"',
         '●' => '*',
-        // ▇ █ ▋ ▊ ▉ and the key's ■.
+        // ▇ █ and the key's ■.
         _ => '#',
     }
 }
@@ -1023,6 +1025,17 @@ mod tests {
                 "{c}"
             );
         }
+    }
+
+    /// A bar's segments end in a gap; without block elements and colour that
+    /// gap is the character a segment ends in, never the full block's.
+    #[test]
+    fn ascii_segments_do_not_run_together() {
+        for c in "▏▎▍▌▋▊▉".chars() {
+            assert_ne!(ascii(c), ascii('█'), "{c}");
+        }
+        let bar: String = "████▉▌████▊".chars().map(ascii).collect();
+        assert_eq!(bar, "####]|####]");
     }
 
     /// Below 100 columns the pairs stack: no rule between columns.
