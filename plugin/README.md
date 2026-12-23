@@ -89,7 +89,9 @@ in the last line. The numbers at the charts and in the last lines (`1: Context`,
 `4: Cost`, `3: Cache`, `6: Tools`, `2: Limits`, `5: Work`) open what is behind
 each: the forecast and the composition, the spend curve, how to avoid each
 rebuild. `0: overview` comes back. They are pressed with the pointer, or with
-`ctrl+x tab`, `tab` and `enter`; a digit typed into the composer is yours.
+`ctrl+x tab`, `tab` and `enter`, and so are the band's buttons, whose `p`, `s`
+and `w` are marks to tell them apart; a digit or a letter typed into the
+composer is yours.
 With a `cctop` before 0.12.0 the Overview shows the charts it had.
 
 The Coach and Overview views draw `cctop query coach` and `cctop query

@@ -1313,8 +1313,9 @@ hooks are off or before its module is accepted.
 77. **The Overview page in the VS Code panel** (#79).
     Setup: the Claude Code panel in VS Code, narrow, as it opens.
     Open `/cctop-pane` on the Overview beside a session of several turns that
-    has a nudge, then beside one of more than 30 turns. Once each at about 62
-    and about 105 pane columns, in a dark and a light theme.
+    has a nudge, then beside one of more than 30 turns, in a dark and a light
+    theme. The panel's own width decides the layout: note about how many
+    columns it has.
     Expected: the first 12 rows make sense alone: the nudge, the context with its
     figure and sentence, the cost with its figure. Nothing is cut in the
     middle of a word. Blank boxes where the charts would be are the known
