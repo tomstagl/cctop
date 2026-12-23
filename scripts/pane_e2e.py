@@ -13,6 +13,7 @@
     scripts/pane_e2e.py pictures --preset kitty     # the pictures that reach the terminal: at mount, per change, per resize
     scripts/pane_e2e.py pictures --preset iterm-default   # local iTerm2 with nothing set: cells, no picture on the wire
     scripts/pane_e2e.py theme                       # the charts' colours in a dark and a light theme, and after `/theme`
+    scripts/pane_e2e.py coach                       # the Coach page at 62 (in 30 rows), 80 and 105 columns: its charts, its presses
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
     scripts/pane_e2e.py memory                      # `cctop serve` alone on fixture W (50+ subagents): RSS, peak, CPU; no Claude Code
@@ -953,7 +954,7 @@ def check_theme(tree, binary, theme, tmux):
     glyphs = chart_glyphs(tree)
     env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({} if tmux else {"TERM_PROGRAM": "iTerm.app"})}
 
-    def side_shown(pane, side):
+    def side_shown(pane, side, least=5):
         """What is wrong with the pane as one drawn for `side`."""
         got = ((pane.marker() or {}).get("charts") or {}).get("palette")
         if got != side:
@@ -963,14 +964,14 @@ def check_theme(tree, binary, theme, tmux):
         seen = chart_colours(pane, glyphs)
         wrong = {c: "".join(sorted(chars)) for c, chars in seen.items() if c not in want}
         out = [f"colours that are not the {side} palette's: {wrong}"] if wrong else []
-        if len(seen) < 5:
+        if len(seen) < least:
             out.append(f"only {len(seen)} colours seen: the check proves nothing")
         return out, len(seen)
 
-    def until(pane, side, seconds):
+    def until(pane, side, seconds, least=5):
         end = time.time() + seconds
         while True:
-            wrong, n = side_shown(pane, side)
+            wrong, n = side_shown(pane, side, least)
             if not wrong or time.time() > end:
                 return wrong, n
             time.sleep(0.5)
@@ -982,6 +983,18 @@ def check_theme(tree, binary, theme, tmux):
         wrong, n = until(pane, side, 15)
         problems += wrong
         said.append(f"{n} colours, all of the {side} palette" if not wrong else f"{n} colours")
+        if has_page(binary) and not wrong:
+            # The Coach page's: the hill, the band, the number (#88).
+            time.sleep(2)
+            pane.click("Coach")
+            pane.wait(lambda _: "Why?" in pane.body() and "4: Cost" not in pane.body(), 30)
+            wrong, n = until(pane, side, 15, least=4)
+            problems += [f"the coach: {x}" for x in wrong]
+            said.append(f"{n} on the coach")
+            time.sleep(2)
+            pane.click("Overview")
+            pane.wait(lambda _: "4: Cost" in pane.body(), 30)
+            wrong = []
         if theme == "auto" and not wrong:
             pane.command("/theme", r"Light mode")
             for _ in range(12):
@@ -1003,6 +1016,95 @@ def check_theme(tree, binary, theme, tmux):
         if broken:
             problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
     return "; ".join(said), problems
+
+
+# `coach`: the pane's body columns, and the terminal's columns and rows that give them.
+COACH_LAYOUTS = [(62, 150, 30), (80, 185, 50), (105, 245, 50)]
+HANDOFF = "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
+
+
+def check_coach(tree, binary, body, cols, rows):
+    """The Coach page (#88) on a session whose tip is to start fresh
+    (scripts/coach-session.py): tip, reason and buttons are on screen without
+    scrolling, the charts are what `cctop query coach --body coach` draws, the
+    first button and the tests' row put their text in the prompt box and send
+    nothing, `Why?` opens the lights and `0: coach` the page again, and a test
+    run that passed takes the `›` away."""
+    problems, said = [], []
+    make = [sys.executable, str(Path(tree) / "scripts/coach-session.py")]
+    with tempfile.TemporaryDirectory(prefix="cctop-e2e-coach-") as folder:
+        session = Path(folder) / "session.jsonl"
+        subprocess.run(make + [str(session)], check=True)
+        env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1"}
+        with Pane(tree, binary, cols, rows, session, env, body + 1) as pane:
+            line = lambda what: next((x for x in pane.body().split("\n") if what in x), "")
+            # The prompt box: the rows below the last rule but one.
+            box = lambda: " ".join(" ".join(re.split(r"\n─{20,}[^\n]*", pane.text())[-2].split()).split("❯")[-1].split())
+
+            def press(label, what, test):
+                # Claude Code 2.1.332 drops a click that comes right after another.
+                time.sleep(2)
+                if not pane.click(label) or not pane.wait(lambda _: test(), 15):
+                    problems.append(f"a click on {label!r} {what}; the prompt box holds {box()!r}")
+
+            press("Coach", "does not show the page", lambda: "Start fresh after this task" in pane.body())
+            got = (pane.marker() or {}).get("bodyColumns")
+            if got != body:
+                problems.append(f"the body is {got} columns wide, expected {body}: this proves nothing")
+            # At this width once the engine or a query has answered for it.
+            pane.wait(lambda _: coach_cells(pane, binary, body) == [], 20)
+            problems += coach_cells(pane, binary, body)
+            button = "Put in the box" if body >= 100 else "Put the prompt in the box"
+            for what in ("Start fresh after this task", "Claude re-reads", button, "Snooze", "Why?", "Cache", "Tests"):
+                if not line(what):
+                    problems.append(f"{what!r} is not on screen in {rows} rows")
+            said.append(f"{len([x for x in pane.body().split(chr(10)) if x.strip()])} rows")
+            press(button, "does not fill the box", lambda: box() == HANDOFF and "In your prompt box, not sent." in pane.body())
+            for at in ("Tests", "edits"):
+                pane._tmux("send-keys", "C-u")
+                pane._tmux("send-keys", "C-u")
+                if not pane.wait(lambda _: HANDOFF[:20] not in box() and "Run" not in box(), 10):
+                    problems.append(f"the prompt box is not empty again: {box()!r}")
+                press(at, "does not fill the box", lambda: box() == "Run `cargo test` and fix what fails.")
+            sent = [f for f in (pane.dir / "config").rglob("*.jsonl") if "HANDOFF" in f.read_text() or "cargo test" in f.read_text()]
+            if sent:
+                problems.append("a press sent its text: it is in Claude Code's own transcript")
+            # In few rows the lights are further down: the pane's body scrolls.
+            press("Why?", "does not open the lights", lambda: "0: coach" in pane.body() and (rows < 50 or "Up next" in pane.body()))
+            press("0: coach", "does not go back", lambda: "Start fresh after this task" in pane.body())
+            if "›" not in line("Tests"):
+                problems.append(f"no `›` with untested edits: {line('Tests')!r}")
+            with pane.session.open("a") as f:
+                f.write(subprocess.run(make + ["--passed-test"], check=True, capture_output=True, text=True).stdout)
+            if not pane.wait(lambda _: line("Tests") and "›" not in line("Tests"), 60):
+                problems.append(f"a passed run does not end the press: {line('Tests')!r}")
+            wasm = sum(p[0] for p in charts_passes(pane._log()))
+            if wasm:
+                problems.append(f"the wasm drew {wasm} charts: cctop should have")
+            if pane.broken():
+                problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
+            if pane.said():
+                problems.append(f"written to the transcript: {pane.said()[0][25:260]}")
+    return "; ".join(said), problems
+
+
+def coach_cells(pane, binary, body):
+    """The rows of the page's two charts that are not on screen as `cctop
+    query coach` draws them. The number stands over blank cells of the hill,
+    so a row counts from its first mark on."""
+    env = {**os.environ, "HOME": str(pane.dir / "home"), "CLAUDE_CONFIG_DIR": str(pane.dir / "config"), "CCTOP_HOME": str(pane.dir / "cctop")}
+    argv = [str(binary), "query", "coach", "--session", str(pane.session), "--columns", str(body), "--body", "coach"]
+    page = json.loads(subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env).stdout)["page"]
+    drawn = [c["drawn"] for c in page["charts"]]
+    if [d["key"] for d in drawn] != ["coach-cost", "coach-after"]:
+        return [f"`cctop query coach` draws {[d['key'] for d in drawn]}"]
+    screen, missing = pane.body().split("\n"), []
+    for d in drawn:
+        raw = base64.b64decode(d["cells"])
+        text = "".join(chr(int.from_bytes(raw[i:i + 4], "little")) for i in range(0, len(raw), 12))
+        rows = [text[i:i + d["cols"]].strip() for i in range(0, len(text), d["cols"])]
+        missing += [row for row in rows if row and not any(row in x for x in screen)]
+    return [f"{len(missing)} rows of the charts are not what `cctop query coach` draws, first: {missing[0]!r}"] if missing else []
 
 
 # `theme`: Claude Code's theme, and whether it knows it is inside tmux (then
@@ -1593,7 +1695,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -1653,6 +1755,19 @@ def main():
                 continue
             try:
                 said, problems = check_theme(a.tree, binary, theme, tmux)
+            except RuntimeError as e:
+                said, problems = "", [str(e)]
+            failed |= bool(problems)
+            print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
+        sys.exit(1 if failed else 0)
+    if a.what == "coach":
+        failed = False
+        for body, cols, rows in COACH_LAYOUTS:
+            name = f"coach, {body} columns in {rows} rows"
+            if a.only not in name:
+                continue
+            try:
+                said, problems = check_coach(a.tree, binary, body, cols, rows)
             except RuntimeError as e:
                 said, problems = "", [str(e)]
             failed |= bool(problems)

@@ -24,6 +24,7 @@ check-facts:
 # The docked pane in a real Claude Code, with a recorded session (needs claude and tmux, no login).
 check-pane: build
 	python3 scripts/pane_e2e.py check
+	python3 scripts/pane_e2e.py coach
 
 # plugin/hooks/charts.wasm, the one build output under plugin/. Uses the
 # isolated toolchain (rustup with wasm32-unknown-unknown, no PATH changes)
