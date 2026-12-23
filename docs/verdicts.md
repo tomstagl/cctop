@@ -86,6 +86,58 @@ One row per level and sentence shape, produced by the code from made-up facts (s
 | tool_calls | Watch | watch, one file read whole again and again | 6 reads for 5 edits; main.rs was read whole 4 times (38k). | Do: ask Claude to search (grep) before it reads whole files. |
 | tool_calls | Watch | watch, many reads per edit | 40 reads for 4 edits. | Do: ask Claude to search (grep) before it reads whole files. |
 
+## Short sentences
+
+What the Overview page says beside each chart, from the same facts and at the same level. `Beside` stands where the words are next to the chart (from 100 columns). Cost is the worse of spend and cost per turn; here each is shown with the other at Good. A Good chart never has a Do.
+
+| Chart | Level | Case | Text | Beside | Do |
+|---|---|---|---|---|---|
+| context | Good | no turn yet | Nothing in it yet. | Nothing in it yet. | — |
+| context | Good | plenty of room, forecast trusted, near enough to plan | Plenty of room. | Plenty of room. | — |
+| context | Good | plenty of room, no forecast yet | Plenty of room. | Plenty of room. | — |
+| context | Good | plenty of room, compacts early (auto 400K) | Plenty of room. | Plenty of room. | — |
+| context | Good | plenty of room, MCP small, conversation dominates | Plenty of room. | Plenty of room. | — |
+| context | Watch | turns left within the watch band | Auto-compact in about 12 turns. | Auto-compact in about 12 turns. | Do: /compact soon. |
+| context | Watch | window large | Every call re-reads all of it. | Every call re-reads it. | Do: start fresh soon. |
+| context | Watch | MCP schemas large | MCP tools take 40k a call. | MCP tools take 40k a call. | Do: trim them in /mcp. |
+| context | Act | inside the last 20k before autocompact | Auto-compact comes next. | Auto-compact comes next. | Do: /compact now. |
+| context | Act | few turns left | Auto-compact in about 3 turns. | Auto-compact in about 3 turns. | Do: /compact now. |
+| context | Act | past the autocompact threshold | Auto-compact comes next. | Auto-compact comes next. | Do: /compact now. |
+| spend | Good | no price for the model | No price for this model. | No price for this model. | — |
+| spend | Good | nothing spent | Nothing spent yet. | Nothing spent yet. | — |
+| spend | Good | steady rate | About $0.60 a turn. | About $0.60 a turn. | — |
+| spend | Good | no spend in the last 15 minutes | About $0.60 a turn. | About $0.60 a turn. | — |
+| spend | Watch | rate in the watch band, last jump a helper agent | $0.50 a minute. | $0.50 a minute. | Do: /clear between tasks. |
+| spend | Watch | rate in the watch band, last jump a cache rebuild | $0.50 a minute. | $0.50 a minute. | Do: /clear between tasks. |
+| spend | Watch | rate in the watch band, no jump | $0.50 a minute. | $0.50 a minute. | Do: /clear between tasks. |
+| spend | Act | rate in the act band, no jump | $1.50 a minute. | $1.50 a minute. | Do: /compact now. |
+| spend | Watch | three jumps | $0.50 a minute. | $0.50 a minute. | Do: /clear between tasks. |
+| spend | Watch | budget in the watch band | $8.00 of the $10.00 budget used. | $8.00 of $10.00 used. | Do: small steps. |
+| spend | Act | budget in the act band, halting soon | $9.50 of the $10.00 budget used. | $9.50 of $10.00 used. | Do: finish up. |
+| spend | Watch | account spend limit in the watch band | 85% of the spend limit used. | 85% of the spend limit used. | Do: only what matters. |
+| cost_per_turn | Good | no priced turn | Nothing spent yet. | Nothing spent yet. | — |
+| cost_per_turn | Good | one turn | One turn so far. | One turn so far. | — |
+| cost_per_turn | Good | steady turns | About $0.60 a turn. | About $0.60 a turn. | — |
+| cost_per_turn | Watch | latest turns dear, the context re-sent | 3 times a typical turn. | 3 times a typical turn. | Do: /clear between tasks. |
+| cost_per_turn | Act | latest turns far dearer, the context re-sent | 6 times a typical turn. | 6 times a typical turn. | Do: /compact now. |
+| cost_per_turn | Act | latest turns far dearer, helper agents, requests past 200k | Helper agents took $5.20. | Helpers took $5.20. | Do: narrow their tasks. |
+| cost_per_turn | Watch | latest turns dear, cache rebuilds | Cache rebuilds took $2.80. | Rebuilds took $2.80. | Do: keep the cache warm. |
+| cache | Good | first turn | The first turn fills it. | The first turn fills it. | — |
+| cache | Good | good, no rebuild | 95% reused. | 95% reused. | — |
+| cache | Good | good, one avoidable rebuild | 92% reused. Rebuilt once, in turn 6, for $2.25. | Rebuilt once, in turn 6. | — |
+| cache | Good | good, one rebuild with no habit | 92% reused. Rebuilt once, in turn 6. | Rebuilt once, in turn 6. | — |
+| cache | Watch | watch, some rebuilds avoidable | Only 70% reused. | Too low. | Do: pick the model first. |
+| cache | Act | act, all rebuilds avoidable | Only 40% reused. | Too low. | Do: connect MCP servers first. |
+| cache | Watch | watch, no located rebuild | Only 70% reused. | Too low. | Do: reply within 5 minutes. |
+| tool_calls | Good | no call yet | No tool calls yet. | No tool calls yet. | — |
+| tool_calls | Good | good | 40 calls, 0 failed. | 40 calls, 0 failed. | — |
+| tool_calls | Watch | watch, calls failing | 2 of the last 10 failed. | 2 of the last 10 failed. | Do: tell it why. |
+| tool_calls | Act | act, calls failing | 4 of the last 10 failed. | 4 of the last 10 failed. | Do: tell it why. |
+| tool_calls | Watch | watch, slow hooks | Hooks add 0.8 s a turn. | Hooks add 0.8 s a turn. | Do: run them async. |
+| tool_calls | Act | act, slow hooks | Hooks add 2.5 s a turn. | Hooks add 2.5 s a turn. | Do: run them async. |
+| tool_calls | Watch | watch, one file read whole again and again | main.rs read 4 times. | main.rs read 4 times. | Do: grep first. |
+| tool_calls | Watch | watch, many reads per edit | 40 reads for 4 edits. | 40 reads for 4 edits. | Do: grep first. |
+
 ## Cache habits
 
 The habit that avoids a located cache rebuild, by cause. The cache verdict's Do is the habit of the costliest avoidable rebuild; a cause with no habit is not counted as avoidable.

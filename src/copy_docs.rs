@@ -7,7 +7,7 @@
 
 use crate::advisor::rules::outcome::ERROR_WORDS;
 use crate::advisor::rules::{self, PHRASES};
-use crate::verdict::{self, Dir, Threshold, Verdict};
+use crate::verdict::{self, Brief, Dir, Threshold, Verdict};
 
 /// What a rule said when it fired on the fixture sessions: the first
 /// firing of each rule and variant, its line 1 and evidence as the coach
@@ -202,23 +202,74 @@ fn bound(t: &Threshold, v: Option<f64>) -> String {
     }
 }
 
-struct Row {
-    chart: &'static str,
-    scenario: &'static str,
-    verdict: Verdict,
+/// What one chart's verdict is made from.
+pub(crate) enum Facts {
+    Context(verdict::ContextFacts),
+    Spend(verdict::SpendFacts),
+    CostTurn(verdict::CostTurnFacts),
+    Cache(verdict::CacheFacts),
+    Tools(verdict::ToolFacts),
 }
 
-fn row(chart: &'static str, scenario: &'static str, verdict: Verdict) -> Row {
+impl Facts {
+    pub(crate) fn verdict(&self) -> Verdict {
+        match self {
+            Facts::Context(f) => verdict::context_from(f),
+            Facts::Spend(f) => verdict::spend_from(f),
+            Facts::CostTurn(f) => verdict::cost_per_turn_from(f),
+            Facts::Cache(f) => verdict::cache_from(f),
+            Facts::Tools(f) => verdict::tool_calls_from(f),
+        }
+    }
+
+    /// The page's short sentence, the other half of cost at Good.
+    pub(crate) fn brief(&self) -> Brief {
+        match self {
+            Facts::Context(f) => verdict::context_brief(f),
+            Facts::Spend(f) => {
+                let steady = verdict::CostTurnFacts {
+                    costs: vec![(1, 0.6), (2, 0.6), (3, 0.6)],
+                    ..Default::default()
+                };
+                let none = f.total.is_none_or(|t| t <= 0.0);
+                verdict::cost_brief(f, &if none { Default::default() } else { steady })
+            }
+            Facts::CostTurn(f) => {
+                let total = f.costs.iter().map(|c| c.1).sum();
+                let spend = verdict::SpendFacts {
+                    total: Some(total),
+                    ..Default::default()
+                };
+                verdict::cost_brief(&spend, f)
+            }
+            Facts::Cache(f) => {
+                let last = f.misses.iter().map(|m| m.turn).max();
+                verdict::cache_brief(f, f.misses.len(), last, f.avoidable_usd)
+            }
+            Facts::Tools(f) => verdict::tools_brief(f),
+        }
+    }
+}
+
+pub(crate) struct Row {
+    chart: &'static str,
+    pub(crate) scenario: &'static str,
+    pub(crate) facts: Facts,
+    pub(crate) verdict: Verdict,
+}
+
+fn row(chart: &'static str, scenario: &'static str, facts: Facts) -> Row {
     Row {
         chart,
         scenario,
-        verdict,
+        verdict: facts.verdict(),
+        facts,
     }
 }
 
 /// One verdict per level and per sentence shape, from made-up facts: the
 /// numbers in the sentences are the facts', the sentences are the code's.
-fn examples() -> Vec<Row> {
+pub(crate) fn examples() -> Vec<Row> {
     use verdict::*;
     let mut v = Vec::new();
 
@@ -237,22 +288,22 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "context",
         "no turn yet",
-        context_from(&ContextFacts::default()),
+        Facts::Context(ContextFacts::default()),
     ));
     v.push(row(
         "context",
         "plenty of room, forecast trusted, near enough to plan",
-        context_from(&ctx(250_000, Some(25.0))),
+        Facts::Context(ctx(250_000, Some(25.0))),
     ));
     v.push(row(
         "context",
         "plenty of room, no forecast yet",
-        context_from(&ctx(120_000, None)),
+        Facts::Context(ctx(120_000, None)),
     ));
     v.push(row(
         "context",
         "plenty of room, compacts early (auto 400K)",
-        context_from(&ContextFacts {
+        Facts::Context(ContextFacts {
             threshold: 367_000,
             threshold_mark: "≈",
             compacts_early: true,
@@ -262,7 +313,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "context",
         "plenty of room, MCP small, conversation dominates",
-        context_from(&ContextFacts {
+        Facts::Context(ContextFacts {
             mcp_tokens: Some(6_000),
             messages_share: Some(0.9),
             ..ctx(120_000, None)
@@ -271,17 +322,17 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "context",
         "turns left within the watch band",
-        context_from(&ctx(500_000, Some(12.0))),
+        Facts::Context(ctx(500_000, Some(12.0))),
     ));
     v.push(row(
         "context",
         "window large",
-        context_from(&ctx(350_000, None)),
+        Facts::Context(ctx(350_000, None)),
     ));
     v.push(row(
         "context",
         "MCP schemas large",
-        context_from(&ContextFacts {
+        Facts::Context(ContextFacts {
             mcp_tokens: Some(40_000),
             ..ctx(120_000, None)
         }),
@@ -289,17 +340,17 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "context",
         "inside the last 20k before autocompact",
-        context_from(&ctx(950_000, None)),
+        Facts::Context(ctx(950_000, None)),
     ));
     v.push(row(
         "context",
         "few turns left",
-        context_from(&ctx(800_000, Some(3.0))),
+        Facts::Context(ctx(800_000, Some(3.0))),
     ));
     v.push(row(
         "context",
         "past the autocompact threshold",
-        context_from(&ctx(970_000, Some(0.0))),
+        Facts::Context(ctx(970_000, Some(0.0))),
     ));
 
     let sp = |per_min: Option<f64>| SpendFacts {
@@ -310,26 +361,26 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "spend",
         "no price for the model",
-        spend_from(&SpendFacts::default()),
+        Facts::Spend(SpendFacts::default()),
     ));
     v.push(row(
         "spend",
         "nothing spent",
-        spend_from(&SpendFacts {
+        Facts::Spend(SpendFacts {
             total: Some(0.0),
             ..Default::default()
         }),
     ));
-    v.push(row("spend", "steady rate", spend_from(&sp(Some(0.10)))));
+    v.push(row("spend", "steady rate", Facts::Spend(sp(Some(0.10)))));
     v.push(row(
         "spend",
         "no spend in the last 15 minutes",
-        spend_from(&sp(None)),
+        Facts::Spend(sp(None)),
     ));
     v.push(row(
         "spend",
         "rate in the watch band, last jump a helper agent",
-        spend_from(&SpendFacts {
+        Facts::Spend(SpendFacts {
             jumps: vec![Jump {
                 turn: 3,
                 usd: 1.85,
@@ -341,7 +392,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "spend",
         "rate in the watch band, last jump a cache rebuild",
-        spend_from(&SpendFacts {
+        Facts::Spend(SpendFacts {
             jumps: vec![
                 Jump {
                     turn: 3,
@@ -360,17 +411,17 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "spend",
         "rate in the watch band, no jump",
-        spend_from(&sp(Some(0.5))),
+        Facts::Spend(sp(Some(0.5))),
     ));
     v.push(row(
         "spend",
         "rate in the act band, no jump",
-        spend_from(&sp(Some(1.5))),
+        Facts::Spend(sp(Some(1.5))),
     ));
     v.push(row(
         "spend",
         "three jumps",
-        spend_from(&SpendFacts {
+        Facts::Spend(SpendFacts {
             jumps: vec![
                 Jump {
                     turn: 3,
@@ -394,7 +445,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "spend",
         "budget in the watch band",
-        spend_from(&SpendFacts {
+        Facts::Spend(SpendFacts {
             budget: Some((8.0, 10.0)),
             ..sp(Some(0.1))
         }),
@@ -402,7 +453,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "spend",
         "budget in the act band, halting soon",
-        spend_from(&SpendFacts {
+        Facts::Spend(SpendFacts {
             budget: Some((9.5, 10.0)),
             ..sp(Some(0.1))
         }),
@@ -410,7 +461,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "spend",
         "account spend limit in the watch band",
-        spend_from(&SpendFacts {
+        Facts::Spend(SpendFacts {
             spend_limit: Some((0.85, "spend $425 / $500 · monthly".into())),
             ..sp(Some(0.1))
         }),
@@ -424,27 +475,27 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cost_per_turn",
         "no priced turn",
-        cost_per_turn_from(&CostTurnFacts::default()),
+        Facts::CostTurn(CostTurnFacts::default()),
     ));
     v.push(row(
         "cost_per_turn",
         "one turn",
-        cost_per_turn_from(&costs(&[0.6])),
+        Facts::CostTurn(costs(&[0.6])),
     ));
     v.push(row(
         "cost_per_turn",
         "steady turns",
-        cost_per_turn_from(&costs(&[0.5, 0.6, 0.55, 0.6, 0.65])),
+        Facts::CostTurn(costs(&[0.5, 0.6, 0.55, 0.6, 0.65])),
     ));
     v.push(row(
         "cost_per_turn",
         "latest turns dear, the context re-sent",
-        cost_per_turn_from(&costs(&[0.5, 0.6, 0.55, 0.6, 1.74, 2.21])),
+        Facts::CostTurn(costs(&[0.5, 0.6, 0.55, 0.6, 1.74, 2.21])),
     ));
     v.push(row(
         "cost_per_turn",
         "latest turns far dearer, the context re-sent",
-        cost_per_turn_from(&costs(&[0.5, 0.6, 0.55, 0.6, 3.1, 3.4])),
+        Facts::CostTurn(costs(&[0.5, 0.6, 0.55, 0.6, 3.1, 3.4])),
     ));
     let mut f = costs(&[0.5, 0.6, 0.55, 0.6, 3.1, 3.4]);
     f.over_200k = true;
@@ -453,7 +504,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cost_per_turn",
         "latest turns far dearer, helper agents, requests past 200k",
-        cost_per_turn_from(&f),
+        Facts::CostTurn(f),
     ));
     let mut f = costs(&[0.5, 0.6, 0.55, 0.6, 1.74, 2.21]);
     f.rebuilds.insert(4, 1.2);
@@ -461,7 +512,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cost_per_turn",
         "latest turns dear, cache rebuilds",
-        cost_per_turn_from(&f),
+        Facts::CostTurn(f),
     ));
 
     let miss = |kind: &'static str, field: Option<&'static str>, mcp: bool, tokens: u64| Miss {
@@ -482,7 +533,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cache",
         "first turn",
-        cache_from(&CacheFacts {
+        Facts::Cache(CacheFacts {
             turns: 1,
             hit: Some(0.0),
             ..Default::default()
@@ -491,12 +542,12 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cache",
         "good, no rebuild",
-        cache_from(&cache(0.95, vec![], None)),
+        Facts::Cache(cache(0.95, vec![], None)),
     ));
     v.push(row(
         "cache",
         "good, one avoidable rebuild",
-        cache_from(&cache(
+        Facts::Cache(cache(
             0.92,
             vec![miss("expired", None, false, 180_000)],
             Some(2.25),
@@ -505,7 +556,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cache",
         "good, one rebuild with no habit",
-        cache_from(&cache(
+        Facts::Cache(cache(
             0.92,
             vec![miss("system_changed", None, false, 90_000)],
             None,
@@ -514,7 +565,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cache",
         "watch, some rebuilds avoidable",
-        cache_from(&cache(
+        Facts::Cache(cache(
             0.7,
             vec![
                 miss("params_changed", Some("model"), false, 300_000),
@@ -526,7 +577,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cache",
         "act, all rebuilds avoidable",
-        cache_from(&cache(
+        Facts::Cache(cache(
             0.4,
             vec![
                 miss("tools_changed", None, true, 200_000),
@@ -538,7 +589,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "cache",
         "watch, no located rebuild",
-        cache_from(&cache(0.7, vec![], None)),
+        Facts::Cache(cache(0.7, vec![], None)),
     ));
 
     let tools = ToolFacts {
@@ -550,13 +601,13 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "tool_calls",
         "no call yet",
-        tool_calls_from(&ToolFacts::default()),
+        Facts::Tools(ToolFacts::default()),
     ));
-    v.push(row("tool_calls", "good", tool_calls_from(&tools)));
+    v.push(row("tool_calls", "good", Facts::Tools(tools.clone())));
     v.push(row(
         "tool_calls",
         "watch, calls failing",
-        tool_calls_from(&ToolFacts {
+        Facts::Tools(ToolFacts {
             recent_calls: 10,
             recent_failed: 2,
             ..tools.clone()
@@ -565,7 +616,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "tool_calls",
         "act, calls failing",
-        tool_calls_from(&ToolFacts {
+        Facts::Tools(ToolFacts {
             recent_calls: 10,
             recent_failed: 4,
             ..tools.clone()
@@ -574,7 +625,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "tool_calls",
         "watch, slow hooks",
-        tool_calls_from(&ToolFacts {
+        Facts::Tools(ToolFacts {
             hook_ms_per_turn: Some(800),
             ..tools.clone()
         }),
@@ -582,7 +633,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "tool_calls",
         "act, slow hooks",
-        tool_calls_from(&ToolFacts {
+        Facts::Tools(ToolFacts {
             hook_ms_per_turn: Some(2_500),
             ..tools.clone()
         }),
@@ -590,7 +641,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "tool_calls",
         "watch, one file read whole again and again",
-        tool_calls_from(&ToolFacts {
+        Facts::Tools(ToolFacts {
             reread: Some(("main.rs".into(), 4, 38_000)),
             ..tools.clone()
         }),
@@ -598,7 +649,7 @@ fn examples() -> Vec<Row> {
     v.push(row(
         "tool_calls",
         "watch, many reads per edit",
-        tool_calls_from(&ToolFacts {
+        Facts::Tools(ToolFacts {
             reads: 40,
             edits: 4,
             ..tools.clone()
@@ -646,6 +697,22 @@ pub fn verdicts_md() -> String {
                 .as_deref()
                 .map(cell)
                 .unwrap_or_else(|| "—".into())
+        ));
+    }
+
+    out.push_str("\n## Short sentences\n\n");
+    out.push_str("What the Overview page says beside each chart, from the same facts and at the same level. `Beside` stands where the words are next to the chart (from 100 columns). Cost is the worse of spend and cost per turn; here each is shown with the other at Good. A Good chart never has a Do.\n\n");
+    out.push_str("| Chart | Level | Case | Text | Beside | Do |\n|---|---|---|---|---|---|\n");
+    for r in examples() {
+        let b = r.facts.brief();
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} |\n",
+            r.chart,
+            b.level.label(),
+            r.scenario,
+            cell(&b.text),
+            cell(&b.side),
+            b.todo.as_deref().map(cell).unwrap_or_else(|| "—".into())
         ));
     }
 
