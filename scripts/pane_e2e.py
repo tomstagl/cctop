@@ -770,11 +770,12 @@ def cells_as_queried(pane, binary, detail=None):
     body) against what `cctop query overview` draws for the pane's width: the
     same characters, row for row. Before #79 the context chart and its bar."""
     body = (pane.marker() or {}).get("bodyColumns")
-    turns = re.findall(r'"maxTurns":(\d+)', pane.serve_in())
+    # What the engine was asked, or each query while polling.
+    turns = re.findall(r'"maxTurns":(\d+)', pane.serve_in()) or re.findall(r"--max-turns (\d+)", pane.calls())
     if not draws_charts(binary):
         return []
     if not body or not turns:
-        return ["no body width or no want with turns: the pane's cells cannot be compared"]
+        return ["no body width or no turns asked for: the pane's cells cannot be compared"]
     env = {**os.environ, "HOME": str(pane.dir / "home"), "CLAUDE_CONFIG_DIR": str(pane.dir / "config"), "CCTOP_HOME": str(pane.dir / "cctop")}
     argv = [str(binary), "query", "overview", "--session", str(pane.session), "--max-turns", turns[-1], "--columns", str(body)]
     argv += ["--body", detail] if detail else []
