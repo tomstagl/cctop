@@ -141,7 +141,7 @@ impl Panel for FilesPanel {
             );
             return;
         }
-        let name_w = (inner.width as usize).saturating_sub(44).clamp(8, 40);
+        let name_w = (inner.width as usize).saturating_sub(45).clamp(8, 40);
         // The commit line: what is not committed, and how long ago the last
         // commit was.
         let mut status: Vec<Span> = Vec::new();
@@ -221,7 +221,7 @@ impl Panel for FilesPanel {
                         spans.push(Span::styled(format!("+{a:<4}"), state.theme.ok()));
                         spans.push(Span::styled(format!("−{d:<4}"), state.theme.crit()));
                     }
-                    _ => spans.push(Span::styled("—        ", dim)),
+                    _ => spans.push(Span::styled("—         ", dim)),
                 }
                 if f.reread_warning() {
                     spans.push(Span::styled(" re-read ⚠", state.theme.warn()));
@@ -296,6 +296,18 @@ mod tests {
         assert!(out.contains("W×1"), "{out}");
         assert!(out.contains("R×1"), "{out}");
         assert!(out.contains("—"), "no git: dash");
+    }
+
+    #[test]
+    fn a_row_with_line_counts_fits_64_columns() {
+        let mut app = fixture_app();
+        every_file(&mut app);
+        let f = app.state.files.files.values_mut().next().unwrap();
+        (f.reads, f.edits, f.writes) = (6, 1, 0);
+        (f.lines_added, f.lines_removed) = (Some(119), Some(4));
+        f.edits_this_turn = 1;
+        let out = render_to_string(&app, 64, 70);
+        assert!(out.contains("+119 −4    ×1 this turn"), "{out}");
     }
 
     #[test]

@@ -1065,7 +1065,9 @@ impl App {
                         .to_string()
                 } else {
                     let first = match (self.state.open, self.state.files_ui.every) {
-                        (Some(7), false) => "e every file  Esc back",
+                        (Some(7), false) if !self.state.files.files.is_empty() => {
+                            "e every file  Esc back"
+                        }
                         (Some(7), true) => "Esc files  j/k scroll  s sort",
                         _ => "Esc back",
                     };
@@ -2213,6 +2215,19 @@ mod tests {
         assert_eq!(k[3].code, KeyCode::Char('?'));
         assert_eq!(parse_size("60x51"), Some((60, 51)));
         assert_eq!(parse_size("bad"), None);
+    }
+
+    #[test]
+    fn without_a_file_the_footer_offers_no_list_of_them() {
+        let mut a = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        a.state = State::new(crate::metrics::Pricing::bundled());
+        a.state.open = Some(7);
+        let out = render_to_string(&a, 80, 40);
+        assert!(out.contains("Claude has not opened a file yet."), "{out}");
+        assert!(!out.contains("e every file"), "{out}");
     }
 
     /// The Files panel opens on its page; `e` lists every file, `Esc` comes
