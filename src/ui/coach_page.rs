@@ -494,7 +494,14 @@ impl Draw<'_> {
         }
         if let Some(h) = p.headline.as_ref().filter(|_| number_fits(p, self.columns)) {
             for (i, art) in h.art.iter().enumerate() {
-                b.put(first + i, 0, &self.blocks(art), self.fg());
+                for (x, c) in art.chars().enumerate().filter(|(_, c)| *c != ' ') {
+                    // Painted to its edges, as a chart's full cell is.
+                    let style = match self.t.ascii {
+                        true => self.fg(),
+                        false => self.fg().bg(self.t.fg),
+                    };
+                    b.put(first + i, x, &self.blocks(&c.to_string()), style);
+                }
             }
             for (i, label) in h.label.iter().enumerate() {
                 let x = chars(&h.art[0]) + LABEL_GAP;
@@ -636,17 +643,21 @@ impl Draw<'_> {
 }
 
 /// [`page_rows`] for `height` rows: with too few of them the blank ones go,
-/// from the top, then the band's two edges (the pane's `spare` does the same).
+/// from the top, then both edges of the band (the pane's `spared` does the same).
 pub fn page_rows_in<'a>(t: &Theme, p: &CoachPage, columns: u16, height: usize) -> Vec<Line<'a>> {
+    let only = |l: &Line, of: &str| {
+        let mut cells = l.spans.iter().flat_map(|s| s.content.chars());
+        cells.all(|c| c == ' ' || of.contains(c))
+    };
     let mut rows = page_rows(t, p, columns);
-    for spare in ["", "▄▀="] {
-        let mut over = rows.len().saturating_sub(height);
-        rows.retain(|l| {
-            let mut cells = l.spans.iter().flat_map(|s| s.content.chars());
-            let goes = over > 0 && cells.all(|c| c == ' ' || spare.contains(c));
-            over -= goes as usize;
-            !goes
-        });
+    let mut over = rows.len().saturating_sub(height);
+    rows.retain(|l| {
+        let goes = over > 0 && only(l, "");
+        over -= goes as usize;
+        !goes
+    });
+    if over > 0 {
+        rows.retain(|l| !only(l, "▄▀=\""));
     }
     rows
 }
