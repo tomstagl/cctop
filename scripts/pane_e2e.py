@@ -672,13 +672,29 @@ def words_beside(body):
     return any(re.match(r"\s*\d+[kM]\s.*1: Context\b", line) for line in body.split("\n"))
 
 
-def details_open(pane):
-    """A press on `3: Cache` opens what is behind it, one on `0: overview` the page again."""
-    for press, shown in (("3: Cache", "Prompt cache"), ("0: overview", "6: Tools")):
-        # Claude Code 2.1.332 drops a click that comes right after another.
-        time.sleep(2)
-        if not pane.click(press) or not pane.wait(lambda _: shown in pane.body(), 30):
-            return [f"a click on {press} does not show {shown!r}"]
+# The numbers with charts behind them, and the body each one opens.
+DETAILS = (("1: Context", "context"), ("3: Cache", "cache"), ("4: Cost", "cost"), ("6: Tools", "tools"))
+
+
+def details_open(pane, binary):
+    """A press on a chart's number opens the charts behind it, one on
+    `0: overview` the page again. The charts must be drawn, not only their
+    words: a pass of the charts drew them, and where the pane shows cells they
+    are the ones `cctop` draws for that body."""
+    passed = lambda: len([p for p in charts_passes(pane._log()) if sum(p[:3]) > 0])
+    for press, body in DETAILS:
+        for click, shown, asked in ((press, f"─ {body} ─", body), ("0: overview", "6: Tools", None)):
+            # Claude Code 2.1.332 drops a click that comes right after another.
+            time.sleep(2)
+            before = passed()
+            if not pane.click(click) or not pane.wait(lambda _: shown in pane.body(), 30):
+                return [f"a click on {click} does not show {shown!r}"]
+            if not pane.wait(lambda _: passed() > before, 15):
+                return [f"a click on {click} draws no chart"]
+            if ((pane.marker() or {}).get("charts") or {}).get("mode") == "cells":
+                wrong = cells_as_queried(pane, binary, asked)
+                if wrong:
+                    return [f"after a click on {click}: {x}" for x in wrong]
     return []
 
 
@@ -723,7 +739,7 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
             if not problems and cols == 140 and charts == "cells":
                 problems += cells_as_queried(pane, binary)
             if not problems and session == "growing" and has_page(binary):
-                problems += details_open(pane)
+                problems += details_open(pane, binary)
             got = ((pane.marker() or {}).get("feed") or {}).get("kind")
             if feed is not None and got != feed:
                 problems.append(f"the marker's feed is {(pane.marker() or {}).get('feed')}, expected {feed}")
@@ -749,10 +765,10 @@ def has_page(binary):
     return "--body" in out
 
 
-def cells_as_queried(pane, binary):
-    """The page's four charts on screen against what `cctop query overview`
-    draws for the pane's width: the same characters, row for row. Before #79
-    the context chart and its bar."""
+def cells_as_queried(pane, binary, detail=None):
+    """The page's four charts on screen (with `detail`, the charts behind that
+    body) against what `cctop query overview` draws for the pane's width: the
+    same characters, row for row. Before #79 the context chart and its bar."""
     body = (pane.marker() or {}).get("bodyColumns")
     turns = re.findall(r'"maxTurns":(\d+)', pane.serve_in())
     if not draws_charts(binary):
@@ -761,17 +777,22 @@ def cells_as_queried(pane, binary):
         return ["no body width or no want with turns: the pane's cells cannot be compared"]
     env = {**os.environ, "HOME": str(pane.dir / "home"), "CLAUDE_CONFIG_DIR": str(pane.dir / "config"), "CCTOP_HOME": str(pane.dir / "cctop")}
     argv = [str(binary), "query", "overview", "--session", str(pane.session), "--max-turns", turns[-1], "--columns", str(body)]
+    argv += ["--body", detail] if detail else []
     missing = []
     for _ in range(5):
         overview = json.loads(subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env).stdout)
         context = overview["charts"][0]
-        page = [c["drawn"] for c in (overview.get("page") or {}).get("charts", [])]
+        if detail:
+            drawings = [c.get(k) for c in overview["charts"] for k in ("bar_drawn", "drawn")]
+        else:
+            drawings = [c["drawn"] for c in (overview.get("page") or {}).get("charts", [])] or [context.get("bar_drawn"), context["drawn"]]
         rows = []
-        for drawn in page or (context.get("bar_drawn"), context["drawn"]):
-            if drawn:
-                raw = base64.b64decode(drawn["cells"])
-                text = "".join(chr(int.from_bytes(raw[i:i + 4], "little")) for i in range(0, len(raw), 12))
-                rows += [text[i:i + drawn["cols"]].rstrip() for i in range(0, len(text), drawn["cols"])]
+        for drawn in filter(None, drawings):
+            raw = base64.b64decode(drawn["cells"])
+            text = "".join(chr(int.from_bytes(raw[i:i + 4], "little")) for i in range(0, len(raw), 12))
+            rows += [text[i:i + drawn["cols"]].rstrip() for i in range(0, len(text), drawn["cols"])]
+        if not any(row.strip() for row in rows):
+            return [f"`cctop query` draws no chart for the body {detail}: nothing to compare"]
         screen = pane.body().split("\n")
         missing = [row for row in rows if row.strip() and not any(row in line for line in screen)]
         if not missing:
