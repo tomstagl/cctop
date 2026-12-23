@@ -137,6 +137,18 @@ fn hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// An answer without the overview's `page` (#79), an object an installed
+/// plugin does not read; everything around it stays byte for byte.
+fn before_the_page(answer: Vec<u8>) -> Vec<u8> {
+    let text = String::from_utf8(answer).unwrap();
+    let Some(from) = text.find("\n  \"page\": {") else {
+        return text.into_bytes();
+    };
+    let end = "\n  },";
+    let to = from + text[from..].find(end).unwrap() + end.len();
+    format!("{}{}", &text[..from], &text[to..]).into_bytes()
+}
+
 /// The answers of this binary, by key.
 fn answers() -> BTreeMap<String, String> {
     let all = std::sync::Mutex::new(BTreeMap::new());
@@ -154,7 +166,7 @@ fn answers() -> BTreeMap<String, String> {
                 .unwrap_or_else(|_| FAKE_NOW.to_string());
                 for (key, argv) in calls(&fixture) {
                     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-                    let sum = hex(&home.query(&argv, &now));
+                    let sum = hex(&before_the_page(home.query(&argv, &now)));
                     all.lock().unwrap().insert(key, sum);
                 }
             });

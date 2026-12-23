@@ -883,5 +883,488 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
       }
     }
   ],
-  "footer": "spent so far $18.75 at API prices"
+  "footer": "spent so far $18.75 at API prices",
+  "page": {
+    "slots": [
+      {
+        "x": 1.0,
+        "label": "1",
+        "fold": 0,
+        "readout": "Turn 1: $2.31, 21 calls, 140k context"
+      },
+      {
+        "x": 2.0,
+        "label": "2",
+        "fold": 0,
+        "readout": "Turn 2: $5.95, 49 calls, 250k context"
+      },
+      {
+        "x": 3.0,
+        "label": "3",
+        "fold": 0,
+        "readout": "Turn 3: $0.33, 1 call, 254k context"
+      },
+      {
+        "x": 4.0,
+        "label": "4",
+        "fold": 0,
+        "readout": "Turn 4: $9.26, 59 calls, 333k context"
+      },
+      {
+        "x": 5.0,
+        "label": "5",
+        "fold": 0,
+        "readout": "Turn 5: $1.84, 6 calls, 720k context"
+      },
+      {
+        "x": 6.0,
+        "label": "6",
+        "fold": 0,
+        "readout": "Turn 6: $0.36, 4 calls, 142k context"
+      }
+    ],
+    "charts": [
+      {
+        "id": "context",
+        "key": "1",
+        "title": "Context",
+        "figure": "142k of 1M",
+        "figure_side": "142k of 1M",
+        "aside": "",
+        "aside_side": "",
+        "brief": {
+          "level": "good",
+          "text": "Plenty of room.",
+          "side": "Plenty of room.",
+          "todo": null,
+          "metric_id": "verdict_context"
+        },
+        "spec": {
+          "kind": "turn_area",
+          "x": {
+            "from": 1.0,
+            "to": 6.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 800000.0,
+            "unit": "tokens"
+          },
+          "series": [
+            {
+              "name": "context",
+              "role": "warm",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 140279.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 250086.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 254422.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 333147.0,
+                  "role": "warn"
+                },
+                {
+                  "x": 5.0,
+                  "y": 720842.0,
+                  "role": "crit"
+                },
+                {
+                  "x": 6.0,
+                  "y": 142482.0
+                }
+              ]
+            }
+          ],
+          "markers": [
+            {
+              "kind": "past_watch",
+              "x": 4.0,
+              "role": "warn"
+            },
+            {
+              "kind": "past_watch",
+              "x": 5.0,
+              "role": "warn"
+            }
+          ],
+          "forecast": null,
+          "thresholds": [
+            {
+              "name": "watch",
+              "y": 300000.0,
+              "role": "warn"
+            }
+          ],
+          "roles": [
+            "warm",
+            "warn",
+            "crit"
+          ]
+        },
+        "top": "800k",
+        "bottom": "0",
+        "limit": {
+          "y": 300000.0,
+          "label": "300k"
+        }
+      },
+      {
+        "id": "cost",
+        "key": "4",
+        "title": "Cost",
+        "figure": "$18.75 so far, at API prices",
+        "figure_side": "$18.75, at API prices",
+        "aside": "last turn $0.36",
+        "aside_side": "",
+        "brief": {
+          "level": "good",
+          "text": "About $2.07 a turn.",
+          "side": "About $2.07 a turn.",
+          "todo": null,
+          "metric_id": "verdict_cost_per_turn"
+        },
+        "spec": {
+          "kind": "bars",
+          "x": {
+            "from": 1.0,
+            "to": 6.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 9.2632675,
+            "unit": "USD"
+          },
+          "series": [
+            {
+              "name": "cost",
+              "role": "warm",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 2.305902
+                },
+                {
+                  "x": 2.0,
+                  "y": 5.9486715
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.3335055
+                },
+                {
+                  "x": 4.0,
+                  "y": 9.2632675
+                },
+                {
+                  "x": 5.0,
+                  "y": 1.835973
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.3616355
+                }
+              ]
+            }
+          ],
+          "markers": [],
+          "forecast": null,
+          "thresholds": [],
+          "roles": [
+            "warm"
+          ]
+        },
+        "top": "$9.26",
+        "bottom": "$0"
+      },
+      {
+        "id": "cache",
+        "key": "3",
+        "title": "Cache",
+        "figure": "99%",
+        "figure_side": "99%",
+        "aside": "",
+        "aside_side": "",
+        "brief": {
+          "level": "good",
+          "text": "99% reused.",
+          "side": "99% reused.",
+          "todo": null,
+          "metric_id": "verdict_cache"
+        },
+        "spec": {
+          "kind": "pills",
+          "x": {
+            "from": 1.0,
+            "to": 6.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.0,
+            "unit": "turn"
+          },
+          "series": [
+            {
+              "name": "turns",
+              "role": "ok",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.0,
+                  "role": "dim"
+                },
+                {
+                  "x": 2.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 1.0
+                }
+              ]
+            }
+          ],
+          "markers": [],
+          "forecast": null,
+          "thresholds": [],
+          "roles": [
+            "ok",
+            "dim"
+          ]
+        },
+        "top": "",
+        "bottom": ""
+      },
+      {
+        "id": "tools",
+        "key": "6",
+        "title": "Tools",
+        "figure": "140 calls",
+        "figure_side": "140 calls",
+        "aside": "",
+        "aside_side": "",
+        "brief": {
+          "level": "good",
+          "text": "140 calls, 2 failed.",
+          "side": "140 calls, 2 failed.",
+          "todo": null,
+          "metric_id": "verdict_tool_calls"
+        },
+        "spec": {
+          "kind": "heat",
+          "x": {
+            "from": 1.0,
+            "to": 6.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 39.0,
+            "unit": "calls"
+          },
+          "series": [
+            {
+              "name": "Bash",
+              "role": "warm",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 14.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 17.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 39.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 5.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 3.0
+                }
+              ]
+            },
+            {
+              "name": "Read",
+              "role": "warm",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 6.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 14.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 9.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.0
+                }
+              ]
+            },
+            {
+              "name": "Edit",
+              "role": "warm",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 18.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 11.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.0
+                }
+              ]
+            },
+            {
+              "name": "Other",
+              "role": "warm",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 1.0
+                }
+              ]
+            }
+          ],
+          "markers": [
+            {
+              "kind": "failed",
+              "x": 1.0,
+              "row": 0,
+              "role": "crit"
+            },
+            {
+              "kind": "failed",
+              "x": 4.0,
+              "row": 0,
+              "role": "crit"
+            }
+          ],
+          "forecast": null,
+          "thresholds": [],
+          "roles": [
+            "warm",
+            "crit"
+          ]
+        },
+        "top": "",
+        "bottom": "",
+        "rows": [
+          {
+            "name": "Bash",
+            "total": 78
+          },
+          {
+            "name": "Read",
+            "total": 30
+          },
+          {
+            "name": "Edit",
+            "total": 29
+          },
+          {
+            "name": "Other",
+            "total": 3
+          }
+        ]
+      }
+    ],
+    "key": [
+      {
+        "role": "crit",
+        "glyph": "▚",
+        "text": "rebuilt or failed",
+        "short": "rebuilt, failed"
+      },
+      {
+        "role": "warn",
+        "glyph": "•",
+        "text": "context past 300k",
+        "short": "past 300k"
+      }
+    ],
+    "limits": "unknown, run cctop install",
+    "limits_short": "unknown, run cctop install"
+  }
 }

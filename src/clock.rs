@@ -125,6 +125,8 @@ pub const FIELDS: &[Field] = &[
     Field { verb: "overview", path: "charts.cache.note", step: Step::Clock },
     // overview: the spend chart ends on the minute.
     Field { verb: "overview", path: "charts.spend.**", step: Step::Minute },
+    // overview: a rate is over the last 15 minutes, as in the spend chart.
+    Field { verb: "overview", path: "page.charts.cost.brief.**", step: Step::Minute },
     // overview: the cache bar moves in sixtieths of its TTL.
     Field { verb: "overview", path: "charts.cache.bar.**", step: Step::Countdown },
     Field { verb: "overview", path: "charts.cache.bar_fallback_cells.**", step: Step::Countdown },

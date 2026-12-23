@@ -114,7 +114,7 @@ What the Overview page says beside each chart, from the same facts and at the sa
 | spend | Watch | three jumps | $0.50 a minute. | $0.50 a minute. | Do: /clear between tasks. |
 | spend | Watch | budget in the watch band | $8.00 of the $10.00 budget used. | $8.00 of $10.00 used. | Do: small steps. |
 | spend | Act | budget in the act band, halting soon | $9.50 of the $10.00 budget used. | $9.50 of $10.00 used. | Do: finish up. |
-| spend | Watch | account spend limit in the watch band | 85% of the spend limit used. | 85% of the spend limit used. | Do: only what matters. |
+| spend | Watch | account spend limit in the watch band | 85% of the spend limit used. | 85% of the limit used. | Do: only what matters. |
 | cost_per_turn | Good | no priced turn | Nothing spent yet. | Nothing spent yet. | — |
 | cost_per_turn | Good | one turn | One turn so far. | One turn so far. | — |
 | cost_per_turn | Good | steady turns | About $0.60 a turn. | About $0.60 a turn. | — |

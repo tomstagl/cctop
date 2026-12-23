@@ -136,7 +136,7 @@ pub fn chart_size(c: &Chart, avail: usize) -> (u16, u16) {
 
 /// An axis label: tokens as `412k` or `1M`, dollars without cents when
 /// whole (`$10`, `$2.40`) and compact once they pass $100 (`$123`, `$1.2k`).
-fn axis_label(unit: &str, v: f64) -> String {
+pub(crate) fn axis_label(unit: &str, v: f64) -> String {
     match unit {
         "tokens" => {
             let s = fmt::tokens(v.max(0.0) as u64);

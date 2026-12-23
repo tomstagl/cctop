@@ -30,6 +30,8 @@ pub struct Overview {
     pub schema: u32,
     pub charts: Vec<Chart>,
     pub footer: String,
+    /// The Overview page: the charts above are the details behind it.
+    pub page: crate::overview_page::Page,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -223,6 +225,7 @@ pub fn build_with(state: &State, opts: &Options) -> Overview {
         schema: 1,
         charts,
         footer,
+        page: crate::overview_page::page(state, max_turns),
     }
 }
 
@@ -239,7 +242,7 @@ pub fn spend_footer(state: &State) -> String {
     }
 }
 
-fn axis(from: f64, to: f64, unit: &str) -> Axis {
+pub(crate) fn axis(from: f64, to: f64, unit: &str) -> Axis {
     Axis {
         from,
         to: to.max(from),
@@ -247,7 +250,7 @@ fn axis(from: f64, to: f64, unit: &str) -> Axis {
     }
 }
 
-fn point(x: f64, y: f64) -> Point {
+pub(crate) fn point(x: f64, y: f64) -> Point {
     Point { x, y, role: None }
 }
 
@@ -746,20 +749,20 @@ fn jump_role(k: verdict::JumpKind) -> Role {
 // -- the per-turn charts --------------------------------------------------
 
 /// What the three per-turn charts read for the turns shown.
-struct PerTurn<'a> {
+pub(crate) struct PerTurn<'a> {
     turns: Vec<&'a Turn>,
-    costs: BTreeMap<usize, f64>,
+    pub(crate) costs: BTreeMap<usize, f64>,
     /// USD of the agents each turn launched.
     agents: BTreeMap<usize, f64>,
     /// The first located miss of each turn.
     located: BTreeMap<usize, &'a crate::requests::LocatedMiss>,
     /// The API's own miss reason, first of each turn.
     miss_label: BTreeMap<usize, String>,
-    first_call_turn: Option<usize>,
+    pub(crate) first_call_turn: Option<usize>,
 }
 
 impl<'a> PerTurn<'a> {
-    fn of(state: &'a State, shown: &[&'a Turn]) -> PerTurn<'a> {
+    pub(crate) fn of(state: &'a State, shown: &[&'a Turn]) -> PerTurn<'a> {
         let mut located: BTreeMap<usize, &crate::requests::LocatedMiss> = BTreeMap::new();
         for m in state.requests.misses() {
             if let Some(t) = m.turn {
@@ -786,6 +789,13 @@ impl<'a> PerTurn<'a> {
                 .find(|t| t.api_calls > 0)
                 .map(|t| t.number),
         }
+    }
+
+    /// Whether the cache was rebuilt in `turn`: a located miss, or the API's
+    /// own miss reason, except in the first turn, which writes the cache.
+    pub(crate) fn rebuilt(&self, turn: usize) -> bool {
+        self.located.contains_key(&turn)
+            || (self.first_call_turn != Some(turn) && self.miss_label.contains_key(&turn))
     }
 
     fn x_axis(&self) -> Axis {
@@ -867,10 +877,7 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             }
         };
         let agent = pt.agents.get(&t.number).copied().filter(|a| *a > 0.0);
-        // The cache chart's precedence: a located miss, then the first turn's
-        // write (never a rebuild), then the API's own miss reason.
-        let miss = pt.located.contains_key(&t.number)
-            || (pt.first_call_turn != Some(t.number) && pt.miss_label.contains_key(&t.number));
+        let miss = pt.rebuilt(t.number);
         let role = if miss {
             any_miss = true;
             Some(Role::Crit)

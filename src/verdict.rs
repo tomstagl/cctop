@@ -1673,9 +1673,10 @@ fn spend_brief(s: &SpendFacts, v: &Verdict) -> Brief {
         .as_ref()
         .filter(|(r, _)| SPEND_LIMIT.level(*r) == v.level)
     {
-        return brief_same(
+        return brief(
             v.level,
             format!("{} of the spend limit used.", percent(*r)),
+            format!("{} of the limit used.", percent(*r)),
             "only what matters",
             v.metric_id,
         );
