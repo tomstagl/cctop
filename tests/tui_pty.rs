@@ -7,6 +7,8 @@
 //!   the default redraw interval, 250 ms.
 //! - `+` and `-` still set that interval: at 2000 ms a second change waits
 //!   for the interval's end, at 100 ms it does not.
+//! - An ended session read in several steps shows the end, the cache time
+//!   and the forecast `cctop query` answers (#107).
 //!
 //! Every run gets its own HOME, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR in a
 //! fresh temporary folder, removed afterwards; the person's own files are
@@ -425,4 +427,129 @@ fn plus_and_minus_set_the_redraw_interval() {
     eprintln!("second draw at 2000 ms: {slow:?}, at 100 ms: {fast:?}");
     assert!(slow >= Duration::from_millis(1_500), "{slow:?}");
     assert!(fast <= Duration::from_millis(600), "{fast:?}");
+}
+
+/// The screen `bytes` leave behind, as text rows: cursor moves, whole-screen
+/// clears and printed characters, every one a cell wide.
+fn screen(bytes: &[u8], cols: usize, rows: usize) -> Vec<String> {
+    let mut cells = vec![vec![' '; cols]; rows];
+    let (mut x, mut y) = (0, 0);
+    let text = String::from_utf8_lossy(bytes);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            if !c.is_control() && y < rows && x < cols {
+                cells[y][x] = c;
+                x += 1;
+            }
+            continue;
+        }
+        if chars.next() != Some('[') {
+            continue;
+        }
+        let mut params = String::new();
+        let end = loop {
+            match chars.next() {
+                Some(c) if c.is_ascii_alphabetic() => break c,
+                Some(c) => params.push(c),
+                None => return cells.iter().map(|r| r.iter().collect()).collect(),
+            }
+        };
+        match end {
+            'H' => {
+                let mut at = params.split(';').map(|p| p.parse::<usize>().unwrap_or(1));
+                y = at.next().unwrap_or(1) - 1;
+                x = at.next().unwrap_or(1) - 1;
+            }
+            'J' => cells = vec![vec![' '; cols]; rows],
+            _ => {}
+        }
+    }
+    cells.iter().map(|r| r.iter().collect()).collect()
+}
+
+/// `cctop query <verb>` on `session`, with the run's own HOME.
+fn query(home: &Path, verb: &str, session: &Path) -> serde_json::Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_cctop"))
+        .args(["query", verb, "--session"])
+        .arg(session)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("CLAUDE_CONFIG_DIR", home)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// #107: an ended session large enough to be read in several steps shows
+/// the cache time and the forecast `cctop query` answers.
+#[test]
+fn an_ended_session_shows_the_querys_cache_time_and_forecast() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    const SIZE: (u16, u16) = (200, 100);
+    let session = fixture("session-t.jsonl");
+    let home = temp_home();
+    let row = |rows: &serde_json::Value, needle: &str| {
+        let text = |r: &serde_json::Value| -> String {
+            let segs = r.as_array().unwrap().iter();
+            segs.map(|s| s["text"].as_str().unwrap()).collect()
+        };
+        let rows: Vec<String> = rows.as_array().unwrap().iter().map(text).collect();
+        let found = rows.iter().find(|r| r.contains(needle));
+        found
+            .unwrap_or_else(|| panic!("no {needle}: {rows:?}"))
+            .trim()
+            .to_string()
+    };
+    let dashboard = query(&home, "dashboard", &session);
+    let bodies = dashboard["bodies"].as_array().unwrap();
+    let body = |id: &str| &bodies.iter().find(|b| b["id"] == id).unwrap()["rows"];
+    let ended = dashboard["header"]["line"].as_str().unwrap();
+    let ended = ended
+        .split(" · ")
+        .find(|p| p.starts_with("ENDED "))
+        .unwrap()
+        .to_string();
+    let cache = row(body("cache"), "left of a 1h entry");
+    let burn = row(body("cost"), "burn ");
+    let figure = query(&home, "overview", &session)["charts"][1]["figure"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(figure.contains(" in an hour"), "{figure}");
+
+    let start = Instant::now();
+    let mut pty = Pty::spawn_with(
+        home,
+        &["run", "--session", session.to_str().unwrap()],
+        SIZE.0,
+        SIZE.1,
+        &[("LANG", "en_US.UTF-8")],
+    );
+    pty.settle(Duration::from_secs(5), Duration::from_secs(40));
+    let shown = |keys: &[u8]| {
+        let t = Instant::now();
+        pty.send(keys);
+        pty.wait_output(t, Duration::from_secs(5));
+        pty.settle(Duration::from_secs(1), Duration::from_secs(10));
+        screen(&pty.bytes_since(start), SIZE.0.into(), SIZE.1.into()).join("\n")
+    };
+    for (keys, wants) in [
+        (&b"3"[..], [&ended, &cache]),
+        (b"4", [&ended, &burn]),
+        (b"11", [&ended, &figure]),
+    ] {
+        let screen = shown(keys);
+        for want in wants {
+            assert!(screen.contains(want.as_str()), "no {want:?} in\n{screen}");
+        }
+    }
+    assert!(pty.quit().is_some_and(|s| s.success()));
 }
