@@ -211,7 +211,7 @@ fn big_reads(state: &State) -> BigReads {
             continue;
         };
         let key = match c.name.as_str() {
-            "Read" => path.to_string(),
+            "Read" => crate::files::plain(path),
             // One file's `cat` is its read; the command spells it as it likes.
             "Bash" if c.read_only => state.files.key_of(path),
             _ => continue,

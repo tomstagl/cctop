@@ -55,8 +55,10 @@ pub struct FileStats {
     pub is_same: bool,
     /// Git was asked about it since it was first seen.
     asked: bool,
-    /// And since Claude first changed it.
-    asked_edited: bool,
+    /// How far its first change was: 1 called for, 2 made; and when git was
+    /// last asked.
+    stage: u8,
+    asked_stage: u8,
     /// After the last edit: 0 = nothing read since, 1 = read once…
     last_was_edit: bool,
     reread_after_edit: bool,
@@ -83,12 +85,12 @@ impl FileStats {
         (self.lines_added, self.lines_removed) = said.lines.unzip();
         self.is_same = said.is_same;
         self.asked = true;
-        self.asked_edited = self.edited();
+        self.asked_stage = self.stage;
     }
 
-    /// What needs git's word: a change, or that there was none in a file
-    /// read often. The other files cost a question and answer none.
-    fn needs_git(&self) -> bool {
+    /// Whether "it did not change" is worth a question: for a file Claude
+    /// changed, or one read often.
+    fn needs_same(&self) -> bool {
         self.edited() || self.changed_outside || self.reads >= crate::files_page::READ_OFTEN
     }
 
@@ -105,6 +107,7 @@ impl FileStats {
     }
 
     fn note_edit(&mut self, write: bool) {
+        self.stage = self.stage.max(1);
         if write {
             self.writes += 1;
         } else {
@@ -169,11 +172,11 @@ struct Said {
     is_same: bool,
 }
 
-/// One reading of git, by path; with each file whether it was changed then.
+/// One reading of git, by path; with each file its stage then.
 #[derive(Debug, Clone, Default)]
 pub struct Counted {
     counts: LineCounts,
-    said: HashMap<String, (Said, bool)>,
+    said: HashMap<String, (Said, u8)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -212,6 +215,7 @@ impl Files {
     }
 
     fn entry(&mut self, path: &str) -> &mut FileStats {
+        let path = &plain(path);
         self.files
             .entry(path.to_string())
             .or_insert_with(|| FileStats {
@@ -225,11 +229,9 @@ impl Files {
     pub(crate) fn key_of(&self, raw: &str) -> String {
         // The file that is there goes before one whose path only ends so.
         if let Some(c) = self.cwd.as_ref().filter(|_| !raw.starts_with('/')) {
-            let here = c.join(raw.trim_start_matches("./"));
-            if let Some(k) = here.to_str() {
-                if self.files.contains_key(k) || here.is_file() {
-                    return k.to_string();
-                }
+            let here = plain(&c.join(raw).to_string_lossy());
+            if self.files.contains_key(&here) || Path::new(&here).is_file() {
+                return here;
             }
         }
         let end = format!("/{}", raw.trim_start_matches("./"));
@@ -238,14 +240,11 @@ impl Files {
             return k.clone();
         }
         if raw.starts_with('/') {
-            return raw.to_string();
+            return plain(raw);
         }
         match &self.cwd {
-            Some(c) => c
-                .join(raw.trim_start_matches("./"))
-                .to_string_lossy()
-                .into_owned(),
-            None => raw.to_string(),
+            Some(c) => plain(&c.join(raw).to_string_lossy()),
+            None => plain(raw),
         }
     }
 
@@ -377,6 +376,7 @@ impl Files {
                 }
             }
             if let Some(path) = self.pending_edits.remove(&r.tool_use_id) {
+                self.entry(&path).stage = 2;
                 if let Some(ToolUseDetail::Edit(e) | ToolUseDetail::Write(e)) = &detail {
                     if e.stale_recovered {
                         self.entry(&path).reset(true);
@@ -423,7 +423,7 @@ impl Files {
 
     /// A file was edited that git was not asked about yet.
     pub fn has_uncounted_edit(&self) -> bool {
-        self.files.values().any(|f| f.edited() && !f.asked_edited)
+        self.files.values().any(|f| f.stage > f.asked_stage)
     }
 
     /// What git was asked and said, for the next state of the same session.
@@ -434,7 +434,7 @@ impl Files {
             said: asked
                 .map(|f| {
                     let (lines, is_same) = (f.lines(), f.is_same);
-                    (f.path.clone(), (Said { lines, is_same }, f.asked_edited))
+                    (f.path.clone(), (Said { lines, is_same }, f.asked_stage))
                 })
                 .collect(),
         }
@@ -443,10 +443,10 @@ impl Files {
     /// An earlier reading, for the files that were in it.
     pub fn apply_counted(&mut self, read: &Counted) {
         self.counts = read.counts;
-        for (path, (said, was_edited)) in &read.said {
+        for (path, (said, stage)) in &read.said {
             if let Some(f) = self.files.get_mut(path) {
                 f.set_lines(*said);
-                f.asked_edited = *was_edited;
+                f.asked_stage = *stage;
             }
         }
     }
@@ -459,6 +459,21 @@ impl Files {
             )
         })
     }
+}
+
+/// `path` without `.`, `..` and doubled slashes: one spelling a file.
+pub(crate) fn plain(path: &str) -> String {
+    let mut out = PathBuf::new();
+    for part in Path::new(path).components() {
+        match (part, out.components().next_back()) {
+            (Component::CurDir, _) | (Component::ParentDir, Some(Component::RootDir)) => {}
+            (Component::ParentDir, Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            (part, _) => out.push(part),
+        }
+    }
+    out.to_string_lossy().into_owned()
 }
 
 /// Paths a read-only Bash command reads: the file arguments of `cat`,
@@ -553,20 +568,11 @@ impl Base {
         })
     }
 
-    /// `path` from the root, for a file under it, without `.` and `..`: one
-    /// path outside, and git answers for none.
+    /// `path` from the root, for a file under it: one path outside, and git
+    /// answers for none.
     fn inside(&self, path: &str) -> Option<String> {
-        let mut plain = PathBuf::new();
-        for part in Path::new(path).components() {
-            match part {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    plain.pop();
-                }
-                part => plain.push(part),
-            }
-        }
-        let rel = plain.strip_prefix(&self.root).ok()?.to_str()?;
+        let path = plain(path);
+        let rel = Path::new(&path).strip_prefix(&self.root).ok()?.to_str()?;
         (!rel.is_empty() && !rel.contains('\0')).then(|| rel.to_string())
     }
 
@@ -688,7 +694,6 @@ fn lines_by_path(files: &Files, base: &Base) -> Option<HashMap<String, Said>> {
         // Without a commit from before, git cannot say what was in a file
         // that was there already.
         .filter(|f| f.created || !base.is_unborn)
-        .filter(|f| f.needs_git())
         .filter_map(|f| Some((base.inside(&f.path)?, f)))
         .filter(|(rel, _)| !base.is_linked(rel))
         .collect();
@@ -727,6 +732,7 @@ fn lines_by_path(files: &Files, base: &Base) -> Option<HashMap<String, Said>> {
             };
             out.insert(f.path.clone(), said);
         }
+        let rest: Vec<_> = rest.into_iter().filter(|(_, f)| f.needs_same()).collect();
         if rest.is_empty() {
             continue;
         }
@@ -1062,7 +1068,7 @@ mod tests {
             count_lines(files, &base);
         }
         fn count(&self, files: &Files, name: &str) -> Option<(u64, u64)> {
-            let f = &files.files[&self.path(name)];
+            let f = &files.files[&plain(&self.path(name))];
             f.lines_added.zip(f.lines_removed)
         }
         fn edits(&self, names: &[&str]) -> Files {
@@ -1384,6 +1390,59 @@ mod tests {
         assert!(f.has_uncounted_edit());
         r.counted("", &mut f);
         assert!(!f.has_uncounted_edit());
+    }
+
+    /// Asked at the call, before the edit is made; so again at its result.
+    #[test]
+    fn an_edit_is_asked_for_again_when_it_is_made() {
+        let mut f = Files::default();
+        let input = r#"{"file_path":"/nowhere/a.rs","old_string":"a","new_string":"b"}"#;
+        f.push(&call("e1", "Edit", input, 1));
+        let gone = Err(LineCounts::NoFolder);
+        assert!(f.has_uncounted_edit());
+        count_lines(&mut f, &gone);
+        assert!(!f.has_uncounted_edit());
+        let read = f.counted();
+        f.push(&result("e1", r#"{"filePath":"/nowhere/a.rs","oldString":"a","newString":"b","originalFile":"a","structuredPatch":[]}"#, 2));
+        f.apply_counted(&read);
+        assert!(f.has_uncounted_edit());
+        count_lines(&mut f, &gone);
+        assert!(!f.has_uncounted_edit());
+        // From then on the clock is enough.
+        f.push(&call("e2", "Edit", input, 3));
+        assert!(!f.has_uncounted_edit());
+    }
+
+    #[test]
+    fn a_file_read_once_that_something_else_changed_has_its_lines() {
+        let r = Repo::new("other");
+        r.write("a.rs", 1);
+        r.commit("10");
+        r.write("a.rs", 6);
+        let mut f = Files::default();
+        f.entry(&r.path("a.rs")).reads = 1;
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "a.rs"), Some((5, 0)));
+    }
+
+    #[test]
+    fn a_file_has_one_entry_however_it_is_spelled() {
+        let mut f = Files::default();
+        f.set_cwd(Path::new("/repo/sub"));
+        f.entry("/repo/a.rs").edits = 1;
+        for raw in ["../a.rs", "./../a.rs", "/repo//sub/../a.rs"] {
+            assert_eq!(f.key_of(raw), "/repo/a.rs", "{raw}");
+        }
+        f.push(&call(
+            "r",
+            "Read",
+            r#"{"file_path":"/repo/sub/../a.rs"}"#,
+            1,
+        ));
+        assert_eq!(f.files.len(), 1);
+        assert_eq!(plain("../x.rs"), "../x.rs");
+        assert_eq!(plain("a/./b/../../../x.rs"), "../x.rs");
+        assert_eq!(plain("/../x.rs"), "/x.rs");
     }
 
     #[test]
