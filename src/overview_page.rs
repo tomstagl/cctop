@@ -195,6 +195,9 @@ pub(crate) fn page(state: &State, max_slots: usize) -> Page {
     let calls = state.tools.calls.iter().collect::<Vec<_>>();
     let mut charts = vec![context(&t), cost(&t), cache(&t), tools(&t, &calls)];
     one_when(&mut charts);
+    for c in &mut charts {
+        c.spec.calm = c.brief.level == Level::Good;
+    }
     let limits_level = limits_level(state);
     let (limits, limits_short) = limits(state, limits_level);
     Page {
@@ -498,6 +501,14 @@ fn context(t: &Turns) -> PageChart {
     }
 }
 
+/// The cost chart's verdict, on this page and on the Coach's.
+pub(crate) fn cost_brief(state: &State) -> Brief {
+    verdict::cost_brief(
+        &verdict::SpendFacts::of(state),
+        &verdict::CostTurnFacts::of(state),
+    )
+}
+
 fn cost(t: &Turns) -> PageChart {
     let mut points = t.cost_points();
     // The average of the older turns has no mark of its own.
@@ -542,10 +553,7 @@ fn cost(t: &Turns) -> PageChart {
         figure_side,
         aside: last.map_or(String::new(), |usd| format!("last turn {usd}")),
         aside_side: String::new(),
-        brief: verdict::cost_brief(
-            &verdict::SpendFacts::of(t.state),
-            &verdict::CostTurnFacts::of(t.state),
-        ),
+        brief: cost_brief(t.state),
         top: if priced { money(top) } else { String::new() },
         bottom: if priced { "$0".into() } else { String::new() },
         spec: spec.finish(),
@@ -896,6 +904,22 @@ mod tests {
         assert_eq!((l[0].as_str(), l[1].as_str(), l.len()), ("‹2", "3", 14));
         assert_eq!(labels(15, 2), ["‹14", "15"]);
         assert_eq!(labels(15, 1), ["15"]);
+    }
+
+    /// Red starts at Watch: a chart whose verdict is Good stays calm.
+    #[test]
+    fn a_chart_is_calm_while_its_verdict_is_good() {
+        let mut seen = std::collections::BTreeSet::new();
+        for name in ["a", "b", "c", "d", "r", "t", "w"] {
+            for c in page(&fixture(name), 14).charts {
+                assert_eq!(c.spec.calm, c.brief.level == Level::Good, "{name} {}", c.id);
+                seen.insert((c.id == "cost", c.spec.calm));
+            }
+        }
+        assert!(
+            seen.contains(&(true, true)) && seen.contains(&(true, false)),
+            "{seen:?}"
+        );
     }
 
     #[test]

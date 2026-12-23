@@ -25,13 +25,13 @@ export function bandRows(b: BandText, w: number, tall: boolean, palette: Palette
   return [textRow([seg('▄'.repeat(w), style)], el), said, textRow([seg('▀'.repeat(w), style)], el)];
 }
 
-/** One button of a band: the letter is a mark, not a key (a docked pane reads none). `short`: its label where the row is short. */
-export type BandButton = { mark: string; label: string; short?: string; press: () => void };
+/** One button of a band; `short`: its label where the row is short. It names no key: a docked pane reads none. */
+export type BandButton = { id: 'do' | 'snooze' | 'why'; label: string; short?: string; press: () => void };
 
-const buttonCells = (label: string): number => 5 + width(label);
+const buttonCells = (label: string): number => 2 + width(label);
 
-/** The band's buttons in rows of `w` cells, two cells apart: with their short labels when the long ones do not fit one row. */
-export function buttonRows(buttons: BandButton[], w: number, el: CoachElements, key: string): RenderElement[] {
+/** The band's buttons in rows of `w` cells, each its label on a grey ground, two cells apart: with their short labels when the long ones do not fit one row. */
+export function buttonRows(buttons: BandButton[], w: number, palette: Palette, el: CoachElements, key: string): RenderElement[] {
   const { Box, Button, Text } = el;
   const need = (labels: string[]): number => labels.reduce((n, l) => n + buttonCells(l), 2 * (labels.length - 1));
   const fits = need(buttons.map((b) => b.label)) <= w;
@@ -48,9 +48,8 @@ export function buttonRows(buttons: BandButton[], w: number, el: CoachElements, 
     if (used > 0) row.push(textRow([seg('  ')], el));
     used += (used > 0 ? 2 : 0) + n;
     row.push(
-      <Button key={`${key}-${b.mark}`} label={label} plain onPress={b.press}>
-        <Text inverse bold dimColor>{` ${b.mark} `}</Text>
-        <Text>{` ${label} `}</Text>
+      <Button key={`${key}-${b.id}`} label={label} plain onPress={b.press}>
+        <Text color={PALETTES[palette].fg} backgroundColor={PALETTES[palette].track}>{` ${label} `}</Text>
       </Button>,
     );
   }

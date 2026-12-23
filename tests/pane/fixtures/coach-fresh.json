@@ -151,7 +151,7 @@
       "marks": [],
       "name": "Cache",
       "quiet": 0,
-      "short": "never rebuilt, 99% reused",
+      "short": [],
       "text": "never rebuilt, 99% reused"
     },
     "charts": [
@@ -257,7 +257,7 @@
               "points": [
                 {
                   "x": 1.0,
-                  "y": 0.28145
+                  "y": 0.28397499999999987
                 }
               ],
               "role": "accent"
@@ -377,7 +377,9 @@
       "name": "Tests",
       "press": "Run `cargo test` and fix what fails.",
       "quiet": 7,
-      "short": "4m ago, 3 edits",
+      "short": [
+        "4m ago, 3 edits"
+      ],
       "text": "4m ago, 3 edits since"
     },
     "tip": {

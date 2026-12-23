@@ -41,19 +41,6 @@ fn is_doc(path: &str) -> bool {
 
 use crate::tools::{call_shape, command_core, command_shape};
 
-/// Source edits (Edit / Write / MultiEdit / NotebookEdit / implement-class
-/// Bash) on non-doc paths after `since_ms`.
-fn source_edits_since(state: &State, since_ms: i64) -> Vec<&Call> {
-    state
-        .tools
-        .calls
-        .iter()
-        .filter(|c| c.class == ToolClass::Implement)
-        .filter(|c| c.started_at.is_some_and(|s| s > since_ms))
-        .filter(|c| c.paths.is_empty() || c.paths.iter().any(|p| !is_doc(p)))
-        .collect()
-}
-
 /// How many of a failure's causes the Coach page names.
 const CAUSES_SHORT: usize = 2;
 
@@ -380,7 +367,7 @@ impl Rule for VerifyGap {
     fn fire(&self, state: &State) -> Option<Advice> {
         let test = known_test(state)?;
         let since = state.last_check().map(|(_, _, at)| at).unwrap_or(i64::MIN);
-        let edits = source_edits_since(state, since);
+        let edits = state.source_edits_since(since);
         let first = edits.iter().filter_map(|c| c.started_at).min()?;
         // Never while the last call is test-class (a check is under way).
         if state
@@ -444,7 +431,8 @@ impl Rule for VerifyGap {
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
         let since = fired.mark as usize;
-        let edited: Vec<&str> = source_edits_since(state, i64::MIN)
+        let edited: Vec<&str> = state
+            .source_edits_since(i64::MIN)
             .into_iter()
             .flat_map(|c| c.paths.iter().map(String::as_str))
             .collect();
@@ -530,7 +518,8 @@ impl Rule for CommitUnchecked {
             .filter_map(|c| c.started_at)
             .max()
             .unwrap_or(prev);
-        let edits: Vec<&Call> = source_edits_since(state, verified_at)
+        let edits: Vec<&Call> = state
+            .source_edits_since(verified_at)
             .into_iter()
             .filter(|c| c.started_at.is_some_and(|s| s < *at))
             .collect();

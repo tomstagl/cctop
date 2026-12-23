@@ -4,7 +4,7 @@ expression: "lines.join(\"\\n\")"
 ---
  3× the average of turns 1 to 48
  ▃▃▆▆▆▆▆▆▆▆▆▆▇▇▇▇▇▇▇▇██████         ▁▁▁▁▁▁
- $0.67                $2.09         ≈$0.28
+ $0.67 each           $2.09         ≈$0.28
  turns 1 to 48      turn 60    after /clear
    Start fresh after this task
  Claude re-reads 412k tokens on every call.

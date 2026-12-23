@@ -590,9 +590,9 @@ function nudgeButtons(d: Draw, b: Band): RenderElement[] {
   const actions = d.input.actions;
   const first = b.button;
   const all: BandButton[] = [];
-  if (first !== null) all.push({ mark: 'p', label: first.label, short: first.short, press: () => actions?.press(first) });
-  all.push({ mark: 's', label: 'Snooze', press: () => actions?.snooze(b.id) }, { mark: 'w', label: 'Why?', press: () => actions?.why() });
-  return buttonRows(all, d.l.inner, d.input.el, 'page-band').slice(0, 1);
+  if (first !== null) all.push({ id: 'do', label: first.label, short: first.short, press: () => actions?.press(first) });
+  all.push({ id: 'snooze', label: 'Snooze', press: () => actions?.snooze(b.id) }, { id: 'why', label: 'Why?', press: () => actions?.why() });
+  return buttonRows(all, d.l.inner, d.palette, d.input.el, 'page-band').slice(0, 1);
 }
 
 /** The whole page at `columns`: the band and its buttons while the coach has a nudge, then the TUI's rows. The pane's body scrolls. */

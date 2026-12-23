@@ -137,7 +137,7 @@ allow rule or a setting it copies it. `Snooze` keeps the tip quiet for five
 turns. `Why?` opens all that is behind the page: the nudge in full with every
 button it has, "Up next", and the four lights, the limits among them; `0: coach`
 comes back. While edits are untested the whole `Tests` row is a button that asks
-Claude to run them. The letters `p`, `s` and `w` are marks, not keys: press a
+Claude to run them. Press a
 button with the pointer, or with `ctrl+x tab`, `tab` and `enter`. cctop never
 edits a settings file, and a nudge that needs a key says "Press Esc" as a step,
 never as a stop button. It needs

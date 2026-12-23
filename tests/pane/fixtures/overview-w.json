@@ -812,6 +812,7 @@
         "id": "cost",
         "key": "4",
         "spec": {
+          "calm": true,
           "forecast": null,
           "kind": "bars",
           "markers": [],
@@ -881,6 +882,7 @@
         "id": "cache",
         "key": "3",
         "spec": {
+          "calm": true,
           "forecast": null,
           "kind": "pills",
           "markers": [],
@@ -971,6 +973,7 @@
           }
         ],
         "spec": {
+          "calm": true,
           "forecast": null,
           "kind": "heat",
           "markers": [],

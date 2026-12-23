@@ -2837,7 +2837,21 @@ impl State {
         self.files.files.values().map(|f| f.edits_this_turn).sum()
     }
 
-    /// Edits since the last confirmed test run (or since the start).
+    /// Source edits (Edit / Write / MultiEdit / NotebookEdit / implement-class
+    /// Bash) after `since_ms`; a document is none.
+    pub fn source_edits_since(&self, since_ms: i64) -> Vec<&crate::tools::Call> {
+        let is_source = |p: &String| !crate::phase::is_doc_path(p);
+        self.tools
+            .calls
+            .iter()
+            .filter(|c| c.class == crate::phase::ToolClass::Implement)
+            .filter(|c| c.started_at.is_some_and(|s| s > since_ms))
+            .filter(|c| c.paths.is_empty() || c.paths.iter().any(is_source))
+            .collect()
+    }
+
+    /// Edits since the last confirmed test run (or since the start),
+    /// documents too: what the rework light and the dashboard count.
     pub fn edits_since_check(&self) -> usize {
         let since = self.last_check().map(|(_, _, at)| at).unwrap_or(i64::MIN);
         self.tools

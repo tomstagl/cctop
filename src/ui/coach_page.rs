@@ -139,7 +139,8 @@ pub fn number_fits(p: &CoachPage, columns: u16) -> bool {
     let width = |row: usize| {
         let art = h.art[row].chars().count();
         match row.checked_sub(LABEL_ROW).and_then(|i| h.label.get(i)) {
-            Some(label) => art + LABEL_GAP + label.chars().count(),
+            // And a blank before the next bar.
+            Some(label) => art + LABEL_GAP + label.chars().count() + 1,
             None => art,
         }
     };
@@ -190,23 +191,26 @@ fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
-/// The cell of a slot's mark, right of the name.
-fn mark_at(p: &CoachPage, columns: u16, x: f64) -> Option<usize> {
+/// The cell of a slot's mark, right of the name: the middle of its turn, or
+/// before the row's last two cells where the turn begins there.
+fn mark_at(p: &CoachPage, columns: u16, x: f64, width: usize) -> Option<usize> {
     let l = Layout::of(p, columns);
     let shown = l.shown(p);
     let turn = l.turn(shown.len());
-    let i = shown.iter().position(|s| s.x == x)?;
-    Some((i * turn + turn / 2).max(NAME))
+    let from = turn * shown.iter().position(|s| s.x == x)?;
+    let last = from.max(width.saturating_sub(1));
+    Some((from + turn / 2).min(last).max(NAME))
 }
 
 /// A line of the session in `width` cells: its name, dots, the marks under
 /// their turns, and its words right of the last mark; left of it where they
-/// do not fit, then the short ones, then cut.
+/// do not fit, then the shorter ones the same way, then cut.
 pub fn lane(l: &Lane, p: &CoachPage, columns: u16, width: usize) -> Vec<(String, Tone)> {
     let mut marks: Vec<(usize, &crate::coach_page::LaneMark)> = l
         .marks
         .iter()
-        .filter_map(|m| Some((mark_at(p, columns, m.x).filter(|at| *at < width)?, m)))
+        .filter_map(|m| Some((mark_at(p, columns, m.x, width)?, m)))
+        .filter(|m| m.0 <= width)
         .collect();
     // The words are about the last mark: one that would touch it goes.
     let newest = marks.pop();
@@ -223,9 +227,11 @@ pub fn lane(l: &Lane, p: &CoachPage, columns: u16, width: usize) -> Vec<(String,
             false => None,
         }
     };
-    let (said, is_right) = fits(&l.text).or_else(|| fits(&l.short)).unwrap_or_else(|| {
+    let mut words = std::iter::once(&l.text).chain(&l.short);
+    let (said, is_right) = words.find_map(|s| fits(s)).unwrap_or_else(|| {
         let room = (width.saturating_sub(right), left.saturating_sub(NAME));
-        let cut = crate::ui::fmt::clip(&l.short, room.0.max(room.1));
+        let shortest = l.short.last().unwrap_or(&l.text);
+        let cut = crate::ui::fmt::clip(shortest, room.0.max(room.1));
         (cut, room.0 >= room.1)
     });
     // Every piece at its cell: (start, runs).
@@ -608,7 +614,8 @@ impl Draw<'_> {
         let line = self.number_line();
         if l.form != Form::Narrow || line.is_some() {
             let row = left.row();
-            left.put(row, 0, &self.text(line.unwrap_or_default()), self.bold());
+            let line = crate::ui::fmt::clip(line.unwrap_or_default(), l.left);
+            left.put(row, 0, &self.text(&line), self.bold());
         }
         self.chart(&mut left);
         if l.form != Form::Beside {
@@ -918,6 +925,58 @@ mod tests {
                     at += chars(text);
                 }
                 assert!(found >= 1 && at <= width, "{w}: {at} of {width}: {runs:?}");
+            }
+        }
+    }
+
+    fn said(l: &Lane, p: &CoachPage, w: u16) -> String {
+        let width = layout(w, p.after.is_some()).left - 2;
+        lane(l, p, w, width).iter().map(|r| r.0.as_str()).collect()
+    }
+
+    /// A hill as wide as the page ends in the last turn's mark: it stays, and
+    /// the age is the passed run's, not an older failed one's.
+    #[test]
+    fn the_last_turns_mark_is_never_dropped() {
+        for (n, fails) in [(60, 40), (60, 59), (24, 23), (24, 10)] {
+            let s = session(n, 120_000, |s, t| {
+                let out = match t {
+                    _ if t == fails => "1 passed, 2 failed",
+                    _ if t == n => "3 passed, 0 failed",
+                    _ => return,
+                };
+                witness::bash(s, &format!("c{t}"), &at(t, 10), "cargo test", out, "");
+            });
+            for w in 40..=200u16 {
+                let p = page_of(&s, w);
+                assert_eq!(p.tests.marks.last().unwrap().glyph, '✓');
+                let row = said(&p.tests, &p, w);
+                let last = row.chars().rfind(|c| "✓✗".contains(*c));
+                assert_eq!(last, Some('✓'), "{n}, failed in {fails}, at {w}: {row}");
+                assert!(
+                    !row.contains("agofailed") && row.contains(" ago"),
+                    "{w}: {row}"
+                );
+            }
+        }
+    }
+
+    /// Wherever the rebuild's turn stands, the row says whole words: with less
+    /// room the turn goes, then the price, then the cause.
+    #[test]
+    fn a_rebuild_is_never_cut_in_the_middle() {
+        let s = fixture("t");
+        for w in 44..=200u16 {
+            let mut p = page_of(&s, w);
+            assert!(
+                p.cache.text.starts_with("rebuilt after "),
+                "{}",
+                p.cache.text
+            );
+            for i in 0..p.slots.len() {
+                p.cache.marks[0].x = p.slots[i].x;
+                let row = said(&p.cache, &p, w);
+                assert!(row.contains("rebuilt") && !row.contains('…'), "{w}: {row}");
             }
         }
     }

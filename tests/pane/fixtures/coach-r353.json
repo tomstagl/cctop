@@ -122,7 +122,11 @@
       ],
       "name": "Cache",
       "quiet": 0,
-      "short": "rebuilt after a pause, $0.37",
+      "short": [
+        "rebuilt after a pause, $0.37",
+        "rebuilt after a pause",
+        "rebuilt"
+      ],
       "text": "rebuilt after a pause, turn 7, $0.37"
     },
     "charts": [
@@ -231,8 +235,10 @@
       "name": "Tests",
       "press": "Run this project's tests and fix what fails.",
       "quiet": 0,
-      "short": "no test run yet, 6 edits",
-      "text": "no test run yet, 6 edits"
+      "short": [
+        "no test run yet, 1 edit"
+      ],
+      "text": "no test run yet, 1 edit"
     },
     "tip": {
       "before": "",

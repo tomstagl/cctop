@@ -7,6 +7,7 @@ import { fakeElements } from './harness';
 import { drawPicture, imagePlan, instantiateCharts, type ChartRenderer, type ChartsMode, type Drawn, type Picture } from '../../plugin/hooks/charts';
 import { initialModel, reduce, screenOf, type Action, type Model } from '../../plugin/hooks/model';
 import { renderCoach, type CoachActions } from '../../plugin/hooks/views/coach';
+import { buttonRows } from '../../plugin/hooks/views/band';
 import { FILLED, MORE, coachJobs, coachLayout, coachPageOf, renderCoachPage, type CoachPage, type CoachPageInput } from '../../plugin/hooks/views/coach-page';
 import { PALETTES, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
 import { renderToText } from './render';
@@ -146,7 +147,8 @@ test('the Tests row is a button only while edits are untested', async () => {
   // The command is the session's own; without one it is the project's tests.
   const page = tuiPage('fresh_62');
   assert.equal(page.tests.press, 'Run `cargo test` and fix what fails.');
-  assert.equal(coachPageOf(fixture('coach-b'))!.tests.press, "Run this project's tests and fix what fails.");
+  assert.equal(coachPageOf(fixture('coach-b'))!.tests.press, null, 'only documents were edited');
+  assert.equal(coachPageOf(fixture('coach-r353'))!.tests.press, "Run this project's tests and fix what fails.");
   for (const columns of WIDTHS) {
     const model = modelOf({ ...fixture<object>('coach'), page: TUI()[`coach_page_fresh_${columns}`] });
     const { tree, lines, did } = await view(model, columns);
@@ -165,14 +167,14 @@ test('the Tests row is a button only while edits are untested', async () => {
   assert.ok(lines.at(-1)!.includes(' ago'), 'the age stays');
 });
 
-test('the first button fills and never sends; the letters are marks, not keys', async () => {
+test('the first button fills and never sends; the buttons name no key', async () => {
   const hands = 'Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.';
   const model = modelOf({ ...fixture<object>('coach'), page: TUI().coach_page_fresh_62 });
   const { tree, did, lines } = await view(model, 62);
-  const buttons = all(tree, 'Button').filter((b) => /^coach-page-.$/.test(String(b.props?.key)));
-  assert.deepEqual(buttons.map((b) => [b.props?.key, b.props?.label]), [['coach-page-p', 'Put the prompt in the box'], ['coach-page-s', 'Snooze'], ['coach-page-w', 'Why?']]);
+  const buttons = all(tree, 'Button').filter((b) => /^coach-page-(do|snooze|why)$/.test(String(b.props?.key)));
+  assert.deepEqual(buttons.map((b) => [b.props?.key, b.props?.label]), [['coach-page-do', 'Put the prompt in the box'], ['coach-page-snooze', 'Snooze'], ['coach-page-why', 'Why?']]);
   for (const b of buttons) assert.equal(b.props?.hotkey, undefined);
-  for (const k of ['p', 's', 'w']) presses.get(`coach-page-${k}`)!();
+  for (const k of ['do', 'snooze', 'why']) presses.get(`coach-page-${k}`)!();
   assert.deepEqual(did, [`fill ${hands}`, 'snooze A23', 'body why']);
   assert.ok(!lines.join('\n').includes(FILLED));
   // Then the line under the buttons says so, for the tip's text and the tests'.
@@ -184,6 +186,26 @@ test('the first button fills and never sends; the letters are marks, not keys', 
   }
   const other = await view(reduce(model, { type: 'coach.filled', text: 'something else' }), 62);
   assert.ok(!other.lines.join('\n').includes(FILLED));
+});
+
+test('a button is its label on a ground of its own, no letter that looks like a key', () => {
+  for (const palette of ['dark', 'light'] as const) {
+    const drawn: Node[] = [];
+    const Button = (props: { children?: Node[] }): RenderElement => {
+      drawn.push(...(props.children ?? []));
+      return el.Box({});
+    };
+    const long = 'Put the prompt in the box';
+    const press = (): void => undefined;
+    const rows = (w: number): number => buttonRows([{ id: 'do', label: long, short: 'Short', press }, { id: 'why', label: 'Why?', press }], w, palette, { ...el, Button } as unknown as typeof el, 'x').length;
+    // Both labels with a cell on each side, and two between them.
+    assert.equal(rows(long.length + 2 + 2 + 6), 1);
+    const { fg, track } = PALETTES[palette];
+    assert.deepEqual(drawn.map((t) => [t.children, t.props?.color, t.props?.backgroundColor]), [[[` ${long} `], fg, track], [[' Why? '], fg, track]]);
+    drawn.length = 0;
+    assert.equal(rows(long.length + 2 + 2 + 5), 1);
+    assert.deepEqual(drawn.map((t) => t.children), [[' Short '], [' Why? ']]);
+  }
 });
 
 test('a rule is copied, the agents opened, and a tip to read has no first button', async () => {
@@ -199,11 +221,11 @@ test('a rule is copied, the agents opened, and a tip to read has no first button
     [{ ...b, kind: 'agents' }, 'agents'],
   ] as const) {
     const { did } = await view(withButton(button), 62);
-    presses.get('coach-page-p')!();
+    presses.get('coach-page-do')!();
     assert.deepEqual(did, [want]);
   }
   const { lines } = await view(withButton(null), 62);
-  assert.ok(!presses.has('coach-page-p') && presses.has('coach-page-s') && presses.has('coach-page-w'));
+  assert.ok(!presses.has('coach-page-do') && presses.has('coach-page-snooze') && presses.has('coach-page-why'));
   assert.ok(!lines.join('\n').includes('▎'), 'no prompt');
   assert.ok(page.tip.button !== null);
 });
@@ -213,7 +235,7 @@ test('limits and later tips are one press away, and 0 goes back', async () => {
     const model = modelOf(fixture(name));
     const page = await view(model, 62);
     assert.ok(!page.lines.join('\n').includes('limits  '), name);
-    presses.get('coach-page-w')!();
+    presses.get('coach-page-why')!();
     assert.deepEqual(page.did, ['body why'], name);
     const why = await view(reduce(model, { type: 'coach.body', body: 'why' }), 62);
     const text = why.lines.join('\n');
@@ -230,7 +252,7 @@ test('nothing to do: the chart, the band and both rows, no first button and no S
     const { lines, tree } = await draw(tuiPage(`quiet_${columns}`), columns);
     const text = lines.join('\n');
     for (const said of ['Nothing to do right now', MORE, 'Cache', 'Tests', '█']) assert.ok(text.includes(said), `${columns}: ${said}`);
-    assert.deepEqual(keys(tree).filter((k) => /^coach-page-.$/.test(k)), ['coach-page-w'], `${columns}`);
+    assert.deepEqual(keys(tree).filter((k) => /^coach-page-(do|snooze|why)$/.test(k)), ['coach-page-why'], `${columns}`);
   }
 });
 

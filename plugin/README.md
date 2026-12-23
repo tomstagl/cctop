@@ -78,7 +78,7 @@ lit and pressed as one area. It shows the same views as the TUI:
 | Advisor | 9 | The slot's occupant, then what is queued and what is snoozed |
 
 **The Coach page.** The hill is the cost of each turn, warmer as turns get
-dearer, on the turns that fit; in a longer session one grey column in front is
+dearer and red only when the cost needs watching, on the turns that fit; in a longer session one grey column in front is
 the average of the older ones. The large number says how many times the first
 column the last turn cost, from twice on. With a tip to start fresh, what a turn
 like the last one would cost after `/clear` stands beside it at the same scale;
@@ -90,13 +90,14 @@ lights, the limits among them; `0: coach` comes back. `◆` is the last cache
 rebuild, `✓` and `✗` the test runs, each under its turn. While edits are untested
 the whole `Tests` row can be pressed and ends with `›`: it puts "Run `cargo
 test` and fix what fails." in the box, with the test command of your session.
-The letters `p`, `s` and `w` are marks, not keys. In a low terminal the page
+In a low terminal the page
 gives up blank rows before words. With a `cctop` before 0.12.0 the view is what
 is now behind `Why?`.
 
 **The Overview page.** The band is the coach's current tip, and gone
 without one. Its buttons do what the tip asks for, as on the Coach page, snooze
-it, or open the Coach view. Below it every chart has the same
+it, or open the Coach view. A chart has red bars only when its sentence says
+Watch or Act. Below the band every chart has the same
 turns, so a turn reads from top to bottom: how full the context was (`•` past
 300k), what it cost, whether the cache held, which tools ran (taller = more
 calls). A session longer than the row keeps its newest turns and one grey
@@ -106,9 +107,8 @@ in the last line. The numbers at the charts and in the last lines (`1: Context`,
 `4: Cost`, `3: Cache`, `6: Tools`, `2: Limits`, `5: Work`) open what is behind
 each: the forecast and the composition, the spend curve, how to avoid each
 rebuild. `0: overview` comes back. They are pressed with the pointer, or with
-`ctrl+x tab`, `tab` and `enter`, and so are the band's buttons, whose `p`, `s`
-and `w` are marks to tell them apart; a digit or a letter typed into the
-composer is yours.
+`ctrl+x tab`, `tab` and `enter`, and so are the band's buttons; a digit or a
+letter typed into the composer is yours.
 With a `cctop` before 0.12.0 the Overview shows the charts it had.
 
 The Coach and Overview views draw `cctop query coach` and `cctop query

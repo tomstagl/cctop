@@ -850,6 +850,7 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
           "markers": [],
           "forecast": null,
           "thresholds": [],
+          "calm": true,
           "roles": [
             "warm"
           ]
@@ -1004,6 +1005,7 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
           "markers": [],
           "forecast": null,
           "thresholds": [],
+          "calm": true,
           "roles": [
             "ok",
             "crit",
@@ -1188,6 +1190,7 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
           ],
           "forecast": null,
           "thresholds": [],
+          "calm": true,
           "roles": [
             "warm",
             "crit"

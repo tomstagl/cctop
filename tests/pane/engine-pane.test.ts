@@ -224,7 +224,7 @@ test('a snooze asks the engine for the coach afresh', async () => {
   await b.command('coach');
   await settle();
   await b.render();
-  b.$.ui.press('coach-page-w');
+  b.$.ui.press('coach-page-why');
   await settle();
   await b.render();
   b.$.ui.press('coach-next-A23-0');
@@ -463,7 +463,7 @@ test('the coach asks for its own charts, and the Overview for its own again', as
   assert.ok(renderToText(await b.render(), BODY).some((l) => l.includes('5m ago, 3 edits since')));
   assert.equal(b.$.ui.blits?.length ?? 0, blits);
   // Behind `Why?` there are no charts to draw.
-  b.$.ui.press('coach-page-w');
+  b.$.ui.press('coach-page-why');
   await settle();
   await b.render();
   await b.advance(5000);
@@ -472,7 +472,7 @@ test('the coach asks for its own charts, and the Overview for its own again', as
   await go('coach');
   assert.equal(b.wants().at(-1)?.body, 'coach', 'asked for by name, the coach is its page');
   await b.render();
-  b.$.ui.press('coach-page-s');
+  b.$.ui.press('coach-page-snooze');
   await settle();
   const argv = b.$.process.calls.find((c) => c.includes('--snooze'));
   assert.deepEqual(argv?.slice(-6), ['--columns', String(BODY), '--palette', 'dark', '--body', 'coach']);

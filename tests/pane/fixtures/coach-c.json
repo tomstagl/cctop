@@ -85,13 +85,14 @@
       "marks": [],
       "name": "Cache",
       "quiet": 0,
-      "short": "never rebuilt, 98% reused",
+      "short": [],
       "text": "never rebuilt, 98% reused"
     },
     "charts": [
       {
         "id": "cost",
         "spec": {
+          "calm": true,
           "forecast": null,
           "kind": "hill",
           "markers": [],
@@ -208,7 +209,9 @@
       "name": "Tests",
       "press": "Run this project's tests and fix what fails.",
       "quiet": 0,
-      "short": "no test run yet, 3 edits",
+      "short": [
+        "no test run yet, 3 edits"
+      ],
       "text": "no test run yet, 3 edits"
     },
     "tip": {

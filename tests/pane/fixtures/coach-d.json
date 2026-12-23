@@ -143,8 +143,12 @@
       ],
       "name": "Cache",
       "quiet": 0,
-      "short": "rebuilt",
-      "text": "rebuilt, turn 7"
+      "short": [
+        "rebuilt after a model switch",
+        "rebuilt after a model switch",
+        "rebuilt"
+      ],
+      "text": "rebuilt after a model switch, turn 7"
     },
     "charts": [
       {
@@ -280,8 +284,10 @@
       "name": "Tests",
       "press": "Run `cargo test` and fix what fails.",
       "quiet": 8,
-      "short": "32m ago, 3 edits",
-      "text": "32m ago, 3 edits since"
+      "short": [
+        "32m ago, 1 edit"
+      ],
+      "text": "32m ago, 1 edit since"
     },
     "tip": {
       "before": "",

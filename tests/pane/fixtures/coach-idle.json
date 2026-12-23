@@ -151,7 +151,7 @@
       "marks": [],
       "name": "Cache",
       "quiet": 0,
-      "short": "never rebuilt, 99% reused",
+      "short": [],
       "text": "never rebuilt, 99% reused"
     },
     "charts": [
@@ -217,7 +217,7 @@
               "points": [
                 {
                   "x": 1.0,
-                  "y": 4.1040175
+                  "y": 4.1040435
                 }
               ],
               "role": "accent"
@@ -289,10 +289,11 @@
         }
       ],
       "name": "Tests",
-      "press": "Run this project's tests and fix what fails.",
-      "quiet": 7,
-      "short": "8m ago, 1 edit",
-      "text": "8m ago, 1 edit since"
+      "quiet": 0,
+      "short": [
+        "8m ago"
+      ],
+      "text": "8m ago"
     },
     "tip": {
       "before": "",

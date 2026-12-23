@@ -253,7 +253,7 @@ test('the band says the coach\'s title and does what its button does (#88)', asy
   const data = { ...raw, page: { ...raw.page, tip: { ...raw.page.tip, button: rule } } };
   const { did, tree } = await view(modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data }]), 80);
   assert.ok(all(tree, 'Button').some((b) => b.props?.label === rule.label));
-  presses.get('page-band-p')!();
+  presses.get('page-band-do')!();
   assert.deepEqual(did, ['copy Bash(gh pr:*) allow_rule']);
   // A cctop without the page: the nudge's own words.
   assert.equal(olderBand('coach-b')?.title, coachOf(coach)!.nudge!.headline);
@@ -269,7 +269,7 @@ test('a nudge brings the band also when every chart is Good', async () => {
     assert.equal(lines[at]?.includes('saves ~9:09/turn'), columns >= 62, `${columns}: ${lines[at]}`);
     assert.ok(columns < 60 || /^ ▄+$/.test(lines[0]!), lines[0]);
     const buttons = all(tree, 'Button').filter((b) => String(b.props?.key).startsWith('page-band-'));
-    assert.deepEqual(buttons.map((b) => b.props?.key), ['page-band-p', 'page-band-s', 'page-band-w'], `${columns}`);
+    assert.deepEqual(buttons.map((b) => b.props?.key), ['page-band-do', 'page-band-snooze', 'page-band-why'], `${columns}`);
   }
   // Its colour is its urgency, from the charts' palette on both backgrounds.
   for (const palette of ['dark', 'light'] as const) {
@@ -290,14 +290,14 @@ test('the first button fills and never sends; the others snooze that rule and op
   const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
   const nudge = coachOf(fixture('coach-b'))!.nudge!;
   const { did } = await view(model, 105);
-  for (const k of ['p', 's', 'w']) presses.get(`page-band-${k}`)!();
+  for (const k of ['do', 'snooze', 'why']) presses.get(`page-band-${k}`)!();
   assert.deepEqual(did, [`fill ${coachPageOf(fixture('coach-b'))!.tip.prompt}`, `snooze ${nudge.id}`, 'coach']);
   // A nudge to read has no text to put anywhere.
   const read = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-waiting') }]);
   const waiting = coachOf(fixture('coach-waiting'))!.nudge!;
   assert.equal(waiting.fixPrompt, null);
   await view(read, 105);
-  assert.ok(!presses.has('page-band-p') && presses.has('page-band-s'));
+  assert.ok(!presses.has('page-band-do') && presses.has('page-band-snooze'));
 });
 
 test('everything of the old overview is one press away, and 0 comes back', async () => {

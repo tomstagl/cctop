@@ -85,7 +85,7 @@
       "marks": [],
       "name": "Cache",
       "quiet": 0,
-      "short": "never rebuilt, 97% reused",
+      "short": [],
       "text": "never rebuilt, 97% reused"
     },
     "charts": [
@@ -160,7 +160,9 @@
       "name": "Tests",
       "press": "Run this project's tests and fix what fails.",
       "quiet": 7,
-      "short": "2m ago, 2 edits",
+      "short": [
+        "2m ago, 2 edits"
+      ],
       "text": "2m ago, 2 edits since"
     },
     "tip": {

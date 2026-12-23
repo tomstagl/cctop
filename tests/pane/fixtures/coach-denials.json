@@ -142,7 +142,7 @@
       "marks": [],
       "name": "Cache",
       "quiet": 0,
-      "short": "never rebuilt, 99% reused",
+      "short": [],
       "text": "never rebuilt, 99% reused"
     },
     "charts": [
@@ -239,10 +239,11 @@
         }
       ],
       "name": "Tests",
-      "press": "Run this project's tests and fix what fails.",
-      "quiet": 8,
-      "short": "19m ago, 3 edits",
-      "text": "19m ago, 3 edits since"
+      "quiet": 0,
+      "short": [
+        "19m ago"
+      ],
+      "text": "19m ago"
     },
     "tip": {
       "before": "",

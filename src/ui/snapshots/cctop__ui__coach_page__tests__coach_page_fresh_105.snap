@@ -12,7 +12,7 @@ expression: "lines.join(\"\\n\")"
        ▃▃▃▇▇▇█████████████████████
  ▃▃▃██████████████████████████████         ▂▂▂▂▂▂       ▎ Write a short hand-off note to HANDOFF.md:
  █████████████████████████████████         ██████       ▎ goal, decisions, open items, next step.
- $0.32                       $2.09         ≈$0.28       ▎ Then /clear, then start with the note.
+ $0.32 each                  $2.09         ≈$0.28       ▎ Then /clear, then start with the note.
  turns 1 to 4              turn 14    after /clear
 
  Cache  ◆ rebuilt, turn 6

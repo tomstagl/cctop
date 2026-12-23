@@ -61,7 +61,7 @@ pub struct PageChart {
     pub drawn: Option<crate::pane_draw::Drawn>,
 }
 
-/// `$0.46` over `turn 1`; `$0.62` over `turns 1 to 47`.
+/// `$0.46` over `turn 1`; `$0.62 each` over `turns 1 to 47`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct End {
     pub value: String,
@@ -137,9 +137,9 @@ pub struct Lane {
     /// Oldest first; the words are about the last.
     pub marks: Vec<LaneMark>,
     pub text: String,
-    /// The words where the row is short.
-    pub short: String,
-    /// How many characters at the start of both are said quietly.
+    /// The words where the row is short, each shorter than the one before.
+    pub short: Vec<String>,
+    /// How many characters at the start of all of them are said quietly.
     pub quiet: usize,
     /// The prompt a press of the line puts in the box.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -202,15 +202,24 @@ pub(crate) fn page(state: &State, engine: &Engine, columns: Option<u16>) -> Coac
     let (Some(first), Some(last)) = (page.slots.first(), page.slots.last()) else {
         return page;
     };
-    let end = |s: &Slot| End {
-        value: at(s.x).map_or("no price".to_string(), money),
-        name: name_of(s),
+    let end = |s: &Slot| {
+        let usd = at(s.x).map_or("no price".to_string(), money);
+        End {
+            // The older turns' average, not what they cost together.
+            value: match s.fold {
+                0 | 1 => usd,
+                _ => format!("{usd} each"),
+            },
+            name: name_of(s),
+        }
     };
     page.ends = Some((end(first), end(last)));
     if let (Some(a), Some(b)) = (at(first.x), at(last.x)) {
         page.headline = headline(first, a, b);
     }
     let mut spec = t.spec(Kind::Hill, top, "USD");
+    // Red bars above `Nothing to do right now` would say the opposite.
+    spec.calm = crate::overview_page::cost_brief(state).level == verdict::Level::Good;
     spec.series.push(Series {
         name: "cost".into(),
         role: Role::Warm,
@@ -394,6 +403,17 @@ fn cause(c: &LocatedCause) -> &'static str {
     }
 }
 
+/// The API's own reason in the same words, for a rebuild the request chain
+/// did not locate.
+fn api_cause(kind: &str) -> &'static str {
+    match kind {
+        "model_changed" => " after a model switch",
+        "tools_changed" => " after a tool change",
+        "messages_changed" => " after an edited message",
+        _ => "",
+    }
+}
+
 fn cache_lane(state: &State, t: &Turns) -> Lane {
     let lane = |marks, text: String, short| Lane {
         name: "Cache",
@@ -411,14 +431,20 @@ fn cache_lane(state: &State, t: &Turns) -> Lane {
             Some(hit) => format!("never rebuilt, {} reused", verdict::percent(hit)),
             None => "never rebuilt".to_string(),
         };
-        return lane(Vec::new(), text.clone(), text);
+        return lane(Vec::new(), text, Vec::new());
     };
     let misses = state.requests.misses().iter().rev();
     let why = misses
         .filter(|m| m.turn == Some(turn))
         .map(|m| cause(&m.cause))
-        .find(|c| !c.is_empty())
-        .unwrap_or_default();
+        .find(|c| !c.is_empty());
+    let why = why.unwrap_or_else(|| {
+        let told = state.agg.miss_causes_by_turn.iter().rev();
+        told.filter(|(n, _)| *n == turn)
+            .map(|(_, kind)| api_cause(kind))
+            .find(|c| !c.is_empty())
+            .unwrap_or_default()
+    });
     let usd = verdict::rebuild_costs(state).get(&turn).copied();
     let usd = usd.map_or(String::new(), |usd| format!(", {}", money(usd)));
     let mark = slot_of(t, turn).map(|x| LaneMark {
@@ -430,7 +456,11 @@ fn cache_lane(state: &State, t: &Turns) -> Lane {
     lane(
         mark.into_iter().collect(),
         format!("rebuilt{why}, turn {turn}{usd}"),
-        format!("rebuilt{why}{usd}"),
+        vec![
+            format!("rebuilt{why}{usd}"),
+            format!("rebuilt{why}"),
+            "rebuilt".to_string(),
+        ],
     )
 }
 
@@ -440,7 +470,9 @@ fn tests_lane(state: &State, t: &Turns) -> Lane {
         calls.filter(|c| c.is_confirmed_test() && c.finished_at.is_some())
     };
     let passed = |c: &crate::tools::Call| c.test_marker == TestMarker::Passed;
-    let edits = state.edits_since_check();
+    // The tips' count: a document needs no test run.
+    let since = state.last_check().map_or(i64::MIN, |(_, _, at)| at);
+    let edits = state.source_edits_since(since).len();
     let edited = match edits {
         0 => String::new(),
         1 => ", 1 edit".to_string(),
@@ -457,7 +489,7 @@ fn tests_lane(state: &State, t: &Turns) -> Lane {
         name: "Tests",
         marks,
         text: format!("{short}{}", if edits > 0 { since } else { "" }),
-        short,
+        short: vec![short],
         quiet,
         press,
     };
@@ -668,6 +700,7 @@ mod tests {
                     (&cost.spec.x, &cost.spec.fold),
                     "{at}"
                 );
+                assert_eq!(c.spec.calm, cost.spec.calm, "{at}: one verdict");
                 assert!(c.spec.is_finite() && c.spec.markers.is_empty(), "{at}");
                 if let Some(a) = p.charts.get(1) {
                     let f = s.fresh_turn().unwrap();
@@ -796,6 +829,54 @@ mod tests {
         assert!(tests(&s).text.ends_with(" ago"), "{}", tests(&s).text);
     }
 
+    /// The tip and the row count the same edits: a document is none.
+    #[test]
+    fn a_document_is_no_untested_edit() {
+        let mut s = witness::fresh();
+        let run = |s: &mut State| {
+            let at = "2026-01-01T10:00:10Z";
+            witness::bash(s, "t1", at, "cargo test", "3 passed, 0 failed", "");
+        };
+        run(&mut s);
+        witness::edit(&mut s, "e1", "2026-01-01T10:00:30Z", "/p/README.md");
+        let l = page_of(&s, 62).tests;
+        assert_eq!(l.press, None, "{l:?}");
+        assert!(l.text.ends_with(" ago"), "{}", l.text);
+        witness::edit(&mut s, "e2", "2026-01-01T10:00:40Z", "/p/a.rs");
+        let l = page_of(&s, 62).tests;
+        assert!(l.text.ends_with(" ago, 1 edit since"), "{}", l.text);
+        assert!(l.press.is_some());
+    }
+
+    #[test]
+    fn the_older_turns_dollars_are_said_to_be_each() {
+        let ends = page_of(&long(), 62).ends.unwrap();
+        assert!(ends.0.value.ends_with(" each"), "{ends:?}");
+        assert!(!ends.1.value.contains("each"), "{ends:?}");
+        let ends = page_of(&fresh(), 62).ends.unwrap();
+        assert!(!ends.0.value.contains("each"), "{ends:?}");
+    }
+
+    /// Without the request chain the API's own reason names the cause.
+    #[test]
+    fn the_apis_reason_names_the_cause() {
+        for (kind, said) in [
+            ("model_changed", "rebuilt after a model switch"),
+            ("tools_changed", "rebuilt after a tool change"),
+            ("messages_changed", "rebuilt after an edited message"),
+            ("something_new", "rebuilt"),
+        ] {
+            let mut s = quiet();
+            s.agg.miss_causes_by_turn.push((3, kind.into()));
+            let l = page_of(&s, 62).cache;
+            assert!(
+                l.text.starts_with(&format!("{said}, turn 3")),
+                "{kind}: {}",
+                l.text
+            );
+        }
+    }
+
     #[test]
     fn a_test_press_never_names_a_bare_runner() {
         for cmd in ["uv run pytest", "docker compose run web pytest"] {
@@ -856,7 +937,7 @@ mod tests {
             "{}",
             l.text
         );
-        assert_eq!(l.short, l.text.replace(&format!(", turn {turn}"), ""));
+        assert_eq!(l.short[0], l.text.replace(&format!(", turn {turn}"), ""));
         assert_eq!(l.marks.iter().map(|m| m.glyph).collect::<String>(), "◆");
     }
 
@@ -864,7 +945,7 @@ mod tests {
     fn an_unlocated_rebuild_names_no_cause() {
         let l = page_of(&fresh(), 62).cache;
         assert_eq!(
-            (l.text.as_str(), l.short.as_str()),
+            (l.text.as_str(), l.short[0].as_str()),
             ("rebuilt, turn 6", "rebuilt")
         );
         assert_eq!(l.marks[0].x, 6.0);
@@ -877,6 +958,13 @@ mod tests {
         assert!(l.marks.is_empty());
         let one = session(1, 50_000, |_, _| {});
         assert_eq!(page_of(&one, 62).cache.text, "nothing to reuse yet");
+    }
+
+    #[test]
+    fn a_cheap_first_turn_is_not_red() {
+        let calm = |s: &State| page_of(s, 62).charts[0].spec.calm;
+        assert!(calm(&session(1, 50_000, |_, _| {})) && calm(&quiet()));
+        assert!(!calm(&fresh()));
     }
 
     #[test]

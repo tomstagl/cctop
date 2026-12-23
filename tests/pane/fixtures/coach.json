@@ -148,8 +148,12 @@
       ],
       "name": "Cache",
       "quiet": 0,
-      "short": "rebuilt",
-      "text": "rebuilt, turn 11"
+      "short": [
+        "rebuilt after a tool change",
+        "rebuilt after a tool change",
+        "rebuilt"
+      ],
+      "text": "rebuilt after a tool change, turn 11"
     },
     "charts": [
       {
@@ -327,7 +331,9 @@
       "name": "Tests",
       "press": "Run `make check` and fix what fails.",
       "quiet": 0,
-      "short": "no test run yet, 1 edit",
+      "short": [
+        "no test run yet, 1 edit"
+      ],
       "text": "no test run yet, 1 edit"
     },
     "tip": {

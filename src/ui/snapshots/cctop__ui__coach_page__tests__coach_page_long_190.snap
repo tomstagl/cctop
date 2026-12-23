@@ -12,7 +12,7 @@ expression: "lines.join(\"\\n\")"
     ▆▆▆▇▇▇████████████████████████████████████████████████████████████████████████████████████████████████
  ▅▅▅██████████████████████████████████████████████████████████████████████████████████████████████████████         ▂▂▂▂▂▂        ▎ Write a short hand-off note to HANDOFF.md: goal,
  █████████████████████████████████████████████████████████████████████████████████████████████████████████         ██████        ▎ decisions, open items, next step.
- $0.39                                                                                               $2.09         ≈$0.28        ▎ Then /clear, then start with the note.
+ $0.39 each                                                                                          $2.09         ≈$0.28        ▎ Then /clear, then start with the note.
  turns 1 to 26                                                                                     turn 60    after /clear
 
  Cache never rebuilt, 99% reused

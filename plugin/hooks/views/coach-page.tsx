@@ -5,7 +5,7 @@
 // (tests/pane/coach-page.test.ts reads its snapshots); the buttons, the line
 // under them and the `›` of the tests' row are the pane's alone. Under 60
 // columns the chart is one row, up to 99 the words stand below it, from 100
-// beside it. The letters on the buttons are marks: a docked pane reads none.
+// beside it.
 import type { RenderElement } from 'claude-code';
 import type { Drawn, Palette, PictureJob } from '../charts';
 import { bandRows, buttonRows, type BandButton } from './band';
@@ -18,7 +18,7 @@ import { PALETTES, drawnOf, pictureEl, roleStyle, specOf, type ChartElements, ty
 type Run = { text: string; bold: boolean };
 type End = { value: string; name: string };
 export type TipButton = { label: string; short: string; kind: 'fill' | 'copy_rule' | 'copy_setting' | 'agents'; text: string };
-export type Lane = { name: string; marks: { x: number; glyph: string; role: string; word: string }[]; text: string; short: string; quiet: number; press: string | null };
+export type Lane = { name: string; marks: { x: number; glyph: string; role: string; word: string }[]; text: string; short: string[]; quiet: number; press: string | null };
 export type CoachPage = {
   slots: { x: number; fold: number }[];
   charts: { id: string; title: string; spec: ChartSpec; drawn: Drawn | undefined }[];
@@ -51,7 +51,7 @@ const laneOf = (v: unknown): Lane => ({
   name: textAt(v, 'name'),
   marks: list(at(v, 'marks')).map((m) => ({ x: num(at(m, 'x')), glyph: textAt(m, 'glyph'), role: textAt(m, 'role'), word: textAt(m, 'word') })),
   text: textAt(v, 'text'),
-  short: textAt(v, 'short'),
+  short: strings(at(v, 'short')),
   quiet: num(at(v, 'quiet')),
   press: stringAt(v, 'press'),
 });
@@ -168,7 +168,7 @@ function numberFits(g: Geo): boolean {
   if (large === null || l.rows < large.art.length) return false;
   return large.art.every((art, row) => {
     const label = large.label[row - LABEL_ROW];
-    const to = width(art) + (label === undefined ? 0 : LABEL_GAP + width(label));
+    const to = width(art) + (label === undefined ? 0 : LABEL_GAP + width(label) + 1);
     return to <= shown.length * turn && shown.every((s, i) => i * turn >= to || l.rows - filled(p, 'cost', s.x, l.rows) > row);
   });
 }
@@ -232,13 +232,14 @@ function promptRows(g: Geo): { text: string; step: boolean }[] {
 type Tone = 'quiet' | 'dots' | 'plain' | { role: string };
 type LaneRun = [string, Tone];
 
-/** A line of the session in `w` cells (the TUI's `lane`): its name, dots, the marks under their turns, and its words right of the last mark; left of it where they do not fit, then the short ones, then cut. */
+/** A line of the session in `w` cells (the TUI's `lane`): its name, dots, the marks under their turns, and its words right of the last mark; left of it where they do not fit, then the shorter ones the same way, then cut. */
 function lane(l: Lane, g: Geo, w: number): LaneRun[] {
+  // The middle of its turn, or before the row's last two cells where the turn begins there.
   const cellOf = (x: number): number => {
-    const i = g.shown.findIndex((s) => s.x === x);
-    return i < 0 ? Infinity : Math.max(NAME, i * g.turn + Math.floor(g.turn / 2));
+    const from = g.shown.findIndex((s) => s.x === x) * g.turn;
+    return from < 0 ? Infinity : Math.max(NAME, Math.min(from + Math.floor(g.turn / 2), Math.max(from, w - 1)));
   };
-  let marks = l.marks.map((m) => ({ ...m, at: cellOf(m.x) })).filter((m) => m.at < w);
+  let marks = l.marks.map((m) => ({ ...m, at: cellOf(m.x) })).filter((m) => m.at <= w);
   const last = marks.at(-1)?.at;
   // A mark that would touch the last one leaves it alone.
   if (last !== undefined) marks = [...marks.slice(0, -1).filter((m) => m.at + 2 <= last), ...marks.slice(-1)];
@@ -246,7 +247,8 @@ function lane(l: Lane, g: Geo, w: number): LaneRun[] {
   const left = last === undefined ? 0 : last - 1;
   const fits = (s: string): { said: string; isRight: boolean } | null => (right + width(s) <= w ? { said: s, isRight: true } : NAME + width(s) <= left ? { said: s, isRight: false } : null);
   const rooms = [Math.max(0, w - right), Math.max(0, left - NAME)] as const;
-  const { said, isRight } = fits(l.text) ?? fits(l.short) ?? { said: clip(l.short, Math.max(...rooms)), isRight: rooms[0] >= rooms[1] };
+  const fit = [l.text, ...l.short].map(fits).find((x) => x !== null);
+  const { said, isRight } = fit ?? { said: clip(l.short.at(-1) ?? l.text, Math.max(...rooms)), isRight: rooms[0] >= rooms[1] };
   const words: LaneRun[] = [
     [[...said].slice(0, l.quiet).join(''), 'quiet'],
     [[...said].slice(l.quiet).join(''), 'plain'],
@@ -392,7 +394,7 @@ function laneItems(g: Geo, input: CoachPageInput): Item[] {
     const actions = input.actions;
     if (press === null || actions === undefined) return { el: textRow(line, input.el, key), rows: 1 };
     const used = line.reduce((n, s) => n + width(s.text), 0);
-    const all = [...line, seg(' '.repeat(Math.max(1, g.l.left - 1 - used))), seg('›', { color: PALETTES[palette].accent, bold: true })];
+    const all = [...line, seg(' '.repeat(Math.max(0, g.l.left - 1 - used))), seg('›', { color: PALETTES[palette].accent, bold: true })];
     return {
       el: (
         <Box key={key} flexDirection="row">
@@ -431,10 +433,10 @@ function tipItems(g: Geo, input: CoachPageInput): Item[] {
   const buttons: BandButton[] = [];
   const b = t.button;
   const rule = t.rule;
-  if (b !== null) buttons.push({ mark: 'p', label: b.label, short: b.short, press: () => actions?.press(b) });
-  if (rule !== null) buttons.push({ mark: 's', label: 'Snooze', press: () => actions?.snooze(rule) });
-  buttons.push({ mark: 'w', label: rule === null ? MORE : 'Why?', press: () => actions?.why() });
-  out.push(...buttonRows(buttons, l.words, input.el, 'coach-page').map((el) => ({ el, rows: 1 })));
+  if (b !== null) buttons.push({ id: 'do', label: b.label, short: b.short, press: () => actions?.press(b) });
+  if (rule !== null) buttons.push({ id: 'snooze', label: 'Snooze', press: () => actions?.snooze(rule) });
+  buttons.push({ id: 'why', label: rule === null ? MORE : 'Why?', press: () => actions?.why() });
+  out.push(...buttonRows(buttons, l.words, palette, input.el, 'coach-page').map((el) => ({ el, rows: 1 })));
   const filled = input.filled ?? null;
   const isOurs = filled !== null && (filled === g.p.tests.press || (b?.kind === 'fill' && b.text === filled));
   if (isOurs) out.push(row([seg(clip(FILLED, l.words), { color: OK })]));
