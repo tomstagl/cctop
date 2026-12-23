@@ -732,6 +732,8 @@ pub struct CoachUi {
     pub lifecycle: bool,
     /// `$`: rate-limit units instead of dollars on the context light.
     pub limit_units: bool,
+    /// The card with the lights, behind the page (#88).
+    pub card: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

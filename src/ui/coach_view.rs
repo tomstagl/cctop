@@ -1,4 +1,5 @@
-//! The coach view ("Lights", coach PRD §6.2): the 56-column card drawn
+//! The coach view: the page of [`super::coach_page`] (#88), and behind it
+//! ("Lights", coach PRD §6.2) the 56-column card drawn
 //! from [`crate::coach::Coach`] — the state line, four light rows, the
 //! nudge slot (or a light's detail, or the quiet row with the last
 //! lifecycle rows), the `next` and `snoozed` rows. At ≥ 100 columns the
@@ -25,6 +26,9 @@ pub const NARROW: u16 = 40;
 /// From this width the why column sits beside the card.
 pub const WIDE: u16 = 100;
 
+/// The page's keys: the card and all that is only on it are behind `e`.
+pub const PAGE_FOOTER: &str = " c dashboard  Enter act  x snooze  e why  q";
+/// The card's.
 pub const FOOTER: &str = " c dashboard  Enter act  x snooze  e why  1-4 light  q";
 
 fn level_style(t: &Theme, level: Level) -> Style {
@@ -583,25 +587,29 @@ pub fn lifecycle_lines<'a>(t: &Theme, c: &Coach) -> Vec<Line<'a>> {
 pub fn render(frame: &mut Frame, area: Rect, c: &Coach, state: &State) {
     let t = &state.theme;
     let ui = &state.coach_ui;
-    if area.width <= NARROW {
+    if !ui.card {
+        let rows = super::coach_page::page_rows_in(t, &c.page, area.width, area.height as usize);
+        frame.render_widget(Paragraph::new(rows), area);
+    } else if area.width <= NARROW {
         let lines = narrow_lines(t, area.width, c);
         frame.render_widget(Paragraph::new(lines), area);
         return;
-    }
-    let lines = card_lines(t, area.width, area.height, c, ui, state);
-    let card_w = area.width.min(CARD);
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect::new(area.x, area.y, card_w, area.height),
-    );
-    if area.width >= WIDE {
-        let x = area.x + card_w + 2;
-        let w = area.width.saturating_sub(card_w + 2);
-        let lines = why_lines(t, w as usize, c);
+    } else {
+        let lines = card_lines(t, area.width, area.height, c, ui, state);
+        let card_w = area.width.min(CARD);
         frame.render_widget(
-            Paragraph::new(lines).wrap(Wrap { trim: false }),
-            Rect::new(x, area.y, w, area.height),
+            Paragraph::new(lines),
+            Rect::new(area.x, area.y, card_w, area.height),
         );
+        if area.width >= WIDE {
+            let x = area.x + card_w + 2;
+            let w = area.width.saturating_sub(card_w + 2);
+            let lines = why_lines(t, w as usize, c);
+            frame.render_widget(
+                Paragraph::new(lines).wrap(Wrap { trim: false }),
+                Rect::new(x, area.y, w, area.height),
+            );
+        }
     }
     if ui.why || ui.lifecycle {
         let w = area.width.min(72);
@@ -663,7 +671,78 @@ mod tests {
             app.tick();
         }
         app.set_theme("default-dark");
+        app.state.coach_ui.card = true;
         app
+    }
+
+    /// `c` opens the page, the card is behind it (#88).
+    #[test]
+    fn c_opens_the_page_and_e_the_card() {
+        let mut app = app_at(788, 240);
+        app.state.view = View::Dashboard;
+        app.state.coach_ui = Default::default();
+        app.state.toast = None;
+        let mut press = |keys: &str| {
+            for k in parse_keys(keys) {
+                app.handle_key(k);
+            }
+            (app.state.view, render_to_string(&app, 62, 40))
+        };
+        let page = |out: &str| out.contains("Tests") && !out.contains("coach ─");
+        let (view, out) = press("c");
+        assert!(view == View::Coach && page(&out), "{out}");
+        let c = "Rewind and say it again";
+        assert!(out.contains(c) && out.contains("$"), "{out}");
+        assert!(
+            out.contains("c dashboard  Enter act  x snooze  e why  q"),
+            "{out}"
+        );
+        assert!(
+            out.contains("Press Esc twice to rewind first, then:"),
+            "{out}"
+        );
+        for key in ["e", "1", "n", "N", "$"] {
+            let (_, out) = press(key);
+            assert!(!page(&out) && out.contains("coach ─"), "{key}: {out}");
+            assert!(key != "1" || out.contains("threshold 567k"), "{out}");
+            assert!(key != "$" || out.contains("re-reads 193k/call"), "{out}");
+            let (view, out) = press("Esc");
+            assert!(view == View::Coach && page(&out), "Esc after {key}: {out}");
+        }
+        // The log lies over the page, and closes to it.
+        assert!(press("l").1.contains("lifecycle  (Esc back)"));
+        let (view, out) = press("Esc");
+        assert!(view == View::Coach && page(&out), "{out}");
+        assert_eq!(press("Esc").0, View::Dashboard);
+        // Enter and x act on the nudge the page shows.
+        press("c");
+        press("Enter");
+        let (_, text) = app.state.ask.clone().expect("act popup");
+        assert!(
+            text.starts_with("Before you change anything, tell me"),
+            "{text}"
+        );
+        for k in parse_keys("Esc,x") {
+            app.handle_key(k);
+        }
+        app.tick();
+        assert_eq!(app.state.advice_view.snoozed.len(), 1);
+        assert!(!render_to_string(&app, 62, 40).contains(c));
+    }
+
+    /// A short terminal gives up blank rows before words.
+    #[test]
+    fn the_page_gives_up_blank_rows_first() {
+        let mut app = app_at(761, 0);
+        app.state.coach_ui.card = false;
+        let tall = render_to_string(&app, 62, 40);
+        let short = render_to_string(&app, 62, 25);
+        for l in tall
+            .lines()
+            .filter(|l| l.contains("▎") || l.contains("Tests"))
+        {
+            assert!(short.contains(l.trim_end()), "{l}\n{short}");
+        }
     }
 
     #[test]

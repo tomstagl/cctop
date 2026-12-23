@@ -73,7 +73,7 @@ pub const BINDINGS: &[Binding] = &[
     },
     Binding {
         keys: "c",
-        action: "coach view · x snooze · e why",
+        action: "coach · e why, the lights · x snooze",
     },
     Binding {
         keys: "+ / -",
@@ -798,13 +798,22 @@ impl App {
         }
     }
 
-    /// The coach view's keys (§6.5); global keys fall through.
+    /// The coach view's keys (§6.5); global keys fall through. What only the
+    /// card shows opens it from the page (#88); `Esc` goes back a step.
     fn coach_key(&mut self, key: KeyEvent) -> bool {
         use crate::ui::state::View;
         let ui = &mut self.state.coach_ui;
+        if !ui.card && matches!(key.code, KeyCode::Char('e' | '1'..='4' | 'n' | 'N' | '$')) {
+            ui.card = true;
+            if key.code == KeyCode::Char('e') {
+                return true;
+            }
+        }
         match key.code {
             KeyCode::Esc => {
-                if ui.why || ui.lifecycle || ui.light.is_some() || ui.peek > 0 {
+                if ui.why || ui.lifecycle {
+                    (ui.why, ui.lifecycle) = (false, false);
+                } else if ui.card {
                     *ui = Default::default();
                 } else {
                     self.state.view = View::Dashboard;
@@ -881,7 +890,8 @@ impl App {
         let area = frame.area();
         if self.state.view == crate::ui::state::View::Coach {
             let body = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
-            let coach = crate::coach::snapshot(&self.state, &self.advisor);
+            let coach =
+                crate::coach::snapshot_at(&self.state, &self.advisor, Some(area.width.max(1)));
             crate::ui::coach_view::render(frame, body, &coach, &self.state);
             self.draw_footer(
                 frame,
@@ -1042,7 +1052,10 @@ impl App {
                 if self.state.view == crate::ui::state::View::Coach {
                     self.state
                         .theme
-                        .coach_text(crate::ui::coach_view::FOOTER)
+                        .coach_text(match self.state.coach_ui.card {
+                            true => crate::ui::coach_view::FOOTER,
+                            false => crate::ui::coach_view::PAGE_FOOTER,
+                        })
                         .trim_start()
                         .to_string()
                 } else {

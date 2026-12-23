@@ -629,6 +629,22 @@ impl Draw<'_> {
     }
 }
 
+/// [`page_rows`] for `height` rows: with too few of them the blank ones go,
+/// from the top, then the band's two edges (the pane's `spare` does the same).
+pub fn page_rows_in<'a>(t: &Theme, p: &CoachPage, columns: u16, height: usize) -> Vec<Line<'a>> {
+    let mut rows = page_rows(t, p, columns);
+    for spare in ["", "▄▀="] {
+        let mut over = rows.len().saturating_sub(height);
+        rows.retain(|l| {
+            let mut cells = l.spans.iter().flat_map(|s| s.content.chars());
+            let goes = over > 0 && cells.all(|c| c == ' ' || spare.contains(c));
+            over -= goes as usize;
+            !goes
+        });
+    }
+    rows
+}
+
 /// The page's rows: no height limit, the caller cuts.
 pub fn page_rows<'a>(t: &Theme, p: &CoachPage, columns: u16) -> Vec<Line<'a>> {
     let l = Layout::of(p, columns);
