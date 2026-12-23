@@ -119,6 +119,28 @@ async function view(model: Model, columns: number): Promise<{ lines: string[]; t
 
 // Claude Code gives a Text without a character no row: the rows below would
 // move up. Every row, blank ones too, holds at least a space.
+// Where a picture cannot be drawn its alt is, wrapped at the picture's width:
+// past the picture's rows it would lie over the rows below.
+test('what stands in for a picture fits its box and names its chart', async () => {
+  const picture = { kind: 'image' as const, png: 'AA==' };
+  for (const name of overviews()) {
+    const p = pageOf(fixture(name));
+    if (p === null) continue;
+    for (const columns of WIDTHS) {
+      const pictures = new Map(pageJobs(p, columns).map((j) => [j.key, { ...picture, cols: j.cols, rows: j.rows }]));
+      const tree = renderPage(p, columns, { el, band: null, strip: null, pictures } as never);
+      const images = all(tree, 'Image');
+      assert.equal(images.length, 4, `${name} at ${columns}`);
+      images.forEach((i, n) => {
+        const { alt, columns: cols } = i.props as { alt: string; columns: number };
+        assert.ok(alt.trim() !== '' && [...alt].length <= cols, `${name} at ${columns}: ${alt} in ${cols}`);
+        const title = p.charts[n]!.title;
+        assert.ok(alt.startsWith(title.slice(0, cols - 1)), `${alt} for ${title}`);
+      });
+    }
+  }
+});
+
 test('no row is without a character', async () => {
   const words = (n: RenderNode): string => (typeof n === 'string' ? n : n.type === 'engine' ? '' : ((n as Node).children ?? []).map(words).join(''));
   const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);

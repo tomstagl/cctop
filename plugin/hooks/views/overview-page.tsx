@@ -337,8 +337,9 @@ function band(d: Draw, c: PageChart, before: Placed[][], after: Placed[][]): Ren
   const { Box } = d.input.el;
   const dims = pageDims(d.p, c, d.columns);
   const start = GUTTER + dims.cols;
-  const alt = d.p.slots.at(-1)?.readout ?? `${c.title} ${c.figure}`;
-  const pic = pictureEl(pageKey(c.id), dims.cols, dims.rows, alt === '' ? c.title : alt, { el: d.input.el, pictures: d.input.pictures });
+  // Drawn where the picture cannot be, and on its first row alone: a second would lie over the rows below.
+  const alt = clipChars(`${c.title} ${c.figure}`, dims.cols);
+  const pic = pictureEl(pageKey(c.id), dims.cols, dims.rows, alt, { el: d.input.el, pictures: d.input.pictures });
   const side = (rows: Placed[][], x: number, w: number, key: string): RenderElement => (
     <Box key={key} flexDirection="column" width={w} flexShrink={0}>
       {Array.from({ length: dims.rows }, (_, i) => rowEl(d, place(w, (rows[i] ?? []).map(([at, parts]): Placed => [at - x, parts]))))}
