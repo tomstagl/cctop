@@ -327,7 +327,7 @@ test('the key\'s palettes are the charts\' own (crates/cctop-charts Theme::DARK 
   const sides = { dark: theme.slice(at('DARK'), at('LIGHT')), light: theme.slice(at('LIGHT'), theme.indexOf('pub fn of')) };
   for (const [side, src] of Object.entries(sides)) {
     const palette = PALETTES[side as 'dark' | 'light'];
-    assert.deepEqual(Object.keys(palette).sort(), ['accent', 'crit', 'ok', 's0', 's1', 's2', 'warn'], side);
+    assert.deepEqual(Object.keys(palette).sort(), ['accent', 'crit', 'dim', 'ok', 's0', 's1', 's2', 'track', 'warn'], side);
     for (const [role, hex] of Object.entries(palette)) {
       const m = new RegExp(`\\b${role}: \\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\\)`).exec(src);
       assert.ok(m !== null, `${side} ${role}`);

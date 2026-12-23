@@ -19,6 +19,7 @@ import { coachOf, type CoachActions } from './coach';
 import { DASH, ageCountdown, ageLong, agesOf, at, isMissing, shownClock, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
 import { PALETTES, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
+import { backRow } from './band';
 import { bandOf, pageOf, renderPage, type Page } from './overview-page';
 
 /** The elements a view draws with, as `$.ui.resolve(e)` answers them. */
@@ -577,23 +578,10 @@ function pageBody(model: Model, d: Dashboard, page: Page, columns: number, el: V
 
 /** What is behind one of the page's numbers: its charts as the overview drew them before #79, or the dashboard's rows; `0: overview` goes back. */
 function detailBody(model: Model, d: Dashboard, shown: Body, columns: number, el: ViewElements, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined): RenderElement[] {
-  const { Box } = el;
   const actions = buttons?.actions;
-  const head: Line = [dim('─── '), seg(shown.title, { bold: true }), dim(' ')];
-  const back = '0: overview';
-  const rule = dim('─'.repeat(Math.max(0, columns - lineWidth(head) - 1 - width(back) - 4)));
   const Button = buttons?.el.Button;
-  const out: RenderElement[] = [
-    actions === undefined || Button === undefined ? (
-      textRow([...head, rule, dim(' '), seg('0: ', { color: ACCENT, bold: true }), dim('overview'), dim(' ───')], el, `rule_${shown.id}`)
-    ) : (
-      <Box key={`rule_${shown.id}`} flexDirection="row">
-        {textRow([...head, rule, dim(' ')], el)}
-        <Button key="page-back" label="overview" hotkey="0" plain dimColor onPress={() => actions.open('overview')} />
-        {textRow([dim(' ───')], el)}
-      </Box>
-    ),
-  ];
+  const press = actions === undefined || Button === undefined ? undefined : { Button, id: 'page-back', onPress: () => actions.open('overview') };
+  const out: RenderElement[] = [backRow(shown.title, 'overview', columns, el, `rule_${shown.id}`, press)];
   if (d.workflow !== null) out.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));
   const detail = detailOf(model);
   if (detail === null) {

@@ -6,6 +6,7 @@
 // one row, up to 99 the words stand above each chart, from 100 beside it.
 import type { RenderElement } from 'claude-code';
 import type { Drawn, Palette, PictureJob } from '../charts';
+import { bandRows, buttonRows, type BandButton } from './band';
 import { fillTexts, type Coach } from './coach';
 import { at, stringAt } from './format';
 import { ACCENT, dim, fit, seg, textRow, width, type Line, type Seg } from './frame';
@@ -236,9 +237,6 @@ export function bandOf(coach: Coach | null): Band | null {
   // The coach words a saving as `~8.16M/turn`; any other text is a sentence of its own.
   return { cls: n.cls, title: n.headline, saving: n.saving.startsWith('~') ? `saves ${n.saving}` : n.saving, fill: fillTexts(n)[0] ?? n.fixPrompt, id: n.id };
 }
-
-/** The band's colour by the nudge's urgency, from the charts' palette like all that is drawn in blocks. */
-const BAND: Record<string, 'crit' | 'warn' | 'accent'> = { NOW: 'crit', NEXT: 'warn', LATER: 'accent' };
 
 export type PageActions = {
   /** A chart's number, `2: Limits` or `5: Work` pressed: what is behind it. */
@@ -579,46 +577,17 @@ function besideRows(d: Draw): RenderElement[] {
   ];
 }
 
-/** The nudge as a band across the page, its saving dropped before its words are cut. */
-function bandRows(d: Draw, b: Band): RenderElement[] {
-  const w = d.l.inner;
-  const color = PALETTES[d.palette][BAND[b.cls] ?? 'accent'];
-  const saving = b.saving !== '' && 2 + width(b.title) + 2 + width(b.saving) + 2 <= w ? b.saving : '';
-  const title = clipChars(b.title, Math.max(1, w - 4));
-  const gap = Math.max(0, w - 4 - width(title) - width(saving));
-  const style = { color, inverse: true };
-  const said = textRow([seg('  ', style), seg(title, { ...style, bold: true }), seg(' '.repeat(gap), style), seg(`${saving}  `, style)], d.input.el, 'advice_saving');
-  if (d.l.form === 'narrow') return [said];
-  return [textRow([seg('▄'.repeat(w), { color })], d.input.el), said, textRow([seg('▀'.repeat(w), { color })], d.input.el)];
-}
+/** The nudge as a band across the page. */
+const nudgeBand = (d: Draw, b: Band): RenderElement[] => bandRows({ cls: b.cls, title: b.title, side: b.saving }, d.l.inner, d.l.form !== 'narrow', d.palette, d.input.el);
 
-/** The band's buttons: put its text in the prompt box (never sent), snooze it, the Coach view; as many as fit. */
-function buttonsRow(d: Draw, b: Band): RenderElement {
-  const { Box, Button, Text } = d.input.el;
+/** Its buttons: put its text in the prompt box (never sent), snooze it, the Coach view; as many as fit one row. */
+function nudgeButtons(d: Draw, b: Band): RenderElement[] {
   const actions = d.input.actions;
-  const all: { hotkey: string; label: string; press: () => void }[] = [];
   const fill = b.fill;
-  if (fill !== null) all.push({ hotkey: 'p', label: d.l.form === 'narrow' ? 'Put in the box' : 'Put the prompt in the box', press: () => actions?.fill(fill) });
-  all.push({ hotkey: 's', label: 'Snooze', press: () => actions?.snooze(b.id) }, { hotkey: 'w', label: 'Why?', press: () => actions?.why() });
-  const out: RenderElement[] = [];
-  let used = 0;
-  for (const x of all) {
-    const n = 5 + width(x.label);
-    if (used + (used > 0 ? 2 : 0) + n > d.l.inner) break;
-    if (used > 0) out.push(textRow([seg('  ')], d.input.el));
-    used += (used > 0 ? 2 : 0) + n;
-    out.push(
-      <Button key={`page-band-${x.hotkey}`} label={x.label} plain onPress={x.press}>
-        <Text inverse bold dimColor>{` ${x.hotkey} `}</Text>
-        <Text>{` ${x.label} `}</Text>
-      </Button>,
-    );
-  }
-  return (
-    <Box key="page-band" flexDirection="row">
-      {out}
-    </Box>
-  );
+  const all: BandButton[] = [];
+  if (fill !== null) all.push({ mark: 'p', label: d.l.form === 'narrow' ? 'Put in the box' : 'Put the prompt in the box', press: () => actions?.fill(fill) });
+  all.push({ mark: 's', label: 'Snooze', press: () => actions?.snooze(b.id) }, { mark: 'w', label: 'Why?', press: () => actions?.why() });
+  return buttonRows(all, d.l.inner, d.input.el, 'page-band').slice(0, 1);
 }
 
 /** The whole page at `columns`: the band and its buttons while the coach has a nudge, then the TUI's rows. The pane's body scrolls. */
@@ -632,9 +601,9 @@ export function renderPage(p: Page, columns: number, input: PageInput): RenderEl
   // The strip as Console draws it brings its own margin.
   const run = input.strip === null ? [] : [textRow(fit(input.strip.map((s, i) => (i === 0 ? { ...s, text: s.text.replace(/^ /, '') } : s)), l.inner), input.el, 'workflow_failed')];
   if (input.band !== null) {
-    out.push(...bandRows(d, input.band));
+    out.push(...nudgeBand(d, input.band));
     if (l.form !== 'narrow') out.push(blank(d));
-    out.push(buttonsRow(d, input.band));
+    out.push(...nudgeButtons(d, input.band));
     out.push(...(run.length > 0 ? run : l.form === 'narrow' ? [] : [blank(d)]));
   } else out.push(...(run.length > 0 ? run : l.form === 'narrow' ? [] : [blank(d)]));
   out.push(...(l.form === 'narrow' ? narrow(d) : l.form === 'stacked' ? stackedRows(d) : besideRows(d)));
