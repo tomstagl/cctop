@@ -42,6 +42,9 @@ pub struct Theme {
     pub s1_ramp: [Rgb; STEPS],
     /// Sand to red, few to many: the Overview page's own.
     pub warm_ramp: [Rgb; STEPS],
+    /// Sand to orange, few to many: the same chart while nothing is wrong,
+    /// two of its values to a step.
+    pub calm_ramp: [Rgb; STEPS / 2],
 }
 
 impl Theme {
@@ -87,6 +90,12 @@ impl Theme {
             (0xEE, 0x66, 0x44),
             (0xDD, 0x44, 0x33),
             (0xDD, 0x22, 0x22),
+        ],
+        calm_ramp: [
+            (0xEE, 0xDD, 0xAA),
+            (0xEE, 0xCC, 0x88),
+            (0xEE, 0xBB, 0x66),
+            (0xDD, 0x99, 0x33),
         ],
     };
 
@@ -137,6 +146,12 @@ impl Theme {
             (0x88, 0x11, 0x11),
             (0x88, 0x11, 0x11),
         ],
+        calm_ramp: [
+            (0xAA, 0x77, 0x22),
+            (0xAA, 0x77, 0x22),
+            (0xBB, 0x66, 0x00),
+            (0xBB, 0x66, 0x00),
+        ],
     };
 
     pub fn of(palette: Palette) -> &'static Theme {
@@ -161,12 +176,15 @@ impl Theme {
         }
     }
 
-    /// The steps from few to many for a row drawn with `role`.
-    pub(crate) fn ramp(&self, role: Role) -> &[Rgb; STEPS] {
+    /// The colour of `step`, 1 to [`STEPS`] from few to many, drawn with
+    /// `role`; a calm chart's `warm` ends before red.
+    pub(crate) fn step(&self, role: Role, step: usize, calm: bool) -> Rgb {
+        let i = step.clamp(1, STEPS) - 1;
         match role {
-            Role::S1 => &self.s1_ramp,
-            Role::Warm => &self.warm_ramp,
-            _ => &self.accent_ramp,
+            Role::S1 => self.s1_ramp[i],
+            Role::Warm if calm => self.calm_ramp[i / 2],
+            Role::Warm => self.warm_ramp[i],
+            _ => self.accent_ramp[i],
         }
     }
 
@@ -334,6 +352,27 @@ mod tests {
             // The steps between wobble with the palette's cubes; the end must not.
             // Red lies below 35 degrees, orange above.
             assert!(shown[STEPS - 1] < 35.0, "{name}: {shown:.0?}");
+        }
+    }
+
+    /// The calm steps read on their background and are no red, also at 256
+    /// colours; on dark each is a colour of its own.
+    #[test]
+    fn the_calm_ramp_reads_and_ends_before_red() {
+        for (name, t, least) in [("dark", Theme::DARK, 4), ("light", Theme::LIGHT, 2)] {
+            let mut entries = std::collections::BTreeSet::new();
+            for c in t.calm_ramp {
+                assert_eq!(twelve_bit(c), c, "{name}");
+                let (entry, shown) = xterm256(c);
+                entries.insert(entry);
+                for c in [c, shown] {
+                    let [_, a, b] = rgb_to_oklab(c);
+                    let hue = b.atan2(a).to_degrees();
+                    assert!(hue > 45.0, "{name} {c:?}: {hue:.0}");
+                    assert!(contrast(c, t.bg) >= 3.0, "{name} {c:?}");
+                }
+            }
+            assert_eq!(entries.len(), least, "{name}");
         }
     }
 

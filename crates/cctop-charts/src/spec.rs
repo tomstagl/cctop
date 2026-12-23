@@ -51,8 +51,8 @@ pub enum Role {
     S0,
     S1,
     S2,
-    /// The page's sand to red: a step of the ramp where a kind has steps,
-    /// else its calm one.
+    /// The page's sand to red: a step of the ramp where a kind has steps
+    /// (up to orange in a [`ChartSpec::calm`] chart), else a quiet one.
     Warm,
 }
 
@@ -130,6 +130,10 @@ pub struct ChartSpec {
     /// chart, their average: drawn plain and grey, whatever its role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fold: Option<f64>,
+    /// Nothing is wrong with what the chart shows: `warm` stops before red,
+    /// however high a value is among its neighbours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub calm: bool,
     /// Every role the spec draws with, in first-use order (series, points,
     /// markers, forecast, thresholds): what a renderer resolves once.
     pub roles: Vec<Role>,
@@ -147,6 +151,7 @@ impl ChartSpec {
             forecast: None,
             thresholds: Vec::new(),
             fold: None,
+            calm: false,
             roles: Vec::new(),
         }
     }

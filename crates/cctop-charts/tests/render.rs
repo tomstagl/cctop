@@ -738,6 +738,7 @@ fn slots_in_grey(spec: &ChartSpec, slots: u32) -> Vec<Vec<u8>> {
         accent_ramp: [g; STEPS],
         s1_ramp: [g; STEPS],
         warm_ramp: [g; STEPS],
+        calm_ramp: [g; STEPS / 2],
     };
     let (w, h) = (slots * 24, 48);
     let rgba = render_rgba(spec, w, h, &grey);
@@ -1176,6 +1177,39 @@ fn a_hill_warms_with_its_height() {
         assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{name}: {steps:?}");
         assert_eq!(steps[13], STEPS - 1, "{name}");
         assert!(steps[0] < STEPS - 1, "{name}");
+    }
+}
+
+/// While a chart's verdict is Good its highest value is not red, in cells and
+/// in pictures, also as 256 colours; it still warms with its height.
+#[test]
+fn a_calm_chart_never_turns_red() {
+    use cctop_charts::colour::{rgb_to_oklab, xterm256};
+    let hue = |c: Rgb| {
+        let [_, a, b] = rgb_to_oklab(c);
+        b.atan2(a).to_degrees()
+    };
+    for (name, t) in &PALETTES {
+        for kind in [Kind::Bars, Kind::Hill, Kind::Heat] {
+            let mut s = per_turn(kind, &rising(), 2.33);
+            let shown = |s: &ChartSpec| -> Vec<Rgb> {
+                let cells = render_cells(s, 42, 1, t);
+                cells.iter().filter_map(|c| c.fg).collect()
+            };
+            let is_red = |c: &Rgb| hue(xterm256(*c).1) < 35.0;
+            assert!(shown(&s).iter().any(is_red), "{name} {kind:?}");
+            let loud = render_rgba(&s, 336, 144, t);
+            s.calm = true;
+            let calm = shown(&s);
+            assert!(!calm.iter().any(is_red), "{name} {kind:?}: {calm:?}");
+            assert_ne!(calm.first(), calm.last(), "{name} {kind:?}");
+            assert_ne!(render_rgba(&s, 336, 144, t), loud, "{name} {kind:?}");
+            // A rebuild, a failure or a limit keeps its own colour.
+            s.series[0].points[13].role = Some(Role::Crit);
+            if kind != Kind::Heat {
+                assert!(shown(&s).contains(&t.crit), "{name} {kind:?}");
+            }
+        }
     }
 }
 

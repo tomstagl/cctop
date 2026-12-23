@@ -34,7 +34,7 @@ fn colour(spec: &ChartSpec, t: &Theme, fold: bool, v: f64, role: Role) -> crate:
         _ if fold => t.dim,
         Role::Warm => {
             let step = (frac(v, &spec.y).clamp(0.0, 1.0) * STEPS as f64).ceil() as usize;
-            t.warm_ramp[step.max(1) - 1]
+            t.step(role, step, spec.calm)
         }
         r => t.role(r),
     }
