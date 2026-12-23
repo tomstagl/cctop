@@ -82,7 +82,7 @@ test("the page is the TUI's, row for row, at every width of its snapshots", () =
 });
 
 const base = (more: Action[] = []): Model => [{ type: 'binary', binary: 'present' } as Action, ...more].reduce(reduce, { ...initialModel(), view: 'files' as const, open: true });
-const modelOf = (answer: unknown, files: unknown, more: Action[] = []): Model => base([{ type: 'query', verb: 'files-page', data: answer }, { type: 'query', verb: 'files', data: files }, ...more]);
+const modelOf = (answer: unknown, files: unknown, more: Action[] = []): Model => base([{ type: 'verbs', verbs: [...QUERY_VERBS], isRoundSupported: true }, { type: 'query', verb: 'files-page', data: answer }, { type: 'query', verb: 'files', data: files }, ...more]);
 
 /** The Files view of a model, with what its presses did. */
 function view(model: Model, columns: number, height?: number): { lines: string[]; tree: RenderElement; did: string[] } {
@@ -203,6 +203,8 @@ test("an older cctop keeps its table, and nothing is said of the page", () => {
   assert.equal(all(tree, 'Button').length, 0, 'no way back to a page that is not there');
   assert.deepEqual(unsupportedVerbs(old), []);
   assert.ok(!wantedVerbs(old).includes('files-page') && wantedVerbs(old).includes('files'));
+  // Nor is it asked before the binary said what it has: an older engine would answer with an error.
+  assert.ok(!wantedVerbs(base()).includes('files-page') && wantedVerbs(base()).includes('files'));
   // Swapped for an older one while the pane is open: what the newer one said goes.
   const swapped = reduce(modelOf(TUI().drawing, files), { type: 'verbs', verbs, isRoundSupported: true });
   assert.deepEqual(view(swapped, 80).lines, lines);

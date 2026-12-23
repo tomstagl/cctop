@@ -6,7 +6,7 @@ import { fakeEngine, fakeOn, paneRender, type FakeEngine, type ProcessScript } f
 const SURFACE = { columns: 160, bodyColumns: 72 };
 import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
-import { failedBeforeAnswer, initialModel, needsRender, reduce, HIDDEN_VERBS, QUERY_VERBS, type Model, type QueryVerb } from '../../plugin/hooks/model';
+import { failedBeforeAnswer, initialModel, needsRender, reduce, HIDDEN_VERBS, OPTIONAL_VERBS, QUERY_VERBS, type Model, type QueryVerb } from '../../plugin/hooks/model';
 import { pollText, serveArgv, wantText, type Children } from '../../plugin/hooks/engine';
 import { maxTurnsFor } from '../../plugin/hooks/views/overview-charts';
 import { createPoller, hasColumns, hasRound, parseQueryVerbs, pollInterval, staleAfter, verbArgs, writeMarker, type PollerEngine } from '../../plugin/hooks/poller';
@@ -1154,9 +1154,12 @@ test('with the engine no cctop query process starts', async () => {
   await settle();
   assert.deepEqual(child().argv, serveArgv(SESSION));
   assert.deepEqual(model().feed, { kind: 'engine' });
-  assert.equal(child().sent[0], wantText({ verbs: POLLED, maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0, palette: 'dark', body: null }));
+  const want = (verbs: QueryVerb[]): string => wantText({ verbs, maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0, palette: 'dark', body: null });
+  // What an older engine may lack is wanted once the hello lists it.
+  assert.deepEqual(child().sent, [want(POLLED.filter((v) => !OPTIONAL_VERBS.includes(v)))]);
   child().out(ENGINE_HELLO + engineRound(1));
   await settle();
+  assert.equal(child().sent.filter((t) => t.startsWith('{"want"')).at(-1), want(POLLED));
   assert.deepEqual(model().verbs, [...QUERY_VERBS], 'the verbs come from the hello');
   assert.deepEqual(model().query.summary, fixture('summary'));
   assert.equal(model().queryAt, T0);

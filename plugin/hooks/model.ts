@@ -753,9 +753,9 @@ export function detailOf(model: Model): Detail | null {
   return Object.prototype.hasOwnProperty.call(DETAILS, model.body) ? (model.body as Detail) : null;
 }
 
-/** Whether `verb` may be polled: unknown until `--help` is read, then as listed. */
+/** Whether `verb` may be polled: unknown until `--help` or the engine's hello is read, then as listed. An optional one waits for that: a binary without it would answer with an error. */
 export function isSupported(model: Model, verb: QueryVerb): boolean {
-  return model.verbs === null || model.verbs.includes(verb);
+  return model.verbs === null ? !OPTIONAL_VERBS.includes(verb) : model.verbs.includes(verb);
 }
 
 // `errors` without `verbs`: the same object when none of them is in it.
