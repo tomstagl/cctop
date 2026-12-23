@@ -279,6 +279,10 @@ impl Draw<'_> {
             self.section(b, s);
         }
         if let Some(more) = &self.p.more {
+            // Of neither table: not one more row of the one above.
+            if sections.iter().any(|s| s.is_some()) {
+                b.row();
+            }
             self.counted(b, more);
         }
     }
@@ -375,12 +379,13 @@ mod tests {
         all
     }
 
-    fn made_up() -> [(&'static str, State); 6] {
+    fn made_up() -> [(&'static str, State); 7] {
         [
             ("drawing", drawing()),
             ("edits", edits()),
             ("long", long()),
             ("calm", calm()),
+            ("few", few()),
             ("b", fixture("b")),
             ("empty", empty()),
         ]
@@ -461,6 +466,20 @@ mod tests {
             std::fs::read_to_string(&pin).unwrap_or_default() == got,
             "files-rows.json is stale: CCTOP_PINS_UPDATE=1 cargo test files_page_snapshots"
         );
+    }
+
+    /// Under the changed files it would read as their number.
+    #[test]
+    fn the_count_of_all_files_stands_apart() {
+        for w in WIDTHS {
+            let rows = rows(&page(&few()), w);
+            let count = "3 files touched in all";
+            let at = rows.iter().position(|l| l.contains(count)).unwrap();
+            // Beside the tables, what stands out may have a row there.
+            let from = chars(rows[at].split(count).next().unwrap());
+            let above: String = rows[at - 1].chars().skip(from).collect();
+            assert_eq!(above, "", "{w}");
+        }
     }
 
     #[test]

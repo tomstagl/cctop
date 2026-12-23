@@ -117,7 +117,7 @@ pub fn page(state: &State) -> FilesPage {
     let has_rest = sections.into_iter().flatten().any(|s| s.rest.is_some());
     page.more = match others {
         0 if has_rest => None,
-        0 => Some(format!("{} in all", counted(files.len(), ""))),
+        0 => Some(format!("{} touched in all", counted(files.len(), ""))),
         n => {
             let more = if n < files.len() { "more " } else { "" };
             Some(format!("{}, touched by a command", counted(n, more)))
@@ -593,6 +593,20 @@ pub(crate) mod tests_support {
         s
     }
 
+    /// Two files changed and a third only read: both tables show all theirs.
+    pub fn few() -> State {
+        let mut s = session(1, |s, t| {
+            for _ in 0..3 {
+                touch(s, t, "Read", "src/a.rs", 700);
+            }
+            touch(s, t, "Edit", "src/b.rs", 10);
+            touch(s, t, "Edit", "src/c.rs", 10);
+        });
+        let lines = [("src/b.rs".into(), 9, 2), ("src/c.rs".into(), 4, 0)];
+        s.files.apply_numstat(Path::new("/p"), &lines);
+        s
+    }
+
     /// Before the first file.
     pub fn empty() -> State {
         session(1, |_, _| {})
@@ -625,6 +639,7 @@ mod tests {
             ("edits", edits()),
             ("long", long()),
             ("calm", calm()),
+            ("few", few()),
             ("empty", empty()),
         ] {
             all.push((name.into(), s));
@@ -992,7 +1007,7 @@ mod tests {
                 .filter(|f| f.reads == 0 && !f.edited())
                 .count();
             let more = p.more.as_deref().unwrap_or("");
-            match more.ends_with("in all") {
+            match more.ends_with("touched in all") {
                 true => assert_eq!((number(&p.more), neither), (files.len(), 0), "{name}"),
                 false => assert_eq!(number(&p.more), neither, "{name}"),
             }
@@ -1009,7 +1024,7 @@ mod tests {
         assert_eq!(rest(&[4, 1], false), "2 more files, read up to 4 times");
         assert_eq!(read_rest(&[], false), None);
         let mut s = session(1, |s, t| touch(s, t, "Edit", "src/a.rs", 1));
-        assert_eq!(page(&s).more.as_deref(), Some("1 file in all"));
+        assert_eq!(page(&s).more.as_deref(), Some("1 file touched in all"));
         s.apply(&Line::parse(r#"{"type":"user","timestamp":"2026-01-01T10:01:55Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"x"}]},"toolUseResult":{"stdout":"","stderr":"","interrupted":false,"staleReadFileStateHint":"[This command modified 1 file you've previously read: src/z.rs]"}}"#).unwrap());
         assert_eq!(
             page(&s).more.as_deref(),

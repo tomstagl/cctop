@@ -218,7 +218,10 @@ export function renderFilesPage(p: FilesPage, columns: number, input: FilesPageI
   const tables = (): Item[] => {
     const read = p.read === null ? [] : section(p.read, 'file_touches');
     const changed = p.changed === null ? [] : section(p.changed, 'file_lines');
-    return [...read, ...(read.length > 0 && changed.length > 0 ? apart() : []), ...changed, ...(p.more === null ? [] : [counted(p.more, 'more')])];
+    const both = [...read, ...(read.length > 0 && changed.length > 0 ? apart() : []), ...changed];
+    // Of neither table: not one more row of the one above.
+    const more = p.more === null ? [] : [...(both.length > 0 ? [blank()] : []), counted(p.more, 'more')];
+    return [...both, ...more];
   };
   const untested = (lead: Item[]): Item[] => (p.untested === null ? [] : [...lead, row([none, seg(clip(p.untested, l.words))], 'coach_rework')]);
   // The button brings a blank row of its own above it.

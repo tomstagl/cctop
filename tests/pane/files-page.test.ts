@@ -66,7 +66,7 @@ function asTui(lines: string[], p: FilesPage, columns: number): string[] {
 }
 
 test("the page is the TUI's, row for row, at every width of its snapshots", () => {
-  assert.deepEqual(Object.keys(TUI()), ['drawing', 'edits', 'long', 'calm', 'b', 'empty']);
+  assert.deepEqual(Object.keys(TUI()), ['drawing', 'edits', 'long', 'calm', 'few', 'b', 'empty']);
   for (const name of Object.keys(TUI())) {
     for (const columns of WIDTHS) {
       const p = page(name);
@@ -142,8 +142,8 @@ test('every file is one press away', () => {
     assert.deepEqual(every.did, ['page']);
   }
   // A page that shows all its files still has the press.
-  const few = page('calm');
-  assert.ok(all(draw({ ...few, read: { ...few.read!, rest: null }, more: '2 files in all' }, 62).tree, 'Button').some((b) => b.props?.key === 'files-more'));
+  assert.equal(page('few').more, '3 files touched in all');
+  assert.ok(all(draw(page('few'), 62).tree, 'Button').some((b) => b.props?.key === 'files-more'));
 });
 
 test('a list longer than the view ends with how to see the rest', () => {

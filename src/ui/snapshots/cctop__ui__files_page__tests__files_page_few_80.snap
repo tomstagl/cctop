@@ -1,0 +1,22 @@
+---
+source: src/ui/files_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ◆ src/a.rs was read 3 times
+   It had not changed the last 3 times.
+   Next: ask Claude to read only the lines it needs.
+
+
+   Read most often     Reads
+ ◆ src/a.rs                3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  never changed
+
+
+   Changed most        Lines                   Added, removed
+   src/b.rs               11  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  +9  −2
+   src/c.rs                4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  +4
+
+   3 files touched in all
+
+
+   2 edits are not tested yet
