@@ -107,6 +107,29 @@ pub fn xterm256(c: Rgb) -> (u8, Rgb) {
     (best.1, best.2)
 }
 
+/// The xterm 256-colour entry Claude Code shows for the colour of a text on a
+/// 256-colour terminal, its index and its colour. Not a Raster's rounding
+/// ([`xterm256`]): a grey takes the grey ramp, any other colour the nearest
+/// level of the cube a channel, so an almost grey one can come out far off.
+pub fn text256(c: Rgb) -> (u8, Rgb) {
+    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    if c.0 == c.1 && c.1 == c.2 {
+        return match c.0 {
+            0..=7 => (16, (0, 0, 0)),
+            249..=255 => (231, (255, 255, 255)),
+            v => {
+                let step = ((v - 8) as f64 / 247.0 * 24.0).round() as u8;
+                let v = 8 + 10 * step;
+                (232 + step, (v, v, v))
+            }
+        };
+    }
+    let level = |v: u8| (v as f64 / 255.0 * 5.0).round() as u8;
+    let (r, g, b) = (level(c.0), level(c.1), level(c.2));
+    let shown = |l: u8| LEVELS[l as usize];
+    (16 + 36 * r + 6 * g + b, (shown(r), shown(g), shown(b)))
+}
+
 /// `n` steps from `from` to `to`, evenly apart in OKLab, each as a Raster
 /// shows it ([`twelve_bit`]).
 pub fn ramp(from: Rgb, to: Rgb, n: usize) -> Vec<Rgb> {
@@ -140,6 +163,26 @@ mod tests {
             assert_eq!(xterm256(v).0, want, "{v:?}");
         }
         assert_eq!(xterm256((0, 0, 95)).1, (0, 0, 95));
+    }
+
+    /// The colours of the Coach page's band and its large number, read off a
+    /// 256-colour terminal under Claude Code.
+    #[test]
+    fn text256_is_what_claude_code_shows() {
+        for (v, want) in [
+            ((0xEE, 0x44, 0x44), 203),
+            ((0xDD, 0xAA, 0x44), 179),
+            ((0x88, 0x88, 0x99), 145),
+            ((0xCC, 0x11, 0x11), 160),
+            ((0x77, 0x44, 0x00), 94),
+            ((0x55, 0x55, 0x66), 102),
+            ((0x00, 0x44, 0x77), 24),
+            ((0x22, 0x22, 0x22), 235),
+        ] {
+            assert_eq!(text256(v).0, want, "{v:?}");
+        }
+        assert_eq!(text256((0x55, 0x55, 0x66)).1, (135, 135, 135));
+        assert_eq!(text256((0x55, 0x55, 0x55)), (239, (78, 78, 78)));
     }
 
     #[test]
