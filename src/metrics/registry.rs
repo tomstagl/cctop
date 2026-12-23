@@ -194,6 +194,7 @@ pub const METRICS: &[Metric] = &[
     metric!(coach_cache, "Coach", "Cache light", "minutes|tokens", "Minutes of cache left (`prompt_cache.expires_at`, else last call + observed TTL ≈), or the re-write size when cold; ◐ inside the countdown band (the last 5 min of a 1 h entry, 2 min of a 5 m one), ● when a reply now would save ≥ 50k", ["D1", "D3"], "", "≈ without the status-line shim"),
     metric!(coach_limits, "Coach", "Limits light", "percent", "The 5 h window used; ◐ when the exhaustion fit lands before the reset or ≥ 80 %, ● on a rate-limit or spend-limit error line; `—` without the status line", ["D3", "D1"], "", ""),
     metric!(coach_rework, "Coach", "Rework light", "state", "Open issues: consecutive failed calls of the turn (denials excluded), corrections (interrupts, rejected calls) in the last three turns, blocked calls; else the source edits since the last confirmed test run. The figure is a state word — `N open`, `N unchecked`, `ok`, or `—` before the session has called anything — never a `0` that means healthy and no data alike. ◐ after 10 min or 14 calls unverified, two fails, a PR without a review, an uncommitted tail; ● on a cascade, a denial streak, a correction streak, destructive git on a dirty tree, a commit without a check", ["D1", "D7"], "", ""),
+    metric!(cost_after_clear, "Coach", "Cost after /clear", "USD", "The last turn again on a small context: what it cost (its own calls and its helpers), less the cache reads each of its calls saves when the turn starts at the prefix (at least 20k tokens) instead of the context it had, every call at the price of its own new length. Shown with a tip to start fresh, from $0.05 and a tenth of the turn", ["D2", "D9"], "A turn like the last one; the first turn after /clear also writes the cache", "≈ always"),
     // -- Overview (one verdict per chart; thresholds in src/verdict.rs THRESHOLDS)
     metric!(verdict_context, "Overview", "Context verdict", "level", "good / watch / act, the worst of: turns until autocompact (`ctx_turns_left`: watch ≤ 15, act ≤ 5 — trusted only after `ctx_growth_deltas`, 2 turn-to-turn steps since the last compaction), headroom below the autocompact threshold (`ctx_headroom`: act ≤ 20 000, Claude Code's own \"Context low\" band), the window's size (`ctx_size`: watch ≥ 300 000) and MCP tools per the `/context` capture (`ctx_mcp`: watch ≥ 25 000) — never above the coach's context light for the same state (a quiet light reads Good). A Good verdict offers \"/compact when you finish this task\" only within `ctx_compact_do` (30 turns) and says the window is nearly all conversation at `ctx_messages` (≥ 0.8). Good before the first API call; the chart's forecast follows the same trust rule", ["D2", "D3"], "The MCP share counts only while a capture of the current window exists", "when the threshold or the window is an estimate (turns_until_compaction, context_window)"),
     metric!(verdict_spend, "Overview", "Spend verdict", "level", "good / watch / act, the worst of: spend per minute over the last 15 minutes (`spend_rate`: watch ≥ $0.30, act ≥ $1.00), the share of a `--max-budget-usd` budget used (`spend_budget`: watch ≥ 0.75, act ≥ 0.90), the minutes until it halts at that rate (`spend_halt`: watch ≤ 60, act ≤ 15) and the account's spend limit used per the status line (`spend_limit`: watch ≥ 0.80). Names the last two jumps — from `spend_jump_from` (3) priced turns on, turns at ≥ 2× the median turn and ≥ $0.50, never the first (which writes the cache) — by what cost most in them: the agents launched (priced) or the located cache rebuilds (at the write price), else a costly turn; the Do follows the latest jump. The chart's line is the turns priced one by one (≈), the figure Claude Code's own count (`cost_combined`); past `spend_priced_gap` (2 %) apart, a readout names both", ["D2", "D2a", "D3", "D9", "D11"], "API-equivalent prices; a subscription is not billed per token", "always"),
@@ -356,5 +357,21 @@ mod tests {
         assert!(s.ends_with("<!-- metrics:end -->\nafter\n"));
         assert!(!s.contains("\nold\n"));
         assert!(splice_readme("no markers").is_none());
+    }
+
+    /// #88: what a turn costs after /clear is an estimate with one entry,
+    /// and the state's is the pure one's at the session's own prefix.
+    #[test]
+    fn the_estimate_has_a_metric() {
+        let m = get("cost_after_clear").unwrap();
+        assert_eq!((m.panel, m.unit), ("Coach", "USD"));
+        assert_eq!(m.estimate_when, "≈ always");
+        let s = crate::overview_page::tests_support::turns(14);
+        let f = s.fresh_turn().unwrap();
+        assert_eq!(f.turn, 14);
+        assert!(f.worth_showing() && f.fresh < f.last, "{f:?}");
+        assert!(s.fresh_context() >= 20_000);
+        let none = crate::ui::State::new(crate::metrics::Pricing::bundled());
+        assert_eq!(none.fresh_turn(), None);
     }
 }

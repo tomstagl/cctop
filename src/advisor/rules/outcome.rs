@@ -1195,7 +1195,7 @@ impl Rule for Checkpoint {
         } else {
             "the turn ended with a question"
         };
-        let fresh = state.context().prefix.max(20_000);
+        let fresh = state.fresh_context();
         let mut a = Advice::new("A42", "context-reset", Urgency::Next);
         a.headline = format!(
             "checkpoint · ctx {} · next task unrelated?",

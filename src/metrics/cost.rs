@@ -190,6 +190,64 @@ impl Pricing {
     }
 }
 
+/// What the session's last turn cost, and what a turn like it would cost right
+/// after `/clear` (an estimate): the one place both come from, so the coach's
+/// chart, its sentences and every other surface name the same saving.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FreshTurn {
+    pub turn: usize,
+    /// USD of the last turn, its helpers included.
+    pub last: f64,
+    /// USD of the same turn on a small context.
+    pub fresh: f64,
+}
+
+impl FreshTurn {
+    pub fn saving(&self) -> f64 {
+        (self.last - self.fresh).max(0.0)
+    }
+
+    /// Whether the saving is worth a word: 5 cents and a tenth of the turn.
+    pub fn worth_showing(&self) -> bool {
+        self.saving() >= 0.05 && self.saving() >= self.last * 0.10
+    }
+}
+
+/// The last turn again, started at `fresh_ctx` tokens of context. `calls` are
+/// its own, in order; `last` is what it cost, its helpers included. Every
+/// call reads as much less from the cache as the context was longer when the
+/// turn began, and pays the price of its own new length; what it wrote, sent
+/// and answered, and its helpers, stay. `None` without a call or a price.
+pub fn fresh_turn(
+    p: &Pricing,
+    model: &str,
+    turn: usize,
+    calls: &[Usage],
+    last: f64,
+    fresh_ctx: u64,
+) -> Option<FreshTurn> {
+    // A call that names no input (a line without usage) says nothing.
+    let start = calls.iter().map(Usage::total_input).find(|n| *n > 0);
+    let less = match calls {
+        [] => return None,
+        _ => start.unwrap_or(0).saturating_sub(fresh_ctx),
+    };
+    let short: Vec<Usage> = calls
+        .iter()
+        .map(|u| Usage {
+            cache_read: u.cache_read.saturating_sub(less),
+            ..*u
+        })
+        .collect();
+    let own = p.estimate_all(calls, model)?;
+    let saving = (own - p.estimate_all(&short, model)?).max(0.0);
+    Some(FreshTurn {
+        turn,
+        last,
+        fresh: (last - saving).max(0.0),
+    })
+}
+
 /// Whether the row `id` is for `model`: the same id, or that id with a date
 /// or a word after it (`-20251001`, `[1m]`). Another version number is
 /// another model, whose price nobody knows yet: `claude-fable-5` is not for
@@ -1591,5 +1649,83 @@ mod tests {
         let r = rates(&agg, &Pricing::bundled(), last + 3_600_000);
         assert_eq!(r.input_tokens_per_min, 0.0);
         assert_eq!(r.usd_per_hour, None);
+    }
+
+    // -- #88: a turn after /clear -------------------------------------------
+
+    fn read(cache_read: u64) -> Usage {
+        Usage {
+            cache_read,
+            output: 1_000,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_fresh_turn_reads_less_and_does_the_same_work() {
+        let p = Pricing::bundled();
+        let calls = [read(400_000), read(410_000)];
+        let last = p.estimate_all(&calls, "claude-opus-5").unwrap();
+        let f = fresh_turn(&p, "claude-opus-5", 7, &calls, last, 20_000).unwrap();
+        // Opus 5: $0.50 per million read, $25 per million written.
+        let by_hand = (20_000.0 + 30_000.0) * 0.5 / 1e6 + 2_000.0 * 25.0 / 1e6;
+        assert!((f.fresh - by_hand).abs() < 1e-9, "{f:?} is not {by_hand}");
+        assert_eq!((f.turn, f.last), (7, last));
+        assert!((f.saving() - 0.38).abs() < 1e-9, "{f:?}");
+        assert!(f.worth_showing());
+    }
+
+    #[test]
+    fn a_fresh_turn_is_never_dearer() {
+        let p = Pricing::bundled();
+        let writes = Usage {
+            cache_write_5m: 300_000,
+            output: 50,
+            ..Default::default()
+        };
+        for calls in [
+            vec![read(5_000)],
+            vec![read(20_000), read(21_000)],
+            vec![read(400_000)],
+            vec![writes],
+            vec![Usage::default()],
+        ] {
+            let last = p.estimate_all(&calls, "claude-opus-5").unwrap();
+            let f = fresh_turn(&p, "claude-opus-5", 1, &calls, last, 20_000).unwrap();
+            assert!(f.saving() >= 0.0 && f.fresh.is_finite(), "{f:?}");
+            assert!(f.fresh <= last && f.fresh >= 0.0, "{f:?}");
+        }
+        let small = [read(5_000)];
+        let f = fresh_turn(&p, "claude-opus-5", 1, &small, 0.03, 20_000).unwrap();
+        assert!(!f.worth_showing() && f.saving() == 0.0);
+        assert_eq!(fresh_turn(&p, "claude-opus-5", 1, &[], 0.0, 20_000), None);
+    }
+
+    #[test]
+    fn a_long_context_price_falls_away() {
+        let p = Pricing::bundled();
+        let m = "claude-haiku-5-5";
+        let calls = [read(300_000)];
+        let last = p.estimate_all(&calls, m).unwrap();
+        let f = fresh_turn(&p, m, 1, &calls, last, 20_000).unwrap();
+        let short = p.price(m).unwrap().at(20_000).cost(&read(20_000));
+        assert!((f.fresh - short).abs() < 1e-12, "{f:?} is not {short}");
+        assert!(p.price(m).unwrap().is_long(300_000));
+    }
+
+    #[test]
+    fn helpers_stay_in_the_price() {
+        let p = Pricing::bundled();
+        let calls = [read(400_000)];
+        let last = p.estimate_all(&calls, "claude-opus-5").unwrap() + 1.0;
+        let f = fresh_turn(&p, "claude-opus-5", 1, &calls, last, 20_000).unwrap();
+        assert!(f.fresh >= 1.0 && f.fresh < last, "{f:?}");
+    }
+
+    #[test]
+    fn no_price_no_estimate() {
+        let calls = [read(400_000)];
+        let f = fresh_turn(&Pricing::bundled(), "no-such-model", 1, &calls, 1.0, 20_000);
+        assert_eq!(f, None);
     }
 }

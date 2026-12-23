@@ -2936,6 +2936,29 @@ impl State {
         )
     }
 
+    /// The context a session has right after `/clear`: what every request
+    /// starts with, at least 20k.
+    pub fn fresh_context(&self) -> u64 {
+        self.context().prefix.max(20_000)
+    }
+
+    /// The newest turn that made a call, and what one like it would cost
+    /// after `/clear` (`cost_after_clear`); `None` without a price.
+    pub fn fresh_turn(&self) -> Option<crate::metrics::cost::FreshTurn> {
+        let t = self.agg.turns.iter().rev().find(|t| t.api_calls > 0)?;
+        let costs = crate::verdict::turn_costs(self);
+        let last = costs.iter().rev().find(|c| c.0 == t.number)?.1;
+        let calls: Vec<_> = self.agg.usages_of(t.number).copied().collect();
+        crate::metrics::cost::fresh_turn(
+            self.cost.pricing(),
+            t.models.first()?,
+            t.number,
+            &calls,
+            last,
+            self.fresh_context(),
+        )
+    }
+
     /// Where the tokens went: the top `n` owners (skills, plugins, agents,
     /// MCP servers, idle turns) by share of all input tokens, including the
     /// subagents' own usage under `agents`.
