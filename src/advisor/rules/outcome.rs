@@ -10,7 +10,7 @@
 
 use super::{count, phrase, PriceKind};
 use crate::advisor::{ActionKind, Advice, Rule, Saving, Ttl, Urgency, Words, HANDOFF, PLAIN};
-use crate::phase::{BashClass, ToolClass};
+use crate::phase::{classify_bash, BashClass, ToolClass};
 use crate::tools::Call;
 use crate::transcript::DenialKind;
 use crate::ui::fmt;
@@ -54,14 +54,6 @@ fn source_edits_since(state: &State, since_ms: i64) -> Vec<&Call> {
         .collect()
 }
 
-/// Commands whose shape alone runs nothing: what they run is in their
-/// arguments (`npx vitest run`, `python -m pytest`, `npm run test:unit`),
-/// which a shape drops.
-const BARE_RUNNERS: &[&str] = &[
-    "npm run", "npx", "bunx", "pnpx", "uvx", "python", "python3", "node", "bash", "sh", "zsh",
-    "ruby", "perl", "php", "poetry", "pipenv", "env", "time", "nice", "sudo", "xargs", "exec",
-];
-
 /// How many of a failure's causes the Coach page names.
 const CAUSES_SHORT: usize = 2;
 
@@ -70,10 +62,10 @@ pub(crate) const THE_TESTS: &str = "the tests";
 
 /// The test command this session runs: the last confirmed check, else the
 /// last test-class Bash; its shape (`cargo test`, `make check`), never its
-/// arguments. A shape that would not run the command when typed (a bare
-/// runner like `npx` or `npm run`, or a script reached by a path, cut to its
-/// basename)
-/// is "the tests": the fix prompts go to Claude, who ran the command.
+/// arguments. A shape that is no test command by itself (what `uv run`, `npx`
+/// or `docker compose` runs is in the arguments a shape drops), or a script
+/// reached by a path, cut to its basename, is "the tests": the fix prompts go
+/// to Claude, who ran the command.
 pub(crate) fn known_test(state: &State) -> Option<String> {
     let tests = || {
         state
@@ -94,7 +86,7 @@ pub(crate) fn known_test(state: &State) -> Option<String> {
         .into_iter()
         .find(|w| !crate::tools::is_env_assignment(w))
         .unwrap_or("");
-    let bare = BARE_RUNNERS.contains(&shape.as_str());
+    let bare = classify_bash(&shape) != BashClass::Test;
     Some(if bare || argv0.contains('/') {
         THE_TESTS.to_string()
     } else {
@@ -2081,6 +2073,20 @@ mod tests {
             ("pytest -q", "pytest"),
             ("npm run test:unit", "the tests"),
             ("npm test", "npm test"),
+            ("uv run pytest", "the tests"),
+            ("docker compose run web pytest", "the tests"),
+            ("docker exec web pytest", "the tests"),
+            ("pnpm run vitest", "the tests"),
+            ("pnpm exec vitest", "the tests"),
+            ("yarn run jest", "the tests"),
+            ("bun run vitest", "the tests"),
+            ("deno task jest", "the tests"),
+            ("timeout 60 pytest", "the tests"),
+            ("cargo build && cargo test", "the tests"),
+            ("yarn jest --ci", "yarn jest"),
+            ("bun test", "bun test"),
+            ("go test ./...", "go test"),
+            ("make check", "make check"),
         ]
         .into_iter()
         .enumerate()

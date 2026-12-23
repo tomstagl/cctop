@@ -797,6 +797,21 @@ mod tests {
     }
 
     #[test]
+    fn a_test_press_never_names_a_bare_runner() {
+        for cmd in ["uv run pytest", "docker compose run web pytest"] {
+            let mut s = witness::fresh();
+            let at = "2026-01-01T10:00:10Z";
+            witness::bash(&mut s, "t1", at, cmd, "3 passed, 0 failed", "");
+            witness::edit(&mut s, "e1", "2026-01-01T10:00:30Z", "/p/a.rs");
+            assert_eq!(
+                page_of(&s, 62).tests.press.as_deref(),
+                Some("Run this project's tests and fix what fails."),
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
     fn a_failed_run_before_a_passed_one_keeps_its_mark() {
         let l = page_of(&fresh(), 62).tests;
         let marks: Vec<(f64, char, &str)> =
