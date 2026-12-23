@@ -579,8 +579,9 @@ fn spend<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
     out
 }
 
-/// The spend chart's key: a `●` per jump on the line, as its readout words
-/// it, then the object's legend (a budget, a spend limit).
+/// The spend chart's key: a `┃` per jump, the line its cells draw, as its
+/// readout words it, then the object's legend (a budget, a spend limit).
+/// The pane shows `●` where the chart is a picture, which draws a dot.
 pub fn spend_key(c: &Chart) -> Vec<Legend> {
     let mut items: Vec<Legend> = c
         .spec
@@ -592,7 +593,7 @@ pub fn spend_key(c: &Chart) -> Vec<Legend> {
             Some(Legend {
                 role: m.role,
                 text: r.text.clone(),
-                glyph: '●',
+                glyph: '┃',
             })
         })
         .collect();

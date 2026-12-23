@@ -501,13 +501,23 @@ function keyLines(items: Legend[], w: number, sep: number, palette: Palette): Li
   return rows.filter((r) => r.length > 0);
 }
 
-/** The spend chart's key: a `●` per jump on the line, as its readout words it, then the legend (a budget, a spend limit). */
+/**
+ * A chart's key with the shapes on screen. The object's glyphs are those of
+ * the cells; a picture draws a marker as a dot. `━` is a marker on the bars
+ * and the cache strip only: a threshold is a dashed line in a picture too.
+ */
+function shownKey(c: Chart, items: Legend[], ctx: Ctx): Legend[] {
+  if (ctx.pictures?.get(chartKey(c.id))?.kind !== 'image') return items;
+  return items.map((l) => (l.glyph === '┃' || (l.glyph === '━' && (c.id === 'cost_per_turn' || c.id === 'cache')) ? { ...l, glyph: '●' } : l));
+}
+
+/** The spend chart's key: a `┃` per jump, the line its cells draw, as its readout words it, then the legend (a budget, a spend limit). */
 export function spendKey(c: Chart): Legend[] {
   const out: Legend[] = [];
   for (const m of c.markers) {
     if (m.kind !== 'jump') continue;
     const r = c.readouts.find((x) => x.x === m.x);
-    if (r !== undefined) out.push({ role: m.role, text: r.text, glyph: '●' });
+    if (r !== undefined) out.push({ role: m.role, text: r.text, glyph: '┃' });
   }
   return [...out, ...c.legend];
 }
@@ -799,13 +809,13 @@ function contextBody(c: Chart, w: number, ctx: Ctx): Block[] {
   out.push(textBlock([seg(' '.repeat(Math.max(0, w - width(mark)))), seg(mark, roleStyle('warn', ctx.palette))], ctx));
   const chart = axisChart(c, w, ctx);
   out.push(chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols, ctx.palette), ctx));
-  out.push(...lines(keyLines(c.legend, w, 2, ctx.palette), ctx));
+  out.push(...lines(keyLines(shownKey(c, c.legend, ctx), w, 2, ctx.palette), ctx));
   return out;
 }
 
 function spendBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const chart = axisChart(c, w, ctx);
-  return [chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols, ctx.palette), ctx), ...lines(keyLines(spendKey(c), w, 2, ctx.palette), ctx)];
+  return [chart.block, textBlock(axisRow(c, chart.d.gutter, chart.cols, ctx.palette), ctx), ...lines(keyLines(shownKey(c, spendKey(c), ctx), w, 2, ctx.palette), ctx)];
 }
 
 function costBody(c: Chart, w: number, ctx: Ctx): Block[] {
@@ -813,14 +823,14 @@ function costBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const out = [chart.block, numbersRow(c, chart.d.gutter, chart.cols, ctx)];
   const shown = shownReadout(c, ctx);
   if (shown !== undefined) out.push(overlaid(c, readoutLines(shown.text, w), w, ctx, `readout-${c.id}`));
-  out.push(...lines(keyLines(c.legend, w, 2, ctx.palette), ctx));
+  out.push(...lines(keyLines(shownKey(c, c.legend, ctx), w, 2, ctx.palette), ctx));
   return out;
 }
 
 function cacheBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const d = dims(c, w, ctx.sparkline);
   const band = chartBand(c, d, [], ctx);
-  const out = [band.block, numbersRow(c, 0, band.cols, ctx), ...lines(keyLines(c.legend, w, 2, ctx.palette), ctx)];
+  const out = [band.block, numbersRow(c, 0, band.cols, ctx), ...lines(keyLines(shownKey(c, c.legend, ctx), w, 2, ctx.palette), ctx)];
   if (c.note !== null && c.bar !== null) {
     const { Box } = ctx.el;
     const [lead, rest] = countdownParts(c.note);
@@ -853,7 +863,7 @@ function toolsBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const room = w - (d.gutter + d.cols);
   const totals = ctx.sparkline ? [] : c.spec.series.map((s) => heatTotal(s as { points?: { y: number }[] })).map((t) => (room >= 2 + t.length ? `  ${t}` : ''));
   const band = chartBand(c, d, labels, ctx, totals);
-  const key = keyLines(c.legend, w, 3, ctx.palette);
+  const key = keyLines(shownKey(c, c.legend, ctx), w, 3, ctx.palette);
   const out = [band.block, numbersRow(c, d.gutter, band.cols, ctx)];
   // Over the key's own rows: the pair does not grow under the pointer.
   if (key.length > 0) out.push(overlaid(c, key, w, ctx, `readout-${c.id}`, key.length));

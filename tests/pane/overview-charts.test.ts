@@ -445,6 +445,21 @@ test('the key\'s glyphs come from the query: the shape of the mark, `■` withou
   assert.ok(lines.some((l) => l.includes('▚ rebuilt  ■ an older binary')), JSON.stringify(lines));
 });
 
+test('a marker\'s key names the shape on screen: cells draw a line or a dash, a picture a dot', async () => {
+  const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: { id: string; legend: unknown[] }[] };
+  const legend = (id: string) => raw.charts.find((c) => c.id === id)!.legend;
+  legend('spend').push({ role: 'warn', text: 'budget $25.00', glyph: '━' });
+  legend('cost_per_turn').push({ role: 'warn', text: 'past 200k', glyph: '━' });
+  legend('cache').push({ role: 'warn', text: 'thinking dropped', glyph: '━' });
+  const o = overviewOf(raw)!;
+  const has = (ls: string[], t: string) => assert.ok(ls.some((l) => l.includes(t)), `${t}\n${JSON.stringify(ls)}`);
+  const cells = (await draw(o, 105)).lines;
+  for (const t of ['┃ turn 2 ·', '━ budget', '━ past 200k', '━ thinking dropped']) has(cells, t);
+  const drawn = (await draw(o, 105, { mode: 'image' })).lines;
+  // A threshold is a dashed line in a picture too.
+  for (const t of ['● turn 2 ·', '━ budget', '● past 200k', '● thinking dropped']) has(drawn, t);
+});
+
 test('PRD 2, 4, 5, 7: the markers\' legend rows and readout sentences are drawn when the object has them, and gone when it does not', async () => {
   const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: { id: string; legend: unknown[]; readouts: { x: number; text: string }[] }[] };
   const chart = (id: string) => raw.charts.find((c) => c.id === id)!;

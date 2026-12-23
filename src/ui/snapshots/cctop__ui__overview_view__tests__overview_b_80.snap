@@ -33,7 +33,7 @@ expression: text(&lines)
        ┃█┃███████████████████████████████████████████████████████████████ █ █ █
  $0   █┃█┃███████████████████████████████████████████████████████████████ █ █ █
       0 min                                                             626 min
- ● turn 2 · costly turn $5.95  ● turn 4 · costly turn $9.26
+ ┃ turn 2 · costly turn $5.95  ┃ turn 4 · costly turn $9.26
 
  Cost per turn                                                  ≈ $2.07 typical
  Good  Turns cost about $2.07 each. Do: keep unrelated tasks apart with

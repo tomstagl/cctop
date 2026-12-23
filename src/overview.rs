@@ -1804,7 +1804,9 @@ mod tests {
             }
             for c in &build(&s).charts {
                 let bar = c.bar.as_ref().map(|b| (b, &c.bar_legend));
-                for (spec, legend) in [Some((&c.spec, &c.legend)), bar].into_iter().flatten() {
+                // The spend chart's key also names its jumps.
+                let key = crate::ui::overview_view::spend_key(c);
+                for (spec, legend) in [Some((&c.spec, &key)), bar].into_iter().flatten() {
                     let (cols, rows) = default_size(spec);
                     let cells = cctop_charts::render_cells(spec, cols, rows, &theme);
                     for l in legend.iter().filter(|l| l.role != Role::Dim) {
@@ -1826,6 +1828,7 @@ mod tests {
             ('━', "past"),
             ('━', "thinking"),
             ('━', "budget"),
+            ('┃', "turn"),
             ('■', "system"),
         ] {
             assert!(

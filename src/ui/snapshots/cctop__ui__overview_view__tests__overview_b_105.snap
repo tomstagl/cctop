@@ -33,8 +33,8 @@ expression: text(&lines)
       ▃┃┃████████████████████████████████████████ █ │     ▇▇ ██    ██ ▄▄
  $0   █┃┃████████████████████████████████████████ █ │$0   ██ ██ ▂▂ ██ ██ ▂▂
       0 min                                  626 min│     1  2  3  4  5  6
- ● turn 2 · costly turn $5.95                       │Turn 6 · $0.36. A normal turn.
- ● turn 4 · costly turn $9.26                       │
+ ┃ turn 2 · costly turn $5.95                       │Turn 6 · $0.36. A normal turn.
+ ┃ turn 4 · costly turn $9.26                       │
  ───────────────────────────────────────────────────────────────────────────────────────────────────────
  Prompt cache                            reused 99 %│Tool calls per turn                       140 calls
  Good  Reused 99 %. Do: reply within 1 hour so the  │Good  140 calls, 2 failed. Do: ask Claude to
