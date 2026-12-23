@@ -115,14 +115,15 @@ struct QueryArgs {
     /// the coach's fire records when no dashboard runs.
     #[arg(long, global = true, value_parser = ["query", "pane"])]
     surface: Option<String>,
-    /// The asker's width: the pane's body columns make the overview carry
-    /// each chart on the screen (the page, or a `--body`) drawn as cells at
+    /// The asker's width: the pane's body columns make the overview and the
+    /// coach keep the turns that fit it and carry
+    /// each chart on the screen (the Overview page, or a `--body`) drawn as cells at
     /// the size the pane draws it there (`drawn`, `bar_drawn`); `coach --line` fits its line to it (L0 at
     /// ≥ 80, L1 at ≥ 40, L2 below; 80 when not given).
     #[arg(long, global = true, value_parser = clap::value_parser!(u16).range(1..=1024))]
     columns: Option<u16>,
-    /// Which of the page's details is open: with `--columns`, the charts
-    /// behind it are drawn instead of the page's.
+    /// What is open: a detail of the Overview, or the coach. With `--columns`
+    /// its charts are drawn instead of the Overview page's.
     #[arg(long, global = true, value_parser = cctop::pane_draw::BODIES)]
     body: Option<String>,
     /// The background the asker's charts sit on: the overview's cells are
@@ -169,7 +170,7 @@ enum QueryWhat {
               value_parser = clap::value_parser!(u64).range(1..))]
         max_turns: u64,
     },
-    /// The coach object: state line, four lights, the nudge, next, snoozed.
+    /// The coach object: state line, four lights, the nudge, next, snoozed, and the page (what each turn cost, one tip, cache and tests).
     Coach {
         /// Print the one-line status form instead of JSON.
         #[arg(long)]
@@ -832,12 +833,13 @@ fn query(q: QueryArgs) {
                     snooze,
                     snooze_session,
                     ..
-                } => qy::coach(
+                } => qy::coach_drawn(
                     &state,
                     snooze
                         .as_deref()
                         .map(|r| (r, false))
                         .or_else(|| snooze_session.as_deref().map(|r| (r, true))),
+                    draw.as_mut(),
                 ),
                 QueryWhat::Prefix => qy::prefix(&state),
                 QueryWhat::Sources => qy::sources(&state),

@@ -1,7 +1,8 @@
 //! The pane's chart boxes as Rust computes them (#77), pinned in
 //! `tests/pane/fixtures/pane-boxes.json`: for each fixture, pane width and
-//! screen (the Overview page, or one of its details), the part of the
-//! overview the pane reads (an index into `overviews`), every box `cctop_tui::pane_draw::boxes` gives
+//! screen (the Overview page, one of its details, or the Coach page), the part
+//! of the overview the pane reads (an index into `overviews`; the coach's page
+//! stands in its entry under `coach`), every box `cctop_tui::pane_draw::boxes` gives
 //! its charts, the hash of the native cells drawn at that box in the dark and
 //! the light palette, and the
 //! pictures `pane_draw::plan` picks for three cell sizes. A node test
@@ -11,8 +12,8 @@
 
 use std::path::{Path, PathBuf};
 
-use cctop::overview::{build_with, Options, Palette, Raster};
-use cctop::pane_draw::{boxes, plan, CellPx, Holds, Screen, BODIES};
+use cctop::overview::{build_with, ChartSpec, Options, Palette, Raster};
+use cctop::pane_draw::{boxes, coach_boxes, plan, CellPx, Holds, PaneBox, Screen, BODIES};
 use cctop::ui::{overview_page::page_turns, overview_view::max_turns};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -74,9 +75,55 @@ fn sha(text: &str) -> String {
         })
 }
 
-/// The entries, and the distinct overviews they name by index (a fixture
-/// with fewer turns than a width keeps reads the same at every width).
-fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
+/// The Overview's boxes for `screen`, what the pane reads of it, and each
+/// box's cells by hash.
+fn overview_of(
+    state: &cctop::ui::State,
+    columns: u16,
+    screen: Screen,
+    hashes: impl Fn(&PaneBox, &ChartSpec) -> Value,
+) -> (Vec<PaneBox>, Value, Vec<Value>) {
+    let o = build_with(
+        state,
+        &Options {
+            max_turns: max_turns(columns),
+            page_slots: Some(page_turns(columns)),
+            chain_usd: state.chain_usd(),
+            fallback_cells: false,
+            palette: Palette::Dark,
+        },
+    );
+    let b = boxes(&o, columns, screen);
+    // What this screen reads: the page, or the charts behind it.
+    let mut overview = serde_json::to_value(&o).unwrap();
+    let all = overview["charts"].take();
+    overview["charts"] = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            b.iter()
+                .any(|b| matches!(b.holds, Holds::Chart(n) if n == *i))
+        })
+        .map(|(_, c)| c.clone())
+        .collect();
+    if screen != Screen::Page {
+        overview.as_object_mut().unwrap().remove("page");
+    }
+    for c in overview["charts"].as_array_mut().unwrap() {
+        let c = c.as_object_mut().unwrap();
+        c.remove("fallback_cells");
+        c.remove("bar_fallback_cells");
+    }
+    let drawn = b.iter().map(|x| hashes(x, x.holds.spec(&o))).collect();
+    (b, overview, drawn)
+}
+
+/// The entries, the distinct overviews they name by index (a fixture with
+/// fewer turns than a width keeps reads the same at every width), and the Coach
+/// page's entries, each with its page.
+fn entries(home: &Path) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     let fixtures = [
         ("a", root().join("fixtures/session-a.jsonl")),
         ("b", root().join("fixtures/session-b.jsonl")),
@@ -85,6 +132,7 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
         ("long", long_session(home)),
     ];
     let (mut out, mut overviews) = (Vec::new(), Vec::<Value>::new());
+    let mut coach = Vec::new();
     for (name, path) in fixtures {
         // One test in this binary: nothing else reads the environment meanwhile.
         std::env::set_var("CCTOP_FAKE_NOW", last_ms(&path).to_string());
@@ -96,58 +144,42 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
             .flat_map(|w| screens.clone().map(move |b| (w, b)))
         {
             let screen = Screen::of(body).unwrap();
-            let o = build_with(
-                &state,
-                &Options {
-                    max_turns: max_turns(columns),
-                    page_slots: Some(page_turns(columns)),
-                    chain_usd: state.chain_usd(),
-                    fallback_cells: false,
-                    palette: Palette::Dark,
-                },
-            );
-            let b = boxes(&o, columns, screen);
-            // What this screen reads: the page, or the charts behind it.
-            let mut overview = serde_json::to_value(&o).unwrap();
-            let all = overview["charts"].take();
-            overview["charts"] = all
-                .as_array()
-                .unwrap()
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| {
-                    b.iter()
-                        .any(|b| matches!(b.holds, Holds::Chart(n) if n == *i))
+            let hashes = |x: &PaneBox, spec: &ChartSpec| {
+                let of = |p| sha(&Raster::of(spec, x.cols, x.rows, p).cells);
+                json!({
+                    "key": x.key,
+                    "cols": x.cols,
+                    "rows": x.rows,
+                    "widest": x.widest,
+                    "cells_only": x.cells_only,
+                    "sha256": of(Palette::Dark),
+                    "sha256_light": of(Palette::Light),
                 })
-                .map(|(_, c)| c.clone())
-                .collect();
-            if screen != Screen::Page {
-                overview.as_object_mut().unwrap().remove("page");
-            }
-            for c in overview["charts"].as_array_mut().unwrap() {
-                let c = c.as_object_mut().unwrap();
-                c.remove("fallback_cells");
-                c.remove("bar_fallback_cells");
-            }
-            let drawn: Vec<Value> = b
-                .iter()
-                .map(|x| {
-                    let spec = x.holds.spec(&o);
-                    json!({
-                        "key": x.key,
-                        "cols": x.cols,
-                        "rows": x.rows,
-                        "widest": x.widest,
-                        "cells_only": x.cells_only,
-                        "sha256": sha(&Raster::of(spec, x.cols, x.rows, Palette::Dark).cells),
-                        "sha256_light": sha(&Raster::of(spec, x.cols, x.rows, Palette::Light).cells),
-                    })
-                })
-                .collect();
+            };
+            let (b, overview, drawn): (_, _, Vec<Value>) = if screen == Screen::Coach {
+                let engine = cctop::advisor::Engine::for_state(&state);
+                let page = cctop::coach::snapshot_at(&state, &engine, Some(columns)).page;
+                let b = coach_boxes(&page, columns);
+                let drawn = b.iter().zip(&page.charts);
+                let drawn = drawn.map(|(x, c)| hashes(x, &c.spec)).collect();
+                (b, json!(page), drawn)
+            } else {
+                overview_of(&state, columns, screen, hashes)
+            };
             let plans: serde_json::Map<String, Value> = CELLS
                 .iter()
                 .map(|&(w, h)| (format!("{w}x{h}"), json!(plan(&b, Some(CellPx { w, h })))))
                 .collect();
+            if screen == Screen::Coach {
+                coach.push(json!({
+                    "fixture": name,
+                    "columns": columns,
+                    "page": overview,
+                    "boxes": drawn,
+                    "plan": plans,
+                }));
+                continue;
+            }
             let at = overviews
                 .iter()
                 .position(|v| *v == overview)
@@ -166,7 +198,7 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
         }
     }
     std::env::remove_var("CCTOP_FAKE_NOW");
-    (out, overviews)
+    (out, overviews, coach)
 }
 
 #[test]
@@ -176,7 +208,7 @@ fn pane_boxes_are_pinned() {
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::env::set_var("HOME", &home);
     std::env::set_var("CCTOP_HOME", home.join(".cctop"));
-    let (got, overviews) = entries(&home);
+    let (got, overviews, coach) = entries(&home);
     let _ = std::fs::remove_dir_all(&home);
     // One entry or overview a line: a change shows as the lines it moved.
     let lines = |v: &[Value]| {
@@ -186,9 +218,10 @@ fn pane_boxes_are_pinned() {
             .join(",\n")
     };
     let text = format!(
-        "{{\"overviews\": [\n{}\n],\n\"entries\": [\n{}\n]}}\n",
+        "{{\"overviews\": [\n{}\n],\n\"entries\": [\n{}\n],\n\"coach\": [\n{}\n]}}\n",
         lines(&overviews),
-        lines(&got)
+        lines(&got),
+        lines(&coach)
     );
     let pin = root().join(PIN);
     if std::env::var_os("CCTOP_PINS_UPDATE").is_some() {

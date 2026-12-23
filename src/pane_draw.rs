@@ -1,9 +1,10 @@
 //! The pane's chart boxes, computed in Rust (#77): every box the screen that
 //! is open ([`Screen`], #79) draws a chart in at a given body width, and
 //! which of them its picture budget lets be pictures. These are the twins of
-//! the pane's `pageJobs` and `pictureJobs` (plugin/hooks/views/) and
+//! the pane's `pageJobs`, `pictureJobs` and `coachJobs` (plugin/hooks/views/) and
 //! `imagePlan` (plugin/hooks/charts.ts), on top of the TUI's own sizes
-//! ([`crate::ui::overview_page`], [`crate::ui::overview_view`]), so that `cctop` can draw each chart at
+//! ([`crate::ui::overview_page`], [`crate::ui::overview_view`],
+//! [`crate::ui::coach_page`]), so that `cctop` can draw each chart at
 //! exactly the box the pane shows it in. `tests/pane_boxes.rs` pins them and
 //! a node test compares the pin with the pane's own functions; a box that
 //! does not match is drawn by the pane's wasm, as before.
@@ -12,6 +13,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::coach_page::CoachPage;
 use crate::overview::{Chart, ChartSpec, Overview, Palette, Raster};
 use crate::ui::overview_page::page_dims;
 use crate::ui::overview_view::{chart_size, countdown_width, dims, layout, COUNTDOWN, GUTTER};
@@ -38,8 +40,8 @@ pub struct CellPx {
     pub h: u32,
 }
 
-/// What the pane shows of the overview: the page, or the charts behind one
-/// of its four.
+/// What the pane shows: the Overview page, the charts behind one of its four,
+/// or the Coach page (#88).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Screen {
     #[default]
@@ -48,10 +50,11 @@ pub enum Screen {
     Cache,
     Cost,
     Tools,
+    Coach,
 }
 
-/// The names of the details (`query --body`, a want's `body`).
-pub const BODIES: [&str; 4] = ["context", "cache", "cost", "tools"];
+/// The names of all but the Overview page (`query --body`, a want's `body`).
+pub const BODIES: [&str; 5] = ["context", "cache", "cost", "tools", "coach"];
 
 impl Screen {
     /// The page without a name, the detail named, `None` for any other name.
@@ -62,6 +65,7 @@ impl Screen {
             Some("cache") => Screen::Cache,
             Some("cost") => Screen::Cost,
             Some("tools") => Screen::Tools,
+            Some("coach") => Screen::Coach,
             Some(_) => return None,
         })
     }
@@ -74,13 +78,22 @@ impl Screen {
             Screen::Cache => Some(BODIES[1]),
             Screen::Cost => Some(BODIES[2]),
             Screen::Tools => Some(BODIES[3]),
+            Screen::Coach => Some(BODIES[4]),
+        }
+    }
+
+    /// The verb whose answer has this screen's charts.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Screen::Coach => "coach",
+            _ => "overview",
         }
     }
 
     /// The ids in [`Overview::charts`] this detail shows; none for the page.
     pub fn charts(self) -> &'static [&'static str] {
         match self {
-            Screen::Page => &[],
+            Screen::Page | Screen::Coach => &[],
             Screen::Context => &["context"],
             Screen::Cache => &["cache"],
             Screen::Cost => &["spend", "cost_per_turn"],
@@ -89,7 +102,8 @@ impl Screen {
     }
 }
 
-/// Which drawing of the overview a box holds, by index.
+/// Which drawing of the overview a box holds, by index (of the Coach page's
+/// charts for its boxes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Holds {
@@ -122,7 +136,8 @@ impl Holds {
 /// One box the pane draws a chart (or a chart's bar) in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PaneBox {
-    /// `page-<id>`, `chart-<id>` or `chart-<id>-bar`: the pane's picture key.
+    /// `page-<id>`, `chart-<id>`, `chart-<id>-bar` or `coach-<id>`: the pane's
+    /// picture key.
     pub key: String,
     pub holds: Holds,
     pub cols: u16,
@@ -228,6 +243,27 @@ pub fn boxes(o: &Overview, columns: u16, screen: Screen) -> Vec<PaneBox> {
     // Stable, as the pane's sort.
     out.sort_by_key(|b| rank(&b.key));
     out
+}
+
+/// The Coach page's boxes at `columns` body columns, in its picture order:
+/// the hill, then the block after `/clear` where it has its place.
+pub fn coach_boxes(p: &CoachPage, columns: u16) -> Vec<PaneBox> {
+    use crate::ui::coach_page::{dims, has_after};
+    let shown = |id: &str| id != "after" || has_after(p, columns);
+    let charts = p.charts.iter().enumerate().filter(|(_, c)| shown(c.id));
+    charts
+        .map(|(i, c)| {
+            let (cols, rows) = dims(p, c.id, columns);
+            PaneBox {
+                key: format!("coach-{}", c.id),
+                holds: Holds::Page(i),
+                cols,
+                rows,
+                widest: cols,
+                cells_only: columns < SPARKLINE,
+            }
+        })
+        .collect()
 }
 
 /// The most bytes a PNG of `cols` × `rows` cells can take at `cell`,
@@ -437,21 +473,44 @@ impl PaneDraw {
         self.rendered
     }
 
-    /// Fills `drawn` (and `bar_drawn`) of every chart on the screen at its box. A box whose
-    /// spec, size and mode did not move since the last call keeps its
-    /// drawing; a box that is gone is forgotten.
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    /// Fills `drawn` (and `bar_drawn`) of every chart of the overview that is
+    /// on the screen, at its box. A box whose spec, size and mode did not move
+    /// since the last call keeps its drawing; a box that is gone is forgotten.
     pub fn draw(&mut self, o: &mut Overview) {
         let boxes = boxes(o, self.columns, self.screen);
-        let planned = plan(&boxes, self.cell);
+        let specs: Vec<&ChartSpec> = boxes.iter().map(|b| b.holds.spec(o)).collect();
+        let drawn = self.drawings(&boxes, &specs);
+        for (b, d) in boxes.iter().zip(drawn) {
+            *b.holds.drawn(o) = Some(d);
+        }
+    }
+
+    /// [`PaneDraw::draw`] for the Coach page's two charts.
+    pub fn draw_coach(&mut self, p: &mut CoachPage) {
+        let boxes = coach_boxes(p, self.columns);
+        let specs: Vec<&ChartSpec> = p.charts.iter().map(|c| &c.spec).collect();
+        let drawn = self.drawings(&boxes, &specs);
+        for (c, d) in p.charts.iter_mut().zip(drawn) {
+            c.drawn = Some(d);
+        }
+    }
+
+    /// Every box's drawing of its spec, by the picture plan of them all.
+    fn drawings(&mut self, boxes: &[PaneBox], specs: &[&ChartSpec]) -> Vec<Drawn> {
+        let planned = plan(boxes, self.cell);
         self.rendered = 0;
+        let mut out = Vec::with_capacity(boxes.len());
         let mut memo = HashMap::with_capacity(boxes.len());
-        for b in &boxes {
-            let spec = b.holds.spec(o);
+        for (b, spec) in boxes.iter().zip(specs) {
             let png = self.cell.filter(|_| planned.contains(&b.key));
             let before = self.memo.remove(&b.key);
             let m = match before {
                 Some(m)
-                    if m.png == png && m.cols == b.cols && m.rows == b.rows && m.spec == *spec =>
+                    if m.png == png && m.cols == b.cols && m.rows == b.rows && m.spec == **spec =>
                 {
                     m
                 }
@@ -465,7 +524,7 @@ impl PaneDraw {
                         d.frames = frames(&m.spec, spec, b.cols, b.rows, self.frames, self.palette);
                     }
                     Memo {
-                        spec: spec.clone(),
+                        spec: (*spec).clone(),
                         cols: b.cols,
                         rows: b.rows,
                         png,
@@ -473,10 +532,11 @@ impl PaneDraw {
                     }
                 }
             };
-            *b.holds.drawn(o) = Some(m.drawn.clone());
+            out.push(m.drawn.clone());
             memo.insert(b.key.clone(), m);
         }
         self.memo = memo;
+        out
     }
 }
 
@@ -517,7 +577,7 @@ mod tests {
 
     #[test]
     fn a_screen_has_the_name_it_is_asked_by() {
-        for s in SCREENS {
+        for s in SCREENS.into_iter().chain([Screen::Coach]) {
             assert_eq!(Screen::of(s.body()), Some(s));
         }
         assert_eq!(Screen::of(Some("page")), None);
@@ -540,6 +600,43 @@ mod tests {
             if (60..=190).contains(&w) {
                 let keys = ["page-context", "page-cost", "page-tools", "page-cache"];
                 assert_eq!(plan(&b, Some(CELL)), keys, "{w}");
+            }
+        }
+    }
+
+    /// #88: the coach's charts at the TUI's sizes, both of them pictures.
+    #[test]
+    fn boxes_of_the_coach_are_the_tui_dims() {
+        use crate::coach_page::tests_support::{fresh, page_of, quiet};
+        use crate::ui::coach_page::dims;
+        for w in [40u16, 59, 62, 80, 99, 105, 122, 140, 190, 340] {
+            for (s, ids) in [(fresh(), &["cost", "after"][..]), (quiet(), &["cost"])] {
+                let mut p = page_of(&s, w);
+                let b = coach_boxes(&p, w);
+                let ids = if w < 42 { &ids[..1] } else { ids };
+                let keys: Vec<String> = ids.iter().map(|id| format!("coach-{id}")).collect();
+                assert_eq!(
+                    b.iter().map(|b| b.key.clone()).collect::<Vec<_>>(),
+                    keys,
+                    "{w}"
+                );
+                for (b, id) in b.iter().zip(ids) {
+                    assert_eq!((b.cols, b.rows), dims(&p, id, w), "{id} at {w}");
+                    assert_eq!(b.cells_only, w < 60);
+                }
+                if (60..=190).contains(&w) {
+                    assert_eq!(plan(&b, Some(CELL)), keys, "{w}");
+                }
+                let mut d = PaneDraw::new(w, None, 0, Palette::Dark, Screen::Coach);
+                d.draw_coach(&mut p);
+                assert_eq!(d.rendered(), b.len());
+                for (c, b) in p.charts.iter().zip(&b) {
+                    let cells = Raster::of(&c.spec, b.cols, b.rows, Palette::Dark).cells;
+                    let drawn = c.drawn.as_ref().unwrap();
+                    assert_eq!((&drawn.key, drawn.cells.as_ref()), (&b.key, Some(&cells)));
+                }
+                d.draw_coach(&mut p);
+                assert_eq!(d.rendered(), 0, "nothing moved");
             }
         }
     }

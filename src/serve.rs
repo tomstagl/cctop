@@ -55,7 +55,8 @@ pub struct Want {
     /// The background the pane sits on (#78).
     #[serde(default)]
     pub palette: Palette,
-    /// `context`, `cache`, `cost` or `tools`; absent, the page.
+    /// What is open: `context`, `cache`, `cost` or `tools` of the Overview,
+    /// `coach`, or absent the Overview page.
     #[serde(default)]
     pub body: Option<String>,
 }
@@ -273,7 +274,7 @@ pub struct Round {
     pub answers: Map<String, Value>,
     pub errors: Map<String, Value>,
     pub answered: Vec<String>,
-    /// The overview's charts drawn at the pane's boxes, only those whose
+    /// The open screen's charts drawn at the pane's boxes, only those whose
     /// drawing changed since they were last sent; `null` for a box gone (#77).
     pub pictures: Map<String, Value>,
     /// What the pictures were drawn for, `{columns, cell, palette, body}`: only when asked.
@@ -346,13 +347,19 @@ impl Answers {
         self.pictures_sent.clear();
     }
 
-    /// Takes the drawings out of the overview's answer and keeps for
+    /// The verb whose answer carries the drawings: the open screen's.
+    fn drawn_verb(&self) -> &'static str {
+        let screen = self.draw.as_ref().map(|((d, _), _)| d.screen);
+        screen.unwrap_or_default().verb()
+    }
+
+    /// Takes the drawings out of the open screen's answer and keeps for
     /// `round.pictures` only those that changed since they were last sent,
     /// with `null` for a box no longer drawn.
-    fn pictures(&mut self, overview: &mut Value, round: &mut Round) {
+    fn pictures(&mut self, answer: &mut Value, round: &mut Round) {
         let mut now: HashMap<String, Value> = HashMap::new();
         let mut charts: Vec<&mut Value> = Vec::new();
-        if let Some(o) = overview.as_object_mut() {
+        if let Some(o) = answer.as_object_mut() {
             for (field, v) in o.iter_mut() {
                 let v = match field.as_str() {
                     "charts" => Some(v),
@@ -393,7 +400,7 @@ impl Answers {
     /// for that verb go in `answers`. `Err` when the session cannot be
     /// loaded; a panic in the load is caught and is an `Err` too.
     ///
-    /// With `draw` (#77) the overview's charts are drawn at the pane's boxes
+    /// With `draw` (#77) the open screen's charts are drawn at the pane's boxes
     /// and sent in `pictures` apart from the answer, each only when its
     /// drawing changed. `palette` is what they, and the overview's own cells,
     /// are drawn in.
@@ -404,10 +411,12 @@ impl Answers {
         draw: Option<Draw>,
         palette: Palette,
     ) -> Result<Round, String> {
-        let wants_overview = verbs.iter().any(|v| v == "overview");
-        // A round of other verbs (a snooze's poll) leaves the drawing as it
-        // is; the overview no longer wanted is `keep_only`'s to forget.
-        if wants_overview {
+        // The verb the wanted screen's charts are in. A round of others (a
+        // snooze's poll beside the Overview) leaves the drawing as it is; the
+        // screen no longer wanted is `keep_only`'s to forget.
+        let verb = draw.map(|d| d.screen).unwrap_or_default().verb();
+        let wants_drawing = verbs.iter().any(|v| v == verb);
+        if wants_drawing {
             self.set_drawing(draw.map(|d| (d, palette)));
         }
         let (kept, target) = (&mut self.kept, &self.target);
@@ -429,7 +438,7 @@ impl Answers {
         };
         let mut round = Round::default();
         let mut value = value;
-        if let Some((d, _)) = self.draw.as_ref().filter(|_| wants_overview) {
+        if let Some((d, _)) = self.draw.as_ref().filter(|_| wants_drawing) {
             let (d, palette) = *d;
             round.drawn_for = Some(json!({
                 "columns": d.columns,
@@ -437,10 +446,10 @@ impl Answers {
                 "palette": palette,
                 "body": d.screen.body(),
             }));
-            if let Some(overview) = value["answers"].get_mut("overview") {
-                let mut overview = std::mem::take(overview);
-                self.pictures(&mut overview, &mut round);
-                value["answers"]["overview"] = overview;
+            if let Some(answer) = value["answers"].get_mut(verb) {
+                let mut answer = std::mem::take(answer);
+                self.pictures(&mut answer, &mut round);
+                value["answers"][verb] = answer;
             }
         }
         let answers = value["answers"].as_object().cloned().unwrap_or_default();
@@ -482,7 +491,8 @@ impl Answers {
                 }
             }
         }
-        if verbs.is_none_or(|v| v.iter().any(|v| v == "overview")) {
+        let drawn = self.drawn_verb();
+        if verbs.is_none_or(|v| v.iter().any(|v| v == drawn)) {
             self.pictures_sent.clear();
         }
     }
@@ -490,7 +500,8 @@ impl Answers {
     /// Verbs no longer wanted are forgotten, so wanting them again sends them.
     pub fn keep_only(&mut self, verbs: &[String]) {
         self.sent.retain(|v, _| verbs.contains(v));
-        if !verbs.iter().any(|v| v == "overview") {
+        let drawn = self.drawn_verb();
+        if !verbs.iter().any(|v| v == drawn) {
             self.pictures_sent.clear();
         }
     }
@@ -1224,6 +1235,45 @@ mod tests {
         );
         assert_eq!(m["pictures"].as_object().unwrap().len(), r.pictures.len());
         assert!(r.is_news());
+    }
+
+    /// #88: the coach's charts for its page; the Overview's come again after.
+    #[test]
+    fn a_coach_want_draws_the_coach() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        let on = |columns, body| {
+            let screen = Screen::of(body).unwrap();
+            cells(columns).map(|d| Draw { screen, ..d })
+        };
+        let all: Vec<String> = ["overview", "coach"].map(String::from).into();
+        let keys = |r: &Round| r.pictures.keys().cloned().collect::<Vec<_>>();
+        let r = a.round(&all, 20, on(80, None), Palette::Dark).unwrap();
+        assert_eq!(keys(&r).len(), 4);
+        assert!(!has_drawn(&r.answers["coach"]));
+        let coach = &all[1..];
+        a.keep_only(coach);
+        let want = on(80, Some("coach"));
+        let r = a.round(coach, 20, want, Palette::Dark).unwrap();
+        assert_eq!(keys(&r), ["coach-cost"]);
+        assert_eq!(r.drawn_for.as_ref().unwrap()["body"], "coach");
+        // Nothing moved: nothing is sent; asked anew, in full.
+        let r = a.round(coach, 20, want, Palette::Dark).unwrap();
+        assert!(!r.is_news(), "{:?}", keys(&r));
+        a.forget(Some(coach));
+        let r = a.round(coach, 20, want, Palette::Dark).unwrap();
+        assert_eq!(keys(&r), ["coach-cost"]);
+        assert!(!has_drawn(&r.answers["coach"]), "drawn left in the answer");
+        // Back to the Overview: its four pictures again.
+        let r = a.round(&all, 20, on(80, None), Palette::Dark).unwrap();
+        assert_eq!(
+            keys(&r),
+            ["page-cache", "page-context", "page-cost", "page-tools"]
+        );
+        // Another view asks for neither: no pictures and nothing drawn.
+        let r = a
+            .round(&["tools".into()], 20, on(80, None), Palette::Dark)
+            .unwrap();
+        assert!(r.pictures.is_empty() && r.drawn_for.is_none());
     }
 
     #[test]

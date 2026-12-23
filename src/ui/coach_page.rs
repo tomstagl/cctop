@@ -109,6 +109,11 @@ pub fn dims(p: &CoachPage, id: &str, columns: u16) -> (u16, u16) {
     (cols as u16, l.rows as u16)
 }
 
+/// Whether the block after `/clear` is drawn at this width.
+pub fn has_after(p: &CoachPage, columns: u16) -> bool {
+    Layout::of(p, columns).after
+}
+
 /// The rows a value fills in a chart of `rows`, as the renderer counts them.
 fn filled(p: &CoachPage, id: &str, x: f64, rows: usize) -> usize {
     let Some(c) = p.charts.iter().find(|c| c.id == id) else {

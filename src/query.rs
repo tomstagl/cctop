@@ -716,6 +716,16 @@ pub fn advice(state: &State) -> Value {
 /// foot) uncut. `snooze`
 /// applies (or queues, while the dashboard runs) a snooze first.
 pub fn coach(state: &State, snooze: Option<(&str, bool)>) -> Value {
+    coach_drawn(state, snooze, None)
+}
+
+/// [`coach`] with its page at the pane's width when a [`PaneDraw`] is given
+/// and, while that screen is open, its charts drawn (#88).
+pub fn coach_drawn(
+    state: &State,
+    snooze: Option<(&str, bool)>,
+    draw: Option<&mut PaneDraw>,
+) -> Value {
     let mut engine = advisor::Engine::for_state(state);
     let mut message = None;
     if let Some((rule, session_wide)) = snooze {
@@ -727,7 +737,12 @@ pub fn coach(state: &State, snooze: Option<(&str, bool)>) -> Value {
         });
         engine.evaluate(state);
     }
-    let mut v = serde_json::to_value(crate::coach::snapshot(state, &engine)).unwrap_or(Value::Null);
+    let columns = draw.as_ref().map(|d| d.columns());
+    let mut coach = crate::coach::snapshot_at(state, &engine, columns);
+    if let Some(draw) = draw.filter(|d| d.screen().verb() == "coach") {
+        draw.draw_coach(&mut coach.page);
+    }
+    let mut v = serde_json::to_value(coach).unwrap_or(Value::Null);
     if let Some(m) = message {
         v["snooze"] = json!(m);
     }
@@ -822,7 +837,7 @@ pub fn overview_drawn(
             palette,
         },
     );
-    if let Some(draw) = draw {
+    if let Some(draw) = draw.filter(|d| d.screen().verb() == "overview") {
         draw.draw(&mut o);
     }
     serde_json::to_value(o).unwrap_or(Value::Null)
@@ -861,7 +876,8 @@ pub fn answer(state: &State, verb: &str, max_turns: usize) -> Result<Value, Stri
     answer_drawn(state, verb, max_turns, Palette::Dark, None)
 }
 
-/// [`answer`], the overview drawn by `draw` when given ([`overview_drawn`]).
+/// [`answer`], the overview or the coach drawn by `draw` when given
+/// ([`overview_drawn`], [`coach_drawn`]).
 pub fn answer_drawn(
     state: &State,
     verb: &str,
@@ -881,7 +897,7 @@ pub fn answer_drawn(
         "advice" => advice(state),
         "dashboard" => dashboard(state),
         "overview" => overview_drawn(state, max_turns, palette, draw),
-        "coach" => coach(state, None),
+        "coach" => coach_drawn(state, None, draw),
         "prefix" => prefix(state),
         "sources" => sources(state),
         "lineage" => lineage(state),
@@ -913,8 +929,8 @@ pub fn answer_round(state: &mut State, verbs: &[String], max_turns: usize) -> Va
     answer_round_with(state, verbs, max_turns, State::refresh_lineage)
 }
 
-/// [`answer_round`] with the overview drawn by `draw` when given
-/// ([`overview_drawn`]): `cctop query round --columns` and `cctop serve`.
+/// [`answer_round`] with the open screen drawn by `draw` when given
+/// ([`answer_drawn`]): `cctop query round --columns` and `cctop serve`.
 pub fn answer_round_drawn(
     state: &mut State,
     verbs: &[String],
