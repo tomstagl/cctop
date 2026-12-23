@@ -276,7 +276,8 @@ fn read_section(
     };
     Some(Section {
         title: "Read most often",
-        unit: "Reads",
+        // Over no number, no heading for one.
+        unit: if rows.is_empty() { "" } else { "Reads" },
         note: "",
         rows: rows.iter().map(row).collect(),
         rest: read_rest(&rest, rows.is_empty()),
@@ -343,8 +344,12 @@ fn changed_section(
         why: (!has_lines).then_some(match counts {
             LineCounts::NoRepo => "No line counts: this folder is not a git repository.",
             LineCounts::NoFolder => "No line counts: the session's folder is gone.",
-            LineCounts::Known => "No line counts: git has no earlier version of these files.",
+            LineCounts::Elsewhere => {
+                "No line counts: these files are not in the session's repository."
+            }
+            LineCounts::Known => "No line counts: git has none for these files.",
             LineCounts::Unread => "No line counts: git did not answer.",
+            LineCounts::NotAsked => "No line counts: git was not asked.",
         }),
     })
 }
@@ -855,10 +860,12 @@ mod tests {
             (LineCounts::NoRepo, "this folder is not a git repository."),
             (LineCounts::NoFolder, "the session's folder is gone."),
             (
-                LineCounts::Known,
-                "git has no earlier version of these files.",
+                LineCounts::Elsewhere,
+                "these files are not in the session's repository.",
             ),
+            (LineCounts::Known, "git has none for these files."),
             (LineCounts::Unread, "git did not answer."),
+            (LineCounts::NotAsked, "git was not asked."),
         ] {
             s.files.counts = counts;
             let c = page(&s).changed.unwrap();

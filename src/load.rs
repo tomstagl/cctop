@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::discover::{self, DiscoverError, Query};
-use crate::files::{Base, Counted, LineCounts};
+use crate::files::{Base, Counted};
 use crate::ui::state::{SessionInfo, State};
 
 /// Which session to load.
@@ -238,7 +238,7 @@ impl GitLines {
         };
         crate::files::count_lines(&mut state.files, &base);
         // A base git no longer answers for is looked up again.
-        let holds = state.files.counts == LineCounts::Known;
+        let holds = state.files.counts.is_answer();
         self.base = base.ok().filter(|_| holds).map(|b| (of, b));
         self.said = state.files.counted();
         self.read_at = Some(Instant::now());

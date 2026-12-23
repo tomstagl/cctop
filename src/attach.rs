@@ -74,7 +74,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             let was = state.files.counts;
             lines.read(state);
             changed |= state.files.counts != was;
-            if state.files.counts == crate::files::LineCounts::Known {
+            if state.files.counts.is_answer() {
                 let head = crate::files::numstat(&state.session.cwd, "HEAD");
                 state.uncommitted = Some((
                     head.iter().map(|(_, a, _)| a).sum(),
