@@ -62,7 +62,7 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 
 **Acceptance criteria:**
 - [ ] The repository becomes a Cargo workspace. `crates/cctop-charts` (`std`; the `png` crate needs it) implements the chart kinds `area_forecast`, `cumulative_forecast`, `bars`, `pills`, `heat`, `stacked_bar` and `progress`, each with:
-  - `render_cells(spec, cols, rows)`: half-block cells, fg above and bg below
+  - `render_cells(spec, cols, rows, theme)`: cells of eighth blocks, each with a foreground and a background colour (#78; half blocks before)
   - `render_rgba(spec, px_w, px_h, theme)`: tiny-skia, antialiased
   - `encode_png`
 - [ ] No text is drawn inside any picture (a test scans the spec for label fields being ignored by the renderer).
