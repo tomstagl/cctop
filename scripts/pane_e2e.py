@@ -480,7 +480,12 @@ class Pane:
     def marker(self):
         """The pane's marker (`~/.cctop/pane/<session>.json` under the private HOME) that says open, else the newest; None before one."""
         files = sorted((self.dir / "home/.cctop/pane").glob("*.json"), key=lambda f: f.stat().st_mtime)
-        markers = [json.loads(f.read_text()) for f in files]
+        markers = []
+        for f in files:
+            try:
+                markers.append(json.loads(f.read_text()))
+            except ValueError:
+                pass  # read while the pane was writing it: the next look has it
         return next((m for m in reversed(markers) if m.get("open")), markers[-1] if markers else None)
 
     def calls(self):
