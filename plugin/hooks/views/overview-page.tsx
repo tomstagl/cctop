@@ -634,7 +634,7 @@ export function renderPage(p: Page, columns: number, input: PageInput): RenderEl
     if (l.form !== 'narrow') out.push(blank(d));
     out.push(buttonsRow(d, input.band));
     out.push(...(run.length > 0 ? run : l.form === 'narrow' ? [] : [blank(d)]));
-  } else out.push(...run);
+  } else out.push(...(run.length > 0 ? run : l.form === 'narrow' ? [] : [blank(d)]));
   out.push(...(l.form === 'narrow' ? narrow(d) : l.form === 'stacked' ? stackedRows(d) : besideRows(d)));
   return (
     <Box flexDirection="column" paddingLeft={1}>

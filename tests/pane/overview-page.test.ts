@@ -83,7 +83,8 @@ test('the page is the TUI\'s, row for row, at every width of its snapshots', asy
     const want = snapshot(name);
     const p = pageOf(query);
     assert.ok(p, name);
-    assert.deepEqual((await draw(p, columns)).lines, want, name);
+    // After the blank row that keeps it off the bar of the views.
+    assert.deepEqual((await draw(p, columns)).lines.slice(columns < 60 ? 0 : 1), want, name);
     // With a nudge the same rows follow the band and its buttons.
     const band = bandOf(coachOf(fixture('coach-b')));
     assert.ok(band);
@@ -203,6 +204,8 @@ test('no nudge: no band, no buttons, no "Do:" while every chart is Good', async 
   for (const columns of WIDTHS) {
     const { lines, tree } = await view(model, columns);
     assert.ok(lines.filter((l) => /(^| )Good /.test(l)).length >= 3, lines.join('\n'));
+    // A blank row between the bar of the views and the page, where rows are not short.
+    assert.equal(lines[0]?.trim() === '', columns >= 60, `${columns}: ${lines[0]}`);
     assert.ok(!lines.some((l) => /Do:|Watch|Act |Snooze|▄▄▄▄▄▄▄▄▄▄▄▄▄/.test(l)), lines.join('\n'));
     assert.equal(all(tree).filter((n) => String(n.props?.key).startsWith('page-band')).length, 0);
   }
