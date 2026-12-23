@@ -498,6 +498,7 @@ export function reduce(model: Model, action: Action): Model {
         // The old transcript's path and rules: the next read is the new session's.
         sessionFacts: null,
         agentLimits: null,
+        body: 'overview',
         usage: null,
         usageAt: null,
         lastBreakdownAt: null,

@@ -1702,6 +1702,8 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     ...model,
     open: true,
     view: view ?? model.view,
+    // Opened, or asked for by name, the Overview is its page, never a body.
+    ...(!opened || view === 'overview' ? { body: 'overview' } : {}),
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
   };

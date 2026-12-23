@@ -426,6 +426,21 @@ test('polling, a press on a number asks for that body\'s charts, draws only them
   $.ui.press('page-open-2');
   await step(1);
   assert.deepEqual(await keys(), []);
+  // The command names the Overview, or opens the pane again: its page.
+  const command = async (args: string): Promise<void> => {
+    await dispatch('command.run', { command: 'cctop-pane', args, origin: { kind: 'composer' } });
+    await step(1);
+    await step(1);
+  };
+  await command('overview');
+  assert.deepEqual(await keys(), page);
+  $.ui.press('page-open-3');
+  await step(1);
+  await command('close');
+  await command('');
+  assert.deepEqual(await keys(), page);
+  $.ui.press('page-open-2');
+  await step(1);
   // Another view and back: the page again.
   $.ui.press('tools');
   await step(1);

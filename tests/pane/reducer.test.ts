@@ -251,6 +251,8 @@ test('turn.complete records the context size for the sparkline, capped at HISTOR
   const lines = renderToText(renderOverview({ ...drawn, binary: 'present' }, fakeElements(new Map()), 80, 'dock', T0), 80);
   assert.ok(lines.some((r) => r.startsWith(' Context window  142k of 1M')), JSON.stringify(lines));
   assert.equal(reduce(opened, { type: 'overview.body', id: 'context' }), opened, 'the same body is a no-op');
+  const known = { ...opened, sessionId: 'a' };
+  assert.equal(reduce(known, { type: 'session.id', id: 'b' }).body, 'overview', 'a new session starts on the page');
 });
 
 // Issue #2: `/clear` gives the session a new id under the running pane.
