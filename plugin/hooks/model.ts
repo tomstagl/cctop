@@ -290,12 +290,12 @@ export type Action =
 
 /**
  * The engine's pictures after a round's: merged by key (`null` drops one).
- * Drawn for another width, cell or palette, they replace what was there: the engine
+ * Drawn for another width, cell, palette or body, they replace what was there: the engine
  * sends every picture again then. Null when nothing moves.
  */
 function drawnAfter(model: Model, pictures: Readonly<Record<string, Drawn | null>> | undefined, drawnFor: DrawnFor | undefined): Pick<Model, 'drawn' | 'drawnFor'> | null {
   if (drawnFor === undefined) return null;
-  const same = model.drawnFor !== null && model.drawnFor.columns === drawnFor.columns && JSON.stringify(model.drawnFor.cell) === JSON.stringify(drawnFor.cell) && model.drawnFor.palette === drawnFor.palette;
+  const same = model.drawnFor !== null && model.drawnFor.columns === drawnFor.columns && JSON.stringify(model.drawnFor.cell) === JSON.stringify(drawnFor.cell) && model.drawnFor.palette === drawnFor.palette && model.drawnFor.body === drawnFor.body;
   const entries = Object.entries(pictures ?? {});
   if (same && entries.length === 0) return null;
   const drawn: Record<string, Drawn> = same ? { ...model.drawn } : {};

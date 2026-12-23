@@ -11,7 +11,8 @@ import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
 import { chartsRenderer, probeCharts, register } from '../../plugin/hooks/pane';
 import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
-import { maxTurnsFor } from '../../plugin/hooks/views/overview-charts';
+import { DETAILS } from '../../plugin/hooks/model';
+import { maxTurnsFor, overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
 import { pageJobs, pageOf } from '../../plugin/hooks/views/overview-page';
 import { LEASE_TEXT, pollText, serveArgv } from '../../plugin/hooks/engine';
 
@@ -481,6 +482,43 @@ test('until the engine drew for this width and cell, the wasm is not called', as
   await b.advance(1);
   assert.equal(chartNodes(await b.render(), 'Raster').length, 4, 'mounted once drawn for this width');
   assert.equal(chartsRenderer()?.renders, 0);
+});
+
+test('engine cells: the charts behind every number are drawn, and the page again on the way back', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare, drawn } = cols105();
+  const page = Object.fromEntries([...drawn].filter(([key]) => key.startsWith('page-')));
+  const drawnFor = (body: string | null) => ({ columns: BODY, cell: null, palette: 'dark', body });
+  b.round(b.answers(bare), { pictures: page, drawnFor: drawnFor(null) });
+  await b.advance(1);
+  await b.advance(1);
+  const mounted = async () => new Map(chartNodes(await b.render(), 'Raster').map((r) => [String(r.props?.key), r.props?.cells]));
+  assert.deepEqual([...(await mounted()).keys()].sort(), Object.keys(page).sort());
+  const r = await local();
+  for (const [press, body] of [['1', 'context'], ['3', 'cache'], ['4', 'cost'], ['6', 'tools']] as const) {
+    b.$.ui.press(`page-open-${press}`);
+    await b.advance(1);
+    assert.equal(b.wants().at(-1)?.body, body, 'the engine is asked for that body');
+    // The engine's own drawing of what is behind the number.
+    const pictures = Object.fromEntries(pictureJobs(overviewOf(bare)!, BODY, undefined, DETAILS[body]).map((j) => [j.key, { key: j.key, cols: j.cols, rows: j.rows, palette: 'dark', cells: r.cells(j.spec, j.cols, j.rows)! }]));
+    assert.ok(Object.keys(pictures).length > 0);
+    b.round({}, { pictures, drawnFor: drawnFor(body) });
+    await b.advance(1);
+    await b.advance(1);
+    const shown = await mounted();
+    assert.deepEqual([...shown.keys()].sort(), Object.keys(pictures).sort(), `${press}: its charts are on screen`);
+    for (const [key, cells] of shown) assert.equal(cells, pictures[key]?.cells, key);
+    b.$.ui.press('page-back');
+    await b.advance(1);
+    b.round({}, { pictures: page, drawnFor: drawnFor(null) });
+    await b.advance(1);
+    await b.advance(1);
+    assert.deepEqual([...(await mounted()).keys()].sort(), Object.keys(page).sort(), `${press}: back on the page`);
+  }
+  assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
 });
 
 test('an engine without draws: the wasm draws as before', async () => {
