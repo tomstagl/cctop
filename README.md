@@ -128,6 +128,12 @@ offers one button (made-up session):
  Tests ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ failed ✗  ✓ 4m ago, 3 edits since  ›
 ```
 
+The Files view, and panel `7` in the terminal view, open on a page too: the file
+Claude reads over and over with a prompt against it, what was read most often,
+what changed most since the session started, and the edits no test has seen. A
+press on a line that ends with `›` lists every file; in the terminal view `e`
+does, and `Esc` comes back.
+
 The view bar switches between the Overview, the Coach, Tools, Agents, Files,
 Events and the Advisor, the same way `c`/`s`/`f`/`p` work in the terminal
 view. The Coach view opens on the page above, the same rows as the TUI's `c`

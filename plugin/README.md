@@ -73,7 +73,7 @@ lit and pressed as one area. It shows the same views as the TUI:
 | Overview | the dashboard's `1` | The coach's nudge as a band, then context, cost, cache and tools over one row of turns, each with one short sentence; a press on a number opens what is behind it |
 | Tools | 5 | Calls, errors, p50/p95, tokens pushed into context, per tool |
 | Agents | 6 | Subagents, MCP servers, background tasks |
-| Files | 7 | Touched files, edits, re-reads |
+| Files | 7 | The file Claude reads over and over and what to ask for, what was read most often, what changed most, the edits no test has seen; a press on a counted line lists every file |
 | Events | 8 | Tool / hook / permission / compaction / coach / cost stream |
 | Advisor | 9 | The slot's occupant, then what is queued and what is snoozed |
 
@@ -111,6 +111,18 @@ rebuild. `0: overview` comes back. They are pressed with the pointer, or with
 `ctrl+x tab`, `tab` and `enter`, and so are the band's buttons; a digit or a
 letter typed into the composer is yours.
 With a `cctop` before 0.12.0 the Overview shows the charts it had.
+
+**The Files page.** At the top stands the file read whole three times or more
+with no change in between, or read again between Claude's own edits, with what to
+ask Claude for; when no file stands out the block is gone. Its button puts the
+prompt into an empty prompt box and never sends it. The same file is marked `◆`
+in the first table, and its bar is amber. A read's size is an estimate (`≈`) and
+is named from 5k tokens on. The second table counts lines since the commit the
+folder was on when the session started, commits made since included; outside a
+git repository it counts edits and says why. The last line counts source edits
+since the last passed or failed test run. A counted line (`8 more files, read
+once or twice`) ends with `›`: press it for every file, `0: files` comes back.
+With a `cctop` before 0.12.0 the view is that list.
 
 The Coach and Overview views draw `cctop query coach` and `cctop query
 overview` verbatim (behind `2` and `5`, `cctop query dashboard`). These are the same objects the TUI draws, so the

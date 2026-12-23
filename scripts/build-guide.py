@@ -279,8 +279,8 @@ PANELS = [
      "Subagents and MCP server processes running alongside the main thread, and what each is costing.",
      "Agents & MCP", "Subagents have their own context; their tokens are not in panel 2."),
     ("files", "7", "Files",
-     "Every file this session touched, how much changed, and which reads were wasted re-reads.",
-     "Files", "Line counts come from git; outside a repository the column stays empty."),
+     "Which file Claude keeps reading, what was read most often, what changed most, and the edits no test has seen.",
+     "Files", "<kbd>e</kbd> lists every file. Lines count from the commit the session started on; outside a repository the page counts edits."),
 ]
 ORDER = [p[0] for p in PANELS] + ["events", "advisor"]
 TITLES = {p[0]: (p[1], p[2]) for p in PANELS}

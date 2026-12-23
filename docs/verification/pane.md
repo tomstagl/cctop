@@ -1441,6 +1441,98 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+84. **The Files page in iTerm2** (#91).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-23 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py files` at
+    62, 80 and 105 pane columns: the page on screen with the counts of `git diff
+    --numstat` and of `cctop query files-page`; the button filled the box and
+    nothing was sent; every file and back; a changed file and an appended test
+    run reached the pane; git's index was not written. Not read: how any of
+    these terminals draws it.
+
+85. **The Files page in Ghostty** (#91).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+
+86. **The Files page in kitty** (#91).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+
+87. **The Files page in WezTerm** (#91).
+    Setup: WezTerm, not in tmux.
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+
+88. **The Files page in Terminal.app** (#91).
+    Setup: Terminal.app (256 colours).
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+
+89. **The Files page in the VS Code panel** (#91).
+    Setup: the Claude Code panel in VS Code, narrow, as it opens.
+    Open `/cctop-pane files` beside a session as in item 84, in a dark and a
+    light theme; note about how many columns the panel has.
+    Expected: the page is text only, so all of it can be read; under 60 columns
+    there are no bars. The button fills the box and sends nothing, a line that
+    ends with `›` lists every file.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
