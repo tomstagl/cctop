@@ -161,7 +161,8 @@
       "press": "Run this project's tests and fix what fails.",
       "quiet": 7,
       "short": [
-        "2m ago, 2 edits"
+        "2m ago, 2 edits",
+        "2m ago"
       ],
       "text": "2m ago, 2 edits since"
     },
@@ -171,7 +172,8 @@
       "then": "",
       "title": "Nothing to do right now",
       "why": []
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 0 nudges this hour",

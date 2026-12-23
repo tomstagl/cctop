@@ -993,7 +993,8 @@ def check_theme(tree, binary, theme, tmux):
             time.sleep(2)
             pane.click("Coach")
             pane.wait(lambda _: "Why?" in pane.body() and "4: Cost" not in pane.body(), 30)
-            wrong, n = until(pane, side, 15, least=4)
+            # The fewest: a calm hill's two steps on light, and the band.
+            wrong, n = until(pane, side, 15, least=3)
             problems += [f"the coach: {x}" for x in wrong]
             said.append(f"{n} on the coach")
             time.sleep(2)
@@ -1059,7 +1060,7 @@ def check_coach(tree, binary, body, cols, rows):
             # At this width once the engine or a query has answered for it.
             pane.wait(lambda _: coach_cells(pane, binary, body) == [], 20)
             problems += coach_cells(pane, binary, body)
-            button = "Put in the box" if body >= 100 else "Put the prompt in the box"
+            button = "Put the prompt in the box"
             for what in ("Start fresh after this task", "Claude re-reads", button, "Snooze", "Why?", "Cache", "Tests"):
                 if not line(what):
                     problems.append(f"{what!r} is not on screen in {rows} rows")

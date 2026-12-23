@@ -125,7 +125,7 @@ test('tip, reason and button stand within the first 27 rows at 62 columns, all o
     const model = modelOf(fixture(name));
     const { lines } = await view(model, 62);
     // The bar of the views is one row more.
-    const button = 1 + 1 + lines.findIndex((l) => l.endsWith('Why?') || l.endsWith(MORE));
+    const button = 1 + 1 + lines.findIndex((l) => l.endsWith('Why?') || l.includes(MORE));
     assert.ok(button > 1 && button <= 27, `${name}: the buttons on row ${button}`);
     assert.ok(1 + lines.length <= 30, `${name}: ${lines.length} rows`);
   }
@@ -206,6 +206,20 @@ test('a button is its label on a ground of its own, no letter that looks like a 
     assert.equal(rows(long.length + 2 + 2 + 5), 1);
     assert.deepEqual(drawn.map((t) => t.children), [[' Short '], [' Why? ']]);
   }
+});
+
+test('without a tip the button is marked while something waits behind it', async () => {
+  const raw = TUI().coach_page_quiet_62 as object;
+  for (const columns of [46, 62, 80, 105]) {
+    for (const [waiting, label] of [[undefined, MORE], ['watch', `${MORE} ◐`], ['act', `${MORE} ●`]] as const) {
+      const { tree } = await draw(coachPageOf({ page: { ...raw, waiting } })!, columns);
+      const button = all(tree, 'Button').find((b) => b.props?.key === 'coach-page-why');
+      assert.equal(button?.props?.label, label, `${columns}`);
+    }
+  }
+  // With a tip the button is `Why?`, and the tip is the news.
+  const { tree } = await draw(coachPageOf({ page: { ...(TUI().coach_page_fresh_62 as object), waiting: 'act' } })!, 62);
+  assert.equal(all(tree, 'Button').find((b) => b.props?.key === 'coach-page-why')?.props?.label, 'Why?');
 });
 
 test('a rule is copied, the agents opened, and a tip to read has no first button', async () => {

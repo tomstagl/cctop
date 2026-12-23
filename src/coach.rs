@@ -414,6 +414,10 @@ pub fn snapshot_at(state: &State, engine: &Engine, columns: Option<u16>) -> Coac
         page: crate::coach_page::page(state, engine, columns),
         footer: crate::overview::spend_footer(state),
     };
+    let queued = c.next.is_some().then_some(Level::Watch);
+    let lights = c.lights.iter().map(|l| l.level);
+    let worst = lights.chain(queued).max();
+    c.page.waiting = worst.filter(|l| *l > Level::Quiet);
     c.lines = StatusLines {
         l0: c.line(80),
         l1: c.line(40),
@@ -984,16 +988,8 @@ pub fn rework_light(state: &State) -> Light {
     let check = state.last_check();
     // The first source edit since the last check, for the "unverified" age.
     let since_check = check.as_ref().map(|(_, _, at)| *at).unwrap_or(i64::MIN);
-    let first_edit_at = state
-        .tools
-        .calls
-        .iter()
-        .filter(|c| {
-            c.class == crate::phase::ToolClass::Implement
-                && c.started_at.is_some_and(|s| s > since_check)
-        })
-        .filter_map(|c| c.started_at)
-        .min();
+    let since = state.source_edits_since(since_check);
+    let first_edit_at = since.iter().filter_map(|c| c.started_at).min();
     let calls_since_edit = first_edit_at
         .map(|at| {
             state
@@ -1523,17 +1519,17 @@ mod tests {
         );
         assert_eq!(rows[2], "○ limits   — no status line");
         assert_eq!(
-            rows[3], "● rework   1 correction · edits 3 ✓ none 9h00 · com…",
-            "the interrupt, three unverified edits and an unchecked commit"
+            rows[3], "○ rework   1 correction · edits 0 ✓ python3 - l… 9h…",
+            "the interrupt; the three edits since the check are documents"
         );
         assert_eq!(c.next_row(), "next     —");
         assert_eq!(c.snoozed_row(), "snoozed  —");
         assert_eq!(
             c.line(80),
-            "○142k ≈$.03 · ○cache 59m · ○5h — · ●corrections 1 · ▸ queue: 'run builds and test suites longer than a …"
+            "○142k ≈$.03 · ○cache 59m · ○5h — · ○corrections 1 · ▸ queue: 'run builds and test suites longer than a …"
         );
-        assert_eq!(c.line(56), "○14% ○— ○59m ●1 open ▸");
-        assert_eq!(c.line(30), "○○○●");
+        assert_eq!(c.line(56), "○14% ○— ○59m ○1 open ▸");
+        assert_eq!(c.line(30), "○○○○");
         assert_eq!(c.queued, 0);
         let n = c.nudge.as_ref().unwrap();
         assert_eq!(n.line1, "▸ A shell command blocked the turn for 9:09");

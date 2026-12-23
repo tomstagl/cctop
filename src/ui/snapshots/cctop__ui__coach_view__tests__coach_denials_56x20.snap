@@ -8,7 +8,7 @@ expression: "render_to_string(&app, 56, 20)"
 │ ◐ context  720k ▇▇▇▇▇▇▇▁▁▁ 72% · ≈$.37/call          │
 │ ○ cache    warm 1h00 (1h) ≈                          │
 │ ○ limits   — no status line                          │
-│ ● rework   4 blocked · edits 3 ✓ none 18m            │
+│ ● rework   4 blocked · edits 0 ✓ python3 - l… 19m a… │
 ├──────────────────────────────────────────────────────┤
 │ ▸ rm is denied by your rules                         │
 │   tell Claude the alternative — it cannot run this   │

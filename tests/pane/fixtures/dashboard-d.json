@@ -825,7 +825,7 @@
             "tone": "bold"
           },
           {
-            "text": "  passed 32m ago  ·  3 edits since",
+            "text": "  passed 32m ago  ·  1 edit since",
             "tone": "dim"
           }
         ],
@@ -836,11 +836,11 @@
             "tone": "dim"
           },
           {
-            "text": "3 unchecked",
+            "text": "1 unchecked",
             "tone": "warn"
           },
           {
-            "text": "   edits 3 ✓ none 17m",
+            "text": "   edits 1 ✓ none 17m",
             "tone": "dim"
           }
         ],
@@ -2678,7 +2678,7 @@
           "tone": "fg"
         },
         {
-          "text": "3 unchecked",
+          "text": "1 unchecked",
           "tone": "warn"
         }
       ],
@@ -2696,7 +2696,7 @@
           "tone": "fg"
         },
         {
-          "text": "3 unchecked",
+          "text": "1 unchecked",
           "tone": "warn"
         }
       ],
@@ -2813,8 +2813,8 @@
     "version": "2.1.269"
   },
   "lines": {
-    "l0": "○140k ≈$.06 · ○cache 59m · ○5h — · ◐edits 3 · ▸ queue: 'run cargo test, fix failures' or /goal",
-    "l1": "○14% ○— ○59m ◐3 unchecked ▸",
+    "l0": "○140k ≈$.06 · ○cache 59m · ○5h — · ◐edits 1 · ▸ queue: 'run cargo test, fix failures' or /goal",
+    "l1": "○14% ○— ○59m ◐1 unchecked ▸",
     "l2": "○○○◐"
   },
   "schema": 2,

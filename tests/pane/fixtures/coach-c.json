@@ -210,7 +210,8 @@
       "press": "Run this project's tests and fix what fails.",
       "quiet": 0,
       "short": [
-        "no test run yet, 3 edits"
+        "no test run yet, 3 edits",
+        "no test run yet"
       ],
       "text": "no test run yet, 3 edits"
     },
@@ -220,7 +221,8 @@
       "then": "",
       "title": "Nothing to do right now",
       "why": []
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 0 nudges this hour",

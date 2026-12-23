@@ -55,7 +55,7 @@
     {
       "alt": null,
       "approx": false,
-      "figure": 1.0,
+      "figure": 0.0,
       "glyph": "○",
       "id": "rework",
       "level": "quiet",
@@ -64,15 +64,15 @@
         "fails: Other 2",
         "rewind 0 checkpoints this turn"
       ],
-      "number": "1 unchecked",
+      "number": "ok",
       "source": "transcript",
-      "text": "edits 1 ✓ none 7m",
-      "unit": "unchecked"
+      "text": "edits 0 ✓ python3 - l… 8m ago",
+      "unit": "ok"
     }
   ],
   "lines": {
-    "l0": "●333k ≈$.18 · ○cache 55m · ○5h — · ○edits 1 · ▸ clean stop: /compact <focus>, or hand-off + /clear",
-    "l1": "●33% ○— ○55m ○1 unchecked ▸",
+    "l0": "●333k ≈$.18 · ○cache 55m · ○5h — · ○edits 0 · ▸ clean stop: /compact <focus>, or hand-off + /clear",
+    "l1": "●33% ○— ○55m ○ok ▸",
     "l2": "●○○○"
   },
   "model": "claude-opus-5",
@@ -339,7 +339,8 @@
           "text": "."
         }
       ]
-    }
+    },
+    "waiting": "act"
   },
   "queued": 2,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",

@@ -8,7 +8,7 @@ expression: wide
 │ ◐ context  720k ▇▇▇▇▇▇▇▁▁▁ 72% · ≈$.37/call          │
 │ ○ cache    warm 1h00 (1h) ≈                          │  rm is denied by a permissions.deny rule in your settings, so
 │ ○ limits   — no status line                          │  Claude cannot run it however it tries. Tell it the alternative,
-│ ● rework   4 blocked · edits 3 ✓ none 18m            │  or what you need instead.
+│ ● rework   4 blocked · edits 0 ✓ python3 - l… 19m a… │  or what you need instead.
 ├──────────────────────────────────────────────────────┤
 │ ▸ rm is denied by your rules                         │  fix ↵ You can't run `rm` here (it's denied by my settings). Use
 │   tell Claude the alternative — it cannot run this   │        another way or tell me what you need.

@@ -56,9 +56,9 @@
       "alt": null,
       "approx": false,
       "figure": 1.0,
-      "glyph": "◐",
+      "glyph": "○",
       "id": "rework",
-      "level": "watch",
+      "level": "quiet",
       "lines": [
         "last check `python3 - lorem_i lorem…` ok 26m ago",
         "fails: Denied 4 · Other 2",
@@ -66,14 +66,14 @@
       ],
       "number": "1 open",
       "source": "transcript",
-      "text": "1 correction · edits 3 ✓ none 25m",
+      "text": "1 correction · edits 0 ✓ python3 - l… 26m ago",
       "unit": "open"
     }
   ],
   "lines": {
-    "l0": "◐193k ≈$.11 · ○cache 56m · ○5h — · ◐corrections 1 · ▸ reply now · a one-word answer unblocks the task",
-    "l1": "◐19% ○— ○56m ◐1 open ▸",
-    "l2": "◐○○◐"
+    "l0": "◐193k ≈$.11 · ○cache 56m · ○5h — · ○corrections 1 · ▸ reply now · a one-word answer unblocks the task",
+    "l1": "◐19% ○— ○56m ○1 open ▸",
+    "l2": "◐○○○"
   },
   "model": "claude-opus-5",
   "next": {
@@ -275,7 +275,8 @@
           "text": " ago. Nothing moves until you answer. A one-word reply is enough; /btw asks a side question first if you need a detail."
         }
       ]
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 3,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",

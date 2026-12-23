@@ -55,25 +55,25 @@
     {
       "alt": null,
       "approx": false,
-      "figure": 9.0,
-      "glyph": "◐",
+      "figure": 0.0,
+      "glyph": "○",
       "id": "rework",
-      "level": "watch",
+      "level": "quiet",
       "lines": [
         "no check yet this session",
         "no failed calls",
         "rewind 0 checkpoints this turn"
       ],
-      "number": "9 unchecked",
+      "number": "ok",
       "source": "transcript",
-      "text": "edits 9 ✓ none 15h36",
-      "unit": "unchecked"
+      "text": "edits 0 ✓ none",
+      "unit": "ok"
     }
   ],
   "lines": {
-    "l0": "◐757k ≈$.22 · ○cache 13m · ○5h — · ◐edits 9",
-    "l1": "◐76% ○— ○13m ◐9 unchecked",
-    "l2": "◐○○◐"
+    "l0": "◐757k ≈$.22 · ○cache 13m · ○5h — · ○edits 0",
+    "l1": "◐76% ○— ○13m ○ok",
+    "l2": "◐○○○"
   },
   "model": "claude-fable-5-1",
   "next": null,
@@ -189,7 +189,8 @@
       "then": "",
       "title": "Nothing to do right now",
       "why": []
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 0 nudges this hour",

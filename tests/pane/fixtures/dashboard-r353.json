@@ -913,7 +913,7 @@
             "tone": "bold"
           },
           {
-            "text": "  ·  6 unchecked edits",
+            "text": "  ·  1 unchecked edit",
             "tone": "dim"
           }
         ],
@@ -924,11 +924,11 @@
             "tone": "dim"
           },
           {
-            "text": "6 unchecked",
+            "text": "1 unchecked",
             "tone": "warn"
           },
           {
-            "text": "   edits 6 ✓ none 137h08",
+            "text": "   edits 1 ✓ none 136h09",
             "tone": "dim"
           }
         ],
@@ -2733,7 +2733,7 @@
           "tone": "fg"
         },
         {
-          "text": "6 unchecked",
+          "text": "1 unchecked",
           "tone": "warn"
         }
       ],
@@ -2755,7 +2755,7 @@
           "tone": "fg"
         },
         {
-          "text": "6 unchecked",
+          "text": "1 unchecked",
           "tone": "warn"
         }
       ],
@@ -2845,8 +2845,8 @@
     "version": "2.1.353"
   },
   "lines": {
-    "l0": "○147k ≈$.02 · ○cache 4:59 · ○5h — · ◐edits 6 · ▸ batch your questions or answer within the TTL (5 …",
-    "l1": "○15% ○— ○4:59 ◐6 unchecked ▸",
+    "l0": "○147k ≈$.02 · ○cache 4:59 · ○5h — · ◐edits 1 · ▸ batch your questions or answer within the TTL (5 …",
+    "l1": "○15% ○— ○4:59 ◐1 unchecked ▸",
     "l2": "○○○◐"
   },
   "schema": 2,

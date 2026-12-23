@@ -122,7 +122,7 @@ offers one button (made-up session):
  ▎ decisions, open items, next step.
  ▎ Then /clear, then start with the note.
 
-  p  Put the prompt in the box    s  Snooze    w  Why?
+  Put the prompt in the box    Snooze    Why?
 
  Cache ┈┈┈┈┈┈┈┈┈ ◆ rebuilt, turn 6
  Tests ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ failed ✗  ✓ 4m ago, 3 edits since  ›
@@ -137,8 +137,9 @@ allow rule or a setting it copies it. `Snooze` keeps the tip quiet for five
 turns. `Why?` opens all that is behind the page: the nudge in full with every
 button it has, "Up next", and the four lights, the limits among them; `0: coach`
 comes back. While edits are untested the whole `Tests` row is a button that asks
-Claude to run them. Press a
-button with the pointer, or with `ctrl+x tab`, `tab` and `enter`. cctop never
+Claude to run them. Without a tip a mark on `Limits and later tips` (`◐`, or `●`
+when it is urgent) says that a light or a queued tip waits there. Press a button
+with the pointer, or with `ctrl+x tab`, `tab` and `enter`. cctop never
 edits a settings file, and a nudge that needs a key says "Press Esc" as a step,
 never as a stop button. It needs
 `"CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1"` in the `env` block of

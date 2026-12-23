@@ -55,7 +55,7 @@
     {
       "alt": null,
       "approx": false,
-      "figure": 6.0,
+      "figure": 1.0,
       "glyph": "◐",
       "id": "rework",
       "level": "watch",
@@ -64,15 +64,15 @@
         "fails: Other 1",
         "rewind 0 checkpoints this turn"
       ],
-      "number": "6 unchecked",
+      "number": "1 unchecked",
       "source": "transcript",
-      "text": "edits 6 ✓ none 137h08",
+      "text": "edits 1 ✓ none 136h09",
       "unit": "unchecked"
     }
   ],
   "lines": {
-    "l0": "○147k ≈$.02 · ○cache 4:59 · ○5h — · ◐edits 6 · ▸ batch your questions or answer within the TTL (5 …",
-    "l1": "○15% ○— ○4:59 ◐6 unchecked ▸",
+    "l0": "○147k ≈$.02 · ○cache 4:59 · ○5h — · ◐edits 1 · ▸ batch your questions or answer within the TTL (5 …",
+    "l1": "○15% ○— ○4:59 ◐1 unchecked ▸",
     "l2": "○○○◐"
   },
   "model": "claude-sonnet-5-5",
@@ -236,7 +236,8 @@
       "press": "Run this project's tests and fix what fails.",
       "quiet": 0,
       "short": [
-        "no test run yet, 1 edit"
+        "no test run yet, 1 edit",
+        "no test run yet"
       ],
       "text": "no test run yet, 1 edit"
     },
@@ -261,7 +262,8 @@
           "text": " tokens were written again, about $0.37. A reply in time only re-reads them."
         }
       ]
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",

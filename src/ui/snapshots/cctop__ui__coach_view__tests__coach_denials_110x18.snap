@@ -8,7 +8,7 @@ expression: "render_to_string(&app, 110, 18)"
 │ ◐ context  720k ▇▇▇▇▇▇▇▁▁▁ 72% · ≈$.37/call          │
 │ ○ cache    warm 1h00 (1h) ≈                          │  rm is denied by a permissions.deny rule in your
 │ ○ limits   — no status line                          │  settings, so Claude cannot run it however it tries.
-│ ● rework   4 blocked · edits 3 ✓ none 18m            │  Tell it the alternative, or what you need instead.
+│ ● rework   4 blocked · edits 0 ✓ python3 - l… 19m a… │  Tell it the alternative, or what you need instead.
 ├──────────────────────────────────────────────────────┤
 │ ▸ rm is denied by your rules                         │  fix ↵ You can't run `rm` here (it's denied by my
 │   tell Claude the alternative — it cannot run this   │        settings). Use another way or tell me what you

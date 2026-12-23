@@ -105,8 +105,10 @@ pub const FIELDS: &[Field] = &[
     // that of the last run.
     Field { verb: "coach", path: "page.tip.**", step: Step::Clock },
     Field { verb: "coach", path: "page.tests.text", step: Step::Clock },
-    Field { verb: "coach", path: "page.tests.short.0", step: Step::Clock },
+    Field { verb: "coach", path: "page.tests.short.**", step: Step::Clock },
     Field { verb: "coach", path: "page.tests.quiet", step: Step::Clock },
+    // The worst level of the lights, which step with the clock.
+    Field { verb: "coach", path: "page.waiting", step: Step::Clock },
     // advice: the same rules' words, and when they fired.
     Field { verb: "advice", path: "primary.fired_at_ms", step: Step::Clock },
     Field { verb: "advice", path: "primary.headline", step: Step::Clock },

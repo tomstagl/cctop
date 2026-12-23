@@ -156,7 +156,8 @@
       "then": "",
       "title": "Nothing to do right now",
       "why": []
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 0 nudges this hour",

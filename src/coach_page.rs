@@ -41,6 +41,10 @@ pub struct CoachPage {
     pub tip: Tip,
     pub cache: Lane,
     pub tests: Lane,
+    /// How urgent what stands behind the page is: the worst of the lights,
+    /// and Watch for a tip that is queued. None when nothing waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<crate::coach::Level>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -184,6 +188,7 @@ pub(crate) fn page(state: &State, engine: &Engine, columns: Option<u16>) -> Coac
         tip: tip(advice, engine.exposed),
         cache: cache_lane(state, &t),
         tests: tests_lane(state, &t),
+        waiting: None,
     };
     let points: Vec<_> = t
         .cost_points()
@@ -218,7 +223,7 @@ pub(crate) fn page(state: &State, engine: &Engine, columns: Option<u16>) -> Coac
         page.headline = headline(first, a, b);
     }
     let mut spec = t.spec(Kind::Hill, top, "USD");
-    // Red bars above `Nothing to do right now` would say the opposite.
+    // The Overview's rule: a cheap session is not red for its dearest turn.
     spec.calm = crate::overview_page::cost_brief(state).level == verdict::Level::Good;
     spec.series.push(Series {
         name: "cost".into(),
@@ -410,6 +415,8 @@ fn api_cause(kind: &str) -> &'static str {
         "model_changed" => " after a model switch",
         "tools_changed" => " after a tool change",
         "messages_changed" => " after an edited message",
+        "system_changed" => " after a system prompt change",
+        k if k.starts_with("ttl_expired") => " after a pause",
         _ => "",
     }
 }
@@ -433,18 +440,23 @@ fn cache_lane(state: &State, t: &Turns) -> Lane {
         };
         return lane(Vec::new(), text, Vec::new());
     };
+    // What the request chain found; the API's own reason only where it found
+    // nothing.
     let misses = state.requests.misses().iter().rev();
-    let why = misses
-        .filter(|m| m.turn == Some(turn))
-        .map(|m| cause(&m.cause))
-        .find(|c| !c.is_empty());
-    let why = why.unwrap_or_else(|| {
+    let mut found = misses.filter(|m| m.turn == Some(turn)).peekable();
+    let why = if found.peek().is_some() {
+        let words = |m: &crate::requests::LocatedMiss| match (&m.cause, &m.api_reason) {
+            (LocatedCause::Unlocated, Some(kind)) => api_cause(kind),
+            (known, _) => cause(known),
+        };
+        found.map(words).find(|c| !c.is_empty())
+    } else {
         let told = state.agg.miss_causes_by_turn.iter().rev();
         told.filter(|(n, _)| *n == turn)
             .map(|(_, kind)| api_cause(kind))
             .find(|c| !c.is_empty())
-            .unwrap_or_default()
-    });
+    };
+    let why = why.unwrap_or_default();
     let usd = verdict::rebuild_costs(state).get(&turn).copied();
     let usd = usd.map_or(String::new(), |usd| format!(", {}", money(usd)));
     let mark = slot_of(t, turn).map(|x| LaneMark {
@@ -470,9 +482,7 @@ fn tests_lane(state: &State, t: &Turns) -> Lane {
         calls.filter(|c| c.is_confirmed_test() && c.finished_at.is_some())
     };
     let passed = |c: &crate::tools::Call| c.test_marker == TestMarker::Passed;
-    // The tips' count: a document needs no test run.
-    let since = state.last_check().map_or(i64::MIN, |(_, _, at)| at);
-    let edits = state.source_edits_since(since).len();
+    let edits = state.edits_since_check();
     let edited = match edits {
         0 => String::new(),
         1 => ", 1 edit".to_string(),
@@ -485,11 +495,15 @@ fn tests_lane(state: &State, t: &Turns) -> Lane {
             None => "Run this project's tests and fix what fails.".to_string(),
         }
     });
+    // Without room for the edits the age stays; the press says there are some.
     let lane = |marks, short: String, since: &str, quiet| Lane {
         name: "Tests",
         marks,
         text: format!("{short}{}", if edits > 0 { since } else { "" }),
-        short: vec![short],
+        short: match short.strip_suffix(&edited).filter(|_| edits > 0) {
+            Some(least) => vec![short.clone(), least.to_string()],
+            None => vec![short],
+        },
         quiet,
         press,
     };
@@ -846,6 +860,89 @@ mod tests {
         let l = page_of(&s, 62).tests;
         assert!(l.text.ends_with(" ago, 1 edit since"), "{}", l.text);
         assert!(l.press.is_some());
+    }
+
+    /// The page, the light behind it, the dashboard: one count of edits.
+    #[test]
+    fn every_surface_counts_the_same_untested_edits() {
+        for (name, s) in sessions() {
+            let light = crate::coach::rework_light(&s);
+            let text = page_of(&s, 190).tests.text;
+            let n = s.edits_since_check();
+            assert!(
+                light.text.contains(&format!("edits {n} ")),
+                "{name}: {}",
+                light.text
+            );
+            assert_eq!(text.contains("edit"), n > 0, "{name}: {text}");
+            if n > 0 {
+                assert!(text.contains(&format!(", {n} edit")), "{name}: {text}");
+            }
+        }
+        // An unchecked source edit in a commit still is a red light.
+        let light = crate::coach::rework_light(&witness::a33());
+        assert_eq!(light.level, crate::coach::Level::Act, "{}", light.text);
+        assert!(light.text.contains("unchecked"), "{}", light.text);
+        // A document is no light.
+        let mut s = witness::fresh();
+        witness::edit(&mut s, "e1", "2026-01-01T10:00:10Z", "/p/README.md");
+        s.now_ms = witness::t("2026-01-01T11:00:00Z");
+        s.clock_override = true;
+        assert_eq!(
+            crate::coach::rework_light(&s).level,
+            crate::coach::Level::Quiet
+        );
+        witness::edit(&mut s, "e2", "2026-01-01T10:00:20Z", "/p/a.rs");
+        assert_eq!(
+            crate::coach::rework_light(&s).level,
+            crate::coach::Level::Watch
+        );
+    }
+
+    /// Without a tip the page says when something waits behind it.
+    #[test]
+    fn what_waits_behind_the_page_is_marked() {
+        use crate::coach::Level;
+        let of = |s: &State| {
+            let c = crate::coach::snapshot(s, &Engine::for_state(s));
+            (c.page.tip.rule, c.page.waiting)
+        };
+        let mut s = quiet();
+        assert_eq!(of(&s), (None, None));
+        let mut limit = |pct| {
+            s.limits = Some(crate::ui::state::Limits {
+                five_hour_pct: pct,
+                ..Default::default()
+            });
+            of(&s)
+        };
+        assert_eq!(limit(40.0), (None, None));
+        assert_eq!(limit(93.0), (None, Some(Level::Watch)));
+        for (name, s) in sessions() {
+            let c = crate::coach::snapshot(&s, &Engine::for_state(&s));
+            let worst = c.lights.iter().map(|l| l.level).max().unwrap();
+            let waits = worst > Level::Quiet || c.next.is_some();
+            assert_eq!(c.page.waiting.is_some(), waits, "{name}");
+        }
+    }
+
+    /// Claude Code dropped its own thinking: nobody edited a message.
+    #[test]
+    fn a_rebuild_of_claude_codes_own_is_no_edited_message() {
+        let mut s = fixture("r");
+        let m = s.requests.misses_mut().last_mut().unwrap();
+        let turn = m.turn.unwrap();
+        m.api_reason = Some("messages_changed".into());
+        m.cause = LocatedCause::ThinkingDrop {
+            kinds: Default::default(),
+        };
+        let told = (turn, "messages_changed".to_string());
+        s.agg.miss_causes_by_turn.push(told);
+        let said = |s: &State| page_of(s, 62).cache.text;
+        assert!(said(&s).starts_with(&format!("rebuilt, turn {turn}")));
+        // Where the chain found nothing the API's reason stands.
+        s.requests.misses_mut().last_mut().unwrap().cause = LocatedCause::Unlocated;
+        assert!(said(&s).starts_with("rebuilt after an edited message, turn "));
     }
 
     #[test]

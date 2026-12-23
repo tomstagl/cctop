@@ -528,8 +528,10 @@ impl Draw<'_> {
             if l.shown(p).len() > 1 {
                 b.put(values, 0, &a.value, self.fg());
                 b.put(names, 0, &a.name, self.t.dim());
-                b.put_end(values, cols, &z.value, self.bold());
-                b.put_end(names, cols, &z.name, self.t.dim());
+                // A blank between them, also where they do not fit.
+                let at = |a: &str, z: &str| cols.saturating_sub(chars(z)).max(chars(a) + 1);
+                b.put(values, at(&a.value, &z.value), &z.value, self.bold());
+                b.put(names, at(&a.name, &z.name), &z.name, self.t.dim());
             } else {
                 b.put(values, 0, &z.value, self.bold());
                 b.put(names, 0, &z.name, self.t.dim());

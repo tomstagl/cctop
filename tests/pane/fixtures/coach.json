@@ -332,7 +332,8 @@
       "press": "Run `make check` and fix what fails.",
       "quiet": 0,
       "short": [
-        "no test run yet, 1 edit"
+        "no test run yet, 1 edit",
+        "no test run yet"
       ],
       "text": "no test run yet, 1 edit"
     },
@@ -364,7 +365,8 @@
           "text": " that no test has checked. A failure found now is cheap to fix: the files are still in context."
         }
       ]
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 2,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",

@@ -29,11 +29,14 @@ export type CoachPage = {
   tip: { rule: string | null; cls: string | null; title: string; side: string; why: Run[]; before: string; prompt: string | null; then: string; button: TipButton | null };
   cache: Lane;
   tests: Lane;
+  /** How urgent what stands behind the page is, or null when nothing waits. */
+  waiting: 'watch' | 'act' | null;
 };
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const strings = (v: unknown): string[] => list(v).filter((s): s is string => typeof s === 'string');
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const waitingOf = (v: unknown): 'watch' | 'act' | null => (v === 'watch' || v === 'act' ? v : null);
 /** A field as it came: a blank in it counts. */
 const textAt = (v: unknown, key: string): string => {
   const s = at(v, key);
@@ -87,6 +90,7 @@ export function coachPageOf(query: unknown): CoachPage | null {
     },
     cache: laneOf(at(page, 'cache')),
     tests: laneOf(at(page, 'tests')),
+    waiting: waitingOf(at(page, 'waiting')),
   };
 }
 
@@ -312,6 +316,8 @@ type Item = { el: RenderElement; rows: number; spare?: 'blank' | 'edge' };
 export const FILLED = '✓ In your prompt box, not sent.';
 /** What `Why?` says without a tip: what is behind the page. */
 export const MORE = 'Limits and later tips';
+/** After it when something waits there: the lights' own marks and colours. */
+const WAITING = { watch: { glyph: '◐', role: 'warn' }, act: { glyph: '●', role: 'crit' } } as const;
 
 const boldRun = (text: string): Seg => seg(text, { bold: true });
 
@@ -435,7 +441,8 @@ function tipItems(g: Geo, input: CoachPageInput): Item[] {
   const rule = t.rule;
   if (b !== null) buttons.push({ id: 'do', label: b.label, short: b.short, press: () => actions?.press(b) });
   if (rule !== null) buttons.push({ id: 'snooze', label: 'Snooze', press: () => actions?.snooze(rule) });
-  buttons.push({ id: 'why', label: rule === null ? MORE : 'Why?', press: () => actions?.why() });
+  const mark = rule === null && g.p.waiting !== null ? { mark: WAITING[g.p.waiting] } : {};
+  buttons.push({ id: 'why', label: rule === null ? MORE : 'Why?', ...mark, press: () => actions?.why() });
   out.push(...buttonRows(buttons, l.words, palette, input.el, 'coach-page').map((el) => ({ el, rows: 1 })));
   const filled = input.filled ?? null;
   const isOurs = filled !== null && (filled === g.p.tests.press || (b?.kind === 'fill' && b.text === filled));

@@ -25,8 +25,8 @@ export function bandRows(b: BandText, w: number, tall: boolean, palette: Palette
   return [textRow([seg('▄'.repeat(w), style)], el), said, textRow([seg('▀'.repeat(w), style)], el)];
 }
 
-/** One button of a band; `short`: its label where the row is short. It names no key: a docked pane reads none. */
-export type BandButton = { id: 'do' | 'snooze' | 'why'; label: string; short?: string; press: () => void };
+/** One button of a band; `short`: its label where the row is short; `mark`: a coloured character after it. It names no key: a docked pane reads none. */
+export type BandButton = { id: 'do' | 'snooze' | 'why'; label: string; short?: string; mark?: { glyph: string; role: 'warn' | 'crit' }; press: () => void };
 
 const buttonCells = (label: string): number => 2 + width(label);
 
@@ -34,11 +34,13 @@ const buttonCells = (label: string): number => 2 + width(label);
 export function buttonRows(buttons: BandButton[], w: number, palette: Palette, el: CoachElements, key: string): RenderElement[] {
   const { Box, Button, Text } = el;
   const need = (labels: string[]): number => labels.reduce((n, l) => n + buttonCells(l), 2 * (labels.length - 1));
-  const fits = need(buttons.map((b) => b.label)) <= w;
+  const marks = buttons.reduce((n, b) => n + (b.mark === undefined ? 0 : 1 + width(b.mark.glyph)), 0);
+  const fits = need(buttons.map((b) => b.label)) + marks <= w;
   const rows: RenderElement[][] = [[]];
   let used = 0;
   for (const b of buttons) {
-    const label = fits ? b.label : (b.short ?? b.label);
+    const words = fits ? b.label : (b.short ?? b.label);
+    const label = b.mark === undefined ? words : `${words} ${b.mark.glyph}`;
     const n = buttonCells(label);
     if (used > 0 && used + 2 + n > w) {
       rows.push([]);
@@ -49,7 +51,8 @@ export function buttonRows(buttons: BandButton[], w: number, palette: Palette, e
     used += (used > 0 ? 2 : 0) + n;
     row.push(
       <Button key={`${key}-${b.id}`} label={label} plain onPress={b.press}>
-        <Text color={PALETTES[palette].fg} backgroundColor={PALETTES[palette].track}>{` ${label} `}</Text>
+        <Text color={PALETTES[palette].fg} backgroundColor={PALETTES[palette].track}>{` ${words} `}</Text>
+        {b.mark === undefined ? null : <Text bold color={PALETTES[palette][b.mark.role]} backgroundColor={PALETTES[palette].track}>{`${b.mark.glyph} `}</Text>}
       </Button>,
     );
   }

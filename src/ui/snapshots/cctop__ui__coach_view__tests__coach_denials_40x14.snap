@@ -5,7 +5,7 @@ expression: "render_to_string(&app, 40, 14)"
 ╭coach ── opus-5 · turn 5 ─────────────╮
 │ PLANNING · 5 calls · silent 13m · ▸… │
 │ ◐ ctx 720k ≈$.37  ○ cache 1h00       │
-│ ○ 5h —            ● blocked 4 ✓no    │
+│ ○ 5h —            ● blocked 4 ✓pyth… │
 ├──────────────────────────────────────┤
 │ ▸ rm is denied by your rules         │
 │   tell Claude the alternative — it   │

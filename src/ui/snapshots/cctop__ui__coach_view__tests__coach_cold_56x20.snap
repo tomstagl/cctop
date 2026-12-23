@@ -8,7 +8,7 @@ expression: "render_to_string(&app, 56, 20)"
 │ ◐ context  193k ▇▇▁▁▁▁▁▁▁▁ 19% · ≈$.11/call (cold: … │
 │ ◐ cache    cold · 193k re-write                      │
 │ ○ limits   — no status line                          │
-│ ◐ rework   1 correction · edits 3 ✓ none 8h57        │
+│ ○ rework   1 correction · edits 0 ✓ python3 - l… 8h… │
 ├──────────────────────────────────────────────────────┤
 │ ▸ Fixed prefix 49k tokens ≈$0.37/turn at 15 calls    │
 │   /context or i on Context shows the prefix; trim C… │

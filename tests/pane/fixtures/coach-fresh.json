@@ -378,7 +378,8 @@
       "press": "Run `cargo test` and fix what fails.",
       "quiet": 7,
       "short": [
-        "4m ago, 3 edits"
+        "4m ago, 3 edits",
+        "4m ago"
       ],
       "text": "4m ago, 3 edits since"
     },
@@ -426,7 +427,8 @@
           "text": "."
         }
       ]
-    }
+    },
+    "waiting": "act"
   },
   "queued": 1,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",

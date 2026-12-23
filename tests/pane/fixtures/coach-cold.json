@@ -55,9 +55,9 @@
       "alt": null,
       "approx": false,
       "figure": 1.0,
-      "glyph": "◐",
+      "glyph": "○",
       "id": "rework",
-      "level": "watch",
+      "level": "quiet",
       "lines": [
         "last check `python3 - lorem_i lorem…` ok 8h58 ago",
         "fails: Denied 4 · Other 2",
@@ -65,14 +65,14 @@
       ],
       "number": "1 open",
       "source": "transcript",
-      "text": "1 correction · edits 3 ✓ none 8h57",
+      "text": "1 correction · edits 0 ✓ python3 - l… 8h58 ago",
       "unit": "open"
     }
   ],
   "lines": {
-    "l0": "◐193k ≈$.11/call (cold: next call ≈$1.9) · ◐cache 193k · ○5h — · ◐corrections 1 · ▸ /context or i on Context shows the prefix; trim C…",
-    "l1": "◐19% ○— ◐193k ◐1 open ▸",
-    "l2": "◐◐○◐"
+    "l0": "◐193k ≈$.11/call (cold: next call ≈$1.9) · ◐cache 193k · ○5h — · ○corrections 1 · ▸ /context or i on Context shows the prefix; trim C…",
+    "l1": "◐19% ○— ◐193k ○1 open ▸",
+    "l2": "◐◐○○"
   },
   "model": "claude-opus-5",
   "next": {
@@ -276,7 +276,8 @@
           "text": " tokens. That costs about $0.37 per turn. A shorter CLAUDE.md and fewer tools make every call smaller."
         }
       ]
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 1,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",

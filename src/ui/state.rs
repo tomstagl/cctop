@@ -2850,18 +2850,12 @@ impl State {
             .collect()
     }
 
-    /// Edits since the last confirmed test run (or since the start),
-    /// documents too: what the rework light and the dashboard count.
+    /// Source edits since the last confirmed test run (or since the start):
+    /// one count for the tips, the Coach page, the rework light, the
+    /// dashboard and the turn panel.
     pub fn edits_since_check(&self) -> usize {
         let since = self.last_check().map(|(_, _, at)| at).unwrap_or(i64::MIN);
-        self.tools
-            .calls
-            .iter()
-            .filter(|c| {
-                c.class == crate::phase::ToolClass::Implement
-                    && c.started_at.is_some_and(|s| s > since)
-            })
-            .count()
+        self.source_edits_since(since).len()
     }
 
     /// The server with the oldest open elicitation prompt, and when it was

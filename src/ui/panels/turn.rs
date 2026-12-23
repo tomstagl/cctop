@@ -318,9 +318,19 @@ mod tests {
         // The spliced tail: two gitOperation commits end the call list.
         assert!(out.contains("COMMITTING ×"), "{out}");
         assert!(out.contains("edits 0 ✓ "), "{out}");
-        assert!(out.contains("unchecked"), "{out}");
+        assert!(!out.contains("unchecked"), "only documents: {out}");
         assert!(out.contains("interrupts 1 ("), "{out}");
         assert!(out.contains("out cut)"), "{out}");
+        // A source file after the last check is one.
+        let at = app.state.last_line_at_ms.unwrap();
+        crate::advisor::rules::witness::edit(
+            &mut app.state,
+            "late",
+            &crate::metrics::cost::format_ts_ms(at),
+            "/p/a.rs",
+        );
+        let out = render_to_string(&app, 120, 70);
+        assert!(out.contains("1 unchecked"), "{out}");
     }
 
     #[test]

@@ -55,7 +55,7 @@
     {
       "alt": null,
       "approx": false,
-      "figure": 3.0,
+      "figure": 1.0,
       "glyph": "◐",
       "id": "rework",
       "level": "watch",
@@ -64,15 +64,15 @@
         "fails: Other 3",
         "rewind 1 checkpoints this turn"
       ],
-      "number": "3 unchecked",
+      "number": "1 unchecked",
       "source": "transcript",
-      "text": "edits 3 ✓ none 17m",
+      "text": "edits 1 ✓ none 17m",
       "unit": "unchecked"
     }
   ],
   "lines": {
-    "l0": "○140k ≈$.06 · ○cache 59m · ○5h — · ◐edits 3 · ▸ queue: 'run cargo test, fix failures' or /goal",
-    "l1": "○14% ○— ○59m ◐3 unchecked ▸",
+    "l0": "○140k ≈$.06 · ○cache 59m · ○5h — · ◐edits 1 · ▸ queue: 'run cargo test, fix failures' or /goal",
+    "l1": "○14% ○— ○59m ◐1 unchecked ▸",
     "l2": "○○○◐"
   },
   "model": "claude-fable-5-1",
@@ -285,7 +285,8 @@
       "press": "Run `cargo test` and fix what fails.",
       "quiet": 8,
       "short": [
-        "32m ago, 1 edit"
+        "32m ago, 1 edit",
+        "32m ago"
       ],
       "text": "32m ago, 1 edit since"
     },
@@ -317,7 +318,8 @@
           "text": " that no test has checked. A failure found now is cheap to fix: the files are still in context."
         }
       ]
-    }
+    },
+    "waiting": "watch"
   },
   "queued": 2,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",

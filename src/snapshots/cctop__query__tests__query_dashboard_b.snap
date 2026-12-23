@@ -843,7 +843,7 @@ expression: "serde_json::to_string_pretty(&d).unwrap()"
             "tone": "bold"
           },
           {
-            "text": "  passed 9h01 ago  ·  3 edits since",
+            "text": "  passed 9h01 ago  ·  0 edits since",
             "tone": "dim"
           }
         ],
@@ -855,10 +855,10 @@ expression: "serde_json::to_string_pretty(&d).unwrap()"
           },
           {
             "text": "1 open",
-            "tone": "crit"
+            "tone": "fg"
           },
           {
-            "text": "   1 correction · edits 3 ✓ none 9h00 · commit 0s unchecked",
+            "text": "   1 correction · edits 0 ✓ python3 - l… 9h01 ago · commit 0s",
             "tone": "dim"
           }
         ],
@@ -2661,7 +2661,7 @@ expression: "serde_json::to_string_pretty(&d).unwrap()"
         },
         {
           "text": "1 open",
-          "tone": "crit"
+          "tone": "fg"
         }
       ],
       "mid": [
@@ -2679,7 +2679,7 @@ expression: "serde_json::to_string_pretty(&d).unwrap()"
         },
         {
           "text": "1 open",
-          "tone": "crit"
+          "tone": "fg"
         }
       ],
       "opens": "work",
@@ -2795,9 +2795,9 @@ expression: "serde_json::to_string_pretty(&d).unwrap()"
     "version": "2.1.270"
   },
   "lines": {
-    "l0": "○142k ≈$.03 · ○cache 59m · ○5h — · ●corrections 1 · ▸ queue: 'run builds and test suites longer than a …",
-    "l1": "○14% ○— ○59m ●1 open ▸",
-    "l2": "○○○●"
+    "l0": "○142k ≈$.03 · ○cache 59m · ○5h — · ○corrections 1 · ▸ queue: 'run builds and test suites longer than a …",
+    "l1": "○14% ○— ○59m ○1 open ▸",
+    "l2": "○○○○"
   },
   "schema": 2,
   "session_mode": "interactive"

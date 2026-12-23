@@ -8,7 +8,7 @@ expression: "render_to_string(&app, 56, 20)"
 │ ◐ context  193k ▇▇▁▁▁▁▁▁▁▁ 19% · ≈$.11/call          │
 │ ○ cache    warm 56m (1h) ≈                           │
 │ ○ limits   — no status line                          │
-│ ◐ rework   1 correction · edits 3 ✓ none 25m         │
+│ ○ rework   1 correction · edits 0 ✓ python3 - l… 26… │
 ├──────────────────────────────────────────────────────┤
 │ ▸ 2 corrections in a row (refusal, then Esc)         │
 │   Esc Esc → restore turn 5, restate with the constr… │

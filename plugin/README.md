@@ -86,7 +86,8 @@ it is an estimate (`≈`). Under the band: what happens, what it costs, what you
 gain. The first button does the one thing the tip asks for: it puts its prompt
 or command into an empty prompt box (never sent), copies a rule or a setting, or
 opens the agents. `Why?` opens the whole advice, what is next and the four
-lights, the limits among them; `0: coach` comes back. `◆` is the last cache
+lights, the limits among them; `0: coach` comes back. Without a tip the button is
+`Limits and later tips`, with `◐` or `●` when a light or a queued tip waits there. `◆` is the last cache
 rebuild, `✓` and `✗` the test runs, each under its turn. While edits are untested
 the whole `Tests` row can be pressed and ends with `›`: it puts "Run `cargo
 test` and fix what fails." in the box, with the test command of your session.
@@ -96,8 +97,8 @@ is now behind `Why?`.
 
 **The Overview page.** The band is the coach's current tip, and gone
 without one. Its buttons do what the tip asks for, as on the Coach page, snooze
-it, or open the Coach view. A chart has red bars only when its sentence says
-Watch or Act. Below the band every chart has the same
+it, or open the Coach view. The bars of the cost and the tools turn red only when the
+chart's sentence says Watch or Act; a rebuilt turn and a failed call are always red. Below the band every chart has the same
 turns, so a turn reads from top to bottom: how full the context was (`•` past
 300k), what it cost, whether the cache held, which tools ran (taller = more
 calls). A session longer than the row keeps its newest turns and one grey
