@@ -15,7 +15,8 @@
 import type { ElementTable, RenderElement } from 'claude-code';
 import type { Palette } from '../charts';
 import { DETAILS, TESTED_WITH, detailOf, failedBeforeAnswer, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
-import { coachOf, type CoachActions } from './coach';
+import { coachOf, pressTip, type CoachActions } from './coach';
+import { coachPageOf, type TipButton } from './coach-page';
 import { DASH, ageCountdown, ageLong, agesOf, at, isMissing, shownClock, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
 import { PALETTES, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
@@ -266,7 +267,7 @@ export type OverviewActions = {
   /** The nudge's `open in Coach`, or the band's `Why?`, pressed: the Coach view. */
   coach?(): void;
   /** The band's buttons (#79): the coach's own, so a fill never sends and never replaces a draft. */
-  nudge?: Pick<CoachActions, 'fill' | 'snooze'>;
+  nudge?: Pick<CoachActions, 'fill' | 'copy' | 'agents' | 'snooze'>;
 };
 
 /** What body 1 draws its charts with: the full element table (Raster, Image) and the pictures pane.tsx rendered. */
@@ -559,7 +560,7 @@ function pageBody(model: Model, d: Dashboard, page: Page, columns: number, el: V
     ...(buttons?.charts ? { pictures: buttons.charts.pictures } : {}),
     palette: model.palette,
     // The control arm of the coach's own measurement sees no nudge.
-    band: d.exposed ? bandOf(coachOf(model.query.coach)) : null,
+    band: d.exposed ? bandOf(coachOf(model.query.coach), coachPageOf(model.query.coach)) : null,
     strip: d.workflow,
     ...(picked === undefined ? {} : { picked }),
     ...(actions === undefined
@@ -568,7 +569,7 @@ function pageBody(model: Model, d: Dashboard, page: Page, columns: number, el: V
           actions: {
             open: actions.open,
             readout: (turn: number) => actions.readout('page', turn),
-            fill: (text: string) => actions.nudge?.fill(text),
+            press: (b: TipButton) => actions.nudge && pressTip(b, actions.nudge),
             snooze: (rule: string) => actions.nudge?.snooze(rule),
             why: () => actions.coach?.(),
           },

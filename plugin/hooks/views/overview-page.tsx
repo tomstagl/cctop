@@ -8,6 +8,7 @@ import type { RenderElement } from 'claude-code';
 import type { Drawn, Palette, PictureJob } from '../charts';
 import { bandRows, buttonRows, type BandButton } from './band';
 import { fillTexts, type Coach } from './coach';
+import type { CoachPage, TipButton } from './coach-page';
 import { at, stringAt } from './format';
 import { ACCENT, dim, fit, seg, textRow, width, type Line, type Seg } from './frame';
 import { LEVEL, PALETTES, clipChars, drawnOf, pictureEl, roleStyle, specOf, turnScope, type ChartElements, type ChartSpec, type Dims, type Level, type Pictures } from './overview-charts';
@@ -227,15 +228,19 @@ export function labelPlaces(p: Page, turn: number): { at: number; label: string 
 
 // ------------------------------------------------------------------ the band
 
-/** The coach's current nudge as the page says it: its urgency, its words, what it saves, the text its first button puts in the prompt box, its rule. */
-export type Band = { cls: string; title: string; saving: string; fill: string | null; id: string };
+/** The coach's current nudge as the page says it: its urgency, its words, what it saves, what its first button does, its rule. */
+export type Band = { cls: string; title: string; saving: string; button: TipButton | null; id: string };
 
-/** The band of a coach object: none without a nudge. */
-export function bandOf(coach: Coach | null): Band | null {
+/** The band of a coach object: none without a nudge. Title and button are the Coach page's (#88); from a `cctop` that sends none, the nudge's headline and its first text to put in the prompt box. */
+export function bandOf(coach: Coach | null, page: CoachPage | null): Band | null {
   const n = coach?.nudge ?? null;
   if (n === null) return null;
   // The coach words a saving as `~8.16M/turn`; any other text is a sentence of its own.
-  return { cls: n.cls, title: n.headline, saving: n.saving.startsWith('~') ? `saves ${n.saving}` : n.saving, fill: fillTexts(n)[0] ?? n.fixPrompt, id: n.id };
+  const saving = n.saving.startsWith('~') ? `saves ${n.saving}` : n.saving;
+  const tip = page?.tip.rule === n.id ? page.tip : null;
+  const text = fillTexts(n)[0] ?? n.fixPrompt;
+  const own: TipButton | null = text === null ? null : { label: 'Put the prompt in the box', short: 'Put in the box', kind: 'fill', text };
+  return { cls: n.cls, title: tip?.title ?? n.headline, saving, button: tip === null ? own : tip.button, id: n.id };
 }
 
 export type PageActions = {
@@ -243,8 +248,8 @@ export type PageActions = {
   open(id: string): void;
   /** A turn's number pressed: the page's last line says that turn. */
   readout(turn: number): void;
-  /** Puts `text` in an empty prompt box; never sends it. */
-  fill(text: string): void;
+  /** The band's first button: puts its text in an empty prompt box (never sends it), copies a rule, or opens the agents view. */
+  press(b: TipButton): void;
   snooze(rule: string): void;
   /** The Coach view, which explains the nudge. */
   why(): void;
@@ -580,12 +585,12 @@ function besideRows(d: Draw): RenderElement[] {
 /** The nudge as a band across the page. */
 const nudgeBand = (d: Draw, b: Band): RenderElement[] => bandRows({ cls: b.cls, title: b.title, side: b.saving }, d.l.inner, d.l.form !== 'narrow', d.palette, d.input.el);
 
-/** Its buttons: put its text in the prompt box (never sent), snooze it, the Coach view; as many as fit one row. */
+/** Its buttons: what the tip asks for, snooze it, the Coach view; as many as fit one row. */
 function nudgeButtons(d: Draw, b: Band): RenderElement[] {
   const actions = d.input.actions;
-  const fill = b.fill;
+  const first = b.button;
   const all: BandButton[] = [];
-  if (fill !== null) all.push({ mark: 'p', label: d.l.form === 'narrow' ? 'Put in the box' : 'Put the prompt in the box', press: () => actions?.fill(fill) });
+  if (first !== null) all.push({ mark: 'p', label: first.label, short: first.short, press: () => actions?.press(first) });
   all.push({ mark: 's', label: 'Snooze', press: () => actions?.snooze(b.id) }, { mark: 'w', label: 'Why?', press: () => actions?.why() });
   return buttonRows(all, d.l.inner, d.input.el, 'page-band').slice(0, 1);
 }

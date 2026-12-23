@@ -7,7 +7,8 @@ import { fakeElements, fakeEngine, fakeOn, paneRender, type ProcessScript } from
 import { register } from '../../plugin/hooks/pane';
 import { drawPicture, imagePlan, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture } from '../../plugin/hooks/charts';
 import { DETAILS, initialModel, reduce, type Action, type Model } from '../../plugin/hooks/model';
-import { coachOf, type CoachActions } from '../../plugin/hooks/views/coach';
+import { coachOf } from '../../plugin/hooks/views/coach';
+import { coachPageOf } from '../../plugin/hooks/views/coach-page';
 import { NEEDS_BINARY, renderOverview, type OverviewActions } from '../../plugin/hooks/views/overview';
 import { LEVEL, PALETTES, overviewOf, pictureJobs, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
 import { bandOf, pageJobs, pageLayout, pageOf, pageTurns, renderPage, slotScope, type Page, type PageActions } from '../../plugin/hooks/views/overview-page';
@@ -45,7 +46,7 @@ async function picturesOf(jobs: ReturnType<typeof pageJobs>, mode: ChartsMode = 
   return { get: (k) => out.get(k) };
 }
 
-const quiet: PageActions = { open: () => undefined, readout: () => undefined, fill: () => undefined, snooze: () => undefined, why: () => undefined };
+const quiet: PageActions = { open: () => undefined, readout: () => undefined, press: () => undefined, snooze: () => undefined, why: () => undefined };
 
 type Opts = { band?: ReturnType<typeof bandOf>; actions?: PageActions; picked?: number; mode?: ChartsMode };
 async function draw(p: Page, columns: number, opts: Opts = {}): Promise<{ tree: RenderElement; lines: string[] }> {
@@ -86,7 +87,7 @@ test('the page is the TUI\'s, row for row, at every width of its snapshots', asy
     // After the blank row that keeps it off the bar of the views.
     assert.deepEqual((await draw(p, columns)).lines.slice(columns < 60 ? 0 : 1), want, name);
     // With a nudge the same rows follow the band and its buttons.
-    const band = bandOf(coachOf(fixture('coach-b')));
+    const band = bandOf(coachOf(fixture('coach-b')), coachPageOf(fixture('coach-b')));
     assert.ok(band);
     const { lines } = await draw(p, columns, { band });
     assert.deepEqual(lines.slice(columns < 60 ? 2 : 6), want, `${name} under a band`);
@@ -110,7 +111,7 @@ async function view(model: Model, columns: number): Promise<{ lines: string[]; t
   const detail = Object.prototype.hasOwnProperty.call(DETAILS, model.body) ? DETAILS[model.body as keyof typeof DETAILS] : undefined;
   const jobs = p === null ? pictureJobs(o, columns) : detail === undefined ? pageJobs(p, columns) : pictureJobs(o, columns, undefined, detail);
   const did: string[] = [];
-  const nudge: Pick<CoachActions, 'fill' | 'snooze'> = { fill: (t) => did.push(`fill ${t}`), snooze: (r) => did.push(`snooze ${r}`) };
+  const nudge: OverviewActions['nudge'] = { fill: (t) => did.push(`fill ${t}`), snooze: (r) => did.push(`snooze ${r}`), copy: (t, k) => did.push(`copy ${t} ${k}`), agents: () => did.push('agents') };
   const actions: OverviewActions = { open: (id) => did.push(`open ${id}`), keys: () => undefined, readout: (c, t) => did.push(`readout ${c} ${t}`), coach: () => did.push('coach'), nudge };
   presses.clear();
   const tree = renderOverview(model, el, columns, 'dock', NOW, { el, actions, charts: { el, pictures: await picturesOf(jobs) } });
@@ -233,14 +234,39 @@ test('no nudge: no band, no buttons, no "Do:" while every chart is Good', async 
   }
 });
 
+/** A coach fixture as a `cctop` before the Coach page (#88) answers it. */
+const olderBand = (name: string) => {
+  const raw = older(name);
+  return bandOf(coachOf(raw), coachPageOf(raw));
+};
+
+test('the band says the coach\'s title and does what its button does (#88)', async () => {
+  const coach = fixture('coach-b');
+  const page = coachPageOf(coach)!;
+  for (const columns of WIDTHS) {
+    const { lines } = await view(modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: coach }]), columns);
+    assert.ok(lines[columns < 60 ? 0 : 1]!.startsWith(`   ${page.tip.title}`), lines.slice(0, 2).join('|'));
+  }
+  // An allow rule: its button copies it, as on the coach's page.
+  const rule = { label: 'Copy the rule', short: 'Copy the rule', kind: 'copy_rule', text: 'Bash(gh pr:*)' };
+  const raw = coach as { page: { tip: object } };
+  const data = { ...raw, page: { ...raw.page, tip: { ...raw.page.tip, button: rule } } };
+  const { did, tree } = await view(modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data }]), 80);
+  assert.ok(all(tree, 'Button').some((b) => b.props?.label === rule.label));
+  presses.get('page-band-p')!();
+  assert.deepEqual(did, ['copy Bash(gh pr:*) allow_rule']);
+  // A cctop without the page: the nudge's own words.
+  assert.equal(olderBand('coach-b')?.title, coachOf(coach)!.nudge!.headline);
+});
+
 test('a nudge brings the band also when every chart is Good', async () => {
   const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
   for (const columns of WIDTHS) {
     const { lines, tree } = await view(model, columns);
     const at = columns < 60 ? 0 : 1;
-    assert.ok(lines[at]?.startsWith('   A shell command blocked the turn'), lines[at]);
+    assert.ok(lines[at]?.startsWith('   Run long commands in the background'), lines[at]);
     // Its saving goes first where the row is too short for both.
-    assert.equal(lines[at]?.includes('saves ~9:09/turn'), columns >= 80, `${columns}: ${lines[at]}`);
+    assert.equal(lines[at]?.includes('saves ~9:09/turn'), columns >= 62, `${columns}: ${lines[at]}`);
     assert.ok(columns < 60 || /^ ▄+$/.test(lines[0]!), lines[0]);
     const buttons = all(tree, 'Button').filter((b) => String(b.props?.key).startsWith('page-band-'));
     assert.deepEqual(buttons.map((b) => b.props?.key), ['page-band-p', 'page-band-s', 'page-band-w'], `${columns}`);
@@ -248,7 +274,7 @@ test('a nudge brings the band also when every chart is Good', async () => {
   // Its colour is its urgency, from the charts' palette on both backgrounds.
   for (const palette of ['dark', 'light'] as const) {
     for (const [cls, role] of [['NOW', 'crit'], ['NEXT', 'warn'], ['LATER', 'accent']] as const) {
-      const band = { ...bandOf(coachOf(fixture('coach-b')))!, cls };
+      const band = { ...olderBand('coach-b')!, cls };
       const tree = renderPage(pageOf(fixture('overview-b'))!, 105, { el, band, strip: null, palette });
       const title = all(tree, 'Text').find((t) => (t.children ?? [])[0] === band.title);
       assert.deepEqual([title?.props?.color, title?.props?.inverse], [PALETTES[palette][role], true], `${cls} ${palette}`);
@@ -265,7 +291,7 @@ test('the first button fills and never sends; the others snooze that rule and op
   const nudge = coachOf(fixture('coach-b'))!.nudge!;
   const { did } = await view(model, 105);
   for (const k of ['p', 's', 'w']) presses.get(`page-band-${k}`)!();
-  assert.deepEqual(did, [`fill ${bandOf(coachOf(fixture('coach-b')))!.fill}`, `snooze ${nudge.id}`, 'coach']);
+  assert.deepEqual(did, [`fill ${coachPageOf(fixture('coach-b'))!.tip.prompt}`, `snooze ${nudge.id}`, 'coach']);
   // A nudge to read has no text to put anywhere.
   const read = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-waiting') }]);
   const waiting = coachOf(fixture('coach-waiting'))!.nudge!;
@@ -307,7 +333,7 @@ test('everything of the old overview is one press away, and 0 comes back', async
 test('the first twelve rows make sense alone', async () => {
   const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
   const top = (await view(model, 50)).lines.slice(0, 12).join('\n');
-  for (const what of ['A shell command blocked the turn', '142k of 1M', '$18.75 so far, at API prices']) assert.ok(top.includes(what), `${what}:\n${top}`);
+  for (const what of ['Run long commands in the background', '142k of 1M', '$18.75 so far, at API prices']) assert.ok(top.includes(what), `${what}:\n${top}`);
 });
 
 test('the last line says the newest turn, the one pressed, or the one under the pointer', async () => {
@@ -387,7 +413,7 @@ test('the limits turn yellow at Watch and red at Act, and are quiet below and fr
 });
 
 test('the page stays far under the engine\'s 2000 nodes, and its keyed text rows are metric ids', async () => {
-  const band = bandOf(coachOf(fixture('coach-b')));
+  const band = bandOf(coachOf(fixture('coach-b')), coachPageOf(fixture('coach-b')));
   const wide = await draw(pageOf(TUI().page_busy60_190)!, 190, { band });
   assert.ok(all(wide.tree).length < 1000, `${all(wide.tree).length}`);
   const { tree } = await draw(pageOf(TUI().page_busy60_80)!, 80, { band });
