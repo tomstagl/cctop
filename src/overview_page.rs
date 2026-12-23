@@ -413,10 +413,11 @@ fn cost(t: &Turns) -> PageChart {
             role,
         });
     }
-    let last = points
-        .last()
-        .filter(|p| Some(p.x) != t.fold)
-        .map(|p| money(p.y));
+    // The newest turn that made a call: a new prompt has cost nothing yet, and
+    // a turn without a price must not show an earlier one's.
+    let turns = &t.state.agg.turns;
+    let last = turns.iter().rev().find(|t2| t2.api_calls > 0);
+    let last = last.and_then(|t2| t.cost(t2)).map(money);
     let priced = !t.pt.costs.is_empty();
     let top = points.iter().map(|p| p.y).fold(0.0, f64::max);
     let mut spec = t.spec(Kind::Bars, top, "USD");
@@ -443,9 +444,7 @@ fn cost(t: &Turns) -> PageChart {
         title: "Cost",
         figure,
         figure_side,
-        aside: last
-            .filter(|_| priced)
-            .map_or(String::new(), |usd| format!("last turn {usd}")),
+        aside: last.map_or(String::new(), |usd| format!("last turn {usd}")),
         aside_side: String::new(),
         brief: verdict::cost_brief(
             &verdict::SpendFacts::of(t.state),
@@ -867,6 +866,31 @@ mod tests {
         assert!(c.spec.series[0].points.is_empty());
         assert_eq!((c.top.as_str(), c.aside.as_str()), ("", ""));
         assert_eq!(p.slots[0].readout, "Turn 1: no price, 0 calls, 50k context");
+    }
+
+    #[test]
+    fn the_last_turns_price_is_of_the_newest_turn_that_made_a_call() {
+        use crate::advisor::rules::fixtures::prompt;
+        let mut s = session(&[30_000, 40_000]);
+        let costs: BTreeMap<usize, f64> = verdict::turn_costs(&s).into_iter().collect();
+        let second = format!("last turn {}", money(costs[&2]));
+        for max in [1, 2, 14] {
+            assert_eq!(by(&page(&s, max), "cost").aside, second, "{max}");
+        }
+        // A new prompt: the turn before it is still the last one that cost.
+        s.apply(&prompt("2026-01-01T11:00:00.000Z"));
+        for max in [1, 2, 14] {
+            let p = page(&s, max);
+            assert_eq!(by(&p, "cost").aside, second, "{max}");
+            assert_eq!(p.slots.last().unwrap().readout, "Turn 3: no API call");
+        }
+        // Its answer is of a model without a price: no other turn's instead.
+        s.apply(&crate::transcript::Line::parse(r#"{"type":"assistant","timestamp":"2026-01-01T11:00:10.000Z","message":{"id":"m","model":"no-such-model","content":[],"stop_reason":"end_turn","usage":{"input_tokens":50000,"output_tokens":1}}}"#).unwrap());
+        for max in [1, 2, 14] {
+            let p = page(&s, max);
+            assert_eq!(by(&p, "cost").aside, "", "{max}");
+            assert!(p.slots.last().unwrap().readout.contains("no price"));
+        }
     }
 
     #[test]
