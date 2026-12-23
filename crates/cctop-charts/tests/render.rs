@@ -325,6 +325,33 @@ fn a_line_charts_parts_are_told_apart_without_colour() {
     assert!(c[18].contains('█'));
 }
 
+/// A forecast one column wide is drawn whichever column that is, and a wider
+/// one only in every second column.
+#[test]
+fn a_forecast_one_column_wide_is_drawn() {
+    let drawn = |from: f64, to: f64| -> Vec<usize> {
+        let mut s = ChartSpec::new(Kind::AreaForecast, axis(0.0, 10.0), axis(0.0, 8.0));
+        s.series.push(series(
+            Role::Accent,
+            vec![point(0.0, 4.0), point(from, 4.0)],
+        ));
+        s.forecast = Some(Forecast {
+            from: point(from, 4.0),
+            to: point(to, 6.0),
+            low: 5.0,
+            high: 7.0,
+            role: Role::Accent,
+        });
+        let c = columns(&s, 10, 8);
+        (from as usize..10)
+            .filter(|x| !c[*x].trim().is_empty())
+            .collect()
+    };
+    assert_eq!(drawn(9.0, 10.0), [9], "an odd column");
+    assert_eq!(drawn(8.0, 9.0), [8], "an even one");
+    assert_eq!(drawn(5.0, 10.0), [6, 8], "every second of several");
+}
+
 #[test]
 fn a_band_that_ends_inside_a_cell_shows_the_area_behind_it() {
     let mut s = ChartSpec::new(Kind::AreaForecast, axis(0.0, 4.0), axis(0.0, 8.0));

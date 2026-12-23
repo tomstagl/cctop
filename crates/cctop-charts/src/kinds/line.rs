@@ -7,11 +7,13 @@
 //! Cells: each column samples the series at its centre and rises to the
 //! value in eighths. A band lies over the area, at least an eighth high, its
 //! top never on a cell's edge, so that it ends in a gap or against the area
-//! behind it; where both end in one cell the area shows, the band if it can. Past the line's end the forecast rises in every second column
-//! in the ramp's quietest step. A threshold is a dash on the other columns,
-//! over everything, so a budget stays visible once the line passes it. A
-//! marker is a line from its value to the axis. `now` is not drawn in cells
-//! (the line's end is now); a picture gives it a dot.
+//! behind it; where both end in one cell the area shows, the band if it can.
+//! Past the line's end the forecast rises in every second column in the
+//! ramp's quietest step; one too narrow to hold such a column takes the one
+//! it has. A threshold is a dash on the other columns, over everything, so a
+//! budget stays visible once the line passes it. A marker is a line from its
+//! value to the axis. `now` is not drawn in cells (the line's end is now); a
+//! picture gives it a dot.
 
 use super::{col_of, frac, row_of, value_at};
 use crate::canvas::{circle, polyline, solid, vertical, Canvas};
@@ -56,11 +58,16 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
         .fold(f64::MIN, f64::max);
 
     if let Some(f) = &spec.forecast {
-        for c in (0..w).step_by(2) {
-            let x = x_at(c);
-            if x < f.from.x || x > f.to.x || x <= end {
+        let ahead = |c: &usize| {
+            let x = x_at(*c);
+            x >= f.from.x && x <= f.to.x && x > end
+        };
+        let every_second = (0..w).step_by(2).any(|c| ahead(&c));
+        for c in (0..w).filter(ahead) {
+            if every_second && c % 2 == 1 {
                 continue;
             }
+            let x = x_at(c);
             let k = if f.to.x > f.from.x {
                 (x - f.from.x) / (f.to.x - f.from.x)
             } else {
