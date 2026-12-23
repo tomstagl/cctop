@@ -57,7 +57,7 @@ Claude Code as a panel when the build supports it, otherwise attached as a
   14:46  tool    TaskUpdate completed ▶
 ```
 
-Claude Code keeps running in the left pane; `cctop` attaches to it from the right. A header that never moves and one body that fills the rest: the identity line with the phase cell (`● COMMITTING 8h 40m`) at the right; six cells — context, limits, cache, spend, work, tools — three per row from 80 columns and two below, each a target whose digit opens its body in place; the act line, the coach's slot, wrapped rather than cut, `a` for the advisor; the rule line naming the open body, `0` the way home, `?` its key map; then the body — `1` opens the Overview page the pane opens on (`cctop query overview`): context, cost, cache and tools over one row of turns, so you read a turn from top to bottom, each chart with one short sentence and a `Do:` only when there is something to do; a session longer than the row keeps its newest turns and one grey column in front, the average of the older ones (`‹47`); a second `1` shows the charts behind the page, context with its forecast and composition, spend, cost per turn, the cache with how to avoid each rebuild, tool calls; it scrolls with `j`/`k` and `PgUp`/`PgDn`; `4` the spend with its provenance and the token mix; `6` the by-tool table with the agents and the team. `Enter` opens the body's full-screen panel (`Esc` back), and inside a panel the digits `1`–`9` still switch panels: inside panels 1 and 2 `Enter` opens the turn ledger; inside panel 6 it opens the agents view — one row per subagent with its model, time, tokens, priced cost, what came back (`ret`) and what was wasted, with the reason (`failed`, `killed`, `no ret`, `idle`), workflow runs folded into one row each, and the team the session leads as a second group — one row per teammate with its context, tokens, its own cost (Claude Code's own figure once it ended) and turns — sorted with `s`/`S`. Press `c` for the coach view: the same four lights as a 56-column card with the nudge, what is next and what is snoozed.
+Claude Code keeps running in the left pane; `cctop` attaches to it from the right. A header that never moves and one body that fills the rest: the identity line with the phase cell (`● COMMITTING 8h 40m`) at the right; six cells — context, limits, cache, spend, work, tools — three per row from 80 columns and two below, each a target whose digit opens its body in place; the act line, the coach's slot, wrapped rather than cut, `a` for the advisor; the rule line naming the open body, `0` the way home, `?` its key map; then the body — `1` opens the Overview page the pane opens on (`cctop query overview`): context, cost, cache and tools over one row of turns, so you read a turn from top to bottom, each chart with one short sentence and a `Do:` only when there is something to do; a session longer than the row keeps its newest turns and one grey column in front, the average of the older ones (`‹47`); a second `1` shows the charts behind the page, context with its forecast and composition, spend, cost per turn, the cache with how to avoid each rebuild, tool calls; it scrolls with `j`/`k` and `PgUp`/`PgDn`; `4` the spend with its provenance and the token mix; `6` the by-tool table with the agents and the team. `Enter` opens the body's full-screen panel (`Esc` back), and inside a panel the digits `1`–`9` still switch panels: inside panels 1 and 2 `Enter` opens the turn ledger; inside panel 6 it opens the agents view — one row per subagent with its model, time, tokens, priced cost, what came back (`ret`) and what was wasted, with the reason (`failed`, `killed`, `no ret`, `idle`), workflow runs folded into one row each, and the team the session leads as a second group — one row per teammate with its context, tokens, its own cost (Claude Code's own figure once it ended) and turns — sorted with `s`/`S`. Press `c` for the coach: what every turn cost as a hill that gets warmer, one tip in a band with three short sentences why and its prompt, then the last cache rebuild and the last test run; with a tip to start fresh, what a turn would cost after `/clear` stands beside the hill. `e` (or `1`–`4`, `n`, `$`) opens the card behind it: the four lights with the nudge in full, what is next and what is snoozed; `Esc` goes back a step.
 
 ## Best look
 
@@ -95,59 +95,52 @@ docks the same dashboard *inside* Claude Code, above the prompt, drawn in
 Claude Code's own frame and colour style — no multiplexer needed. Its
 Overview is the page behind `1` above, row for row, with the coach's nudge as
 a band on top; the number at each chart is clickable and opens what is behind
-it, `0: overview` comes back; its Coach view is the coach's advice in full, with buttons:
+it, `0: overview` comes back. Its Coach view says what to do next, why, and
+offers one button (made-up session):
 
 ```
-╭coach ─ opus-5 · turn 5 ──────────────────────────────────╮
-│ PLANNING · 5 calls · silent 13m · ▸ steer window · …     │
-│ ──────────────────────────────────────────────────────── │
-│  NOW  A command keeps being blocked    7m ago · rule A45 │
-│ rm is denied by your rules                               │
-│                                                          │
-│ rm is denied by a permissions.deny rule in your          │
-│ settings, so Claude cannot run it however it tries. Tell │
-│ it the alternative, or what you need instead.            │
-│                                                          │
-│ · a permissions.deny rule in settings                    │
-│                                                          │
-│ Fix it with this prompt · click to put it in your prompt │
-│ box                                                      │
-│ ↵ You can't run `rm` here (it's denied by my settings).  │
-│   Use another way or tell me what you need.              │
-│                                                          │
-│ 1: Put the fix prompt in the box  2: Snooze              │
-│ goes away at the end of the turn                         │
-╰──────────────────────────────────────────────────────────╯
-╭Up next ─ click a row to open it ─────────────────────────╮
-│ NEXT  The context is getting expensive                 › │
-│       ctx 720k → ≈$.37/call, ≈$5.6/turn (was ≈$.96)      │
-╰──────────────────────────────────────────────────────────╯
-╭Session ─ click a row for the detail ─────────────────────╮
-│ ◐ context  720k ▇▇▇▇▇▇▇▁▁▁ 72% · ≈$.37/call            › │
-│ ○ cache    warm 1h00 (1h) ≈                            › │
-│ ○ limits   — no status line                            › │
-│ ● rework   4 blocked · edits 3 ✓ none 18m              ▾ │
-│   last check `python3 - lorem_i lorem…` ok 19m ago       │
-│   fails: Denied 4 · Other 2                              │
-│   rewind 1 checkpoints this turn                         │
-│   from the transcript                                    │
-╰──────────────────────────────────────────────────────────╯
-spent so far ≈$19.26 at API prices
+ ██████                              ▁▁▁███
+     ██                              ██████
+     ██  ██  ██   the cost        ▇▇▇██████
+     ██    ██     of turn 1    ▇▇▇█████████    about
+     ██  ██  ██          ▁▁▁███████████████    $1.81 less
+                      ▄▄▄██████████████████    per turn
+                ▃▃▃▇▇▇█████████████████████
+ ▂▂▂▂▂▂▃▃▃▅▅▅██████████████████████████████         ▂▂▂▂▂▂
+ ██████████████████████████████████████████         ██████
+ $0.28                                $2.09         ≈$0.28
+ turn 1                             turn 14    after /clear
+
+ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+   Start fresh after this task
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Claude re-reads 412k tokens on every call. Your last turn
+ cost $2.09, the first one $0.28. A fresh start would save
+ about $1.81 per turn.
+
+ ▎ Write a short hand-off note to HANDOFF.md: goal,
+ ▎ decisions, open items, next step.
+ ▎ Then /clear, then start with the note.
+
+  p  Put the prompt in the box    s  Snooze    w  Why?
+
+ Cache ┈┈┈┈┈┈┈┈┈ ◆ rebuilt, turn 6
+ Tests ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ failed ✗  ✓ 4m ago, 3 edits since  ›
 ```
 
 The view bar switches between the Overview, the Coach, Tools, Agents, Files,
 Events and the Advisor, the same way `c`/`s`/`f`/`p` work in the terminal
-view. The Coach view draws the same coach object as the TUI's `c` view: the
-NOW card carries the nudge's plain name, headline, body and evidence wrapped
-at the pane's width, and its fix prompt as a card — a click puts it in the
-prompt box and nothing is ever submitted (an empty box only: a draft you are
-typing is never replaced). The Buttons follow the action: fill a command,
-copy an allow rule (and open `.claude/settings.local.json`) or a setting (and
-open `~/.claude/settings.json`) — cctop never edits either — `Got it` for a
-tip, snooze; a key-kind nudge shows "Press
-Esc to stop the turn" as a step, never a stop button. "Up next" and the four
-lights open in place (the context light into what fills the window, per
-Claude Code), and the coach's one-line form is pinned under the prompt. It needs
+view. The Coach view opens on the page above, the same rows as the TUI's `c`
+view. Its first button puts the prompt in the prompt box and nothing is ever
+submitted (an empty box only: a draft you are typing is never replaced); for an
+allow rule or a setting it copies it. `Snooze` keeps the tip quiet for five
+turns. `Why?` opens all that is behind the page: the nudge in full with every
+button it has, "Up next", and the four lights, the limits among them; `0: coach`
+comes back. While edits are untested the whole `Tests` row is a button that asks
+Claude to run them. The letters `p`, `s` and `w` are marks, not keys: press a
+button with the pointer, or with `ctrl+x tab`, `tab` and `enter`. cctop never
+edits a settings file, and a nudge that needs a key says "Press Esc" as a step,
+never as a stop button. It needs
 `"CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1"` in the `env` block of
 `~/.claude/settings.json` and `/tui fullscreen`; `cctop pane status` tells you
 which prerequisite is missing. The `/diff` panel and the cctop panel share one

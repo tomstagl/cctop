@@ -125,6 +125,8 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 - [ ] `docs/verification/pane.md` items 45 (Ghostty pictures), 46 (Terminal.app cells), 47 (tmux with and without passthrough) and 52 (hover), each `Result: pending`.
 
 ### US-008: The coach view in the pane
+**Replaced on 2026-12-23 (#88):** the view opens on a page (the cost of each turn, one tip with why and its prompt, cache and tests); the cards below are what its `Why?` shows.
+
 **Description:** As a pane user, I want the POC 1 coach: the full advice, a fix prompt I can click, and rows that open.
 
 **Acceptance criteria:**

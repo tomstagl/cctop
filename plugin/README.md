@@ -69,7 +69,7 @@ lit and pressed as one area. It shows the same views as the TUI:
 
 | View | TUI | What it shows |
 |---|---|---|
-| Coach | `c` | The NOW card: the state line and the nudge in full (plain name, age, rule id, headline, body, evidence), its fix prompt as a card a click puts in the prompt box, Buttons by action kind and snooze, and `a` (or a press on the headline) while the pane has focus opening the act dialog: the items on the left, the selected one's detail on the right (an allow rule as a settings diff, the exact text, Buttons; a key step such as "Press Esc to stop the turn" first; cctop never stops a turn); "Up next" and the four lights opening in place (context: what fills the window and what put it there) |
+| Coach | `c` | What every turn cost, one tip in a band with why and its prompt, the last cache rebuild and the last test run. Behind `Why?`: the nudge in full (plain name, age, rule id, headline, body, evidence), its fix prompt as a card a click puts in the prompt box, Buttons by action kind and snooze, and `a` (or a press on the headline) while the pane has focus opening the act dialog: the items on the left, the selected one's detail on the right (an allow rule as a settings diff, the exact text, Buttons; a key step such as "Press Esc to stop the turn" first; cctop never stops a turn); "Up next" and the four lights opening in place (context: what fills the window and what put it there) |
 | Overview | the dashboard's `1` | The coach's nudge as a band, then context, cost, cache and tools over one row of turns, each with one short sentence; a press on a number opens what is behind it |
 | Tools | 5 | Calls, errors, p50/p95, tokens pushed into context, per tool |
 | Agents | 6 | Subagents, MCP servers, background tasks |
@@ -77,9 +77,26 @@ lit and pressed as one area. It shows the same views as the TUI:
 | Events | 8 | Tool / hook / permission / compaction / coach / cost stream |
 | Advisor | 9 | The slot's occupant, then what is queued and what is snoozed |
 
-**The Overview page.** The band is the coach's current nudge, and gone
-without one. Its buttons put the nudge's text into an empty prompt box (never
-sent), snooze it, or open the Coach view. Below it every chart has the same
+**The Coach page.** The hill is the cost of each turn, warmer as turns get
+dearer, on the turns that fit; in a longer session one grey column in front is
+the average of the older ones. The large number says how many times the first
+column the last turn cost, from twice on. With a tip to start fresh, what a turn
+like the last one would cost after `/clear` stands beside it at the same scale;
+it is an estimate (`≈`). Under the band: what happens, what it costs, what you
+gain. The first button does the one thing the tip asks for: it puts its prompt
+or command into an empty prompt box (never sent), copies a rule or a setting, or
+opens the agents. `Why?` opens the whole advice, what is next and the four
+lights, the limits among them; `0: coach` comes back. `◆` is the last cache
+rebuild, `✓` and `✗` the test runs, each under its turn. While edits are untested
+the whole `Tests` row can be pressed and ends with `›`: it puts "Run `cargo
+test` and fix what fails." in the box, with the test command of your session.
+The letters `p`, `s` and `w` are marks, not keys. In a low terminal the page
+gives up blank rows before words. With a `cctop` before 0.12.0 the view is what
+is now behind `Why?`.
+
+**The Overview page.** The band is the coach's current tip, and gone
+without one. Its buttons do what the tip asks for, as on the Coach page, snooze
+it, or open the Coach view. Below it every chart has the same
 turns, so a turn reads from top to bottom: how full the context was (`•` past
 300k), what it cost, whether the cache held, which tools ran (taller = more
 calls). A session longer than the row keeps its newest turns and one grey
@@ -116,7 +133,7 @@ Terminal settings that make the pane look as designed:
 - **Ghostty**: `font-family = JetBrains Mono`, `font-size = 13`, `adjust-cell-height = 23%`.
 - **Terminal.app**: SF Mono Regular 13 pt, character spacing 1, antialias text on, "Use bright colors for bold text" off.
 
-**Pictures or cells.** The Overview's charts are drawn as pictures (`Image`) on kitty and Ghostty. Inside tmux only kitty draws them, with passthrough and focus events on (`set -g allow-passthrough on` and `set -g focus-events on`); a 1-cell probe picture finds out whether tmux lets them through. zellij, GNU screen, tmux from any other terminal, and every other terminal (iTerm2, WezTerm, Alacritty, Warp, Zed, JetBrains, Windows Terminal, Terminal.app, the VS Code terminal) show cells (a `Raster`) from the first frame, the same characters the terminal view draws; nothing is tried first. `CCTOP_PANE_CHARTS=image` brings the pictures back on iTerm2 (3.5+). Pictures take the proportion of the terminal's cells where Claude Code knows it. Claude Code takes at most 2 MiB of pictures in one pane. All charts fit in a pane up to 190 columns wide; in a wider one those that do not fit are drawn as cells, and which ones follows from the charts' sizes (the pane's width, the number of turns and tools), not from their values. `CCTOP_PANE_CHARTS=image|cells` forces one, and `[pane] charts = "auto" | "image" | "cells"` in `~/.cctop/config.toml` sets the default; the variable wins. There is no text inside any picture: labels are terminal text beside it. Pictures and cells alike are drawn by `cctop` (the engine sends only the charts that changed, at the pane's width and cell; `cctop query --columns` when polling); the bundled `charts.wasm` draws only when the installed `cctop` is older or no engine runs.
+**Pictures or cells.** The Overview's and the Coach's charts are drawn as pictures (`Image`) on kitty and Ghostty. Inside tmux only kitty draws them, with passthrough and focus events on (`set -g allow-passthrough on` and `set -g focus-events on`); a 1-cell probe picture finds out whether tmux lets them through. zellij, GNU screen, tmux from any other terminal, and every other terminal (iTerm2, WezTerm, Alacritty, Warp, Zed, JetBrains, Windows Terminal, Terminal.app, the VS Code terminal) show cells (a `Raster`) from the first frame, the same characters the terminal view draws; nothing is tried first. `CCTOP_PANE_CHARTS=image` brings the pictures back on iTerm2 (3.5+). Pictures take the proportion of the terminal's cells where Claude Code knows it. Claude Code takes at most 2 MiB of pictures in one pane. All charts fit in a pane up to 190 columns wide; in a wider one those that do not fit are drawn as cells, and which ones follows from the charts' sizes (the pane's width, the number of turns and tools), not from their values. `CCTOP_PANE_CHARTS=image|cells` forces one, and `[pane] charts = "auto" | "image" | "cells"` in `~/.cctop/config.toml` sets the default; the variable wins. There is no text inside any picture: labels are terminal text beside it. Pictures and cells alike are drawn by `cctop` (the engine sends only the charts that changed, at the pane's width and cell; `cctop query --columns` when polling); the bundled `charts.wasm` draws only when the installed `cctop` is older or no engine runs.
 
 **Chart colours.** The charts have one palette for a dark background and one for a light one. The pane takes the side of Claude Code's theme (`$.config.list()` at the start and at each open, the `config.set` event while it is open); `auto` names no side and counts as dark. `cctop run` goes by the background of its own theme. Marks differ in shape as well as in colour.
 

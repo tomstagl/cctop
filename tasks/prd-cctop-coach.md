@@ -289,6 +289,8 @@ Every slot rule has a fixture that fires it and one that must not, a replay prec
 
 ## 6. The coach view — "Lights"
 
+**Replaced on 2026-12-23 (#88):** `c` and the pane's Coach view open on a page (the cost of each turn, one tip with why and its prompt, cache and tests); the card below is what `e` and `Why?` show.
+
 ### 6.1 Principle
 
 Four lights whose glyph (○ quiet, ◐ watch, ● act) can be read from the corner of the eye, each a re-evaluated state tied to one thing the person can change (context, cache warmth, limit pace, unverified or contested work), plus exactly one nudge slot that names the keystroke, slash command or typed line that resets the light and retires by itself the moment the person does it. Lights are states, not messages: they are never rate-limited and cannot nag; the slot is budgeted and ordered.

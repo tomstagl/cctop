@@ -1323,6 +1323,124 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+78. **The Coach page in iTerm2** (#88).
+    Setup: iTerm2 3.5+, not in tmux, `CCTOP_PANE_CHARTS` unset (cells).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. No seam between the cells of one column.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-23 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py coach` at
+    62 pane columns in a terminal of 30 rows, at 80 and at 105: the whole page
+    on screen without scrolling, both charts character for character what
+    `cctop query coach --body coach` draws; the first button and the `Tests` row
+    (pressed at both ends) put their text in the prompt box and nothing was
+    sent; `Why?` and `0: coach` went there and back; an appended test run took
+    the `›` away. `theme` read only palette colours in dark and light. In the
+    harness's kitty the two pictures and the text over them were there; not
+    read: how any of these terminals draws them.
+
+79. **The Coach page in Ghostty** (#88).
+    Setup: Ghostty, not in tmux (pictures).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. The large number stands over the picture
+    without a hole or a box around it, and the hill has no gap between turns.
+    Claude Code version:
+    Result: pending
+
+80. **The Coach page in kitty** (#88).
+    Setup: kitty, not in tmux (pictures).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. The large number stands over the picture
+    without a hole or a box around it, and the hill has no gap between turns.
+    Claude Code version:
+    Result: pending
+
+81. **The Coach page in WezTerm** (#88).
+    Setup: WezTerm, not in tmux (cells).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. No seam between the cells of one column.
+    Claude Code version:
+    Result: pending
+
+82. **The Coach page in Terminal.app** (#88).
+    Setup: Terminal.app (cells, 256 colours).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. The steps from sand to red are told apart by
+    their height where two share a colour.
+    Claude Code version:
+    Result: pending
+
+83. **The Coach page in the VS Code panel** (#88).
+    Setup: the Claude Code panel in VS Code, narrow, as it opens.
+    Open `/cctop-pane coach` beside a session with a nudge, in a dark and a
+    light theme; note about how many columns the panel has.
+    Expected: the tip, its three sentences and its buttons can be read and
+    pressed. Blank boxes where the charts would be are the known state until
+    #82; note what is there instead, and whether the large number stands alone.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
