@@ -137,7 +137,7 @@ fn hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-/// An answer without the overview's `page` (#79), an object an installed
+/// An answer without the overview's `page` (#79) or the coach's (#88), objects an installed
 /// plugin does not read; everything around it stays byte for byte.
 fn before_the_page(answer: Vec<u8>) -> Vec<u8> {
     let text = String::from_utf8(answer).unwrap();

@@ -137,6 +137,209 @@
     "since_turn": 4
   },
   "nudges_this_hour": 1,
+  "page": {
+    "after": {
+      "name": "after /clear",
+      "value": "≈$4.10",
+      "words": [
+        "about",
+        "$5.16 less",
+        "per turn"
+      ]
+    },
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": "never rebuilt, 99% reused",
+      "text": "never rebuilt, 99% reused"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 2.305902
+                },
+                {
+                  "x": 2.0,
+                  "y": 5.9486715
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.3335055
+                },
+                {
+                  "x": 4.0,
+                  "y": 9.2632675
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 4.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 9.2632675,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      },
+      {
+        "id": "after",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "accent"
+          ],
+          "series": [
+            {
+              "name": "after /clear",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 4.1040175
+                }
+              ],
+              "role": "accent"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 1.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 9.2632675,
+            "unit": "USD"
+          }
+        },
+        "title": "After /clear"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$2.31"
+      },
+      {
+        "name": "turn 4",
+        "value": "$9.26"
+      }
+    ],
+    "headline": {
+      "art": [
+        "██  ██        ",
+        "██  ██        ",
+        "██████  ██  ██",
+        "    ██    ██  ",
+        "    ██  ██  ██"
+      ],
+      "label": [
+        "the cost",
+        "of turn 1"
+      ],
+      "line": "4× the cost of turn 1"
+    },
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      }
+    ],
+    "tests": {
+      "marks": [
+        {
+          "glyph": "✓",
+          "role": "ok",
+          "x": 4.0
+        }
+      ],
+      "name": "Tests",
+      "press": "Run this project's tests and fix what fails.",
+      "quiet": 7,
+      "short": "8m ago, 1 edit",
+      "text": "8m ago, 1 edit since"
+    },
+    "tip": {
+      "before": "",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
+      },
+      "class": "NEXT",
+      "prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
+      "rule": "A23",
+      "side": "",
+      "then": "Then /clear, then start with the note.",
+      "title": "Start fresh after this task",
+      "why": [
+        {
+          "bold": false,
+          "text": "Claude re-reads "
+        },
+        {
+          "bold": true,
+          "text": "333k tokens"
+        },
+        {
+          "bold": false,
+          "text": " on every call. Your last turn cost "
+        },
+        {
+          "bold": true,
+          "text": "$9.26"
+        },
+        {
+          "bold": false,
+          "text": ", the first one $2.31. A fresh start would save "
+        },
+        {
+          "bold": true,
+          "text": "about $5.16 per turn"
+        },
+        {
+          "bold": false,
+          "text": "."
+        }
+      ]
+    }
+  },
   "queued": 2,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
   "recent": [],

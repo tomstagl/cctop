@@ -79,6 +79,82 @@
   "next_row": "next     —",
   "nudge": null,
   "nudges_this_hour": 0,
+  "page": {
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": "nothing to reuse yet",
+      "text": "nothing to reuse yet"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.47910075
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 1.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 0.47910075,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$0.48"
+      },
+      {
+        "name": "turn 1",
+        "value": "$0.48"
+      }
+    ],
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      }
+    ],
+    "tests": {
+      "marks": [],
+      "name": "Tests",
+      "quiet": 0,
+      "short": "no test run yet",
+      "text": "no test run yet"
+    },
+    "tip": {
+      "before": "",
+      "side": "",
+      "then": "",
+      "title": "Nothing to do right now",
+      "why": []
+    }
+  },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 0 nudges this hour",
   "recent": [],

@@ -111,6 +111,152 @@
     "since_turn": 7
   },
   "nudges_this_hour": 1,
+  "page": {
+    "cache": {
+      "marks": [
+        {
+          "glyph": "◆",
+          "role": "fg",
+          "x": 7.0
+        }
+      ],
+      "name": "Cache",
+      "quiet": 0,
+      "short": "rebuilt after a pause, $0.37",
+      "text": "rebuilt after a pause, turn 7, $0.37"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.1988305
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0773179
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.04194060000000001
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.08113370000000002
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.4048651
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.39602659999999995
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 7.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.1988305,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$1.20"
+      },
+      {
+        "name": "turn 7",
+        "value": "$0.40"
+      }
+    ],
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "x": 5.0
+      },
+      {
+        "fold": 0,
+        "x": 6.0
+      },
+      {
+        "fold": 0,
+        "x": 7.0
+      }
+    ],
+    "tests": {
+      "marks": [],
+      "name": "Tests",
+      "press": "Run this project's tests and fix what fails.",
+      "quiet": 0,
+      "short": "no test run yet, 6 edits",
+      "text": "no test run yet, 6 edits"
+    },
+    "tip": {
+      "before": "",
+      "class": "LATER",
+      "rule": "A02",
+      "side": "later",
+      "then": "",
+      "title": "Reply before the cache expires",
+      "why": [
+        {
+          "bold": false,
+          "text": "You were away for 28 minutes before turn 7, longer than the cache's 5-minute lifetime. "
+        },
+        {
+          "bold": true,
+          "text": "147k"
+        },
+        {
+          "bold": false,
+          "text": " tokens were written again, about $0.37. A reply in time only re-reads them."
+        }
+      ]
+    }
+  },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
   "recent": [],

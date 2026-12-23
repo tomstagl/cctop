@@ -1,0 +1,26 @@
+---
+source: src/ui/coach_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ████████
+ ████████
+ ████████
+ ████████
+ ████████
+ ████████
+ ████████                                ████████████████
+ ████████                                ████████████████
+ ████████▅▅▅▅▅▅▅▅▃▃▃▃▃▃▃▃▅▅▅▅▅▅▅▅        ████████████████
+ $1.20                                              $0.40
+ turn 1                                            turn 7
+
+ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+   Reply before the cache expires                     later
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ You were away for 28 minutes before turn 7, longer than the
+ cache's 5-minute lifetime. 147k tokens were written again,
+ about $0.37. A reply in time only re-reads them.
+
+ Cache ┈┈┈┈┈┈┈┈ rebuilt after a pause, turn 7, $0.37 ◆
+ Tests no test run yet, 6 edits

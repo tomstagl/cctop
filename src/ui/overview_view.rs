@@ -114,6 +114,11 @@ pub(super) fn role_style(t: &Theme, role: Role) -> Style {
     }
 }
 
+/// The parts of a chart with no data: dots that lead to a mark.
+pub(super) fn track_style(t: &Theme) -> Style {
+    Style::default().fg(t.cell_color(Some(charts(t).track)))
+}
+
 /// The turns a per-turn chart's x axis spans.
 fn turns_in(c: &Chart) -> usize {
     ((c.spec.x.to - c.spec.x.from).max(0.0) as usize + 1).max(1)

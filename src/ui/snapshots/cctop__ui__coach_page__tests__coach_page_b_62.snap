@@ -1,0 +1,29 @@
+---
+source: src/ui/coach_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+                         ████████
+                         ████████
+                         ████████
+         ▆▆▆▆▆▆▆▆        ████████
+         ████████        ████████
+         ████████        ████████
+ ▂▂▂▂▂▂▂▂████████        ████████
+ ████████████████        ████████▆▆▆▆▆▆▆▆
+ ████████████████▃▃▃▃▃▃▃▃████████████████▃▃▃▃▃▃▃▃
+ $2.31                                      $0.36
+ turn 1                                    turn 6
+
+ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+   Run long commands in the background                later
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ A shell command ran for 9 minutes in the foreground. Claude
+ waited and did nothing else. In the background it keeps
+ working and hears when the command ends.
+
+ ▎ Run builds and test suites longer than a minute in the
+ ▎ background and keep working meanwhile.
+
+ Cache never rebuilt, 99% reused
+ Tests ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ✓ 9h01 ago, 3 edits since

@@ -1,0 +1,19 @@
+---
+source: src/ui/coach_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ████████                                               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ ████████                                                 Stop the retries                         now
+ ████████                                               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ████████                                               Claude keeps repeating calls that fail: the
+ ████████                                               remote has commits you don't and there is no PR
+ ████████                                               for this branch yet. Each retry re-sends 50k
+ ████████                                               tokens, about $0.03 a call. The missing fact
+ ████████                                               ends it.
+ ████████
+ $0.39                                                  ▎ Press Esc first, then:
+ turn 1                                                 ▎ Stop retrying. The remote has commits you
+                                                        ▎ don't and there is no PR for this branch yet.
+ Cache nothing to reuse yet                             ▎ Run git pull --rebase, then push; then open
+ Tests no test run yet                                  ▎ the PR with gh pr create --fill.

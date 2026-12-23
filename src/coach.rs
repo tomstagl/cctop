@@ -214,6 +214,8 @@ pub struct Coach {
     /// Nudges are shown this session (`false` on the control arm of the
     /// measurement, `cctop run --coach off|auto`).
     pub exposed: bool,
+    /// What the coach view opens on (#88).
+    pub page: crate::coach_page::CoachPage,
     /// `spent so far $14.82 · what this session would cost at API prices`:
     /// the overview's footer, under the pane's coach card too (POC 1).
     pub footer: String,
@@ -279,8 +281,13 @@ pub(crate) fn ago(ms: i64) -> String {
     }
 }
 
-/// The whole object.
+/// The whole object, its page at the width of a pane nobody measured.
 pub fn snapshot(state: &State, engine: &Engine) -> Coach {
+    snapshot_at(state, engine, None)
+}
+
+/// The whole object, its page with the turns that fit `columns`.
+pub fn snapshot_at(state: &State, engine: &Engine, columns: Option<u16>) -> Coach {
     let now = state.clock_ms();
     let lights = vec![
         context_light(state),
@@ -404,6 +411,7 @@ pub fn snapshot(state: &State, engine: &Engine) -> Coach {
         quiet_row: String::new(),
         start_line: state.start_line().map(|l| cut(&l)),
         exposed: engine.exposed,
+        page: crate::coach_page::page(state, engine, columns),
         footer: crate::overview::spend_footer(state),
     };
     c.lines = StatusLines {

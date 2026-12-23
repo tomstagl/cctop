@@ -137,6 +137,229 @@
     "since_turn": 14
   },
   "nudges_this_hour": 1,
+  "page": {
+    "cache": {
+      "marks": [
+        {
+          "glyph": "◆",
+          "role": "fg",
+          "x": 11.0
+        }
+      ],
+      "name": "Cache",
+      "quiet": 0,
+      "short": "rebuilt",
+      "text": "rebuilt, turn 11"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.3539906
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.5191734
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.32993340000000004
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.6063816
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 8.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 9.0,
+                  "y": 0.042590199999999995
+                },
+                {
+                  "x": 10.0,
+                  "y": 0.0354538
+                },
+                {
+                  "x": 11.0,
+                  "y": 0.5946186
+                },
+                {
+                  "x": 12.0,
+                  "y": 2.0875686
+                },
+                {
+                  "x": 13.0,
+                  "y": 1.0167792
+                },
+                {
+                  "x": 14.0,
+                  "y": 4.0666826
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 14.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 4.0666826,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$0.35"
+      },
+      {
+        "name": "turn 14",
+        "value": "$4.07"
+      }
+    ],
+    "headline": {
+      "art": [
+        "  ██      ██          ",
+        "████    ████          ",
+        "  ██      ██    ██  ██",
+        "  ██      ██      ██  ",
+        "██████  ██████  ██  ██"
+      ],
+      "label": [
+        "the cost",
+        "of turn 1"
+      ],
+      "line": "11× the cost of turn 1"
+    },
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "x": 5.0
+      },
+      {
+        "fold": 0,
+        "x": 6.0
+      },
+      {
+        "fold": 0,
+        "x": 7.0
+      },
+      {
+        "fold": 0,
+        "x": 8.0
+      },
+      {
+        "fold": 0,
+        "x": 9.0
+      },
+      {
+        "fold": 0,
+        "x": 10.0
+      },
+      {
+        "fold": 0,
+        "x": 11.0
+      },
+      {
+        "fold": 0,
+        "x": 12.0
+      },
+      {
+        "fold": 0,
+        "x": 13.0
+      },
+      {
+        "fold": 0,
+        "x": 14.0
+      }
+    ],
+    "tests": {
+      "marks": [],
+      "name": "Tests",
+      "press": "Run `make check` and fix what fails.",
+      "quiet": 0,
+      "short": "no test run yet, 1 edit",
+      "text": "no test run yet, 1 edit"
+    },
+    "tip": {
+      "before": "",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Run make check and fix any failures before continuing."
+      },
+      "class": "NEXT",
+      "prompt": "Run make check and fix any failures before continuing.",
+      "rule": "A32",
+      "side": "",
+      "then": "",
+      "title": "Run the tests now",
+      "why": [
+        {
+          "bold": false,
+          "text": "Claude edited 1 source file 21 minutes ago. That is "
+        },
+        {
+          "bold": true,
+          "text": "1 edit"
+        },
+        {
+          "bold": false,
+          "text": " that no test has checked. A failure found now is cheap to fix: the files are still in context."
+        }
+      ]
+    }
+  },
   "queued": 2,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
   "recent": [],

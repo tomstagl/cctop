@@ -80,6 +80,145 @@
   "next_row": "next     —",
   "nudge": null,
   "nudges_this_hour": 0,
+  "page": {
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": "never rebuilt, 98% reused",
+      "text": "never rebuilt, 98% reused"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.1623434
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.1716773
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0217026
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0355468
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.2577924
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.1242014
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.5547898
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 7.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 0.5547898,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$0.16"
+      },
+      {
+        "name": "turn 7",
+        "value": "$0.55"
+      }
+    ],
+    "headline": {
+      "art": [
+        "██████        ",
+        "    ██        ",
+        "██████  ██  ██",
+        "    ██    ██  ",
+        "██████  ██  ██"
+      ],
+      "label": [
+        "the cost",
+        "of turn 1"
+      ],
+      "line": "3× the cost of turn 1"
+    },
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "x": 5.0
+      },
+      {
+        "fold": 0,
+        "x": 6.0
+      },
+      {
+        "fold": 0,
+        "x": 7.0
+      }
+    ],
+    "tests": {
+      "marks": [],
+      "name": "Tests",
+      "press": "Run this project's tests and fix what fails.",
+      "quiet": 0,
+      "short": "no test run yet, 3 edits",
+      "text": "no test run yet, 3 edits"
+    },
+    "tip": {
+      "before": "",
+      "side": "",
+      "then": "",
+      "title": "Nothing to do right now",
+      "why": []
+    }
+  },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 0 nudges this hour",
   "recent": [],

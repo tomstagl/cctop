@@ -13,6 +13,7 @@ pub mod baseline;
 pub mod claude_home;
 pub mod clock;
 pub mod coach;
+pub mod coach_page;
 pub mod coach_stats;
 pub mod config;
 pub mod context_spool;

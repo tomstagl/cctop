@@ -132,6 +132,187 @@
     "since_turn": 8
   },
   "nudges_this_hour": 1,
+  "page": {
+    "cache": {
+      "marks": [
+        {
+          "glyph": "◆",
+          "role": "fg",
+          "x": 7.0
+        }
+      ],
+      "name": "Cache",
+      "quiet": 0,
+      "short": "rebuilt",
+      "text": "rebuilt, turn 7"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.17767760000000002
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0476604
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.6723786
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.5264308000000001
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.152678
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.1328858
+                },
+                {
+                  "x": 7.0,
+                  "y": 8.0776695
+                },
+                {
+                  "x": 8.0,
+                  "y": 0.47413375
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 8.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 8.0776695,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$0.18"
+      },
+      {
+        "name": "turn 8",
+        "value": "$0.47"
+      }
+    ],
+    "headline": {
+      "art": [
+        "██████        ",
+        "    ██        ",
+        "██████  ██  ██",
+        "    ██    ██  ",
+        "██████  ██  ██"
+      ],
+      "label": [
+        "the cost",
+        "of turn 1"
+      ],
+      "line": "3× the cost of turn 1"
+    },
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "x": 5.0
+      },
+      {
+        "fold": 0,
+        "x": 6.0
+      },
+      {
+        "fold": 0,
+        "x": 7.0
+      },
+      {
+        "fold": 0,
+        "x": 8.0
+      }
+    ],
+    "tests": {
+      "marks": [
+        {
+          "glyph": "✓",
+          "role": "ok",
+          "x": 4.0
+        }
+      ],
+      "name": "Tests",
+      "press": "Run `cargo test` and fix what fails.",
+      "quiet": 8,
+      "short": "32m ago, 3 edits",
+      "text": "32m ago, 3 edits since"
+    },
+    "tip": {
+      "before": "",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Run cargo test and fix any failures before continuing."
+      },
+      "class": "NEXT",
+      "prompt": "Run cargo test and fix any failures before continuing.",
+      "rule": "A32",
+      "side": "",
+      "then": "",
+      "title": "Run the tests now",
+      "why": [
+        {
+          "bold": false,
+          "text": "Claude edited 1 source file 17 minutes ago. That is "
+        },
+        {
+          "bold": true,
+          "text": "1 edit"
+        },
+        {
+          "bold": false,
+          "text": " that no test has checked. A failure found now is cheap to fix: the files are still in context."
+        }
+      ]
+    }
+  },
   "queued": 2,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
   "recent": [],

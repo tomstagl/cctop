@@ -1354,6 +1354,8 @@ mod tests {
                 assert!(!f.contains(secret), "{secret} in {f}");
             }
         }
+        // The page's sentences are among what is searched.
+        assert_eq!(coach["page"]["tip"]["title"], "Stop the retries");
         for (verb, v) in [("coach", coach.clone()), ("advice", advice(&s))] {
             let text = v.to_string();
             for secret in [

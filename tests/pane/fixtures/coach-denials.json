@@ -137,6 +137,143 @@
     "since_turn": 5
   },
   "nudges_this_hour": 1,
+  "page": {
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": "never rebuilt, 99% reused",
+      "text": "never rebuilt, 99% reused"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 2.305902
+                },
+                {
+                  "x": 2.0,
+                  "y": 5.9486715
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.3335055
+                },
+                {
+                  "x": 4.0,
+                  "y": 9.2632675
+                },
+                {
+                  "x": 5.0,
+                  "y": 1.835973
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 5.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 9.2632675,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$2.31"
+      },
+      {
+        "name": "turn 5",
+        "value": "$1.84"
+      }
+    ],
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "x": 5.0
+      }
+    ],
+    "tests": {
+      "marks": [
+        {
+          "glyph": "✓",
+          "role": "ok",
+          "x": 4.0
+        }
+      ],
+      "name": "Tests",
+      "press": "Run this project's tests and fix what fails.",
+      "quiet": 8,
+      "short": "19m ago, 3 edits",
+      "text": "19m ago, 3 edits since"
+    },
+    "tip": {
+      "before": "",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "You can't run `rm` here (it's denied by my settings). Use another way or tell me what you need."
+      },
+      "class": "NOW",
+      "prompt": "You can't run `rm` here (it's denied by my settings). Use another way or tell me what you need.",
+      "rule": "A45",
+      "side": "now",
+      "then": "",
+      "title": "Tell Claude another way",
+      "why": [
+        {
+          "bold": false,
+          "text": "Your settings deny "
+        },
+        {
+          "bold": true,
+          "text": "rm"
+        },
+        {
+          "bold": false,
+          "text": ". Claude cannot run it, however it tries. Another way, or what you need, ends that."
+        }
+      ]
+    }
+  },
   "queued": 4,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
   "recent": [],

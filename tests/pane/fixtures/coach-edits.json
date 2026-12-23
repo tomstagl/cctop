@@ -80,6 +80,97 @@
   "next_row": "next     —",
   "nudge": null,
   "nudges_this_hour": 0,
+  "page": {
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": "never rebuilt, 97% reused",
+      "text": "never rebuilt, 97% reused"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 2.305902
+                },
+                {
+                  "x": 2.0,
+                  "y": 3.731448
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 2.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 3.731448,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$2.31"
+      },
+      {
+        "name": "turn 2",
+        "value": "$3.73"
+      }
+    ],
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      }
+    ],
+    "tests": {
+      "marks": [
+        {
+          "glyph": "✓",
+          "role": "ok",
+          "x": 2.0
+        }
+      ],
+      "name": "Tests",
+      "press": "Run this project's tests and fix what fails.",
+      "quiet": 7,
+      "short": "2m ago, 2 edits",
+      "text": "2m ago, 2 edits since"
+    },
+    "tip": {
+      "before": "",
+      "side": "",
+      "then": "",
+      "title": "Nothing to do right now",
+      "why": []
+    }
+  },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 0 nudges this hour",
   "recent": [],
