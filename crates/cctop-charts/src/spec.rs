@@ -198,6 +198,7 @@ pub type Rgb = (u8, u8, u8);
 /// | a full cell                      | `█`             | mark  | mark  |
 /// | the end of a bar or an area      | `▁`…`▇` `▏`…`▉` | mark  | None  |
 /// | a band's top inside an area      | `▁`…`▇`         | band  | area  |
+/// | an area just over a band's top   | `▀`             | area  | band  |
 /// | a marker on a one-row pill       | `▀`             | marker| pill  |
 /// | rebuilt, failed, the reserve     | `▚` `▖`         | mark  | None  |
 /// | a helper agent's turn            | `▐` `▗`         | mark  | None  |

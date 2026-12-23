@@ -339,10 +339,55 @@ fn a_band_that_ends_inside_a_cell_shows_the_area_behind_it() {
     assert_eq!(at(7), cell('█', Some(t.s0), Some(t.s0)));
     assert_eq!(at(6), cell('▄', Some(t.s0), Some(t.accent)));
     assert_eq!(at(5), cell('█', Some(t.accent), Some(t.accent)));
-    // Where the area does not fill the cell, nothing is behind the band.
-    s.series[0] = series(Role::Accent, vec![point(0.0, 1.75), point(4.0, 1.75)]);
-    let cells = render_cells(&s, 4, 8, &t);
-    assert_eq!(cells[6 * 4], cell('▄', Some(t.s0), None));
+}
+
+/// A chart 8 rows high whose area and band end where these say, in eighths of
+/// a cell from the bottom; the first column, top to bottom.
+fn area_and_band(area: usize, band: usize) -> Vec<Cell> {
+    let mut s = ChartSpec::new(Kind::AreaForecast, axis(0.0, 4.0), axis(0.0, 64.0));
+    for (role, v) in [(Role::Accent, area), (Role::S0, band)] {
+        let v = v as f64;
+        s.series
+            .push(series(role, vec![point(0.0, v), point(4.0, v)]));
+    }
+    let cells = render_cells(&s, 4, 8, &Theme::DARK);
+    cells.into_iter().step_by(4).collect()
+}
+
+/// On a 1M window a cell row is 125k: the context and its fixed prefix end in
+/// the same one for a whole short session, and the context must still show.
+#[test]
+fn an_area_that_ends_in_the_bands_cell_is_not_hidden() {
+    let t = Theme::DARK;
+    let cell = |ch, fg, bg| Cell { ch, fg, bg };
+    // 110k over 41.4k: the band to the middle, the area above it.
+    let both = cell('▀', Some(t.accent), Some(t.s0));
+    assert_eq!(area_and_band(7, 3)[7], both);
+    // The same a row up, over the band's full cell.
+    let c = area_and_band(14, 12);
+    assert_eq!(c[6], both);
+    assert_eq!(c[7], cell('█', Some(t.s0), Some(t.s0)));
+    // Two colours cannot say both nearly enough: the area, at its height.
+    assert_eq!(area_and_band(4, 3)[7], cell('▄', Some(t.accent), None));
+    assert_eq!(area_and_band(12, 9)[6], cell('▄', Some(t.accent), None));
+    // The band is all there is of the area.
+    assert_eq!(area_and_band(3, 3)[7], cell('▃', Some(t.s0), None));
+
+    for area in 1..=64usize {
+        for band in 1..area {
+            let c = area_and_band(area, band);
+            assert!(
+                c.iter().any(|c| [c.fg, c.bg].contains(&Some(t.accent))),
+                "{area} over {band}: {c:?}"
+            );
+            // Its top is never off by more than half a cell, in the
+            // characters alone too.
+            let top = c.iter().position(|c| c.ch != ' ').unwrap();
+            let rise = "▁▂▃▄▅▆▇█".chars().position(|g| g == c[top].ch);
+            let height = (7 - top) * 8 + rise.map_or(8, |n| n + 1);
+            assert!(height.abs_diff(area) <= 4, "{area} over {band}: {c:?}");
+        }
+    }
 }
 
 /// Not every font draws `█` to the edges of its cell (a line spacing over 1

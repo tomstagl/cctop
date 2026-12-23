@@ -7,7 +7,7 @@
 //! Cells: each column samples the series at its centre and rises to the
 //! value in eighths. A band lies over the area, at least an eighth high, its
 //! top never on a cell's edge, so that it ends in a gap or against the area
-//! behind it. Past the line's end the forecast rises in every second column
+//! behind it; where both end in one cell the area shows, the band if it can. Past the line's end the forecast rises in every second column
 //! in the ramp's quietest step. A threshold is a dash on the other columns,
 //! over everything, so a budget stays visible once the line passes it. A
 //! marker is a line from its value to the axis. `now` is not drawn in cells
@@ -111,13 +111,29 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
 }
 
 /// A band `n` eighths high in column `c`, over an area `under` eighths high.
+///
+/// Where both end in one cell the area must still show, by its shape and not
+/// by a colour behind the band alone: the cell is the band to its middle and
+/// the area above (`▀`), or the area at its own height without the band's
+/// part of that cell, whichever paints fewer eighths wrong.
 fn band(g: &mut Grid, c: usize, n: usize, under: usize, colour: Rgb) {
     let n = if n % 8 == 0 && under > n { n - 1 } else { n };
-    let top = g.rows - n.div_ceil(8);
+    let cell = n.div_ceil(8);
+    let top = g.rows - cell;
     let behind = g.at(c, top);
     g.rise(c, n, colour);
-    if n % 8 != 0 && behind.ch == RISE[8] {
-        g.put(c, top, RISE[n % 8], colour, behind.fg);
+    let Some(area) = behind.fg.filter(|_| under > n) else {
+        return;
+    };
+    if under.div_ceil(8) > cell {
+        g.put(c, top, RISE[n % 8], colour, Some(area));
+        return;
+    }
+    let (band, area_n) = (n - (cell - 1) * 8, under - (cell - 1) * 8);
+    if band.abs_diff(4) + (8 - area_n) < band {
+        g.put(c, top, '▀', area, Some(colour));
+    } else {
+        g.put(c, top, RISE[area_n], area, None);
     }
 }
 
