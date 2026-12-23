@@ -951,6 +951,20 @@ mod tests {
         }
     }
 
+    /// The band's text is the background on the band's colour.
+    #[test]
+    fn the_bands_text_reads_on_both_backgrounds() {
+        use cctop_charts::colour::{contrast, xterm256};
+        for t in [cctop_charts::Theme::DARK, cctop_charts::Theme::LIGHT] {
+            for band in [t.crit, t.warn, t.accent, t.dim] {
+                for shown in [band, xterm256(band).1] {
+                    let got = contrast(shown, t.bg);
+                    assert!(got >= 4.5, "{shown:?} on {:?}: {got:.2}", t.bg);
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_page_reads_without_colour() {
         use ratatui::style::Color;

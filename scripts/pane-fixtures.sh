@@ -120,6 +120,17 @@ EOF
   echo "$out/overview-long.json"
 fi
 
+# A made-up session whose tip is to start fresh (#88, scripts/coach-session.py):
+# the Coach page with the block after /clear, a failed and a passed test run.
+if [[ "$session" == fixtures/session-b.jsonl ]]; then
+  tmp=$(mktemp -d)
+  scripts/coach-session.py "$tmp/session-fresh.jsonl"
+  cargo run -q -- query coach --session "$tmp/session-fresh.jsonl" > "$out/coach-fresh.json"
+  rm -f "$tmp/session-fresh.jsonl"
+  rmdir "$tmp"
+  echo "$out/coach-fresh.json"
+fi
+
 # The six moments of fixture B: name, line count, seconds after that line.
 if [[ "$session" == fixtures/session-b.jsonl ]]; then
   for moment in explore:214:0 edits:300:0 denials:761:0 waiting:788:240 cold:789:0 idle:738:240; do
