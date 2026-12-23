@@ -5,7 +5,7 @@ expression: "lines.join(\"\\n\")"
 
    Read most often     Reads
    src/c1c889.rs           3  ▆▆▆▆▆▆▆▆▆▆▆
-   lorem_ipsum_.rs         3  ▆▆▆▆▆▆▆▆▆▆▆  never changed
+   lorem_ipsum_.rs         3  ▆▆▆▆▆▆▆▆▆▆▆
    35 more files, read once or twice
 
 
@@ -18,4 +18,4 @@ expression: "lines.join(\"\\n\")"
    11 more files changed
    No line counts: the session's folder is gone.
 
-   3 more files, touched by a command
+   3 more files touched

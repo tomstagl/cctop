@@ -11,8 +11,8 @@ expression: "lines.join(\"\\n\")"
    Read most often     Reads
  ◆ src/state.rs            6  ▆▆▆▆▆▆▆▆▆▆▆  ≈22k in one read
    src/hooks.rs            4  ▆▆▆▆▆▆▆▆▆▆▆
-   docs/metrics.md         3  ▆▆▆▆▆▆▆▆▆▆▆  never changed
-   src/tail.rs             3  ▆▆▆▆▆▆▆▆▆▆▆  never changed
+   docs/metrics.md         3  ▆▆▆▆▆▆▆▆▆▆▆
+   src/tail.rs             3  ▆▆▆▆▆▆▆▆▆▆▆
    8 more files, read once or twice
 
 

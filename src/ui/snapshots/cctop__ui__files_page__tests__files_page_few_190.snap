@@ -4,7 +4,7 @@ expression: "lines.join(\"\\n\")"
 ---
 
  ◆ src/a.rs was read 3 times                            Read most often     Reads
-   It had not changed the last 3 times.               ◆ src/a.rs                3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  never changed
+   There was no edit between the last 3 reads.        ◆ src/a.rs                3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  never changed
    Next: ask Claude to read only the lines it
    needs.
                                                         Changed most        Lines                        Added, removed

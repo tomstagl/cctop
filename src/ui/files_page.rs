@@ -328,7 +328,8 @@ impl Draw<'_> {
 }
 
 /// [`page_rows`] for `height` rows: with too few of them the blank ones go,
-/// from the top (the pane's `spared` does the same).
+/// from the top (the pane's `spared` does the same, but for the two columns:
+/// its body scrolls).
 pub fn page_rows_in<'a>(t: &Theme, p: &FilesPage, columns: u16, height: usize) -> Vec<Line<'a>> {
     let mut rows = page_rows(t, p, columns);
     let mut over = rows.len().saturating_sub(height);

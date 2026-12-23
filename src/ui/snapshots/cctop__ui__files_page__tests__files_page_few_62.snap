@@ -4,7 +4,7 @@ expression: "lines.join(\"\\n\")"
 ---
 
  ◆ src/a.rs was read 3 times
-   It had not changed the last 3 times.
+   There was no edit between the last 3 reads.
    Next: ask Claude to read only the lines it needs.
 
 

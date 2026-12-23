@@ -9,7 +9,7 @@
 //! context boundary, because the next read is then a fresh read.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use crate::git::ask;
@@ -51,8 +51,12 @@ pub struct FileStats {
     /// Lines against the commit the session started on ([`count_lines`]).
     pub lines_added: Option<u64>,
     pub lines_removed: Option<u64>,
+    /// Git says it is as it was when the session started.
+    pub is_same: bool,
     /// Git was asked about it since it was first seen.
     asked: bool,
+    /// And since Claude first changed it.
+    asked_edited: bool,
     /// After the last edit: 0 = nothing read since, 1 = read once…
     last_was_edit: bool,
     reread_after_edit: bool,
@@ -75,9 +79,17 @@ impl FileStats {
     pub fn lines(&self) -> Option<(u64, u64)> {
         self.lines_added.zip(self.lines_removed)
     }
-    fn set_lines(&mut self, lines: Option<(u64, u64)>) {
-        (self.lines_added, self.lines_removed) = (lines.map(|l| l.0), lines.map(|l| l.1));
+    fn set_lines(&mut self, said: Said) {
+        (self.lines_added, self.lines_removed) = said.lines.unzip();
+        self.is_same = said.is_same;
         self.asked = true;
+        self.asked_edited = self.edited();
+    }
+
+    /// What needs git's word: a change, or that there was none in a file
+    /// read often. The other files cost a question and answer none.
+    fn needs_git(&self) -> bool {
+        self.edited() || self.changed_outside || self.reads >= crate::files_page::READ_OFTEN
     }
 
     fn note_read(&mut self, cheap: bool) {
@@ -150,11 +162,18 @@ impl LineCounts {
     }
 }
 
-/// One reading of git: lines added and removed by path.
+/// Git's word on one file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Said {
+    lines: Option<(u64, u64)>,
+    is_same: bool,
+}
+
+/// One reading of git, by path; with each file whether it was changed then.
 #[derive(Debug, Clone, Default)]
 pub struct Counted {
     counts: LineCounts,
-    lines: HashMap<String, Option<(u64, u64)>>,
+    said: HashMap<String, (Said, bool)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -204,6 +223,15 @@ impl Files {
     /// The key a Bash path maps to: an existing entry it ends with, else the
     /// path resolved against the working directory.
     pub(crate) fn key_of(&self, raw: &str) -> String {
+        // The file that is there goes before one whose path only ends so.
+        if let Some(c) = self.cwd.as_ref().filter(|_| !raw.starts_with('/')) {
+            let here = c.join(raw.trim_start_matches("./"));
+            if let Some(k) = here.to_str() {
+                if self.files.contains_key(k) || here.is_file() {
+                    return k.to_string();
+                }
+            }
+        }
         let end = format!("/{}", raw.trim_start_matches("./"));
         let is_it = |k: &&String| k.as_str() == raw || k.ends_with(&end);
         if let Some(k) = self.files.keys().find(is_it) {
@@ -334,7 +362,9 @@ impl Files {
                         &detail,
                         Some(ToolUseDetail::Read(rd)) if rd.kind == ReadKind::FileUnchanged || rd.is_ranged()
                     );
-                self.entry(&p.path).note_read(cheap);
+                if !r.is_error {
+                    self.entry(&p.path).note_read(cheap);
+                }
             }
             if let Some(paths) = self.pending_bash.remove(&r.tool_use_id) {
                 if !r.is_error {
@@ -382,14 +412,18 @@ impl Files {
                 .strip_prefix(cwd)
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| f.path.clone());
-            f.set_lines(by_path.get(rel.as_str()).copied());
+            let lines = by_path.get(rel.as_str()).copied();
+            f.set_lines(Said {
+                lines,
+                is_same: lines.is_none_or(|l| l == (0, 0)),
+            });
         }
         self.counts = LineCounts::Known;
     }
 
     /// A file was edited that git was not asked about yet.
     pub fn has_uncounted_edit(&self) -> bool {
-        self.files.values().any(|f| f.edited() && !f.asked)
+        self.files.values().any(|f| f.edited() && !f.asked_edited)
     }
 
     /// What git was asked and said, for the next state of the same session.
@@ -397,16 +431,22 @@ impl Files {
         let asked = self.files.values().filter(|f| f.asked);
         Counted {
             counts: self.counts,
-            lines: asked.map(|f| (f.path.clone(), f.lines())).collect(),
+            said: asked
+                .map(|f| {
+                    let (lines, is_same) = (f.lines(), f.is_same);
+                    (f.path.clone(), (Said { lines, is_same }, f.asked_edited))
+                })
+                .collect(),
         }
     }
 
     /// An earlier reading, for the files that were in it.
     pub fn apply_counted(&mut self, read: &Counted) {
         self.counts = read.counts;
-        for (path, lines) in &read.lines {
+        for (path, (said, was_edited)) in &read.said {
             if let Some(f) = self.files.get_mut(path) {
-                f.set_lines(*lines);
+                f.set_lines(*said);
+                f.asked_edited = *was_edited;
             }
         }
     }
@@ -465,9 +505,11 @@ impl Base {
         }
         // Any other command that answers: git is there, the repository is not.
         let Some(prefix) = ask(cwd, &["rev-parse", "--show-prefix"]) else {
+            // There is one and git does not open it: another owner's, broken.
+            let is_refused = cwd.ancestors().any(|d| d.join(".git").exists());
             return Err(match ask(cwd, &["version"]) {
-                Some(_) => LineCounts::NoRepo,
-                None => LineCounts::Unread,
+                Some(_) if !is_refused => LineCounts::NoRepo,
+                _ => LineCounts::Unread,
             });
         };
         let prefix = PathBuf::from(line_of(&prefix));
@@ -511,10 +553,21 @@ impl Base {
         })
     }
 
-    /// `path` from the root, for a file under it.
-    fn inside<'p>(&self, path: &'p str) -> Option<&'p str> {
-        let rel = Path::new(path).strip_prefix(&self.root).ok()?.to_str()?;
-        (!rel.is_empty()).then_some(rel)
+    /// `path` from the root, for a file under it, without `.` and `..`: one
+    /// path outside, and git answers for none.
+    fn inside(&self, path: &str) -> Option<String> {
+        let mut plain = PathBuf::new();
+        for part in Path::new(path).components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    plain.pop();
+                }
+                part => plain.push(part),
+            }
+        }
+        let rel = plain.strip_prefix(&self.root).ok()?.to_str()?;
+        (!rel.is_empty() && !rel.contains('\0')).then(|| rel.to_string())
     }
 
     /// Those of `paths` that differ from the base, with the lines added and
@@ -609,7 +662,7 @@ pub fn count_lines(files: &mut Files, base: &Result<Base, LineCounts>) {
     let is_elsewhere = |base: &Base| {
         let mut edited = files.files.values().filter(|f| f.edited()).peekable();
         edited.peek().is_some()
-            && edited.all(|f| base.inside(&f.path).is_none_or(|rel| base.is_nested(rel)))
+            && edited.all(|f| base.inside(&f.path).is_none_or(|rel| base.is_nested(&rel)))
     };
     files.counts = match (&counted, base) {
         (Err(why), _) => *why,
@@ -618,28 +671,33 @@ pub fn count_lines(files: &mut Files, base: &Result<Base, LineCounts>) {
     };
     let counted = counted.unwrap_or_default();
     for f in files.files.values_mut() {
-        f.set_lines(counted.get(&f.path).copied());
+        f.set_lines(counted.get(&f.path).copied().unwrap_or_default());
     }
 }
 
-/// Lines added and removed by the file's own path. A file is in it only when
-/// git speaks of it: its silence is no zero.
-fn lines_by_path(files: &Files, base: &Base) -> Option<HashMap<String, (u64, u64)>> {
-    let inside: Vec<(&str, &FileStats)> = files
+/// Git's word by the file's own path. A file is in it only when git speaks
+/// of it: its silence is no zero.
+fn lines_by_path(files: &Files, base: &Base) -> Option<HashMap<String, Said>> {
+    let same = |lines| Said {
+        lines,
+        is_same: true,
+    };
+    let inside: Vec<(String, &FileStats)> = files
         .files
         .values()
         // Without a commit from before, git cannot say what was in a file
         // that was there already.
         .filter(|f| f.created || !base.is_unborn)
+        .filter(|f| f.needs_git())
         .filter_map(|f| Some((base.inside(&f.path)?, f)))
         .filter(|(rel, _)| !base.is_linked(rel))
         .collect();
     let mut out = HashMap::new();
     for part in inside.chunks(PATHS_PER_CALL) {
-        let paths: Vec<&str> = part.iter().map(|(rel, _)| *rel).collect();
+        let paths: Vec<&str> = part.iter().map(|(rel, _)| rel.as_str()).collect();
         let changed = base.changed(&paths)?;
         let (known, rest): (Vec<_>, Vec<_>) =
-            part.iter().partition(|(rel, _)| changed.contains_key(*rel));
+            part.iter().partition(|(rel, _)| changed.contains_key(rel));
         // Only added lines: a file the session committed may have been there
         // before, untracked.
         let is_all_new = |rel: &str, f: &FileStats| {
@@ -648,7 +706,7 @@ fn lines_by_path(files: &Files, base: &Base) -> Option<HashMap<String, (u64, u64
         let maybe: Vec<&str> = known
             .iter()
             .filter(|(rel, f)| is_all_new(rel, f))
-            .map(|(rel, _)| *rel)
+            .map(|(rel, _)| rel.as_str())
             .collect();
         let had = match maybe.is_empty() {
             true => HashSet::new(),
@@ -660,27 +718,34 @@ fn lines_by_path(files: &Files, base: &Base) -> Option<HashMap<String, (u64, u64
                 continue;
             }
             // Touched and still the same: no change of a file only read.
-            if f.edited() || lines != (0, 0) {
-                out.insert(f.path.clone(), lines);
-            }
+            let said = match lines {
+                (0, 0) => same(f.edited().then_some(lines)),
+                _ => Said {
+                    lines: Some(lines),
+                    is_same: false,
+                },
+            };
+            out.insert(f.path.clone(), said);
         }
-        let rest: Vec<_> = rest.into_iter().filter(|(_, f)| f.edited()).collect();
         if rest.is_empty() {
             continue;
         }
-        let paths: Vec<&str> = rest.iter().map(|(rel, _)| *rel).collect();
+        let paths: Vec<&str> = rest.iter().map(|(rel, _)| rel.as_str()).collect();
         let listed = base.listed(&paths)?;
         for (rel, f) in rest {
-            let lines = match listed.get(rel) {
+            let said = match listed.get(rel) {
                 // As it was when the session started.
-                Some('H') => Some((0, 0)),
-                Some('?') if f.created => lines_in(Path::new(&f.path)).map(|n| (n, 0)),
+                Some('H') => same(f.edited().then_some((0, 0))),
+                Some('?') if f.created => Said {
+                    lines: lines_in(Path::new(&f.path)).map(|n| (n, 0)),
+                    is_same: false,
+                },
                 // Made and removed again.
-                None if f.created && !Path::new(&f.path).exists() => Some((0, 0)),
+                None if f.created && !Path::new(&f.path).exists() => same(Some((0, 0))),
                 // What was there before the session, git cannot say.
-                _ => None,
+                _ => continue,
             };
-            out.extend(lines.map(|l| (f.path.clone(), l)));
+            out.insert(f.path.clone(), said);
         }
     }
     Some(out)
@@ -701,18 +766,18 @@ fn lines_in(path: &Path) -> Option<u64> {
     Some(breaks + open as u64)
 }
 
-/// `(path, added, removed)` for the working tree vs `base`.
-pub fn numstat(cwd: &Path, base: &str) -> Vec<(String, u64, u64)> {
+/// `(path, added, removed)` for the working tree vs `base`; None when git
+/// does not say (no commit yet).
+pub fn numstat(cwd: &Path, base: &str) -> Option<Vec<(String, u64, u64)>> {
     crate::git::note_shellout();
-    let Ok(out) = Command::new("git")
+    let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(["diff", "--numstat", base])
         .output()
-    else {
-        return Vec::new();
-    };
-    parse_numstat(&String::from_utf8_lossy(&out.stdout))
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(parse_numstat(&String::from_utf8_lossy(&out.stdout)))
 }
 
 pub fn parse_numstat(text: &str) -> Vec<(String, u64, u64)> {
@@ -1264,6 +1329,93 @@ mod tests {
         f.entry(&r.path("a.rs")).edits = 1;
         r.counted("", &mut f);
         assert_eq!(f.counts, LineCounts::Known);
+    }
+
+    /// One path outside made git refuse the question for all of them.
+    #[test]
+    fn a_path_with_dots_costs_no_other_file_its_count() {
+        let r = Repo::new("dots");
+        r.write("a.rs", 1);
+        r.write("sub/b.rs", 1);
+        r.commit("10");
+        r.write("a.rs", 3);
+        r.write("sub/b.rs", 4);
+        let mut f = r.edits(&["a.rs", "x/../sub/./b.rs", "../out.rs", "..", "nul\0.rs"]);
+        r.counted("", &mut f);
+        assert_eq!(f.counts, LineCounts::Known);
+        assert_eq!(r.count(&f, "a.rs"), Some((2, 0)));
+        assert_eq!(r.count(&f, "x/../sub/./b.rs"), Some((3, 0)));
+        assert_eq!(r.count(&f, "../out.rs"), None);
+    }
+
+    #[test]
+    fn git_says_which_read_file_is_as_it_was() {
+        let r = Repo::new("same");
+        r.write("a.rs", 1);
+        r.write("b.rs", 1);
+        r.commit("10");
+        r.write("b.rs", 2);
+        r.write("new.log", 9);
+        let mut f = Files::default();
+        for n in ["a.rs", "b.rs", "new.log"] {
+            f.entry(&r.path(n)).reads = 3;
+        }
+        r.counted("", &mut f);
+        let is_same = |n: &str| f.files[&r.path(n)].is_same;
+        assert!(is_same("a.rs"));
+        assert!(!is_same("b.rs") && !is_same("new.log"));
+        assert_eq!(r.count(&f, "b.rs"), Some((1, 0)));
+    }
+
+    #[test]
+    fn the_first_edit_of_a_file_read_before_is_asked_for_at_once() {
+        let r = Repo::new("asked");
+        r.write("a.rs", 1);
+        r.commit("10");
+        let mut f = Files::default();
+        f.entry(&r.path("a.rs")).reads = 1;
+        r.counted("", &mut f);
+        assert!(!f.has_uncounted_edit());
+        let read = f.counted();
+        f.entry(&r.path("a.rs")).note_edit(false);
+        assert!(f.has_uncounted_edit());
+        // Also for a state put together anew from that reading.
+        f.apply_counted(&read);
+        assert!(f.has_uncounted_edit());
+        r.counted("", &mut f);
+        assert!(!f.has_uncounted_edit());
+    }
+
+    #[test]
+    fn a_repository_git_refuses_is_not_called_none() {
+        let r = Repo::folder("refused");
+        r.write("a.rs", 1);
+        std::fs::write(r.0.join(".git"), "gitdir: nowhere\n").unwrap();
+        let mut f = r.edits(&["a.rs"]);
+        r.counted("", &mut f);
+        assert_eq!(f.counts, LineCounts::Unread);
+    }
+
+    #[test]
+    fn a_bare_name_is_the_file_in_the_folder_it_was_read_in() {
+        let r = Repo::folder("bare-name");
+        r.write("README.md", 1);
+        r.write("docs/README.md", 1);
+        let mut f = Files::default();
+        f.set_cwd(&r.0);
+        f.entry(&r.path("docs/README.md"));
+        f.entry(&r.path("src/deep.rs"));
+        assert_eq!(f.key_of("README.md"), r.path("README.md"));
+        // Not there: a command in another folder, as before.
+        assert_eq!(f.key_of("deep.rs"), r.path("src/deep.rs"));
+    }
+
+    #[test]
+    fn a_read_that_failed_is_no_read() {
+        let mut f = Files::default();
+        f.push(&call("r1", "Read", r#"{"file_path":"/repo/no.rs"}"#, 1));
+        f.push(&Line::parse(r#"{"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"r1","is_error":true,"content":"x"}]},"toolUseResult":"Error: x"}"#).unwrap());
+        assert_eq!(f.files["/repo/no.rs"].reads, 0);
     }
 
     #[test]

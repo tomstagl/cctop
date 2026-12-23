@@ -19,7 +19,7 @@ use crate::ui::State;
 /// The most rows of a section.
 const ROWS: usize = 5;
 /// From how many reads a file has a row.
-const READ_OFTEN: usize = 3;
+pub(crate) const READ_OFTEN: usize = 3;
 /// From how many tokens one read is worth a word.
 const BIG_READ: u64 = 5_000;
 
@@ -120,7 +120,7 @@ pub fn page(state: &State) -> FilesPage {
         0 => Some(format!("{} touched in all", counted(files.len(), ""))),
         n => {
             let more = if n < files.len() { "more " } else { "" };
-            Some(format!("{}, touched by a command", counted(n, more)))
+            Some(format!("{} touched", counted(n, more)))
         }
     };
     page
@@ -180,7 +180,10 @@ fn tip(f: &FileStats, why: Reread, names: &[String], big: Option<&(u64, usize)>)
             )
         }
         (None, Reread::Whole) => {
-            format!("It had not changed the last {}.", times(f.reads_since_edit))
+            format!(
+                "There was no edit between the last {} reads.",
+                f.reads_since_edit
+            )
         }
         (None, Reread::Churn) => format!(
             "Claude read it again between its own edits, {}.",
@@ -221,9 +224,9 @@ fn big_reads(state: &State) -> BigReads {
     out
 }
 
-/// Nobody changed it as far as cctop can see.
+/// Git says it is as it was, and nobody was seen changing it.
 fn never_changed(f: &FileStats) -> bool {
-    !f.edited() && !f.changed_outside && f.ide_edits == 0 && f.lines().is_none_or(|l| l == (0, 0))
+    f.is_same && !f.edited() && !f.changed_outside && f.ide_edits == 0
 }
 
 /// `value` of `largest`, 0 without one.
@@ -327,7 +330,10 @@ fn changed_section(
         note: match f.lines() {
             _ if !has_lines => String::new(),
             None => "no line count".into(),
-            Some((0, 0)) => "back as it was".into(),
+            // New and empty, or made and removed.
+            Some((0, 0)) if f.created => "no lines".into(),
+            // Put back, refused, or still waiting for a yes.
+            Some((0, 0)) => "no change".into(),
             Some((a, 0)) => format!("+{a}"),
             Some((0, d)) => format!("−{d}"),
             Some((a, d)) => format!("+{a}  −{d}"),
@@ -345,7 +351,7 @@ fn changed_section(
             LineCounts::NoRepo => "No line counts: this folder is not a git repository.",
             LineCounts::NoFolder => "No line counts: the session's folder is gone.",
             LineCounts::Elsewhere => {
-                "No line counts: these files are not in the session's repository."
+                "No line counts: these files are not in the checkout the session started in."
             }
             LineCounts::Known => "No line counts: git has none for these files.",
             LineCounts::Unread => "No line counts: git did not answer.",
@@ -380,13 +386,19 @@ pub fn names(paths: &[&str], cwd: &Path) -> Vec<Vec<String>> {
     };
     let all: Vec<Vec<String>> = paths.iter().map(|p| parts_of(Path::new(p))).collect();
     let mut ends: HashMap<String, usize> = HashMap::new();
-    let mut namesakes: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, parts) in all.iter().enumerate() {
+    // By name: how many files have it, and how many of them each folder.
+    let mut namesakes: HashMap<&str, (usize, HashMap<&str, usize>)> = HashMap::new();
+    for parts in &all {
         for n in 1..=parts.len() {
             *ends.entry(tail(parts, n)).or_default() += 1;
         }
         if let Some(name) = parts.last() {
-            namesakes.entry(name).or_default().push(i);
+            let of = namesakes.entry(name).or_default();
+            of.0 += 1;
+            let folders: HashSet<&str> = parts[..parts.len() - 1].iter().map(|f| &**f).collect();
+            for f in folders {
+                *of.1.entry(f).or_default() += 1;
+            }
         }
     }
     let form = |(i, path): (usize, &&str)| {
@@ -419,15 +431,11 @@ pub fn names(paths: &[&str], cwd: &Path) -> Vec<Vec<String>> {
                 push(format!("…/{end}"));
             }
         }
-        let same: HashSet<&String> = namesakes[name.as_str()]
-            .iter()
-            .filter(|j| **j != i)
-            .flat_map(|j| &all[*j][..all[*j].len() - 1])
-            .collect();
-        if namesakes[name.as_str()].len() > 1 {
+        let (files, holding) = &namesakes[name.as_str()];
+        if *files > 1 {
             let folders = parts[parts.len() - shown..parts.len() - 1].iter().rev();
             // Not the folder it is in: that form stands above already.
-            if let Some(own) = folders.skip(1).find(|f| !same.contains(f)) {
+            if let Some(own) = folders.skip(1).find(|f| holding[f.as_str()] == 1) {
                 push(format!("…/{own}/…/{name}"));
             }
         }
@@ -560,6 +568,9 @@ pub(crate) mod tests_support {
         let mut s = drawing();
         s.files.apply_numstat(Path::new("/p"), &[]);
         s.files.counts = LineCounts::NoRepo;
+        for f in s.files.files.values_mut() {
+            f.is_same = false;
+        }
         s
     }
 
@@ -801,7 +812,7 @@ mod tests {
             let text = serde_json::to_string(&page(&s)).unwrap();
             assert!(!text.contains('≈') && !text.contains("took"), "{text}");
             assert!(
-                text.contains("It had not changed the last 3 times."),
+                text.contains("There was no edit between the last 3 reads."),
                 "{text}"
             );
         }
@@ -861,7 +872,7 @@ mod tests {
             (LineCounts::NoFolder, "the session's folder is gone."),
             (
                 LineCounts::Elsewhere,
-                "these files are not in the session's repository.",
+                "these files are not in the checkout the session started in.",
             ),
             (LineCounts::Known, "git has none for these files."),
             (LineCounts::Unread, "git did not answer."),
@@ -899,7 +910,7 @@ mod tests {
             told(&c)[..3],
             [
                 "src/main.rs 2 +2",
-                "src/state.rs 0 back as it was",
+                "src/state.rs 0 no change",
                 "docs/hooks.md — no line count"
             ]
         );
@@ -1033,10 +1044,7 @@ mod tests {
         let mut s = session(1, |s, t| touch(s, t, "Edit", "src/a.rs", 1));
         assert_eq!(page(&s).more.as_deref(), Some("1 file touched in all"));
         s.apply(&Line::parse(r#"{"type":"user","timestamp":"2026-01-01T10:01:55Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"x"}]},"toolUseResult":{"stdout":"","stderr":"","interrupted":false,"staleReadFileStateHint":"[This command modified 1 file you've previously read: src/z.rs]"}}"#).unwrap());
-        assert_eq!(
-            page(&s).more.as_deref(),
-            Some("1 more file, touched by a command")
-        );
+        assert_eq!(page(&s).more.as_deref(), Some("1 more file touched"));
     }
 
     #[test]
@@ -1047,6 +1055,7 @@ mod tests {
                     touch(s, t, "Read", "src/a.rs", 10);
                 }
             });
+            s.files.apply_numstat(Path::new("/p"), &[]);
             change(&mut s);
             page(&s)
                 .read
@@ -1056,6 +1065,16 @@ mod tests {
                 .any(|r| r.note == "never changed")
         };
         assert!(never(&|_| {}));
+        // Not without git's word: a log grows.
+        let mut unasked = session(1, |s, t| {
+            for _ in 0..3 {
+                touch(s, t, "Read", "build.log", 10);
+            }
+        });
+        for counts in [LineCounts::NoRepo, LineCounts::Known] {
+            unasked.files.counts = counts;
+            assert_eq!(page(&unasked).read.unwrap().rows[0].note, "");
+        }
         assert!(!never(&|s| touch(s, 1, "Edit", "src/a.rs", 1)));
         assert!(!never(&|s| s
             .files

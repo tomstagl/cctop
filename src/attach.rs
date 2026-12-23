@@ -76,11 +76,13 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             changed |= state.files.counts != was;
             if state.files.counts.is_answer() {
                 let head = crate::files::numstat(&state.session.cwd, "HEAD");
-                state.uncommitted = Some((
-                    head.iter().map(|(_, a, _)| a).sum(),
-                    head.iter().map(|(_, _, d)| d).sum(),
-                    head.len(),
-                ));
+                state.uncommitted = head.map(|head| {
+                    (
+                        head.iter().map(|(_, a, _)| a).sum(),
+                        head.iter().map(|(_, _, d)| d).sum(),
+                        head.len(),
+                    )
+                });
             }
         }
         changed

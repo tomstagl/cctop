@@ -81,9 +81,15 @@ impl ToolUseDetail {
         }
         if has("oldString") || (has("filePath") && has("structuredPatch") && has("content")) {
             let (added, removed) = patch_lines(o.get("structuredPatch"));
+            // Without the old text the file is not new yet: Claude Code leaves
+            // it out for many edits of files that were there.
+            let is_new = match s("oldString") {
+                Some(old) => old.is_empty(),
+                None => s("type").as_deref() != Some("update"),
+            };
             let r = EditResult {
                 file_path: s("filePath").unwrap_or_default(),
-                new_file: o.get("originalFile").is_none_or(Value::is_null),
+                new_file: is_new && o.get("originalFile").is_none_or(Value::is_null),
                 stale_recovered: b("staleRecovered"),
                 user_modified: b("userModified"),
                 lines_added: added,
@@ -528,6 +534,29 @@ mod tests {
             panic!("{w:?}")
         };
         assert!(w.new_file);
+        for (shape, is_new) in [
+            (
+                r#""oldString":"a","newString":"b","originalFile":null"#,
+                false,
+            ),
+            (
+                r#""oldString":"","newString":"b","originalFile":null"#,
+                true,
+            ),
+            (r#""oldString":"","newString":"b","originalFile":"""#, false),
+            (
+                r#""type":"update","content":"x","originalFile":null"#,
+                false,
+            ),
+        ] {
+            let of = parse(&format!(
+                r#"{{"filePath":"/p/src/a.rs",{shape},"structuredPatch":[]}}"#
+            ));
+            let (ToolUseDetail::Edit(r) | ToolUseDetail::Write(r)) = of else {
+                panic!("{of:?}")
+            };
+            assert_eq!(r.new_file, is_new, "{shape}");
+        }
         let r = parse(
             r#"{"type":"text","file":{"filePath":"/p/src/a.rs","content":"…","numLines":120,"startLine":1,"totalLines":615}}"#,
         );

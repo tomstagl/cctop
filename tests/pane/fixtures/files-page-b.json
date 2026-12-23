@@ -58,7 +58,7 @@
     "unit": "Edits",
     "why": "No line counts: the session's folder is gone."
   },
-  "more": "3 more files, touched by a command",
+  "more": "3 more files touched",
   "read": {
     "note": "",
     "rest": "35 more files, read once or twice",
@@ -78,7 +78,7 @@
         "names": [
           "lorem_ipsum_.rs"
         ],
-        "note": "never changed",
+        "note": "",
         "share": 1.0,
         "value": 3
       }
