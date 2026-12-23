@@ -14,6 +14,7 @@
     scripts/pane_e2e.py pictures --preset iterm-default   # local iTerm2 with nothing set: cells, no picture on the wire
     scripts/pane_e2e.py theme                       # the charts' colours in a dark and a light theme, and after `/theme`
     scripts/pane_e2e.py coach                       # the Coach page at 62 (in 30 rows), 80 and 105 columns: its charts, its presses
+    scripts/pane_e2e.py files                       # the Files page at 62, 80 and 105 columns: git's own counts, its presses, a live change
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
     scripts/pane_e2e.py memory                      # `cctop serve` alone on fixture W (50+ subagents): RSS, peak, CPU; no Claude Code
@@ -530,6 +531,10 @@ class Pane:
                 return True
         return False
 
+    def box(self):
+        """What is in the prompt box: the rows below the last rule but one."""
+        return " ".join(" ".join(re.split(r"\n─{20,}[^\n]*", self.text())[-2].split()).split("❯")[-1].split())
+
     def shot(self, out):
         """Save the screen as text, ANSI, HTML and, with Chrome, as a picture."""
         out = Path(out)
@@ -630,6 +635,18 @@ def as_256(colour):
     rgb = [(int(colour[i:i + 2], 16) + 8) // 17 * 17 for i in (1, 3, 5)]
     near = lambda n: sum((a - int(xterm(n)[i:i + 2], 16)) ** 2 for a, i in zip(rgb, (1, 3, 5)))
     return xterm(min(range(16, 256), key=lambda n: (near(n), -n)))
+
+
+def text_256(colour):
+    """What Claude Code makes of a text's colour at 256: a grey on the grey
+    ramp, any other the nearest level of the cube a channel (the Rust twin is
+    `colour::text256`)."""
+    rgb = [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+    if len(set(rgb)) == 1:
+        v = rgb[0]
+        return xterm(16 if v < 8 else 231 if v > 248 else 232 + int((v - 8) / 247 * 24 + 0.5))
+    r, g, b = (int(v / 255 * 5 + 0.5) for v in rgb)
+    return xterm(16 + 36 * r + 6 * g + b)
 
 
 def palette_of(tree, side):
@@ -959,13 +976,14 @@ def check_theme(tree, binary, theme, tmux):
     glyphs = chart_glyphs(tree)
     env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({} if tmux else {"TERM_PROGRAM": "iTerm.app"})}
 
-    def side_shown(pane, side, least=5):
-        """What is wrong with the pane as one drawn for `side`."""
+    def side_shown(pane, side, least=5, shown=as_256):
+        """What is wrong with the pane as one drawn for `side`; `shown`: how
+        its glyphs are rounded to 256 colours, as a Raster's or as text."""
         got = ((pane.marker() or {}).get("charts") or {}).get("palette")
         if got != side:
             return [f"the marker's palette is {got}, expected {side}"], 0
         want = palette_of(tree, side)
-        want = {as_256(c) for c in want} if tmux else want
+        want = {shown(c) for c in want} if tmux else want
         seen = chart_colours(pane, glyphs)
         wrong = {c: "".join(sorted(chars)) for c, chars in seen.items() if c not in want}
         out = [f"colours that are not the {side} palette's: {wrong}"] if wrong else []
@@ -973,10 +991,10 @@ def check_theme(tree, binary, theme, tmux):
             out.append(f"only {len(seen)} colours seen: the check proves nothing")
         return out, len(seen)
 
-    def until(pane, side, seconds, least=5):
+    def until(pane, side, seconds, least=5, shown=as_256):
         end = time.time() + seconds
         while True:
-            wrong, n = side_shown(pane, side, least)
+            wrong, n = side_shown(pane, side, least, shown)
             if not wrong or time.time() > end:
                 return wrong, n
             time.sleep(0.5)
@@ -997,6 +1015,13 @@ def check_theme(tree, binary, theme, tmux):
             wrong, n = until(pane, side, 15, least=3)
             problems += [f"the coach: {x}" for x in wrong]
             said.append(f"{n} on the coach")
+            # The Files page's bars (#91), which are text: the grey ones and their track.
+            time.sleep(2)
+            pane.click("Files")
+            pane.wait(lambda _: "Read most often" in pane.body() and "Why?" not in pane.body(), 30)
+            wrong, n = until(pane, side, 15, least=2, shown=text_256)
+            problems += [f"the files: {x}" for x in wrong]
+            said.append(f"{n} on the files")
             time.sleep(2)
             pane.click("Overview")
             pane.wait(lambda _: "4: Cost" in pane.body(), 30)
@@ -1044,8 +1069,7 @@ def check_coach(tree, binary, body, cols, rows):
         env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1"}
         with Pane(tree, binary, cols, rows, session, env, body + 1) as pane:
             line = lambda what: next((x for x in pane.body().split("\n") if what in x), "")
-            # The prompt box: the rows below the last rule but one.
-            box = lambda: " ".join(" ".join(re.split(r"\n─{20,}[^\n]*", pane.text())[-2].split()).split("❯")[-1].split())
+            box = pane.box
 
             def press(label, what, test):
                 # Claude Code 2.1.332 drops a click that comes right after another.
@@ -1111,6 +1135,74 @@ def coach_cells(pane, binary, body):
         rows = [text[i:i + d["cols"]].strip() for i in range(0, len(text), d["cols"])]
         missing += [row for row in rows if row and not any(row in x for x in screen)]
     return [f"{len(missing)} rows of the charts are not what `cctop query coach` draws, first: {missing[0]!r}"] if missing else []
+
+
+# `files`: the pane's body columns, and the terminal's columns and rows that give them.
+FILES_LAYOUTS = [(62, 150, 40), (80, 185, 50), (105, 245, 50)]
+READ_LESS = "You already have src/state.rs in context: don't read it whole again. Read only the lines you need, with offset and limit."
+
+
+def check_files(tree, binary, body, cols, rows):
+    """The Files page (#91) on a session in a real repository
+    (scripts/files-session.py): what stands out, both tables and the untested
+    line are on screen with the counts git and `cctop query files-page` give;
+    the button puts its prompt in the box and sends nothing; a counted line
+    opens every file and `0: files` the page; a line written into a changed
+    file and a test run that passed reach the pane; git's index is as it was."""
+    problems, said = [], []
+    make = [sys.executable, str(Path(tree) / "scripts/files-session.py")]
+    with tempfile.TemporaryDirectory(prefix="cctop-e2e-files-") as folder:
+        subprocess.run(make + [folder], check=True)
+        project = Path(folder).resolve() / "project"
+        index = (project / ".git/index").read_bytes()
+        env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1"}
+        with Pane(tree, binary, cols, rows, Path(folder) / "session.jsonl", env, body + 1) as pane:
+            line = lambda what: next((x for x in pane.body().split("\n") if what in x), "")
+
+            def press(label, what, test):
+                # Claude Code 2.1.332 drops a click that comes right after another.
+                time.sleep(2)
+                if not pane.click(label) or not pane.wait(lambda _: test(), 15):
+                    problems.append(f"a click on {label!r} {what}; the pane shows\n{pane.body()}")
+
+            press("Files", "does not show the page", lambda: "src/state.rs was read 6 times" in pane.body())
+            got = (pane.marker() or {}).get("bodyColumns")
+            if got != body:
+                problems.append(f"the body is {got} columns wide, expected {body}: this proves nothing")
+            button = "Put the prompt in the box"
+            for what in ("One read alone took", "Next:", button, "Read most often", "≈22k in one read", "never changed", "8 more files, read once or twice", "Changed most", "3 edits are not tested yet"):
+                if not line(what):
+                    problems.append(f"{what!r} is not on screen in {rows} rows")
+            # Git's own counts, the query's and the pane's.
+            home = {**os.environ, "HOME": str(pane.dir / "home"), "CCTOP_HOME": str(pane.dir / "cctop")}
+            page = json.loads(subprocess.run([str(binary), "query", "files-page", "--session", str(pane.session)], capture_output=True, text=True, timeout=60, env=home).stdout)
+            queried = {row["names"][0]: row["note"] for row in page["changed"]["rows"]}
+            diff = subprocess.run(["git", "-C", str(project), "diff", "--numstat"], capture_output=True, text=True, check=True, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}).stdout
+            for added, removed, name in (x.split("\t") for x in diff.splitlines()):
+                note = f"+{added}  −{removed}"
+                if queried.get(name) != note or note not in pane.body():
+                    problems.append(f"{name}: git says {note!r}, `cctop query` {queried.get(name)!r}, the pane {line(note)!r}")
+            said.append(f"{len(diff.splitlines())} files as git counts them")
+            press(button, "does not fill the box", lambda: pane.box() == READ_LESS and "In your prompt box, not sent." in pane.body())
+            if [f for f in (pane.dir / "config").rglob("*.jsonl") if "You already have" in f.read_text()]:
+                problems.append("the press sent its text: it is in Claude Code's own transcript")
+            press("8 more files", "does not open every file", lambda: "0: files" in pane.body() and "Cargo.toml" in pane.body() and "R×6" in pane.body())
+            press("0: files", "does not go back", lambda: "Read most often" in pane.body())
+            with (project / "src/main.rs").open("a") as f:
+                f.write("one more\n")
+            with pane.session.open("a") as f:
+                f.write(subprocess.run(make + ["--passed-test"], check=True, capture_output=True, text=True).stdout)
+            started = time.time()
+            if not pane.wait(lambda _: "+10  −4" in pane.body() and "not tested yet" not in pane.body(), 60):
+                problems.append(f"a changed file and a passed test run do not reach the pane:\n{pane.body()}")
+            said.append(f"a change on screen after {time.time() - started:.0f} s")
+            if (project / ".git/index").read_bytes() != index:
+                problems.append("the repository's index was written")
+            if pane.broken():
+                problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
+            if pane.said():
+                problems.append(f"written to the transcript: {pane.said()[0][25:260]}")
+    return "; ".join(said), problems
 
 
 # `theme`: Claude Code's theme, and whether it knows it is inside tmux (then
@@ -1701,7 +1793,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -1766,14 +1858,15 @@ def main():
             failed |= bool(problems)
             print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
-    if a.what == "coach":
+    if a.what in ("coach", "files"):
+        check, sizes = (check_coach, COACH_LAYOUTS) if a.what == "coach" else (check_files, FILES_LAYOUTS)
         failed = False
-        for body, cols, rows in COACH_LAYOUTS:
-            name = f"coach, {body} columns in {rows} rows"
+        for body, cols, rows in sizes:
+            name = f"{a.what}, {body} columns in {rows} rows"
             if a.only not in name:
                 continue
             try:
-                said, problems = check_coach(a.tree, binary, body, cols, rows)
+                said, problems = check(a.tree, binary, body, cols, rows)
             except RuntimeError as e:
                 said, problems = "", [str(e)]
             failed |= bool(problems)

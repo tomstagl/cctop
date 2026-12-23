@@ -25,6 +25,7 @@ check-facts:
 check-pane: build
 	python3 scripts/pane_e2e.py check
 	python3 scripts/pane_e2e.py coach
+	python3 scripts/pane_e2e.py files
 
 # plugin/hooks/charts.wasm, the one build output under plugin/. Uses the
 # isolated toolchain (rustup with wasm32-unknown-unknown, no PATH changes)
