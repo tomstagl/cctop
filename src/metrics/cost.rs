@@ -216,8 +216,9 @@ impl FreshTurn {
 /// The last turn again, started at `fresh_ctx` tokens of context. `calls` are
 /// its own, in order; `last` is what it cost, its helpers included. Every
 /// call reads as much less from the cache as the context was longer when the
-/// turn began, and pays the price of its own new length; what it wrote, sent
-/// and answered, and its helpers, stay. `None` without a call or a price.
+/// turn began (never less than the fresh context: after a compaction in the
+/// turn a call was short already), and pays the price of its own new length;
+/// what it wrote, sent and answered, and its helpers, stay. `None` without a call or a price.
 pub fn fresh_turn(
     p: &Pricing,
     model: &str,
@@ -235,7 +236,10 @@ pub fn fresh_turn(
     let short: Vec<Usage> = calls
         .iter()
         .map(|u| Usage {
-            cache_read: u.cache_read.saturating_sub(less),
+            cache_read: u
+                .cache_read
+                .saturating_sub(less)
+                .max(u.cache_read.min(fresh_ctx)),
             ..*u
         })
         .collect();
@@ -1699,6 +1703,30 @@ mod tests {
         let f = fresh_turn(&p, "claude-opus-5", 1, &small, 0.03, 20_000).unwrap();
         assert!(!f.worth_showing() && f.saving() == 0.0);
         assert_eq!(fresh_turn(&p, "claude-opus-5", 1, &[], 0.0, 20_000), None);
+    }
+
+    /// A compaction in the turn: the calls after it were short already, and
+    /// a fresh start does not make them shorter than itself.
+    #[test]
+    fn a_turn_compacted_midway_saves_only_on_its_long_calls() {
+        let p = Pricing::bundled();
+        let of = |reads: &[u64]| -> Vec<Usage> {
+            let call = |r: &u64| Usage {
+                cache_read: *r,
+                output: 500,
+                ..Default::default()
+            };
+            reads.iter().map(call).collect()
+        };
+        let m = "claude-opus-5";
+        let calls = of(&[400_000, 50_000, 50_000, 50_000]);
+        let last = p.estimate_all(&calls, m).unwrap();
+        let f = fresh_turn(&p, m, 1, &calls, last, 20_000).unwrap();
+        let least = p.estimate_all(&of(&[20_000; 4]), m).unwrap();
+        assert!((f.fresh - least).abs() < 1e-9, "{} {least}", f.fresh);
+        // A call that read less than the fresh context reads what it read.
+        let f = fresh_turn(&p, m, 1, &of(&[400_000, 5_000]), 1.0, 20_000).unwrap();
+        assert!(f.saving() < p.estimate_all(&of(&[400_000]), m).unwrap());
     }
 
     #[test]
