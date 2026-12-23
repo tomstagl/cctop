@@ -489,6 +489,12 @@ class Pane:
                 pass  # read while the pane was writing it: the next look has it
         return next((m for m in reversed(markers) if m.get("open")), markers[-1] if markers else None)
 
+    def columns(self, expected):
+        """The body's width by the marker; waits for `expected`, a look can meet the marker half written."""
+        got = lambda: (self.marker() or {}).get("bodyColumns")
+        self.wait(lambda _: got() == expected, 15)
+        return got()
+
     def calls(self):
         log = self.dir / "calls.log"
         return log.read_text() if log.exists() else ""
@@ -1078,7 +1084,7 @@ def check_coach(tree, binary, body, cols, rows):
                     problems.append(f"a click on {label!r} {what}; the prompt box holds {box()!r}")
 
             press("Coach", "does not show the page", lambda: "Start fresh after this task" in pane.body())
-            got = (pane.marker() or {}).get("bodyColumns")
+            got = pane.columns(body)
             if got != body:
                 problems.append(f"the body is {got} columns wide, expected {body}: this proves nothing")
             # At this width once the engine or a query has answered for it.
@@ -1166,7 +1172,7 @@ def check_files(tree, binary, body, cols, rows):
                     problems.append(f"a click on {label!r} {what}; the pane shows\n{pane.body()}")
 
             press("Files", "does not show the page", lambda: "src/state.rs was read 6 times" in pane.body())
-            got = (pane.marker() or {}).get("bodyColumns")
+            got = pane.columns(body)
             if got != body:
                 problems.append(f"the body is {got} columns wide, expected {body}: this proves nothing")
             button = "Put the prompt in the box"
