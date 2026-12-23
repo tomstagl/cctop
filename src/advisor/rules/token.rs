@@ -8,7 +8,7 @@ use super::{
     about_usd, calls_per_turn, count, human_turns_since, model_short, money, percent, phrase,
     recent_turns, spoken, usd_label, PriceKind,
 };
-use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, HANDOFF};
+use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, HANDOFF, PLAIN};
 use crate::harness_facts::context_suggestions as ctx_rules;
 use crate::metrics::context::Mode;
 use crate::phase::ToolClass;
@@ -57,9 +57,16 @@ impl Rule for CacheMiss {
         &[
             Words {
                 variant: "",
+                tip: "Avoid the next cache rebuild",
+                why: [
+                    "In turn {turn} {cause}.",
+                    "*{tokens}* tokens were written again{usd}.",
+                    "{habit}",
+                ],
                 body: "At turn {turn} {cause}, so {tokens} cached tokens were written again at the cache-write price{usd}. {habit}",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -287,9 +294,16 @@ impl Rule for CacheExpiry {
         &[
             Words {
                 variant: "",
+                tip: "Reply before the cache expires",
+                why: [
+                    "You were away for {gap} before turn {turn}, longer than the cache's {ttl} lifetime.",
+                    "*{tokens}* tokens were written again{usd}.",
+                    "A reply in time only re-reads them.",
+                ],
                 body: "You were away for {gap} before turn {turn}, longer than the cache's {ttl} lifetime, so {tokens} tokens were written again{usd}. Answering within that time, or batching questions into one message, keeps the cache warm; when the task is done, a hand-off note and /clear is cheaper.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -366,9 +380,16 @@ impl Rule for RunawayResult {
         &[
             Words {
                 variant: "",
+                tip: "Keep tool output small",
+                why: [
+                    "{tool} results fill *{tokens}* tokens, {share} of the window.",
+                    "Every later call re-reads them.",
+                    "Narrow commands keep the rest of the session cheaper.",
+                ],
                 body: "{tool} results take up {tokens} tokens since the last /clear or compaction, {share} of the window. They stay in context and every later call re-reads them. Narrow the command (head, grep, Glob), or let a subagent read it and return a summary.",
                 fix_prompt: Some("Keep tool output small from here on: pipe long commands through head or grep, use Glob and ranged reads, and hand big explorations to a subagent that returns a summary."),
                 foot: "goes away at the next /clear or compaction",
+                ..PLAIN
             },
         ]
     }
@@ -487,15 +508,29 @@ impl Rule for Rereads {
         &[
             Words {
                 variant: "churn",
+                tip: "Stop re-reading after each edit",
+                why: [
+                    "{file} was edited and read again *{n} times*.",
+                    "Each read adds about {tokens} tokens.",
+                    "The edit's own result already shows the new text.",
+                ],
                 body: "{file} went through edit, re-read, edit {n} times. The Edit result already shows the new text, so each re-read puts about {tokens} tokens into the context again.",
                 fix_prompt: Some("After an Edit, trust the tool result — don't re-read the file before the next edit."),
                 foot: "goes away after three turns",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Stop reading the same file again",
+                why: [
+                    "{file} was read *{n} times* with no edit in between.",
+                    "Each read adds about {tokens} tokens.",
+                    "Reading only the lines needed costs a fraction.",
+                ],
                 body: "{file} was read {n} times with no edit in between, and each read puts about {tokens} tokens into the context again. A ranged read (offset and limit) costs a fraction; better, Claude keeps the lines it needs in its own notes.",
                 fix_prompt: Some("You already have {file} in context: don't read it whole again. Read only the lines you need, with offset and limit."),
                 foot: "goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -600,9 +635,16 @@ impl Rule for ExploreRun {
         &[
             Words {
                 variant: "",
+                tip: "Let a helper agent search",
+                why: [
+                    "Claude made *{n}* read-only calls in a row in this chat.",
+                    "They added {tokens} tokens that every later call re-reads.",
+                    "An Explore agent searches in its own context and returns a summary.",
+                ],
                 body: "Claude made {n} read-only calls in a row in the main thread, adding {tokens} tokens to the context. Those files ride along on every later request. An Explore subagent does the same search in its own context and hands back a short summary.",
                 fix_prompt: Some("Use an Explore subagent for the rest of this search and give me a short summary."),
                 foot: "goes away when the search ends or an agent starts",
+                ..PLAIN
             },
         ]
     }
@@ -664,15 +706,29 @@ impl Rule for IdleMcp {
         &[
             Words {
                 variant: "",
+                tip: "Turn off an idle MCP server",
+                why: [
+                    "{server} has been idle for {idle}.",
+                    "Its {count} add about *{tokens}* tokens to every request.",
+                    "Without it every call is smaller.",
+                ],
                 body: "{server} has been idle for {idle}, yet its {count}, about {tokens} tokens, ride along in every request{loads}. Turn it off for this project with /mcp (or list it under disabledMcpjsonServers in your settings), or rely on deferred tool loading.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
             Words {
                 variant: "plugin",
+                tip: "Turn off an unused plugin",
+                why: [
+                    "{plugin} was not used in {startups} startups.",
+                    "It adds about *{tokens}* tokens to every request.",
+                    "Without it every call is smaller.",
+                ],
                 body: "The plugin {plugin} adds about {tokens} always-on tokens to every request and has not been used for {startups} startups. Disable it for this project with /plugin.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -814,15 +870,29 @@ impl Rule for ThinkingShare {
         &[
             Words {
                 variant: "fable",
+                tip: "Use less thinking for routine edits",
+                why: [
+                    "*{share}* of the output of the last five turns was thinking, mostly on edits.",
+                    "Thinking is billed as output.",
+                    "/effort medium is enough here; raise it again for design.",
+                ],
                 body: "{share} of Claude's output over the last five turns was thinking, at effort {effort}, on turns that were mostly edits. Thinking is billed as output and routine edits rarely need it. Use /effort medium for this stretch and raise it again for design or debugging.",
                 fix_prompt: None,
                 foot: "goes away when the effort level drops",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Use less thinking for routine edits",
+                why: [
+                    "*{share}* of the output of the last five turns was thinking, mostly on edits.",
+                    "Thinking is billed as output.",
+                    "Set /effort medium at the next /clear: now it would rebuild the cache.",
+                ],
                 body: "{share} of Claude's output over the last five turns was thinking, at effort {effort}, on turns that were mostly edits. Thinking is billed as output and routine edits rarely need it. On this model the effort level is part of the system prompt, so a change mid-session rebuilds the cache: switch to /effort medium at the next /clear.",
                 fix_prompt: None,
                 foot: "goes away when the effort level drops",
+                ..PLAIN
             },
         ]
     }
@@ -963,15 +1033,29 @@ impl Rule for FreshInputSpike {
         &[
             Words {
                 variant: "paste",
+                tip: "Give Claude the path, not the paste",
+                why: [
+                    "Turn {turn} carried a paste of {lines}.",
+                    "That is about *{tokens}* tokens{usd}, and every call re-reads them.",
+                    "With a path Claude reads only the part it needs.",
+                ],
                 body: "Turn {turn} carried a paste of about {tokens} tokens ({lines}){usd}. It was written to the cache on that turn's first call and every later call re-reads it. For a file, give Claude the path and let it read the part it needs; for a log, paste the last 100 lines.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Send less new text at once",
+                why: [
+                    "Turn {turn} sent about *{tokens}* tokens of new input{usd}.",
+                    "They stay in context, and every call re-reads them.",
+                    "With a path Claude reads only the part it needs.",
+                ],
                 body: "Turn {turn} sent about {tokens} tokens of uncached input on its first call{usd}, and they stay in context for the rest of the session. For a file, give Claude the path and let it read the part it needs; for a log, paste the last 100 lines.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -1056,9 +1140,16 @@ impl Rule for ChattyTurns {
         &[
             Words {
                 variant: "",
+                tip: "Put several requests in one message",
+                why: [
+                    "You sent *{n}* prompts in the last hour, half of them {median} characters or less.",
+                    "Every turn re-reads {ctx} tokens{usd}.",
+                    "One longer message pays that once.",
+                ],
                 body: "You sent {n} prompts in the last hour, with a median of {median} characters. Every turn re-reads the whole {ctx}-token context{usd}, so many small prompts multiply that cost. One message with several instructions pays it once, and usually gets a more coherent answer.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -1129,9 +1220,16 @@ impl Rule for SubagentModel {
         &[
             Words {
                 variant: "",
+                tip: "Use Sonnet for search agents",
+                why: [
+                    "The {agent} agent made {searches} searches and no edits on Opus.",
+                    "That cost about *{opus}*; on Sonnet it is about {sonnet}.",
+                    "The main thread can stay on Opus.",
+                ],
                 body: "The {agent} agent made {searches} searches and no edits on Opus, about {opus}. The same work on Sonnet would have cost about {sonnet}. Search and summary agents rarely need the most capable model; keep Opus for the main thread.",
                 fix_prompt: Some("Run search and summary subagents on sonnet (model: \"sonnet\"), keep opus for the main thread."),
                 foot: "a tip · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -1222,9 +1320,16 @@ impl Rule for AgentsWaste {
         &[
             Words {
                 variant: "",
+                tip: "Look at why agents failed",
+                why: [
+                    "Agents cost about {total} this session.",
+                    "About *{waste}* of it, {share}, brought nothing back.",
+                    "A narrower task, or a prompt that asks for a result, usually fixes it.",
+                ],
                 body: "Agents cost about {total} this session and about {waste} of it ({share}) went to agents whose work did not come back; most of it, about {top_usd}, to {top}. Before launching more of the same kind, open the agents view (6, then Enter) to see why: a prompt that asks for a result, or a narrower task, usually fixes it.",
                 fix_prompt: None,
                 foot: "goes away when you open the agents view or the waste drops under 10 %",
+                ..PLAIN
             },
         ]
     }
@@ -1335,9 +1440,16 @@ impl Rule for BigPrefix {
         &[
             Words {
                 variant: "",
+                tip: "Trim what every request carries",
+                why: [
+                    "Every request starts with the same *{prefix}* tokens.",
+                    "{each}",
+                    "A shorter CLAUDE.md and fewer tools make every call smaller.",
+                ],
                 body: "Every request starts with the same {prefix} tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about {per_turn} a turn at {calls} per turn.{biggest} /context shows what fills it, and i on cctop's Context panel breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
                 fix_prompt: None,
                 foot: "goes away when you open the breakdown (i or m on Context)",
+                ..PLAIN
             },
         ]
     }
@@ -1392,6 +1504,13 @@ impl Rule for BigPrefix {
         a.hole(
             "per_turn",
             per_turn_usd.map(money).unwrap_or_else(|| "?".into()),
+        );
+        a.hole(
+            "each",
+            match per_turn_usd {
+                Some(usd) => format!("That costs about {} per turn.", money(usd)),
+                None => "Every call re-reads them.".to_string(),
+            },
         );
         a.hole("calls", count(cpt.round() as usize, "call", "calls"));
         a.hole(
@@ -2641,9 +2760,16 @@ impl Rule for CacheCountdown {
         &[
             Words {
                 variant: "",
+                tip: "Reply before the cache expires",
+                why: [
+                    "The cache of your {tokens}-token context expires in *{left}*.",
+                    "After that your next message writes it all again.",
+                    "A reply before then only re-reads it.",
+                ],
                 body: "The cache holding your {tokens}-token context expires in {left}. A reply before then is a cache read{warm}; after that, the next message writes it all again{cold}. If the task is done, a hand-off note and /clear is cheaper than keeping it warm.",
                 fix_prompt: None,
                 foot: "goes away with the next API call",
+                ..PLAIN
             },
         ]
     }
@@ -2754,9 +2880,16 @@ impl Rule for SwitchWindow {
         &[
             Words {
                 variant: "",
+                tip: "Switch back to the old model",
+                why: [
+                    "{what} while the cache was warm.",
+                    "The next request writes all *{tokens}* tokens again{usd}.",
+                    "Switching back in time saves that.",
+                ],
                 body: "{what} while the cache was warm. The new model can't read the old one's cache, so the next request writes all {tokens} tokens again{usd}. Switch back with /model before the cache expires{left}, or switch right after a /clear when the context is small.",
                 fix_prompt: None,
                 foot: "goes away after a switch back or a /clear",
+                ..PLAIN
             },
         ]
     }
@@ -2907,9 +3040,16 @@ impl Rule for ColdSwitch {
         &[
             Words {
                 variant: "",
+                tip: "Switch models now if you want to",
+                why: [
+                    "The cache is cold.",
+                    "The next request writes all *{ctx}* tokens again whatever you do.",
+                    "A /model or /effort change adds nothing to that.",
+                ],
                 body: "The cache is cold, so the next request writes the whole {ctx}-token context again whatever you do: a /model or /effort change costs nothing extra right now. This project switches often ({n} times); pick the model for the next stretch and hold it until the next /clear.",
                 fix_prompt: None,
                 foot: "goes away with the next API call",
+                ..PLAIN
             },
         ]
     }
@@ -2961,9 +3101,17 @@ impl Rule for ContextCost {
         &[
             Words {
                 variant: "",
+                tip: "Start fresh after this task",
+                why: [
+                    "Claude re-reads *{ctx} tokens* on every call.",
+                    "{price}",
+                    "{gain}",
+                ],
+                then: "Then /clear, then start with the note.",
                 body: "At {ctx} tokens every call re-reads the whole context: about {per_call} a call and {per_turn} a turn at this session's {calls} per turn, against {at_100k} a turn at 100k. The next 30 calls cost about {next30}. {when}: /compact with a focus, or a hand-off note and /clear, brings it back down.",
                 fix_prompt: Some(HANDOFF),
                 foot: "goes away after a /compact or /clear",
+                ..PLAIN
             },
         ]
     }
@@ -3026,11 +3174,52 @@ impl Rule for ContextCost {
             "when",
             phrase("A23", "when", if clean { "clean" } else { "not_clean" }),
         );
+        let (price, gain) = fresh_sentences(state);
+        a.hole("price", price);
+        a.hole("gain", gain);
         Some(a)
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
         boundaries_and_compacts(state) > fired.mark
     }
+}
+
+/// The size a session starts at after `/clear`, where cctop knows it: a
+/// resumed session's first call already carried the old chat.
+fn known_fresh(state: &State) -> Option<String> {
+    let fresh = state.fresh_context();
+    (fresh * 2 <= state.context().size).then(|| fmt::tokens(fresh))
+}
+
+/// What a fresh start is worth, in two sentences with bold parts: what the
+/// last turn cost beside the first one, and what one like it would save (the
+/// session's one estimate, `State::fresh_turn`); without a price the first is
+/// empty and the second names tokens.
+pub(crate) fn fresh_sentences(state: &State) -> (String, String) {
+    use crate::verdict::money;
+    let tokens = || match known_fresh(state) {
+        Some(fresh) => format!("A fresh start begins at *about {fresh} tokens*."),
+        None => "A fresh start re-reads *far less*.".to_string(),
+    };
+    let Some(f) = state.fresh_turn() else {
+        return (String::new(), tokens());
+    };
+    let first = crate::verdict::turn_costs(state).first().copied();
+    let price = match first {
+        Some((turn, usd)) if turn != f.turn && usd <= f.last => format!(
+            "Your last turn cost *{}*, the first one {}.",
+            money(f.last),
+            money(usd)
+        ),
+        _ => format!("Your last turn cost *{}*.", money(f.last)),
+    };
+    let gain = if f.worth_showing() {
+        let usd = money(f.saving());
+        format!("A fresh start would save *about {usd} per turn*.")
+    } else {
+        tokens()
+    };
+    (price, gain)
 }
 
 fn boundaries_and_compacts(state: &State) -> u64 {
@@ -3076,9 +3265,16 @@ impl Rule for LoopArmed {
         &[
             Words {
                 variant: "",
+                tip: "Make the loop cheaper",
+                why: [
+                    "The loop wakes this session every {interval}.",
+                    "Each time it re-reads {ctx} tokens, about *{per_hour} tokens* an hour.",
+                    "A /clear first, or a longer interval, cuts that.",
+                ],
                 body: "A /loop or /goal wakes this session on a timer, and every wake-up re-reads the whole {ctx}-token context even when nothing changed: about {per_hour} tokens an hour at one wake-up every {interval}. /clear before arming the loop, widen the interval, or narrow it to the check it needs.",
                 fix_prompt: None,
                 foot: "goes away after a /clear",
+                ..PLAIN
             },
         ]
     }
@@ -3167,15 +3363,29 @@ impl Rule for ColdResume {
         &[
             Words {
                 variant: "",
+                tip: "Start fresh if the task is done",
+                why: [
+                    "No call for {idle}, so the cache is gone.",
+                    "Your next message writes all *{tokens}* tokens again{usd}.",
+                    "{after}",
+                ],
                 body: "No call for {idle}, longer than the cache's {ttl} lifetime: the cache is gone and your next message writes all {tokens} tokens again{usd}. If the task is done, a hand-off note and /clear start the next one at a fraction of the size; if not, /compact halves what comes back.",
                 fix_prompt: None,
                 foot: "goes away with the next API call or a /clear",
+                ..PLAIN
             },
             Words {
                 variant: "resume",
+                tip: "Start fresh if the task is done",
+                why: [
+                    "Claude Code says the cache has likely expired.",
+                    "Your next message writes all *{tokens}* tokens again{usd}.",
+                    "{after}",
+                ],
                 body: "Claude Code's resume says the cache has likely expired, so your next message writes all {tokens} tokens again{usd}. If the task is done, a hand-off note and /clear start the next one at a fraction of the size; if not, /compact halves what comes back.",
                 fix_prompt: None,
                 foot: "goes away with the next API call or a /clear",
+                ..PLAIN
             },
         ]
     }
@@ -3269,6 +3479,13 @@ impl Rule for ColdResume {
                 .or_else(|| super::usd(state, rewrite, super::PriceKind::CacheWrite))
                 .map(|u| format!(", about {}", money(u)))
                 .unwrap_or_default(),
+        );
+        a.hole(
+            "after",
+            match known_fresh(state) {
+                Some(fresh) => format!("After /clear it is about {fresh}."),
+                None => "After /clear it is far less.".to_string(),
+            },
         );
         Some(a)
     }

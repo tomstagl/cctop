@@ -592,4 +592,217 @@ mod tests {
             }
         }
     }
+
+    /// The text of runs, without their weight.
+    fn said(runs: &[crate::advisor::Run]) -> String {
+        runs.iter().map(|r| r.text.as_str()).collect()
+    }
+
+    #[test]
+    fn every_tip_says_what_to_do_in_three_sentences() {
+        for rule in all() {
+            for w in rule.words() {
+                let at = format!("{} {:?}", rule.id(), w.variant);
+                let n = w.tip.chars().count();
+                assert!((1..=40).contains(&n), "{at}: {n} cells: {}", w.tip);
+                assert!(!w.tip.contains(['·', '{', '.']), "{at}: {}", w.tip);
+                assert!(!w.tip.contains("ctx"), "{at}: {}", w.tip);
+                for s in w.why {
+                    // A hole at the end holds a finished sentence.
+                    assert!(s.ends_with(['.', '}']), "{at}: {s:?}");
+                    assert_eq!(s.matches('*').count() % 2, 0, "{at}: {s}");
+                    assert!(!has_rule_id(s), "{at}: {s}");
+                }
+                for step in [w.before, w.then] {
+                    assert!(
+                        step.is_empty() || step.ends_with([':', '.']),
+                        "{at}: {step}"
+                    );
+                }
+            }
+        }
+        let mut fired = std::collections::BTreeSet::new();
+        for (name, s) in witnesses() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                let why = said(&a.why);
+                let at = format!("{} on {name}", a.rule);
+                assert!(!a.tip.is_empty() && why.ends_with('.'), "{at}: {why}");
+                assert!(!why.contains(['{', '}']), "{at}: {why}");
+                assert!(!why.contains("  "), "{at}: {why}");
+                fired.insert((a.rule, a.variant));
+            }
+        }
+        assert!(fired.len() >= 38, "{fired:?}");
+    }
+
+    /// The widest a hole gets: names cut at 40 cells, a million tokens, more
+    /// than $100.
+    fn widest(rule: &str, hole: &str) -> String {
+        let longest = |slot: &str| {
+            let of = PHRASES.iter().filter(|p| p.rule == rule && p.slot == slot);
+            let text = of
+                .map(|p| p.text)
+                .max_by_key(|t| t.chars().count())
+                .unwrap();
+            text.replace("{server}", &"m".repeat(24))
+        };
+        let name = "n".repeat(40);
+        let labels = || {
+            let mut l: Vec<&str> = outcome::ERROR_WORDS.iter().map(|w| w.label).collect();
+            l.sort_by_key(|l| std::cmp::Reverse(l.chars().count()));
+            format!("{} and {}", l[0], l[1])
+        };
+        match (rule, hole) {
+            ("A01", "cause" | "habit") | ("A41", "what" | "hint") | ("A42", "why") => longest(hole),
+            ("A10", "what") => format!("The command `{}`", "c".repeat(24)),
+            ("A21", "what") => "You switched from fable-5-2 to sonnet-5-5".into(),
+            ("A43", "what") => "git push --force-with-lease".into(),
+            ("A30", "after") => "After /clear it is about 1.24M.".into(),
+            ("A17", "each") => "That costs about $125.00 per turn.".into(),
+            ("A27", "interval") => "59 minutes".into(),
+            (_, "tool" | "file" | "server" | "plugin" | "agent" | "hook") => name,
+            (_, "shape") => format!("cargo {}", "s".repeat(24)),
+            (_, "rule") => format!("Bash(cargo {}:*)", "s".repeat(24)),
+            (_, "usd") => ", about $125.00".into(),
+            (_, "per_call") => ", about $12.50 a call".into(),
+            (_, "price") => "Your last turn cost *$125.00*, the first one $12.46.".into(),
+            (_, "gain") => "A fresh start would save *about $118.80 per turn*.".into(),
+            (_, "gap" | "idle" | "wait" | "duration" | "left" | "early" | "since" | "ago") => {
+                "23 hours 59 minutes".into()
+            }
+            (_, "opus" | "sonnet" | "waste") | ("A48", "total") => "$125.00".into(),
+            (_, "total" | "per_turn") => "12m 30s".into(),
+            (_, "ttl") => "5-minute".into(),
+            (_, "count") => "128 tool schemas".into(),
+            (_, "files") => "128 source files".into(),
+            (_, "lines") => "12000 lines".into(),
+            (_, "edits") => "128 edits".into(),
+            (_, "share" | "used") => "100 %".into(),
+            (_, "sha") => "abcdef0".into(),
+            (_, "when") => " this turn".into(),
+            (_, "causes_short") => labels(),
+            (_, "limit") => "the weekly Sonnet limit".into(),
+            (_, "resets") => "; it resets at 14:00 (in 23 hours 59 minutes)".into(),
+            (_, "error") => "status 529, overloaded_error".into(),
+            (_, "turn" | "pr" | "chars" | "median" | "searches" | "added" | "removed") => {
+                "12345".into()
+            }
+            (_, "n" | "startups") => "128".into(),
+            _ => "1.24M".into(),
+        }
+    }
+
+    /// Tip, reason and button fit 27 rows at 62 columns (`ui::coach_page`):
+    /// at most five rows of sentences, four above a prompt.
+    #[test]
+    fn the_reason_fits_its_rows() {
+        let rows = |text: &str, w: usize| crate::verdict::words(text, w).len();
+        for rule in all() {
+            for w in rule.words() {
+                let template = w.why.join(" ");
+                let holes: Vec<(&'static str, String)> = template
+                    .split('{')
+                    .skip(1)
+                    .map(|s| s.split('}').next().unwrap())
+                    .map(|h| (&*h.to_string().leak(), widest(rule.id(), h)))
+                    .collect();
+                let why = said(&crate::advisor::sentences(&w.why, &holes));
+                let at = format!("{} {:?}: {why}", rule.id(), w.variant);
+                let most = if w.fix_prompt.is_some() { 4 } else { 5 };
+                assert!(rows(&why, 60) <= most, "{} rows, {at}", rows(&why, 60));
+                assert!(rows(&why, 48) <= 6, "{} rows, {at}", rows(&why, 48));
+            }
+        }
+        for (name, s) in witnesses() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                let why = said(&a.why);
+                let fills = a.actions.iter().any(|x| {
+                    use crate::advisor::ActionKind::*;
+                    matches!(x.kind, Prompt | Slash)
+                });
+                let most = if fills { 4 } else { 5 };
+                assert!(rows(&why, 60) <= most, "{} on {name}: {why}", a.rule);
+            }
+        }
+    }
+
+    #[test]
+    fn only_start_fresh_tips_are_fresh() {
+        for rule in all() {
+            let a = crate::advisor::Advice::new(rule.id(), rule.family(), rule.urgency());
+            let want = ["A23", "A30", "A42"].contains(&rule.id());
+            assert_eq!(a.fresh, want, "{}", rule.id());
+        }
+    }
+
+    #[test]
+    fn the_dollars_are_the_estimates() {
+        use crate::verdict::money;
+        let s = crate::overview_page::tests_support::turns(14);
+        let f = s.fresh_turn().unwrap();
+        let (price, gain) = token::fresh_sentences(&s);
+        let saves = format!(
+            "A fresh start would save *about {} per turn*.",
+            money(f.saving())
+        );
+        assert_eq!(gain, saves);
+        let first = crate::verdict::turn_costs(&s)[0].1;
+        let costs = format!(
+            "Your last turn cost *{}*, the first one {}.",
+            money(f.last),
+            money(first)
+        );
+        assert_eq!(price, costs);
+        // Without a price: tokens, and no dollar.
+        let mut s = clean_stop(420_000);
+        for t in &mut s.agg.turns {
+            t.models = vec!["no-such-model".into()];
+        }
+        assert!(s.fresh_turn().is_none());
+        let (price, gain) = token::fresh_sentences(&s);
+        assert_eq!(price, "");
+        // Its first call carried the whole chat: what a start takes is unknown.
+        assert_eq!(gain, "A fresh start re-reads *far less*.");
+        assert!(!gain.contains('$'));
+    }
+
+    #[test]
+    fn a_dearer_first_turn_is_not_named() {
+        use crate::overview_page::tests_support::session;
+        // The first turn of a long context, then a small one.
+        let mut s = session(&[900_000, 40_000]);
+        s.agg.turns[0].models = vec!["claude-opus-5".into()];
+        let costs = crate::verdict::turn_costs(&s);
+        assert!(costs[0].1 > costs[1].1, "{costs:?}");
+        let (price, gain) = token::fresh_sentences(&s);
+        assert!(price.starts_with("Your last turn cost *$"), "{price}");
+        assert!(!price.contains("first"), "{price}");
+        // Nothing to save on a small context.
+        assert_eq!(gain, "A fresh start begins at *about 20k tokens*.");
+        let mut s = session(&[30_000, 412_000]);
+        for t in &mut s.agg.turns {
+            t.models = vec!["no-such-model".into()];
+        }
+        let gain = token::fresh_sentences(&s).1;
+        assert_eq!(gain, "A fresh start begins at *about 20k tokens*.");
+    }
+
+    /// A `*` of an allow rule is a character, not a weight.
+    #[test]
+    fn a_rule_keeps_its_star() {
+        let runs = crate::advisor::sentences(
+            &["Blocked *{n} times*.", "", "Rule {rule}."],
+            &[("n", "3".into()), ("rule", "Bash(gh pr:*)".into())],
+        );
+        let run = |text: &str, bold| crate::advisor::Run {
+            text: text.into(),
+            bold,
+        };
+        let want = [
+            run("Blocked ", false),
+            run("3 times", true),
+            run(". Rule Bash(gh pr:*).", false),
+        ];
+        assert_eq!(runs, want);
+    }
 }

@@ -9,7 +9,7 @@
 //! in prompt text.
 
 use super::{count, phrase, PriceKind};
-use crate::advisor::{ActionKind, Advice, Rule, Saving, Ttl, Urgency, Words, HANDOFF};
+use crate::advisor::{ActionKind, Advice, Rule, Saving, Ttl, Urgency, Words, HANDOFF, PLAIN};
 use crate::phase::{BashClass, ToolClass};
 use crate::tools::Call;
 use crate::transcript::DenialKind;
@@ -62,8 +62,11 @@ const BARE_RUNNERS: &[&str] = &[
     "ruby", "perl", "php", "poetry", "pipenv", "env", "time", "nice", "sudo", "xargs", "exec",
 ];
 
+/// How many of a failure's causes the Coach page names.
+const CAUSES_SHORT: usize = 2;
+
 /// What a fix prompt calls a test command whose shape would not run it.
-const THE_TESTS: &str = "the tests";
+pub(crate) const THE_TESTS: &str = "the tests";
 
 /// The test command this session runs: the last confirmed check, else the
 /// last test-class Bash; its shape (`cargo test`, `make check`), never its
@@ -71,7 +74,7 @@ const THE_TESTS: &str = "the tests";
 /// runner like `npx` or `npm run`, or a script reached by a path, cut to its
 /// basename)
 /// is "the tests": the fix prompts go to Claude, who ran the command.
-fn known_test(state: &State) -> Option<String> {
+pub(crate) fn known_test(state: &State) -> Option<String> {
     let tests = || {
         state
             .tools
@@ -363,9 +366,16 @@ impl Rule for VerifyGap {
         &[
             Words {
                 variant: "",
+                tip: "Run the tests now",
+                why: [
+                    "Claude edited {files} {ago} ago.",
+                    "That is *{edits}* that no test has checked.",
+                    "A failure found now is cheap to fix: the files are still in context.",
+                ],
                 body: "Claude edited {files} {ago} ago ({edits} over {calls} calls) and nothing has run a test or a build since. The later a failure shows up, the more of the work has to be redone; a test run now is cheap and the files are still in context.",
                 fix_prompt: Some("Run {test} and fix any failures before continuing."),
                 foot: "goes away after a test run or a read of an edited file",
+                ..PLAIN
             },
         ]
     }
@@ -470,15 +480,29 @@ impl Rule for CommitUnchecked {
         &[
             Words {
                 variant: "",
+                tip: "Test the commit before you push",
+                why: [
+                    "Commit {sha} has *{edits}* that no test checked.",
+                    "If it breaks, the fix is a second commit or a force-push.",
+                    "Tested now, you can still amend it.",
+                ],
                 body: "Commit {sha} went in with {edits} that no test checked. The next push runs CI on it, and a fix then arrives as a second commit or a force-push; running the tests now and amending is cheaper.",
                 fix_prompt: Some("Run {test}; if anything fails, fix it and amend the commit before pushing."),
                 foot: "goes away at the next commit",
+                ..PLAIN
             },
             Words {
                 variant: "failed",
+                tip: "Test the commit before you push",
+                why: [
+                    "Commit {sha} went in right after a *failing test*.",
+                    "If it breaks, the fix is a second commit or a force-push.",
+                    "Tested now, you can still amend it.",
+                ],
                 body: "Commit {sha} went in right after a failing test, with {edits} unchecked. The next push runs CI on it, and a fix then arrives as a second commit or a force-push; running the tests now and amending is cheaper.",
                 fix_prompt: Some("Run {test}; if anything fails, fix it and amend the commit before pushing."),
                 foot: "goes away at the next commit",
+                ..PLAIN
             },
         ]
     }
@@ -573,9 +597,16 @@ impl Rule for PlanFirst {
         &[
             Words {
                 variant: "",
+                tip: "Ask for a plan first",
+                why: [
+                    "Your last prompt is long ({chars} characters) and plan mode is off.",
+                    "Claude acts on its first reading of it.",
+                    "A plan costs one short turn, and you can correct it.",
+                ],
                 body: "Your last prompt is feature-sized ({chars} characters, {files}) and plan mode is off, so Claude acts on its first reading of it. Plan mode (Shift+Tab) or a 'plan first' line costs one short turn and gives you a checklist to correct before any file changes.",
                 fix_prompt: Some("Plan first: list the steps and the files you will touch, then wait for my go."),
                 foot: "goes away when Claude asks, plans or edits",
+                ..PLAIN
             },
         ]
     }
@@ -650,9 +681,17 @@ impl Rule for CorrectionStreak {
         &[
             Words {
                 variant: "",
+                tip: "Rewind and say it again",
+                why: [
+                    "You corrected Claude *{n} times* in a row.",
+                    "Each correction patches a wrong picture of the task.",
+                    "Back at turn {turn}, Claude can restate the task first.",
+                ],
+                before: "Press Esc twice to rewind first, then:",
                 body: "You corrected Claude {n} times in a row ({kinds}) on the same work: its picture of the task has drifted and each steer patches it. Rewind with Esc Esc (or /rewind) to turn {turn}, which restores the conversation and the files, then send the prompt below so Claude states the task back before changing anything.{bash}",
                 fix_prompt: Some("Before you change anything, tell me in two lines what you think I want, and wait for my answer."),
                 foot: "goes away after a /rewind",
+                ..PLAIN
             },
         ]
     }
@@ -783,9 +822,17 @@ impl Rule for FailureCascade {
         &[
             Words {
                 variant: "",
+                tip: "Stop the retries",
+                why: [
+                    "Claude keeps repeating calls that fail: {causes_short}.",
+                    "Each retry re-sends *{ctx}* tokens{per_call}.",
+                    "The missing fact ends it.",
+                ],
+                before: "Press Esc first, then:",
                 body: "Claude keeps repeating calls that fail the same way: {causes}. Each retry re-sends the whole {ctx}-token context{per_call}, and the next one fails too until something changes.",
                 fix_prompt: Some("Stop retrying. {facts} {fixes}."),
                 foot: "goes away when the failing command succeeds",
+                ..PLAIN
             },
         ]
     }
@@ -882,6 +929,10 @@ impl Rule for FailureCascade {
             .map(|v| format!(", about {} a call", super::money(v)))
             .unwrap_or_default();
         a.hole("causes", and_list(&labels));
+        a.hole(
+            "causes_short",
+            and_list(&labels[..labels.len().min(CAUSES_SHORT)]),
+        );
         a.hole("ctx", fmt::tokens(ctx));
         a.hole("per_call", per_call);
         a.hole("facts", format!("{}.", sentence(&and_list(&labels))));
@@ -917,9 +968,16 @@ impl Rule for ReviewBeforeMerge {
         &[
             Words {
                 variant: "",
+                tip: "Get a review before you merge",
+                why: [
+                    "PR #{pr} changes {files} (+{added}/−{removed}) and has *no review*.",
+                    "The session that wrote it misses its own assumptions.",
+                    "/code-review looks at it with fresh eyes.",
+                ],
                 body: "PR #{pr} is open with +{added}/−{removed} lines in {files} and no review this session. /code-review checks the change in a fresh context that hasn't seen the reasoning behind it, so it catches what the writing session assumed. Run it before gh pr merge.",
                 fix_prompt: None,
                 foot: "goes away after a review or the merge",
+                ..PLAIN
             },
         ]
     }
@@ -1031,9 +1089,16 @@ impl Rule for WaitingOnYou {
     fn words(&self) -> &'static [Words] {
         &[Words {
             variant: "",
+            tip: "Answer Claude",
+            why: [
+                "{what} *{since}* ago.",
+                "Nothing moves until you answer.",
+                "{hint}",
+            ],
             body: "{what} {since} ago, and nothing moves until you answer.{cache} {hint}",
             fix_prompt: None,
             foot: "goes away when you reply",
+            ..PLAIN
         }]
     }
     fn family(&self) -> &'static str {
@@ -1151,9 +1216,17 @@ impl Rule for Checkpoint {
         &[
             Words {
                 variant: "",
+                tip: "Start fresh before the next task",
+                why: [
+                    "{why}. Claude re-reads *{ctx} tokens* on every call.",
+                    "{price}",
+                    "{gain}",
+                ],
+                then: "Then /clear, then start with the note.",
                 body: "{why} with {ctx} tokens in context. If the next task is unrelated, every call would keep re-reading all of it; a fresh session starts at about {fresh}, {times}× less per call. Ask for a hand-off note, /rename this session, then /clear.",
                 fix_prompt: Some(HANDOFF),
                 foot: "goes away after a /clear",
+                ..PLAIN
             },
         ]
     }
@@ -1230,6 +1303,9 @@ impl Rule for Checkpoint {
         a.hole("ctx", fmt::tokens(ctx));
         a.hole("fresh", fmt::tokens(fresh));
         a.hole("times", (ctx / fresh).max(1).to_string());
+        let (price, gain) = super::token::fresh_sentences(state);
+        a.hole("price", price);
+        a.hole("gain", gain);
         a.mark = state
             .agg
             .boundaries
@@ -1262,9 +1338,16 @@ impl Rule for DestructiveGit {
         &[
             Words {
                 variant: "",
+                tip: "Check that nothing was lost",
+                why: [
+                    "Claude ran *{what}* with uncommitted changes.",
+                    "Rewind does not bring back what a shell command removed.",
+                    "git reflog and git stash list show what can still be saved.",
+                ],
                 body: "Claude ran {what} on a tree with uncommitted changes. Rewind restores only the files Claude changed with Edit and Write, not what a shell command did, so lost work may not come back that way; git reflog and git stash list are where it may still be.",
                 fix_prompt: Some("Stop. Before any other git command, show me git status, git stash list and the last 10 entries of git reflog."),
                 foot: "goes away at the end of the turn",
+                ..PLAIN
             },
         ]
     }
@@ -1311,9 +1394,16 @@ impl Rule for StaleCollision {
         &[
             Words {
                 variant: "",
+                tip: "Say whose edit counts",
+                why: [
+                    "You and Claude both changed *{file}* this turn.",
+                    "One of you works from an old copy, so a change can get lost.",
+                    "Say which version wins, and nothing is dropped.",
+                ],
                 body: "You changed {file} in your editor while Claude was editing it this turn ({ide} by you, {claude} by Claude). One of you is working from an old copy, so the next edit can fail or quietly drop your change. Say which version wins before the next edit.",
                 fix_prompt: Some("The file {file} was also changed in my editor — re-read it and keep my version where they differ."),
                 foot: "goes away after a re-read or another edit of the file",
+                ..PLAIN
             },
         ]
     }
@@ -1393,15 +1483,29 @@ impl Rule for DenialStreak {
         &[
             Words {
                 variant: "deny",
+                tip: "Tell Claude another way",
+                why: [
+                    "Your settings deny *{shape}*.",
+                    "Claude cannot run it, however it tries.",
+                    "Another way, or what you need, ends that.",
+                ],
                 body: "{shape} is denied by a permissions.deny rule in your settings, so Claude cannot run it however it tries. Tell it the alternative, or what you need instead.",
                 fix_prompt: Some("You can't run `{shape}` here (it's denied by my settings). Use another way or tell me what you need."),
                 foot: "goes away at the end of the turn",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Allow the blocked command",
+                why: [
+                    "Auto mode blocked {shape} *{n} times*{when}.",
+                    "Three blocks in a row pause it.",
+                    "With the rule {rule} it goes through.",
+                ],
                 body: "Auto mode blocked {shape} {n} times{when}, and three blocks in a row pause it; Claude will keep trying variants. Allow the command once in your settings and it goes through. The rule: {rule}",
                 fix_prompt: None,
                 foot: "goes away when the command succeeds or the rule appears in permissions.allow",
+                ..PLAIN
             },
         ]
     }
@@ -1545,9 +1649,16 @@ impl Rule for LongContextDrift {
         &[
             Words {
                 variant: "",
+                tip: "Repeat your constraints",
+                why: [
+                    "Your long prompt in turn {turn} is *{back}* tokens back.",
+                    "At {ctx} tokens Claude pays less attention to it.",
+                    "Repeating the three that matter costs little.",
+                ],
                 body: "The context is at {ctx} tokens and the constraints in your long prompt at turn {turn} are {back} tokens back. Nothing has re-injected them since, and on a long context Claude's attention to them fades. Restating the three that matter costs less than the drift.",
                 fix_prompt: Some("Before continuing, restate the constraints I gave earlier and keep to them."),
                 foot: "goes away when you restate them or CLAUDE.md is re-read",
+                ..PLAIN
             },
         ]
     }
@@ -1622,39 +1733,81 @@ impl Rule for TurnDied {
         &[
             Words {
                 variant: "rate_limit",
+                tip: "Wait for the reset",
+                why: [
+                    "The turn ended on {limit}{resets}.",
+                    "Sending again now hits *the same limit*.",
+                    "After the reset the same message goes through.",
+                ],
                 body: "The turn ended on {limit}, not on a reply{resets}. Sending again now only runs into the same limit: wait for the reset.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "rate_limit_model",
+                tip: "Wait, or switch the model",
+                why: [
+                    "The turn ended on {limit}{resets}.",
+                    "Sending again now hits *the same limit*.",
+                    "Another model has its own weekly limit.",
+                ],
                 body: "The turn ended on {limit}, not on a reply{resets}. Sending again now runs into the same limit: wait for the reset, or switch to another model with /model, which has its own weekly limit.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "spend",
+                tip: "Raise the spend limit",
+                why: [
+                    "The spend limit is reached.",
+                    "*Nothing runs* until it is raised or you switch account.",
+                    "After that, send your message again.",
+                ],
                 body: "The spend limit is reached, so nothing runs until it is raised or you switch account. Sending again now only hits the same wall.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "auth",
+                tip: "Log in again",
+                why: [
+                    "Claude Code could not log in.",
+                    "*Nothing runs* until that works.",
+                    "/login or a valid API key fixes it.",
+                ],
                 body: "Authentication failed, so nothing runs. Log in again with /login, or check the API key.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "too_long",
+                tip: "Make the context smaller",
+                why: [
+                    "The context is bigger than the model's window.",
+                    "The request was refused, and *the next one will be too*.",
+                    "/compact or /clear lets it through.",
+                ],
                 body: "The context is bigger than the model's window, so the request was refused. Only /compact or /clear lets the next message through.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Wait a minute, then send again",
+                why: [
+                    "The turn ended on an API error ({error}).",
+                    "Your message got *no reply*.",
+                    "Claude Code retries server errors by itself.",
+                ],
                 body: "The turn ended on an API error ({error}), not on a reply. Claude Code retries server errors by itself; wait a minute, then send again.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
         ]
     }

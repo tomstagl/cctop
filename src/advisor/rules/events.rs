@@ -3,7 +3,7 @@
 //! timings (A06, A09, A10, A13, A16).
 
 use super::{count, percent, recent_turns, spoken};
-use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words};
+use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, PLAIN};
 use crate::harness_facts::autocompact;
 use crate::ui::fmt;
 use crate::ui::State;
@@ -33,15 +33,29 @@ impl Rule for PostCompaction {
         &[
             Words {
                 variant: "retrigger",
+                tip: "Compact with a focus at the next stop",
+                why: [
+                    "The last compaction left {after} tokens, close to the limit of {threshold}.",
+                    "The chat is shortened again *within a few turns*, and detail is lost each time.",
+                    "Naming a focus keeps what matters.",
+                ],
                 body: "After the last compaction {after} tokens were left, close to the {threshold} threshold, so it will compact again within a few turns{approx}. Each compaction spends output on a summary and loses detail Claude then re-reads. At the next clean stop, /compact with a focus keeps what matters; a hand-off note and /clear is cheaper still.",
                 fix_prompt: None,
                 foot: "goes away after a /compact or /clear",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Compact with a focus at the next stop",
+                why: [
+                    "This chat was shortened *{n} times*, last from {before} to {after} tokens.",
+                    "Detail is lost each time, and Claude reads files again.",
+                    "Naming a focus keeps what matters.",
+                ],
                 body: "This session compacted {n} times, the last from {before} to {after} tokens{approx}. Each compaction spends output on a summary and loses detail Claude then re-reads. At the next clean stop, /compact with a focus keeps what matters; two compactions usually cost more than a hand-off note and a fresh session.",
                 fix_prompt: None,
                 foot: "goes away after a /compact or /clear",
+                ..PLAIN
             },
         ]
     }
@@ -147,9 +161,16 @@ impl Rule for PermissionWaits {
         &[
             Words {
                 variant: "",
+                tip: "Allow this command for good",
+                why: [
+                    "You approved {shape} {count}.",
+                    "Claude waited *{wait}* in all.",
+                    "With the rule {rule} it stops asking.",
+                ],
                 body: "Claude stopped and waited for you {count} on {shape}, {wait} in all. Allow it once in your settings and it stops asking. The rule: {rule}",
                 fix_prompt: None,
                 foot: "goes away when the rule appears in permissions.allow",
+                ..PLAIN
             },
         ]
     }
@@ -266,9 +287,16 @@ impl Rule for LongForeground {
         &[
             Words {
                 variant: "",
+                tip: "Run long commands in the background",
+                why: [
+                    "{what} ran for *{duration}* in the foreground.",
+                    "Claude waited and did nothing else.",
+                    "In the background it keeps working and hears when the command ends.",
+                ],
                 body: "{what} ran in the foreground for {duration} and Claude waited for it. Builds and test suites that take more than a minute can run in the background: Claude keeps working and hears when they finish.",
                 fix_prompt: Some("Run builds and test suites longer than a minute in the background and keep working meanwhile."),
                 foot: "goes away when Claude backgrounds a command, or after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -359,15 +387,29 @@ impl Rule for RateLimitPacing {
         &[
             Words {
                 variant: "",
+                tip: "Slow down before the 5-hour limit",
+                why: [
+                    "{used} of the 5-hour limit is used.",
+                    "At this pace you reach it in *{left}*, {early} before it resets.",
+                    "Sonnet roughly doubles the time left.",
+                ],
                 body: "{used} of the 5-hour limit is used. At this pace it runs out {early} before it resets, and the session stalls until then. Sonnet roughly doubles the time left and /effort medium shortens answers on top; switching the model rebuilds the cache once.",
                 fix_prompt: None,
                 foot: "goes away when you move to a cheaper model or effort",
+                ..PLAIN
             },
             Words {
                 variant: "cheap",
+                tip: "Slow down before the 5-hour limit",
+                why: [
+                    "{used} of the 5-hour limit is used.",
+                    "At this pace you reach it in *{left}*, {early} before it resets.",
+                    "/effort medium makes it last longer.",
+                ],
                 body: "{used} of the 5-hour limit is used. At this pace it runs out {early} before it resets, and the session stalls until then. /effort medium shortens answers; moving exploration to subagents, or pausing heavy work until the reset, also helps.",
                 fix_prompt: None,
                 foot: "goes away when you move to a cheaper model or effort",
+                ..PLAIN
             },
         ]
     }
@@ -429,6 +471,7 @@ impl Rule for RateLimitPacing {
         }
         a.hole("used", percent(l.five_hour_pct));
         a.hole("early", spoken(reset - ex));
+        a.hole("left", state.ages().spoken(ex - state.clock_ms()));
         a.mark = (crate::harness_facts::usage_weight::tier(model) * 10.0) as u64;
         Some(a)
     }
@@ -453,9 +496,16 @@ impl Rule for HookOverhead {
         &[
             Words {
                 variant: "",
+                tip: "Make the slowest hook asynchronous",
+                why: [
+                    "Hooks add *{per_turn}* to every turn, {share} of its time.",
+                    "The slowest is {hook}, {total} in all.",
+                    "Asynchronous, it no longer holds up the turn.",
+                ],
                 body: "Hooks add {per_turn} to every turn, {share} of turn time over the last {turns}; the slowest is {hook}, {total} in all. Hooks run inside the turn: make that one asynchronous (\"async\": true) or narrow its matcher to the tools and paths it needs.",
                 fix_prompt: None,
                 foot: "goes away after three turns",
+                ..PLAIN
             },
         ]
     }
