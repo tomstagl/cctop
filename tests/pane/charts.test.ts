@@ -254,7 +254,7 @@ test('cells() gives the same text as before, through TextDecoder', async () => {
     free(p: number, n: number): void;
     render(kind: number, p: number, n: number, cols: number, rows: number, scale: number, mode: number): number;
   };
-  const kinds = ['area_forecast', 'cumulative_forecast', 'bars', 'pills', 'heat', 'stacked_bar', 'progress'];
+  const kinds = ['area_forecast', 'cumulative_forecast', 'bars', 'pills', 'heat', 'stacked_bar', 'progress', 'turn_area'];
   const charts = fixture<{ charts: { id: string; spec: { kind: string } }[] }>('overview-b').charts;
   assert.ok(charts.length > 0);
   for (const c of charts) {

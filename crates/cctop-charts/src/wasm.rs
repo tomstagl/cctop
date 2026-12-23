@@ -23,7 +23,7 @@
 use crate::{encode_cells, encode_png_limited, render_cells, render_rgba, ChartSpec, Kind, Theme};
 
 /// The kinds by index, in the order of [`Kind`]'s variants.
-const KINDS: [Kind; 7] = [
+const KINDS: [Kind; 8] = [
     Kind::AreaForecast,
     Kind::CumulativeForecast,
     Kind::Bars,
@@ -31,6 +31,7 @@ const KINDS: [Kind; 7] = [
     Kind::Heat,
     Kind::StackedBar,
     Kind::Progress,
+    Kind::TurnArea,
 ];
 
 #[cfg(target_arch = "wasm32")]

@@ -9,6 +9,7 @@ mod line;
 mod pills;
 mod progress;
 mod stacked_bar;
+mod turn_area;
 
 use crate::canvas::Canvas;
 use crate::grid::Grid;
@@ -24,6 +25,7 @@ pub(crate) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
         Kind::Heat => heat::cells(spec, g, t),
         Kind::StackedBar => stacked_bar::cells(spec, g, t),
         Kind::Progress => progress::cells(spec, g, t),
+        Kind::TurnArea => turn_area::cells(spec, g, t),
     }
 }
 
@@ -36,6 +38,7 @@ pub(crate) fn picture(spec: &ChartSpec, c: &mut Canvas, t: &Theme) {
         Kind::Heat => heat::picture(spec, c, t),
         Kind::StackedBar => stacked_bar::picture(spec, c, t),
         Kind::Progress => progress::picture(spec, c, t),
+        Kind::TurnArea => turn_area::picture(spec, c, t),
     }
 }
 
@@ -71,7 +74,7 @@ fn row_of(f: f64, h: usize) -> usize {
     h.saturating_sub(1) - up
 }
 
-/// The per-turn layout of `bars`, `pills` and `heat`: one slot per whole
+/// The per-turn layout of `bars`, `pills`, `heat` and `turn_area`: one slot per whole
 /// step of the x axis, `from` to `to` inclusive.
 struct Slots {
     from: f64,
@@ -92,12 +95,22 @@ impl Slots {
         (i >= 0.0 && (i as usize) < self.n).then_some(i as usize)
     }
 
+    /// The slot that stands for the older turns ([`ChartSpec::fold`]).
+    fn fold(&self, spec: &ChartSpec) -> Option<usize> {
+        spec.fold.and_then(|x| self.index(x))
+    }
+
+    /// Slot `i`'s whole share of a grid `w` wide.
+    fn span(&self, i: usize, w: usize) -> std::ops::Range<usize> {
+        // In u128: `k * w` must not overflow however many slots there are.
+        let edge = |k: usize| (k as u128 * w as u128 / self.n as u128) as usize;
+        edge(i)..edge(i + 1)
+    }
+
     /// The columns slot `i` marks in a grid `w` wide: its share of the
     /// width, less one column of gap once the share is three or more.
     fn cols(&self, i: usize, w: usize) -> std::ops::Range<usize> {
-        // In u128: `k * w` must not overflow however many slots there are.
-        let edge = |k: usize| (k as u128 * w as u128 / self.n as u128) as usize;
-        let (a, b) = (edge(i), edge(i + 1));
+        let std::ops::Range { start: a, end: b } = self.span(i, w);
         if b - a >= 3 {
             a..b - 1
         } else {

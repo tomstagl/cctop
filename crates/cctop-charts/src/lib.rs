@@ -28,9 +28,9 @@ pub use spec::{
 pub use theme::{Palette, Theme, STEPS};
 
 /// Every character a chart's cells use: half, quadrant and eighth blocks and
-/// two box drawing lines, which every target terminal has glyphs for. No
+/// two box drawing lines and the bullet, which every target terminal has glyphs for. No
 /// braille, sextants, octants or shades: some terminals lack or restyle them.
-pub const GLYPHS: &str = " ▀▄█▌▐▖▗▚▁▂▃▅▆▇▏▎▍▋▊▉━┃";
+pub const GLYPHS: &str = " ▀▄█▌▐▖▗▚▁▂▃▅▆▇▏▎▍▋▊▉━┃•";
 
 /// The largest picture [`render_rgba`] draws, in pixels (16 MiB of RGBA).
 pub const MAX_PIXELS: u64 = 4 << 20;

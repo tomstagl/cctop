@@ -37,9 +37,11 @@ pub struct Theme {
     pub s0: Rgb,
     pub s1: Rgb,
     pub s2: Rgb,
-    /// Few to many, away from the background: every ramp but `s1`'s.
+    /// Few to many, away from the background: every ramp but `s1`'s and `warm`'s.
     pub accent_ramp: [Rgb; STEPS],
     pub s1_ramp: [Rgb; STEPS],
+    /// Sand to red, few to many: the Overview page's own.
+    pub warm_ramp: [Rgb; STEPS],
 }
 
 impl Theme {
@@ -76,6 +78,16 @@ impl Theme {
             (0xEE, 0xBB, 0xEE),
             (0xFF, 0xCC, 0xFF),
         ],
+        warm_ramp: [
+            (0xEE, 0xDD, 0xAA),
+            (0xEE, 0xCC, 0x99),
+            (0xEE, 0xAA, 0x88),
+            (0xEE, 0x99, 0x77),
+            (0xEE, 0x88, 0x66),
+            (0xEE, 0x66, 0x44),
+            (0xDD, 0x55, 0x33),
+            (0xDD, 0x33, 0x22),
+        ],
     };
 
     /// On a light background (`default-light`'s).
@@ -111,6 +123,18 @@ impl Theme {
             (0x22, 0x11, 0x77),
             (0x11, 0x00, 0x66),
         ],
+        // Sand to red on a light background: no eight steps are 3:1 and apart
+        // at 256 colours, so two values share one. The height says the rest.
+        warm_ramp: [
+            (0xAA, 0x77, 0x22),
+            (0xAA, 0x77, 0x22),
+            (0xBB, 0x66, 0x00),
+            (0xBB, 0x66, 0x00),
+            (0xAA, 0x22, 0x11),
+            (0xAA, 0x22, 0x11),
+            (0x88, 0x11, 0x11),
+            (0x88, 0x11, 0x11),
+        ],
     };
 
     pub fn of(palette: Palette) -> &'static Theme {
@@ -131,6 +155,7 @@ impl Theme {
             Role::S0 => self.s0,
             Role::S1 => self.s1,
             Role::S2 => self.s2,
+            Role::Warm => self.warm_ramp[1],
         }
     }
 
@@ -138,6 +163,7 @@ impl Theme {
     pub(crate) fn ramp(&self, role: Role) -> &[Rgb; STEPS] {
         match role {
             Role::S1 => &self.s1_ramp,
+            Role::Warm => &self.warm_ramp,
             _ => &self.accent_ramp,
         }
     }
@@ -256,6 +282,36 @@ mod tests {
                 ("warn", t.warn),
             ] {
                 check(what, c, 4.5);
+            }
+        }
+    }
+
+    /// The page's ramp: on dark eight steps apart, each darker than the one
+    /// before; on light at least four, none lighter.
+    #[test]
+    fn the_warm_ramp_reads_on_both_backgrounds() {
+        assert_eq!(
+            ramp((0xEE, 0xDD, 0xAA), (0xDD, 0x33, 0x22), STEPS),
+            Theme::DARK.warm_ramp
+        );
+        for (name, t, least) in [("dark", Theme::DARK, 8), ("light", Theme::LIGHT, 4)] {
+            let shown: Vec<(u8, Rgb)> = t.warm_ramp.iter().map(|c| xterm256(*c)).collect();
+            for (c, s) in t.warm_ramp.iter().zip(&shown) {
+                assert_eq!(twelve_bit(*c), *c, "{name}");
+                for c in [*c, s.1] {
+                    let got = contrast(c, t.bg);
+                    assert!(got >= 3.0, "{name} {c:?}: {got:.3}");
+                }
+            }
+            let distinct: std::collections::BTreeSet<u8> = shown.iter().map(|s| s.0).collect();
+            assert!(distinct.len() >= least, "{name}: {shown:?}");
+            for w in t
+                .warm_ramp
+                .windows(2)
+                .chain(shown.iter().map(|s| s.1).collect::<Vec<_>>().windows(2))
+            {
+                let (a, b) = (rgb_to_oklab(w[0])[0], rgb_to_oklab(w[1])[0]);
+                assert!(b < a || (b == a && least < 8), "{name}: {w:?}");
             }
         }
     }

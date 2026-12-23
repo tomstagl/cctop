@@ -108,6 +108,7 @@ fn every_kind_has_a_fixture() {
         Kind::Heat,
         Kind::StackedBar,
         Kind::Progress,
+        Kind::TurnArea,
     ] {
         assert!(kinds.contains(&k), "{k:?}");
     }
@@ -281,6 +282,123 @@ fn a_mark_is_told_apart_without_colour() {
     h.markers.push(marker("failed", 9.0, Some(0), Role::Crit));
     let c = columns(&h, 9, 1);
     assert_eq!(distinct(&c), 9, "{c:?}");
+}
+
+/// One kind's spec over `values`, turns from 1, on an axis to `top`.
+fn per_turn(kind: Kind, values: &[f64], top: f64) -> ChartSpec {
+    let mut s = bars(values, top);
+    s.kind = kind;
+    s.series[0].role = Role::Warm;
+    s
+}
+
+const PER_TURN: [Kind; 4] = [Kind::TurnArea, Kind::Bars, Kind::Pills, Kind::Heat];
+
+/// #79: the older turns' slot is grey and has no mark of its own.
+#[test]
+fn the_fold_is_grey_and_plain_in_every_turn_chart() {
+    let t = Theme::DARK;
+    for kind in PER_TURN {
+        for rows in [1u16, 5] {
+            let mut plain = per_turn(kind, &[0.6, 0.5, 0.9, 1.0], 1.0);
+            plain.series[0].points[0].role = Some(Role::Crit);
+            let mut fold = plain.clone();
+            fold.fold = Some(1.0);
+            let cells = |s: &ChartSpec| render_cells(s, 12, rows, &t);
+            let (a, b) = (cells(&plain), cells(&fold));
+            let mut grey = 0;
+            for (i, (a, b)) in a.iter().zip(&b).enumerate() {
+                if i % 12 >= 3 {
+                    assert_eq!(a, b, "{kind:?} at {rows}: cell {i}");
+                } else if b.ch != ' ' {
+                    assert_eq!(b.fg, Some(t.dim), "{kind:?} at {rows}: {b:?}");
+                    assert!(!"▚▖".contains(b.ch), "{kind:?} at {rows}: {b:?}");
+                    grey += 1;
+                }
+            }
+            assert!(grey >= 2, "{kind:?} at {rows}");
+        }
+    }
+}
+
+#[test]
+fn a_fold_pill_shows_its_share() {
+    for (y, ch) in [(0.0, "▁"), (0.5, "▄"), (1.0, "█")] {
+        let mut s = per_turn(Kind::Pills, &[y, 1.0], 1.0);
+        s.fold = Some(1.0);
+        assert_eq!(columns(&s, 6, 1)[0], ch, "{y}");
+    }
+}
+
+/// Four turns, the last two past a limit of 300 on an axis to 500.
+fn past_the_limit() -> ChartSpec {
+    let mut s = per_turn(Kind::TurnArea, &[100.0, 290.0, 310.0, 412.0], 500.0);
+    s.thresholds.push(Threshold {
+        name: String::new(),
+        y: 300.0,
+        role: Role::Warn,
+    });
+    for i in [2, 3] {
+        s.series[0].points[i].role = Some(Role::Warn);
+        s.markers
+            .push(marker("past_watch", i as f64 + 1.0, None, Role::Warn));
+    }
+    s
+}
+
+#[test]
+fn turn_area_marks_the_watch_line_without_colour() {
+    let t = Theme::DARK;
+    let cells = render_cells(&past_the_limit(), 12, 5, &t);
+    let text = glyphs(&cells, 12);
+    assert_eq!(
+        text.split('\n').collect::<Vec<_>>(),
+        [
+            "       • ▁▁ ",
+            "━ ━ ━ ▁▁ █• ",
+            "   ▇▇ ██ ██ ",
+            "   ██ ██ ██ ",
+            "██ ██ ██ ██ "
+        ]
+        .map(|r| r.to_string())
+    );
+    for row in cells.chunks(12) {
+        let warn = |c: &Cell| c.ch != '━' && c.fg == Some(t.warn);
+        assert!(!row[..6].iter().any(warn), "{row:?}");
+    }
+    assert_eq!(cells[4 * 12 + 9].fg, Some(t.warn));
+    // A column that reaches the top row holds the mark, on its colour.
+    let cell = cells[12 + 10];
+    assert_eq!((cell.ch, cell.bg), ('•', Some(t.warn)));
+    // In one row nothing but the columns and the mark.
+    assert_eq!(columns(&past_the_limit(), 8, 1).concat(), "▂▂▅▅▅•▇•");
+}
+
+#[test]
+fn turn_area_at_the_act_line_is_a_checker() {
+    let mut s = past_the_limit();
+    s.series[0].points[3].role = Some(Role::Crit);
+    assert_eq!(columns(&s, 12, 5)[9], " ▚▚▚▚");
+}
+
+/// The page's four charts read as one: a turn is in the same columns in each.
+#[test]
+fn the_turn_axis_is_the_same_in_every_kind() {
+    for (n, cols) in [(15usize, 45u16), (14, 56), (12, 24), (1, 3)] {
+        let painted = |kind| -> Vec<bool> {
+            columns(&per_turn(kind, &vec![1.0; n], 1.0), cols, 1)
+                .iter()
+                .map(|c| c != " ")
+                .collect()
+        };
+        for kind in PER_TURN {
+            assert_eq!(
+                painted(kind),
+                painted(Kind::Bars),
+                "{kind:?}: {n} in {cols}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -607,6 +725,7 @@ fn slots_in_grey(spec: &ChartSpec, slots: u32) -> Vec<Vec<u8>> {
         s2: g,
         accent_ramp: [g; STEPS],
         s1_ramp: [g; STEPS],
+        warm_ramp: [g; STEPS],
     };
     let (w, h) = (slots * 24, 48);
     let rgba = render_rgba(spec, w, h, &grey);

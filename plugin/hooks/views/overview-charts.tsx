@@ -233,6 +233,8 @@ export function defaultSize(spec: ChartSpec): [number, number] {
       return [46, 2];
     case 'heat':
       return [46, Math.min(8, Math.max(1, spec.series.length))];
+    case 'turn_area':
+      return [46, 5];
     case 'stacked_bar':
       return [98, 1];
     default:

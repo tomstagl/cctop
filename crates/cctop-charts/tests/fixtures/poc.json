@@ -1041,5 +1041,127 @@
     "crit"
    ]
   }
+ },
+ {
+  "name": "context_page",
+  "cols": 42,
+  "rows": 5,
+  "spec": {
+   "kind": "turn_area",
+   "x": {
+    "from": 47.0,
+    "to": 60.0,
+    "unit": "turn"
+   },
+   "y": {
+    "from": 0.0,
+    "to": 500000.0,
+    "unit": "tokens"
+   },
+   "series": [
+    {
+     "name": "context",
+     "role": "warm",
+     "points": [
+      {
+       "x": 47.0,
+       "y": 96000.0
+      },
+      {
+       "x": 48.0,
+       "y": 61000.0
+      },
+      {
+       "x": 49.0,
+       "y": 94000.0
+      },
+      {
+       "x": 50.0,
+       "y": 118000.0
+      },
+      {
+       "x": 51.0,
+       "y": 140000.0
+      },
+      {
+       "x": 52.0,
+       "y": 163000.0
+      },
+      {
+       "x": 53.0,
+       "y": 190000.0
+      },
+      {
+       "x": 54.0,
+       "y": 214000.0
+      },
+      {
+       "x": 55.0,
+       "y": 239000.0
+      },
+      {
+       "x": 56.0,
+       "y": 268000.0
+      },
+      {
+       "x": 57.0,
+       "y": 301000.0,
+       "role": "warn"
+      },
+      {
+       "x": 58.0,
+       "y": 334000.0,
+       "role": "warn"
+      },
+      {
+       "x": 59.0,
+       "y": 371000.0,
+       "role": "warn"
+      },
+      {
+       "x": 60.0,
+       "y": 412000.0,
+       "role": "crit"
+      }
+     ]
+    }
+   ],
+   "markers": [
+    {
+     "kind": "past_watch",
+     "x": 57.0,
+     "role": "warn"
+    },
+    {
+     "kind": "past_watch",
+     "x": 58.0,
+     "role": "warn"
+    },
+    {
+     "kind": "past_watch",
+     "x": 59.0,
+     "role": "warn"
+    },
+    {
+     "kind": "past_watch",
+     "x": 60.0,
+     "role": "warn"
+    }
+   ],
+   "forecast": null,
+   "thresholds": [
+    {
+     "name": "watch",
+     "y": 300000.0,
+     "role": "warn"
+    }
+   ],
+   "fold": 47.0,
+   "roles": [
+    "warm",
+    "warn",
+    "crit"
+   ]
+  }
  }
 ]

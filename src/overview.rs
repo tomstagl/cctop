@@ -132,6 +132,7 @@ pub fn default_size(spec: &ChartSpec) -> (u16, u16) {
         Kind::Heat => (46, spec.series.len().clamp(1, 8) as u16),
         Kind::StackedBar => (98, 1),
         Kind::Progress => (30, 1),
+        Kind::TurnArea => (46, 5),
     }
 }
 

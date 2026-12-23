@@ -40,5 +40,11 @@
     "name": "tool_calls",
     "rows": 6,
     "sha256": "f5f7e058c578550ab6f251cdb5da04733a744272e10f75ab32d3e7eb878d9730"
+  },
+  {
+    "cols": 42,
+    "name": "context_page",
+    "rows": 5,
+    "sha256": "5909b6fc45ff0d6b62bca5b30bf9910fe67abc44a4a6f07d681166b0290469d1"
   }
 ]

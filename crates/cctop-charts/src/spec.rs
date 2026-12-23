@@ -27,6 +27,9 @@ pub enum Kind {
     StackedBar,
     /// The cache countdown: one value of a whole.
     Progress,
+    /// The Overview page's context (#79): one column per turn in cells, a
+    /// smooth area as a picture.
+    TurnArea,
 }
 
 /// What a mark is drawn with; every renderer maps it to its theme's colour
@@ -45,6 +48,9 @@ pub enum Role {
     S0,
     S1,
     S2,
+    /// The page's sand to red: a step of the ramp where a kind has steps,
+    /// else its calm one.
+    Warm,
 }
 
 /// A data domain. `from`/`to` are in the axis unit, not in pixels or cells.
@@ -117,6 +123,10 @@ pub struct ChartSpec {
     pub markers: Vec<Marker>,
     pub forecast: Option<Forecast>,
     pub thresholds: Vec<Threshold>,
+    /// The `x` of the slot that stands for all older turns of a per-turn
+    /// chart, their average: drawn plain and grey, whatever its role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold: Option<f64>,
     /// Every role the spec draws with, in first-use order (series, points,
     /// markers, forecast, thresholds): what a renderer resolves once.
     pub roles: Vec<Role>,
@@ -133,6 +143,7 @@ impl ChartSpec {
             markers: Vec::new(),
             forecast: None,
             thresholds: Vec::new(),
+            fold: None,
             roles: Vec::new(),
         }
     }
@@ -182,6 +193,7 @@ impl ChartSpec {
                 .as_ref()
                 .is_none_or(|f| p(&f.from) && p(&f.to) && f.low.is_finite() && f.high.is_finite())
             && self.thresholds.iter().all(|t| t.y.is_finite())
+            && self.fold.is_none_or(f64::is_finite)
     }
 }
 
@@ -203,6 +215,7 @@ pub type Rgb = (u8, u8, u8);
 /// | rebuilt, failed, the reserve     | `▚` `▖`         | mark  | None  |
 /// | a helper agent's turn            | `▐` `▗`         | mark  | None  |
 /// | a limit, a compaction            | `━` `┃`         | mark  | None  |
+/// | a turn past the Watch line       | `•`             | mark  | column|
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
     pub ch: char,

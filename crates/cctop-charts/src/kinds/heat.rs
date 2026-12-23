@@ -5,7 +5,7 @@
 use super::{frac, Slots};
 use crate::canvas::{rounded, solid, Canvas, Hatch};
 use crate::grid::{Grid, RISE};
-use crate::spec::{ChartSpec, Role};
+use crate::spec::{ChartSpec, Rgb, Role};
 use crate::theme::{Theme, STEPS};
 
 /// The level of `v` calls, 1 to [`STEPS`]; `None` without a call.
@@ -52,6 +52,7 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     if n == 0 {
         return;
     }
+    let fold = slots.fold(spec);
     let rows = g.rows;
     let row = |r: usize| r * rows / n;
     let (mut calls, failed) = marks(spec);
@@ -59,7 +60,13 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     calls.sort_by_key(|c| (c.2, std::cmp::Reverse(c.0)));
     for (r, i, l, role) in calls {
         for x in slots.cols(i, g.cols) {
-            g.put(x, row(r), RISE[l], t.ramp(role)[l - 1], None);
+            g.put(
+                x,
+                row(r),
+                RISE[l],
+                colour(t, fold == Some(i), role, l),
+                None,
+            );
         }
     }
     for (r, i, role) in failed {
@@ -69,8 +76,18 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     }
 }
 
+/// A cell's colour: the step of its row's ramp, the older turns' plain grey.
+fn colour(t: &Theme, fold: bool, role: Role, level: usize) -> Rgb {
+    if fold {
+        t.dim
+    } else {
+        t.ramp(role)[level - 1]
+    }
+}
+
 pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
     let slots = Slots::of(&spec.x);
+    let fold = slots.fold(spec);
     let rows = spec.series.len();
     if rows == 0 {
         return;
@@ -89,7 +106,7 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
     // A failed cell is the checker alone, not the calls behind it.
     let fails = |r: usize, i: usize| failed.iter().any(|f| (f.0, f.1) == (r, i));
     for (r, i, l, role) in calls.iter().filter(|c| !fails(c.0, c.1)) {
-        let paint = solid(t.ramp(*role)[l - 1], 1.0);
+        let paint = solid(colour(t, fold == Some(*i), *role, *l), 1.0);
         cv.fill(shape(*r, *i, *l as f32 / STEPS as f32), &paint);
     }
     for (r, i, role) in &failed {

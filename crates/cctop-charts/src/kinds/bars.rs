@@ -4,10 +4,10 @@
 //! the bar leaves no row free.
 
 use super::{frac, Slots};
-use crate::canvas::{polyline, rounded_top, vertical, Canvas, Hatch};
+use crate::canvas::{polyline, rounded_top, solid, vertical, Canvas, Hatch};
 use crate::grid::Grid;
 use crate::spec::{ChartSpec, Point, Role};
-use crate::theme::{mix, Theme};
+use crate::theme::{mix, Theme, STEPS};
 
 /// Each turn's (slot, value, role) of the first series.
 fn bars(spec: &ChartSpec) -> Vec<(usize, f64, Role)> {
@@ -21,11 +21,25 @@ fn bars(spec: &ChartSpec) -> Vec<(usize, f64, Role)> {
         .collect()
 }
 
+/// A bar's colour: the fold's grey, the step of a `warm` one's height, else
+/// its role's.
+fn colour(spec: &ChartSpec, t: &Theme, fold: bool, v: f64, role: Role) -> crate::spec::Rgb {
+    match role {
+        _ if fold => t.dim,
+        Role::Warm => {
+            let step = (frac(v, &spec.y).clamp(0.0, 1.0) * STEPS as f64).ceil() as usize;
+            t.warm_ramp[step.max(1) - 1]
+        }
+        r => t.role(r),
+    }
+}
+
 /// Cells: solid and in eighths for a turn; a cache rebuild (`crit`) is a
 /// checker and a helper agent's turn (`s1`) a stripe, both in half cells, so
 /// they are told apart without colour.
 pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     let slots = Slots::of(&spec.x);
+    let fold = slots.fold(spec);
     let rows = g.rows;
     // How many of `steps` a value is high; any value at all shows.
     let steps = |v: f64, steps: usize| {
@@ -37,8 +51,10 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     // Each turn's bar as the cells it reaches into, for the marker above it.
     let mut tops = Vec::new();
     for (i, v, role) in bars(spec) {
-        let (e, h, c) = (eighths(v), halves(v), t.role(role));
-        let patterned = matches!(role, Role::Crit | Role::S1);
+        let folded = fold == Some(i);
+        let c = colour(spec, t, folded, v, role);
+        let (e, h) = (eighths(v), halves(v));
+        let patterned = !folded && matches!(role, Role::Crit | Role::S1);
         let top = if patterned {
             h.div_ceil(2)
         } else {
@@ -47,6 +63,7 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
         tops.push((i, top, c));
         for x in slots.cols(i, g.cols) {
             match role {
+                _ if folded => g.rise(x, e, c),
                 Role::Crit => g.textured(x, h, '▚', '▖', c),
                 Role::S1 => g.textured(x, h, '▐', '▗', c),
                 _ => g.rise(x, e, c),
@@ -71,6 +88,7 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
 
 pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
     let slots = Slots::of(&spec.x);
+    let fold = slots.fold(spec);
     let (w, h, u) = (cv.w, cv.h, cv.u);
     let base = h - u;
     let full = h - 4.0 * u;
@@ -97,9 +115,11 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
         let (x, slot) = slots.px(*i, w);
         let bw = slot * 2.0 / 3.0;
         let top = base - bh;
-        let c = t.role(*role);
+        let folded = fold == Some(*i);
+        let c = colour(spec, t, folded, *v, *role);
         let shape = rounded_top(x, top, bw, bh, bw * 0.2);
         match role {
+            _ if folded => cv.fill(shape, &solid(c, 1.0)),
             Role::Crit => cv.hatch(shape, c, Hatch::Checker, None),
             Role::S1 => cv.hatch(shape, c, Hatch::Stripe, None),
             _ => {
