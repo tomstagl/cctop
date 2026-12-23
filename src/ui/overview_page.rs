@@ -347,7 +347,8 @@ impl<'t> Draw<'t> {
             Level::Good => self.dim(text),
             level => {
                 let style = dashboard_style(self.t, level_tone(level));
-                Span::styled(self.t.coach_text(text), style.add_modifier(Modifier::BOLD))
+                let text = format!("{} {text}", level.label());
+                Span::styled(self.t.coach_text(&text), style.add_modifier(Modifier::BOLD))
             }
         });
         out
@@ -814,6 +815,9 @@ mod tests {
                 let said = lines.iter().flat_map(|l| &l.spans);
                 let said: Vec<_> = said.filter(|x| x.content.contains("% of 5")).collect();
                 assert_eq!(said.len(), 1, "{w}");
+                // The level in words too: no meaning by colour alone.
+                let watch = said[0].content.starts_with("Watch ");
+                assert_eq!(watch, five > 80.0, "{w}: {}", said[0].content);
                 assert_eq!(said[0].style, style, "{five} at {w}");
             }
         }

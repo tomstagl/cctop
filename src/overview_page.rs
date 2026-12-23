@@ -174,14 +174,15 @@ pub(crate) fn page(state: &State, max_slots: usize) -> Page {
     let calls = state.tools.calls.iter().collect::<Vec<_>>();
     let mut charts = vec![context(&t), cost(&t), cache(&t), tools(&t, &calls)];
     one_when(&mut charts);
-    let (limits, limits_short) = limits(state);
+    let limits_level = limits_level(state);
+    let (limits, limits_short) = limits(state, limits_level);
     Page {
         slots: slots(&t, &calls),
         key: key(&charts),
         charts,
         limits,
         limits_short,
-        limits_level: limits_level(state),
+        limits_level,
     }
 }
 
@@ -199,30 +200,53 @@ fn one_when(charts: &mut [PageChart]) {
 }
 
 /// The level of the coach's limits light, and Watch from where the bar of the
-/// week turns behind `2: Limits`. Unknown limits are no warning.
+/// week turns behind `2: Limits`. Unknown limits are no warning; a limit that
+/// was reached is one also without a status line's figures.
 fn limits_level(state: &State) -> Level {
-    let Some(l) = &state.limits else {
-        return Level::Good;
-    };
     match crate::coach::limits_light(state).level {
         crate::coach::Level::Act => Level::Act,
         crate::coach::Level::Watch => Level::Watch,
-        crate::coach::Level::Quiet if l.seven_day_pct >= 80.0 => Level::Watch,
-        crate::coach::Level::Quiet => Level::Good,
+        crate::coach::Level::Quiet => match &state.limits {
+            Some(l) if l.seven_day_pct >= 80.0 => Level::Watch,
+            _ => Level::Good,
+        },
     }
 }
 
-/// `41% of 5 hours, 28% of the week`, long and short.
-fn limits(state: &State) -> (String, String) {
-    match &state.limits {
-        Some(l) => {
-            let (a, b) = (l.five_hour_pct, l.seven_day_pct);
-            (
-                format!("{a:.0}% of 5 hours, {b:.0}% of the week"),
-                format!("{a:.0}% of 5h, {b:.0}% of week"),
-            )
-        }
-        None => {
+/// What the level is about, where the two figures do not show it.
+fn limits_cause(state: &State, level: Level) -> Option<&'static str> {
+    match level {
+        Level::Good => None,
+        Level::Act => Some(match state.rate_limit_hit() {
+            Some((kind, _, _)) if kind.starts_with("five_hour") => "5-hour limit reached",
+            Some((kind, _, _)) if kind.starts_with("seven_day") => "week limit reached",
+            Some(_) => "rate limit reached",
+            None => "spend limit reached",
+        }),
+        Level::Watch => state
+            .limits
+            .as_ref()
+            .is_some_and(|l| l.five_hour_pct < 80.0 && l.seven_day_pct < 80.0)
+            .then_some("5 hours run out early"),
+    }
+}
+
+/// `41% of 5 hours, 28% of the week`, long and short; what a warning is
+/// about goes first, and stands alone in the short form.
+fn limits(state: &State, level: Level) -> (String, String) {
+    let cause = limits_cause(state, level);
+    let figures = state.limits.as_ref().map(|l| {
+        let (a, b) = (l.five_hour_pct, l.seven_day_pct);
+        (
+            format!("{a:.0}% of 5 hours, {b:.0}% of the week"),
+            format!("{a:.0}% of 5h, {b:.0}% of week"),
+        )
+    });
+    match (cause, figures) {
+        (Some(c), Some((long, _))) => (format!("{c}, {long}"), c.to_string()),
+        (Some(c), None) => (c.to_string(), c.to_string()),
+        (None, Some(f)) => f,
+        (None, None) => {
             let unknown = "unknown, run cctop install".to_string();
             (unknown.clone(), unknown)
         }
@@ -1013,6 +1037,73 @@ mod tests {
         assert_eq!(level(41.0, 28.0, Some(1_000)), Level::Watch, "out first");
         s.status_facts.spend_limit_pct = Some(100.0);
         assert_eq!(page(&s, 14).limits_level, Level::Act);
+    }
+
+    /// A line in a warning colour names what it warns of, short enough to
+    /// leave `5: Work` its place at 50 columns.
+    #[test]
+    fn the_limits_name_the_one_that_is_reached() {
+        let mut s = session(&[30_000]);
+        let said = |s: &State| {
+            let p = page(s, 14);
+            (p.limits_level, p.limits, p.limits_short)
+        };
+        let with = |level, long: &str, short: &str| (level, long.to_string(), short.to_string());
+        s.status_facts.spend_limit_pct = Some(100.0);
+        assert_eq!(
+            said(&s),
+            with(Level::Act, "spend limit reached", "spend limit reached"),
+            "without the other limits"
+        );
+        s.limits = Some(crate::ui::state::Limits {
+            five_hour_pct: 62.0,
+            seven_day_pct: 40.0,
+            five_hour_resets_at_ms: Some(2_000),
+            ..Default::default()
+        });
+        assert_eq!(
+            said(&s),
+            with(
+                Level::Act,
+                "spend limit reached, 62% of 5 hours, 40% of the week",
+                "spend limit reached"
+            )
+        );
+        s.status_facts.spend_limit_pct = None;
+        // At this pace the five hours end before their reset.
+        s.limits.as_mut().unwrap().exhaustion_ms = Some(1_000);
+        assert_eq!(
+            said(&s),
+            with(
+                Level::Watch,
+                "5 hours run out early, 62% of 5 hours, 40% of the week",
+                "5 hours run out early"
+            )
+        );
+        // The figure itself is the warning.
+        s.limits.as_mut().unwrap().five_hour_pct = 96.0;
+        assert_eq!(said(&s).1, "96% of 5 hours, 40% of the week");
+        for (kind, words) in [
+            ("five_hour", "5-hour limit reached"),
+            ("seven_day", "week limit reached"),
+            ("seven_day_opus", "week limit reached"),
+            ("requests", "rate limit reached"),
+        ] {
+            s.agg.api_errors.push(crate::metrics::usage::ApiError {
+                error: Some("rate_limit".into()),
+                at: Some("2026-01-01T23:00:00.000Z".into()),
+                rate_limit_type: Some(kind.into()),
+                turn: 1,
+                confirmed: true,
+                status: Some(429),
+                resets_at: None,
+                low_priority_retry_after_s: None,
+            });
+            let (level, long, short) = said(&s);
+            assert_eq!((level, short.as_str()), (Level::Act, words), "{kind}");
+            assert!(long.starts_with(&format!("{words}, 96% of 5")), "{long}");
+            assert!("Watch ".len() + short.len() <= 28, "{short}");
+        }
     }
 
     #[test]

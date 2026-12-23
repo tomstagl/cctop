@@ -352,8 +352,10 @@ test('the limits turn yellow at Watch and red at Act, and are quiet below and fr
     query.page.limits_level = level;
     for (const columns of WIDTHS) {
       const { tree } = await draw(pageOf(query)!, columns);
-      const said = all(tree, 'Text').filter((t) => /^96% of 5/.test(String((t.children ?? [])[0])));
+      const said = all(tree, 'Text').filter((t) => /^(Watch |Act )?96% of 5/.test(String((t.children ?? [])[0])));
       assert.equal(said.length, 1, `${level} at ${columns}`);
+      const word = level === 'watch' ? 'Watch 96%' : level === 'act' ? 'Act 96%' : '96%';
+      assert.ok(String((said[0]?.children ?? [])[0]).startsWith(word), `${level} at ${columns}`);
       assert.deepEqual([said[0]?.props?.color, said[0]?.props?.dimColor, said[0]?.props?.bold], want, `${level} at ${columns}`);
     }
   }

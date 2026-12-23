@@ -472,10 +472,10 @@ function turnBox(d: Draw, w: number): RenderElement {
   );
 }
 
-/** The limits: quiet, or in their level's colour from Watch on. */
+/** The limits: quiet, or from Watch on with their level's word and colour. */
 const limitsParts = (d: Draw, said: string): Part[] => {
   const level = d.p.limitsLevel;
-  return [...viewParts(d, '2', 'Limits', 'limits'), seg('  '), level === 'good' ? dim(said) : seg(said, { color: LEVEL[level].color, bold: true })];
+  return [...viewParts(d, '2', 'Limits', 'limits'), seg('  '), level === 'good' ? dim(said) : seg(`${LEVEL[level].label} ${said}`, { color: LEVEL[level].color, bold: true })];
 };
 const workParts = (d: Draw): Part[] => viewParts(d, '5', 'Work', 'work');
 
