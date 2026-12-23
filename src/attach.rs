@@ -55,17 +55,25 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         // Every 5 s, and at once for a file edited for the first time.
         let is_due =
             last_git.elapsed() >= Duration::from_secs(5) || state.files.has_uncounted_edit();
-        if is_due && state.work_dir().is_dir() {
-            last_git = Instant::now();
-            changed = true;
-            if let Some(g) = crate::git::info(state.work_dir()) {
-                state.session.git_branch = g.branch;
-                state.session.git_dirty = g.dirty;
+        if is_due {
+            // Until a line names the folder there is nothing to wait for.
+            if !state.session.cwd.as_os_str().is_empty() {
+                last_git = Instant::now();
+            }
+            if state.work_dir().is_dir() {
+                changed = true;
+                if let Some(g) = crate::git::info(state.work_dir()) {
+                    state.session.git_branch = g.branch;
+                    state.session.git_dirty = g.dirty;
+                }
             }
             // The repo the session started in: `CwdChanged` moves the branch
             // display and Bash paths, not the diff base or the folder the
-            // file paths are relative to.
+            // file paths are relative to. Read without the folder too: the
+            // page says why there are no counts.
+            let was = state.files.counts;
             lines.read(state);
+            changed |= state.files.counts != was;
             if state.files.counts == crate::files::LineCounts::Known {
                 let head = crate::files::numstat(&state.session.cwd, "HEAD");
                 state.uncommitted = Some((
@@ -506,6 +514,32 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// The page of `cctop run` is the query's where the session's folder is
+    /// gone, and where the transcript names none.
+    #[test]
+    fn a_session_without_its_folder_says_so_as_the_query_does() {
+        let dir = std::env::temp_dir().join(format!("cctop-attach-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = dir.join("gone");
+        for cwd in [format!(r#""cwd":"{}","#, gone.display()), String::new()] {
+            let edit = format!(
+                r#"{{"type":"assistant",{cwd}"timestamp":"2026-01-01T10:01:00.000Z","message":{{"id":"m","model":"claude-opus-5","content":[{{"type":"tool_use","id":"t","name":"Edit","input":{{"file_path":"{}/a.rs","old_string":"a","new_string":"b"}}}}],"usage":{{"output_tokens":1}}}}}}"#,
+                gone.display()
+            );
+            let path = dir.join("session.jsonl");
+            std::fs::write(&path, edit + "\n").unwrap();
+            let info = || SessionInfo::from_fixture(&path);
+            let mut app = App::new(Vec::new(), Box::new(|l, s: &mut State| s.apply(l)));
+            attach_headless(&mut app, &path, info());
+            let ours = crate::files_page::page(&app.state);
+            let query = crate::files_page::page(&crate::load::state_from(&path, info()));
+            assert_eq!(ours, query, "{cwd}");
+            let why = ours.changed.unwrap().why;
+            assert_eq!(why, Some("No line counts: the session's folder is gone."));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
