@@ -85,8 +85,8 @@ impl Theme {
             (0xEE, 0x99, 0x77),
             (0xEE, 0x88, 0x66),
             (0xEE, 0x66, 0x44),
-            (0xDD, 0x55, 0x33),
-            (0xDD, 0x33, 0x22),
+            (0xDD, 0x44, 0x33),
+            (0xDD, 0x22, 0x22),
         ],
     };
 
@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn the_warm_ramp_reads_on_both_backgrounds() {
         assert_eq!(
-            ramp((0xEE, 0xDD, 0xAA), (0xDD, 0x33, 0x22), STEPS),
+            ramp((0xEE, 0xDD, 0xAA), (0xDD, 0x22, 0x22), STEPS),
             Theme::DARK.warm_ramp
         );
         for (name, t, least) in [("dark", Theme::DARK, 8), ("light", Theme::LIGHT, 4)] {
@@ -313,6 +313,25 @@ mod tests {
                 let (a, b) = (rgb_to_oklab(w[0])[0], rgb_to_oklab(w[1])[0]);
                 assert!(b < a || (b == a && least < 8), "{name}: {w:?}");
             }
+        }
+    }
+
+    /// At 256 colours too the dearest turn is a red one, not an orange.
+    #[test]
+    fn the_warm_ramp_ends_in_red() {
+        let hue = |c: Rgb| {
+            let [_, a, b] = rgb_to_oklab(c);
+            b.atan2(a).to_degrees()
+        };
+        for (name, t) in [("dark", Theme::DARK), ("light", Theme::LIGHT)] {
+            let shown: Vec<f64> = t
+                .warm_ramp
+                .iter()
+                .map(|c| hue(xterm256(*c).1) as f64)
+                .collect();
+            // The steps between wobble with the palette's cubes; the end must not.
+            // Red lies below 35 degrees, orange above.
+            assert!(shown[STEPS - 1] < 35.0, "{name}: {shown:.0?}");
         }
     }
 
