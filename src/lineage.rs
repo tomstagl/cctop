@@ -86,7 +86,7 @@ fn stem_of(path: &Path) -> String {
 /// A relative's transcript, read in full (with its subagents).
 fn scan(path: &Path) -> Scan {
     let info = crate::ui::state::SessionInfo::from_transcript(path);
-    let state = crate::load::state_from(path, info);
+    let state = crate::load::state_without_git(path, info);
     Scan::of_state(&state, &stem_of(path))
 }
 

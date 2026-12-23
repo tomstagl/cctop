@@ -44,7 +44,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
 
     // Liveness + git every 5 s.
     let mut last_git = Instant::now() - Duration::from_secs(10);
-    let base_commit = crate::files::head_commit(&app.state.session.cwd);
+    let mut lines = crate::load::GitLines::default();
     app.tick_hooks.push(Box::new(move |state: &mut State| {
         let before = (state.session.alive, state.session.ended_at_ms);
         state.session.refresh_alive(state.now_ms);
@@ -52,21 +52,22 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             state.session.ended_at_ms = state.last_line_at_ms;
         }
         let mut changed = before != (state.session.alive, state.session.ended_at_ms);
-        if last_git.elapsed() >= Duration::from_secs(5) && state.work_dir().is_dir() {
+        // Every 5 s, and at once for a file edited for the first time.
+        let is_due =
+            last_git.elapsed() >= Duration::from_secs(5) || state.files.has_uncounted_edit();
+        if is_due && state.work_dir().is_dir() {
             last_git = Instant::now();
             changed = true;
             if let Some(g) = crate::git::info(state.work_dir()) {
                 state.session.git_branch = g.branch;
                 state.session.git_dirty = g.dirty;
             }
-            if let Some(base) = &base_commit {
-                // The repo the session started in: `CwdChanged` moves the
-                // branch display and Bash paths, not the diff base or the
-                // folder the file paths are relative to.
-                let cwd = state.session.cwd.clone();
-                let ns = crate::files::numstat(&cwd, base);
-                state.files.apply_numstat(&cwd, &ns);
-                let head = crate::files::numstat(&cwd, "HEAD");
+            // The repo the session started in: `CwdChanged` moves the branch
+            // display and Bash paths, not the diff base or the folder the
+            // file paths are relative to.
+            lines.read(state);
+            if state.files.counts == crate::files::LineCounts::Known {
+                let head = crate::files::numstat(&state.session.cwd, "HEAD");
                 state.uncommitted = Some((
                     head.iter().map(|(_, a, _)| a).sum(),
                     head.iter().map(|(_, _, d)| d).sum(),

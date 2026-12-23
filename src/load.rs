@@ -4,8 +4,10 @@
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::discover::{self, DiscoverError, Query};
+use crate::files::{Base, Counted, LineCounts};
 use crate::ui::state::{SessionInfo, State};
 
 /// Which session to load.
@@ -166,6 +168,13 @@ pub fn state_from_prefix(transcript: &Path, info: SessionInfo, n: usize) -> Stat
     Session::open(transcript, info, n).into_state()
 }
 
+/// [`state_from`] without the line counts: another session's costs need no git.
+pub(crate) fn state_without_git(transcript: &Path, info: SessionInfo) -> State {
+    let mut session = Session::open(transcript, info, usize::MAX);
+    session.git = None;
+    session.into_state()
+}
+
 /// One session, read so far: what was read is kept, so the next state costs
 /// only what is new. Every state is put together in one order (the
 /// transcript, the agents, the team, the spools), so it equals a fresh load
@@ -188,6 +197,61 @@ pub struct Session {
     /// Read again only when their files change.
     insights: (Option<crate::insights::Insights>, Option<i64>),
     workflow_records: Vec<crate::workflow_runs::WorkflowRecord>,
+    /// None: never asked.
+    git: Option<GitLines>,
+}
+
+/// Git is asked again this long after the last time when the transcript grew,
+const GIT_GREW: Duration = Duration::from_secs(5);
+/// and this long after it when nothing did: the person edits too.
+const GIT_IDLE: Duration = Duration::from_secs(60);
+
+/// The line counts of the session's files, kept between two states: asking
+/// git costs a few processes.
+#[derive(Default)]
+pub struct GitLines {
+    /// For this folder and this first line.
+    base: Option<((PathBuf, Option<i64>), Base)>,
+    said: Counted,
+    read_at: Option<Instant>,
+    lines_seen: usize,
+}
+
+impl GitLines {
+    fn due(&self, now: Instant, lines_seen: usize) -> bool {
+        self.read_at.is_none_or(|at| {
+            let since = now.saturating_duration_since(at);
+            since >= GIT_IDLE || (since >= GIT_GREW && lines_seen != self.lines_seen)
+        })
+    }
+
+    /// Asks git now, from the folder the session started in.
+    pub fn read(&mut self, state: &mut State) {
+        let first = state.agg.first_at.as_deref();
+        let of = (
+            state.session.cwd.clone(),
+            first.and_then(crate::metrics::cost::parse_ts_ms),
+        );
+        let base = match self.base.take().filter(|(was, _)| *was == of) {
+            Some((_, base)) => Ok(base),
+            None => Base::of(&of.0, of.1),
+        };
+        crate::files::count_lines(&mut state.files, &base);
+        // A base git no longer answers for is looked up again.
+        let holds = state.files.counts == LineCounts::Known;
+        self.base = base.ok().filter(|_| holds).map(|b| (of, b));
+        self.said = state.files.counted();
+        self.read_at = Some(Instant::now());
+        self.lines_seen = state.lines_seen;
+    }
+
+    /// The counts for `state`: asked when it is time, else as they were.
+    fn apply(&mut self, state: &mut State) {
+        state.files.apply_counted(&self.said);
+        if self.due(Instant::now(), state.lines_seen) || state.files.has_uncounted_edit() {
+            self.read(state);
+        }
+    }
 }
 
 impl Session {
@@ -212,6 +276,7 @@ impl Session {
                 .map(|p| (crate::history::Tailer::new(&p), Default::default())),
             insights: Default::default(),
             workflow_records: Vec::new(),
+            git: (n == usize::MAX).then(GitLines::default),
             info,
         };
         let _ = session.read_lines();
@@ -310,6 +375,10 @@ impl Session {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let cwd = state.session.cwd.clone();
         state.prefix.scan(&cwd, home.as_deref());
+        // Git knows the files as they are now: never for a point in time.
+        if let Some(git) = &mut self.git {
+            git.apply(&mut state);
+        }
         let status = crate::status::Watcher::new(&state.session.session_id);
         if let Some(s) = status.latest.as_ref() {
             state.apply_status(s, &status.series_5h);
@@ -534,7 +603,7 @@ pub(crate) mod test_support {
 pub(crate) mod tests {
     use super::*;
     use std::fs;
-    use std::time::{Duration, SystemTime};
+    use std::time::SystemTime;
 
     thread_local! {
         /// The transcripts [`state_from_prefix`] loaded on this thread
@@ -554,6 +623,20 @@ pub(crate) mod tests {
         assert_eq!(kept.transcript(), None);
         kept.state(&target).unwrap();
         assert_eq!(kept.transcript(), Some(path.as_path()));
+    }
+
+    #[test]
+    fn git_is_asked_when_the_session_grew_or_a_minute_passed() {
+        let t0 = Instant::now();
+        let after = |s: u64| t0 + Duration::from_secs(s);
+        let mut git = GitLines::default();
+        assert!(git.due(t0, 7), "the first time");
+        git.read_at = Some(t0);
+        git.lines_seen = 7;
+        assert!(!git.due(after(10), 7), "nothing new");
+        assert!(!git.due(after(2), 8), "too soon");
+        assert!(git.due(after(5), 8));
+        assert!(git.due(after(60), 7), "the person edits too");
     }
 
     #[test]

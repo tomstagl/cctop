@@ -8,10 +8,11 @@
 //! changed under the model (an IDE edit, a stale-read recovery) and at every
 //! context boundary, because the next read is then a fresh read.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::git::ask;
 use crate::metrics::cost::parse_ts_ms;
 use crate::transcript::{AssistantBlock, AttachmentKind, Line, ReadKind, ToolUseDetail};
 
@@ -42,9 +43,13 @@ pub struct FileStats {
     pub checkpoint_version: Option<u64>,
     /// Edits in the current turn.
     pub edits_this_turn: usize,
-    /// `git diff --numstat` against the session-start commit.
+    /// The session made the file: a Write or Edit found none before it.
+    pub created: bool,
+    /// Lines against the commit the session started on ([`count_lines`]).
     pub lines_added: Option<u64>,
     pub lines_removed: Option<u64>,
+    /// Git was asked about it since it was first seen.
+    asked: bool,
     /// After the last edit: 0 = nothing read since, 1 = read once…
     last_was_edit: bool,
     reread_after_edit: bool,
@@ -57,6 +62,19 @@ impl FileStats {
     /// ≥ 3 whole-file reads with no edit in between.
     pub fn reread_warning(&self) -> bool {
         self.reads_since_edit >= 3
+    }
+
+    /// Claude changed it with one of its file tools.
+    pub fn edited(&self) -> bool {
+        self.edits + self.writes > 0
+    }
+    /// Lines added and removed, where git has them.
+    pub fn lines(&self) -> Option<(u64, u64)> {
+        self.lines_added.zip(self.lines_removed)
+    }
+    fn set_lines(&mut self, lines: Option<(u64, u64)>) {
+        (self.lines_added, self.lines_removed) = (lines.map(|l| l.0), lines.map(|l| l.1));
+        self.asked = true;
     }
 
     fn note_read(&mut self, cheap: bool) {
@@ -103,10 +121,31 @@ struct PendingRead {
     ranged: bool,
 }
 
+/// Whether git was asked for the files' line counts, and why there are none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LineCounts {
+    /// Not asked, or git did not answer.
+    #[default]
+    Unread,
+    Known,
+    /// The session's folder is in no git repository.
+    NoRepo,
+    /// The session's folder is gone.
+    NoFolder,
+}
+
+/// One reading of git: lines added and removed by path.
+#[derive(Debug, Clone, Default)]
+pub struct Counted {
+    counts: LineCounts,
+    lines: HashMap<String, Option<(u64, u64)>>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Files {
     pub files: BTreeMap<String, FileStats>,
-    seen_tool_uses: std::collections::HashSet<String>,
+    pub counts: LineCounts,
+    seen_tool_uses: HashSet<String>,
     pending_reads: HashMap<String, PendingRead>,
     /// Bash calls whose command reads paths, awaiting their result.
     pending_bash: HashMap<String, Vec<String>>,
@@ -296,6 +335,9 @@ impl Files {
                     if e.stale_recovered {
                         self.entry(&path).reset(true);
                     }
+                    if e.new_file {
+                        self.entry(&path).created = true;
+                    }
                 }
             }
             if let Some(ToolUseDetail::Bash(b)) = &detail {
@@ -309,20 +351,40 @@ impl Files {
 
     /// Apply `git diff --numstat` figures (paths relative to `cwd`).
     pub fn apply_numstat(&mut self, cwd: &Path, numstat: &[(String, u64, u64)]) {
+        let by_path: HashMap<&str, (u64, u64)> = numstat
+            .iter()
+            .map(|(p, a, d)| (p.as_str(), (*a, *d)))
+            .collect();
         for f in self.files.values_mut() {
             let rel = Path::new(&f.path)
                 .strip_prefix(cwd)
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| f.path.clone());
-            match numstat.iter().find(|(p, _, _)| *p == rel) {
-                Some((_, a, d)) => {
-                    f.lines_added = Some(*a);
-                    f.lines_removed = Some(*d);
-                }
-                None => {
-                    f.lines_added = None;
-                    f.lines_removed = None;
-                }
+            f.set_lines(by_path.get(rel.as_str()).copied());
+        }
+        self.counts = LineCounts::Known;
+    }
+
+    /// A file was edited that git was not asked about yet.
+    pub fn has_uncounted_edit(&self) -> bool {
+        self.files.values().any(|f| f.edited() && !f.asked)
+    }
+
+    /// What git was asked and said, for the next state of the same session.
+    pub fn counted(&self) -> Counted {
+        let asked = self.files.values().filter(|f| f.asked);
+        Counted {
+            counts: self.counts,
+            lines: asked.map(|f| (f.path.clone(), f.lines())).collect(),
+        }
+    }
+
+    /// An earlier reading, for the files that were in it.
+    pub fn apply_counted(&mut self, read: &Counted) {
+        self.counts = read.counts;
+        for (path, lines) in &read.lines {
+            if let Some(f) = self.files.get_mut(path) {
+                f.set_lines(*lines);
             }
         }
     }
@@ -363,17 +425,181 @@ pub(crate) fn bash_read_paths(cmd: &str) -> Vec<String> {
     out
 }
 
-/// `HEAD` of `cwd` right now, for the session-start baseline.
-pub fn head_commit(cwd: &Path) -> Option<String> {
-    crate::git::note_shellout();
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+/// Where a session's changes count from: the repository its folder is in,
+/// and the commit that was checked out when it started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    root: PathBuf,
+    commit: String,
+}
+
+impl Base {
+    /// `since_ms`: the transcript's first line.
+    pub fn of(cwd: &Path, since_ms: Option<i64>) -> Result<Base, LineCounts> {
+        if !cwd.is_dir() {
+            return Err(LineCounts::NoFolder);
+        }
+        // Any other command that answers: git is there, the repository is not.
+        let Some(prefix) = ask(cwd, &["rev-parse", "--show-prefix"]) else {
+            return Err(match ask(cwd, &["version"]) {
+                Some(_) => LineCounts::NoRepo,
+                None => LineCounts::Unread,
+            });
+        };
+        let prefix = PathBuf::from(line_of(&prefix));
+        // The folder's own spelling is kept (a link in it stays one), because
+        // the session's paths are spelled the same way.
+        let root = match cwd.ends_with(&prefix) {
+            true => cwd.ancestors().nth(prefix.components().count()),
+            false => None,
+        };
+        let root = match root {
+            Some(r) => r.to_path_buf(),
+            None => ask(cwd, &["rev-parse", "--show-toplevel"])
+                .map(|r| PathBuf::from(line_of(&r)))
+                .ok_or(LineCounts::Unread)?,
+        };
+        let commit_of = |args: &[&str]| {
+            let id = line_of(&ask(&root, args)?);
+            (!id.is_empty()).then_some(id)
+        };
+        // The reflog knows what was checked out then; without one, the
+        // newest commit from before.
+        let then = since_ms.map(crate::git::iso).and_then(|t| {
+            commit_of(&["rev-parse", "--verify", "-q", &format!("HEAD@{{{t}}}")]).or_else(|| {
+                commit_of(&[
+                    "rev-list",
+                    "-1",
+                    "--first-parent",
+                    &format!("--before={t}"),
+                    "HEAD",
+                ])
+            })
+        });
+        let commit = then
+            .or_else(|| commit_of(&["rev-parse", "--verify", "-q", "HEAD"]))
+            // No commit yet: the empty tree.
+            .or_else(|| commit_of(&["hash-object", "-t", "tree", "--stdin"]))
+            .ok_or(LineCounts::Unread)?;
+        Ok(Base { root, commit })
+    }
+
+    /// `path` from the root, for a file under it.
+    fn inside<'p>(&self, path: &'p str) -> Option<&'p str> {
+        let rel = Path::new(path).strip_prefix(&self.root).ok()?.to_str()?;
+        (!rel.is_empty()).then_some(rel)
+    }
+
+    /// `(path, added, removed)` of those `paths` that differ from the base.
+    fn changed(&self, paths: &[&str]) -> Option<Vec<(String, u64, u64)>> {
+        let mut args = vec!["diff", "--numstat", "--no-renames", "--no-relative"];
+        args.extend(["--no-ext-diff", "--no-textconv", "-z", &self.commit, "--"]);
+        args.extend(paths);
+        let out = ask(&self.root, &args)?;
+        let out = String::from_utf8_lossy(&out);
+        Some(out.split('\0').flat_map(parse_numstat).collect())
+    }
+
+    /// Those of `paths` that git does not track.
+    fn untracked(&self, paths: &[&str]) -> Option<HashSet<String>> {
+        let mut args = vec!["ls-files", "-z", "--others", "--full-name", "--"];
+        args.extend(paths);
+        let out = ask(&self.root, &args)?;
+        let out = String::from_utf8_lossy(&out);
+        Some(out.split('\0').map(str::to_string).collect())
+    }
+
+    /// Whether `rel` is in a repository of its own below the root.
+    fn is_nested(&self, rel: &str) -> bool {
+        let folders = Path::new(rel).ancestors().skip(1);
+        folders
+            .filter(|d| !d.as_os_str().is_empty())
+            .any(|d| self.root.join(d).join(".git").exists())
+    }
+}
+
+fn line_of(out: &[u8]) -> String {
+    let text = String::from_utf8_lossy(out);
+    text.strip_suffix('\n').unwrap_or(&text).to_string()
+}
+
+/// Paths in one git command.
+const PATHS_PER_CALL: usize = 200;
+/// A new file larger than this is not read for its lines.
+const COUNTED_BYTES: u64 = 2 << 20;
+
+/// Asks git for the lines of the session's files, and only of them. Without
+/// a base, or without an answer, there are none and `files.counts` says why.
+pub fn count_lines(files: &mut Files, base: &Result<Base, LineCounts>) {
+    let counted = match base {
+        Ok(base) => lines_by_path(files, base).ok_or(LineCounts::Unread),
+        Err(why) => Err(*why),
+    };
+    files.counts = counted.as_ref().err().copied().unwrap_or(LineCounts::Known);
+    let counted = counted.unwrap_or_default();
+    for f in files.files.values_mut() {
+        f.set_lines(counted.get(&f.path).copied());
+    }
+}
+
+/// Lines added and removed by the file's own path.
+fn lines_by_path(files: &Files, base: &Base) -> Option<HashMap<String, (u64, u64)>> {
+    let inside: Vec<(&str, &FileStats)> = files
+        .files
+        .values()
+        .filter_map(|f| Some((base.inside(&f.path)?, f)))
+        .collect();
+    let mut out = HashMap::new();
+    for part in inside.chunks(PATHS_PER_CALL) {
+        let paths: Vec<&str> = part.iter().map(|(rel, _)| *rel).collect();
+        let changed: HashMap<String, (u64, u64)> = base
+            .changed(&paths)?
+            .into_iter()
+            .map(|(path, a, d)| (path, (a, d)))
+            .collect();
+        let (known, rest): (Vec<_>, Vec<_>) =
+            part.iter().partition(|(rel, _)| changed.contains_key(*rel));
+        for (rel, f) in known {
+            let lines = changed[rel];
+            // Touched and still the same: no change of a file only read.
+            if f.edited() || lines != (0, 0) {
+                out.insert(f.path.clone(), lines);
+            }
+        }
+        let rest: Vec<_> = rest.into_iter().filter(|(_, f)| f.edited()).collect();
+        if rest.is_empty() {
+            continue;
+        }
+        let paths: Vec<&str> = rest.iter().map(|(rel, _)| *rel).collect();
+        let untracked = base.untracked(&paths)?;
+        for (rel, f) in rest {
+            let lines = match untracked.contains(rel) {
+                // What was there before the session, git cannot say.
+                true if !f.created => None,
+                true => lines_in(Path::new(&f.path)).map(|n| (n, 0)),
+                false if base.is_nested(rel) => None,
+                // As it was when the session started.
+                false => Some((0, 0)),
+            };
+            out.extend(lines.map(|l| (f.path.clone(), l)));
+        }
+    }
+    Some(out)
+}
+
+/// The lines of a text file; its text is dropped here.
+fn lines_in(path: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > COUNTED_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let breaks = bytes.iter().filter(|b| **b == b'\n').count() as u64;
+    let open = bytes.last().is_some_and(|b| *b != b'\n');
+    Some(breaks + open as u64)
 }
 
 /// `(path, added, removed)` for the working tree vs `base`.
@@ -596,7 +822,275 @@ mod tests {
         );
         assert_eq!(f.files["/repo/src/a.rs"].lines_added, Some(210));
         assert_eq!(f.total_lines(), (210, 31));
-        assert!(head_commit(Path::new(env!("CARGO_MANIFEST_DIR"))).is_some());
-        assert_eq!(head_commit(Path::new("/")), None);
+    }
+
+    /// One number a line.
+    fn numbers(of: std::ops::Range<usize>) -> String {
+        of.fold(String::new(), |all, n| all + &n.to_string() + "\n")
+    }
+
+    /// A repository of its own in a temporary folder, with fixed commit
+    /// times; removed on drop.
+    struct Repo(PathBuf);
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Repo {
+        fn folder(tag: &str) -> Repo {
+            let dir = std::env::temp_dir().join(format!("cctop-git-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Repo(dir)
+        }
+        fn new(tag: &str) -> Repo {
+            let r = Repo::folder(tag);
+            r.git("00", &["init", "-q", "-b", "main"]);
+            r
+        }
+        /// git at 10:`min` on the day of the tests.
+        fn git(&self, min: &str, args: &[&str]) {
+            let when = format!("2026-01-01T10:{min}:00Z");
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&self.0)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
+                .args(args)
+                .env("GIT_AUTHOR_DATE", &when)
+                .env("GIT_COMMITTER_DATE", &when)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        }
+        fn commit(&self, min: &str) {
+            self.git(min, &["add", "-A"]);
+            self.git(min, &["commit", "-q", "-m", "c"]);
+        }
+        fn write(&self, name: &str, lines: usize) {
+            let p = self.0.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, numbers(0..lines)).unwrap();
+        }
+        /// The same content, an hour older.
+        fn touch(&self, name: &str) {
+            let then = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+            let file = std::fs::File::options()
+                .append(true)
+                .open(self.0.join(name));
+            file.unwrap().set_modified(then).unwrap();
+        }
+        fn path(&self, name: &str) -> String {
+            self.0.join(name).to_string_lossy().into_owned()
+        }
+        /// What cctop counts for `edited` files of a session that started at
+        /// 10:30 in `cwd`.
+        fn counted(&self, cwd: &str, files: &mut Files) {
+            let base = Base::of(&self.0.join(cwd), parse_ts_ms("2026-01-01T10:30:00Z"));
+            count_lines(files, &base);
+        }
+        fn count(&self, files: &Files, name: &str) -> Option<(u64, u64)> {
+            let f = &files.files[&self.path(name)];
+            f.lines_added.zip(f.lines_removed)
+        }
+        fn edits(&self, names: &[&str]) -> Files {
+            let mut f = Files::default();
+            for n in names {
+                f.entry(&self.path(n)).edits = 1;
+            }
+            f
+        }
+    }
+
+    #[test]
+    fn counts_from_the_commit_the_session_started_on() {
+        let r = Repo::new("base");
+        r.write("a.rs", 10);
+        r.commit("10");
+        // In the session: two lines more and the first gone, committed; then one more.
+        std::fs::write(r.0.join("a.rs"), numbers(1..12)).unwrap();
+        r.commit("40");
+        std::fs::write(r.0.join("a.rs"), numbers(1..13)).unwrap();
+        let mut f = r.edits(&["a.rs"]);
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "a.rs"), Some((3, 1)));
+        assert_eq!(f.counts, LineCounts::Known);
+    }
+
+    #[test]
+    fn a_session_in_a_subfolder_has_counts() {
+        let r = Repo::new("sub");
+        r.write("sub/a.rs", 2);
+        r.write("top.rs", 2);
+        r.commit("10");
+        r.write("sub/a.rs", 5);
+        r.write("top.rs", 3);
+        let mut f = r.edits(&["sub/a.rs", "top.rs"]);
+        r.counted("sub", &mut f);
+        assert_eq!(r.count(&f, "sub/a.rs"), Some((3, 0)));
+        assert_eq!(r.count(&f, "top.rs"), Some((1, 0)));
+    }
+
+    #[test]
+    fn a_new_file_git_does_not_track_counts_its_lines() {
+        let r = Repo::new("new");
+        r.write("a.rs", 1);
+        r.commit("10");
+        r.write("made.rs", 119);
+        // The last line ends without a line break: a line all the same.
+        let made = std::fs::read_to_string(r.0.join("made.rs")).unwrap() + "end";
+        std::fs::write(r.0.join("made.rs"), made).unwrap();
+        r.write("there.rs", 5);
+        std::fs::write(r.0.join("b.bin"), b"a\0b\n").unwrap();
+        r.git("11", &["init", "-q", "inner"]);
+        r.write("inner/x.rs", 4);
+        let mut f = r.edits(&["made.rs", "there.rs", "b.bin", "inner/x.rs"]);
+        for n in ["made.rs", "b.bin"] {
+            f.entry(&r.path(n)).created = true;
+        }
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "made.rs"), Some((120, 0)));
+        assert_eq!(
+            r.count(&f, "there.rs"),
+            None,
+            "git cannot say what was there"
+        );
+        assert_eq!(r.count(&f, "b.bin"), None);
+        assert_eq!(r.count(&f, "inner/x.rs"), None, "another repository's file");
+    }
+
+    #[test]
+    fn a_result_says_the_file_is_new() {
+        let mut f = Files::default();
+        for (id, original) in [("w1", "null"), ("w2", r#""old""#)] {
+            let path = format!("/repo/{id}.rs");
+            let input = format!(r#"{{"file_path":"{path}","content":"x"}}"#);
+            f.push(&call(id, "Write", &input, 1));
+            f.push(&result(id, &format!(r#"{{"type":"create","filePath":"{path}","content":"x","structuredPatch":[],"originalFile":{original}}}"#), 2));
+        }
+        assert!(f.files["/repo/w1.rs"].created);
+        assert!(!f.files["/repo/w2.rs"].created);
+    }
+
+    #[test]
+    fn a_file_put_back_is_zero_not_missing() {
+        let r = Repo::new("back");
+        r.write("a.rs", 4);
+        r.commit("10");
+        let mut f = r.edits(&["a.rs"]);
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "a.rs"), Some((0, 0)));
+    }
+
+    #[test]
+    fn a_read_file_has_no_count() {
+        let r = Repo::new("read");
+        r.write("a.rs", 4);
+        r.commit("10");
+        let mut f = Files::default();
+        f.entry(&r.path("a.rs")).reads = 1;
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "a.rs"), None);
+        r.touch("a.rs");
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "a.rs"), None);
+        assert_eq!(f.counts, LineCounts::Known);
+    }
+
+    #[test]
+    fn a_file_outside_the_repository_has_none_and_the_others_keep_theirs() {
+        let r = Repo::new("outside");
+        r.write("a.rs", 4);
+        r.commit("10");
+        r.write("a.rs", 6);
+        let mut f = r.edits(&["a.rs"]);
+        f.entry("/nowhere/b.rs").edits = 1;
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "a.rs"), Some((2, 0)));
+        assert_eq!(f.files["/nowhere/b.rs"].lines_added, None);
+    }
+
+    #[test]
+    fn spaces_umlauts_and_brackets_in_a_path_match() {
+        let r = Repo::new("names");
+        let names = ["a b.rs", "gr\u{fc}n.rs", "[id].tsx", "x*.rs", ":(top)y.rs"];
+        for n in names {
+            r.write(n, 1);
+        }
+        r.commit("10");
+        for n in names {
+            r.write(n, 3);
+        }
+        let mut f = r.edits(&names);
+        r.counted("", &mut f);
+        for n in names {
+            assert_eq!(r.count(&f, n), Some((2, 0)), "{n}");
+        }
+    }
+
+    #[test]
+    fn no_repository_no_folder_no_commit() {
+        let bare = Repo::folder("bare");
+        bare.write("a.rs", 3);
+        let mut f = bare.edits(&["a.rs"]);
+        bare.counted("", &mut f);
+        assert_eq!(
+            (bare.count(&f, "a.rs"), f.counts),
+            (None, LineCounts::NoRepo)
+        );
+        bare.counted("gone", &mut f);
+        assert_eq!(f.counts, LineCounts::NoFolder);
+
+        let r = Repo::new("unborn");
+        r.write("a.rs", 3);
+        let mut f = r.edits(&["a.rs"]);
+        f.entry(&r.path("a.rs")).created = true;
+        r.counted("", &mut f);
+        assert_eq!(
+            (r.count(&f, "a.rs"), f.counts),
+            (Some((3, 0)), LineCounts::Known)
+        );
+    }
+
+    #[test]
+    fn asking_git_writes_nothing() {
+        let r = Repo::new("quiet");
+        r.write("a.rs", 4);
+        r.commit("10");
+        let mark = r.0.join("ran");
+        let script = r.0.join("diff.sh");
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        r.git(
+            "11",
+            &["config", "diff.external", &script.to_string_lossy()],
+        );
+        r.git(
+            "11",
+            &["config", "core.fsmonitor", &script.to_string_lossy()],
+        );
+        // Same content, another time: git would like to note that in its index.
+        r.touch("a.rs");
+        let index = r.0.join(".git/index");
+        let stamp = || {
+            let at = std::fs::metadata(&index).unwrap().modified().unwrap();
+            (std::fs::read(&index).unwrap(), at)
+        };
+        let before = stamp();
+        let _ = std::fs::remove_file(&mark);
+        let mut f = r.edits(&["a.rs"]);
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "a.rs"), Some((0, 0)));
+        assert!(stamp() == before, "the index was written");
+        assert!(!mark.exists(), "a command from the configuration ran");
     }
 }
