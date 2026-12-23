@@ -808,7 +808,7 @@ fn the_engine_draws_what_query_round_columns_draws() {
     let r = s.round(60.0);
     assert_eq!(
         r["drawnFor"],
-        json!({"columns": 122, "cell": null, "palette": "dark"})
+        json!({"columns": 122, "cell": null, "palette": "dark", "body": null})
     );
     let overview = &r["answers"]["overview"];
     assert!(
@@ -829,13 +829,11 @@ fn the_engine_draws_what_query_round_columns_draws() {
         env,
     );
     let mut want = serde_json::Map::new();
-    for c in round["answers"]["overview"]["charts"].as_array().unwrap() {
-        for field in ["drawn", "bar_drawn"] {
-            if let Some(d) = c.get(field) {
-                want.insert(d["key"].as_str().unwrap().to_string(), d.clone());
-            }
-        }
+    let charts = &round["answers"]["overview"]["page"]["charts"];
+    for d in charts.as_array().unwrap().iter().map(|c| &c["drawn"]) {
+        want.insert(d["key"].as_str().unwrap().to_string(), d.clone());
     }
+    assert_eq!(want.len(), 4);
     let pictures = r["pictures"].as_object().unwrap();
     assert_eq!(pictures.len(), want.len());
     for (key, d) in pictures {
@@ -863,7 +861,7 @@ fn the_engine_sends_pngs_for_the_planned_boxes() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["fixture"] == "b" && e["columns"] == 122)
+        .find(|e| e["fixture"] == "b" && e["columns"] == 122 && e["body"].is_null())
         .unwrap();
     let mut planned: Vec<&str> = entry["plan"]["16x32"]
         .as_array()
@@ -890,6 +888,29 @@ fn the_engine_sends_pngs_for_the_planned_boxes() {
             None => assert!(d["cells"].is_string(), "{key}"),
         }
     }
+}
+
+/// #79: opening what is behind a chart draws that, once.
+#[test]
+fn a_new_body_draws_that_body() {
+    let home = Home::new("body");
+    let now = b_now();
+    let session = path(&fixture("session-b.jsonl"));
+    let mut s = home.serve_with(&session, &[("CCTOP_FAKE_NOW", &now)]);
+    s.hello();
+    want_drawn(&mut s, 122, Value::Null);
+    s.round(60.0);
+    let want = json!({"want": {"verbs": ["overview"], "maxTurns": 20, "busy": false,
+        "shown": true, "columns": 122, "body": "cache"}});
+    s.send(want.clone());
+    let r = s.round(60.0);
+    assert_eq!(r["drawnFor"]["body"], "cache");
+    let keys: Vec<&String> = r["pictures"].as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["chart-cache", "chart-cache-bar"]);
+    s.send(want);
+    s.poll(Some(&["overview"]), false);
+    let again = s.round(60.0);
+    assert!(again["pictures"].as_object().unwrap().is_empty());
 }
 
 #[test]

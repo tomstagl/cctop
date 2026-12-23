@@ -116,11 +116,15 @@ struct QueryArgs {
     #[arg(long, global = true, value_parser = ["query", "pane"])]
     surface: Option<String>,
     /// The asker's width: the pane's body columns make the overview carry
-    /// each chart drawn as cells at the size the pane draws it there
-    /// (`drawn`, `bar_drawn`); `coach --line` fits its line to it (L0 at
+    /// each chart on the screen (the page, or a `--body`) drawn as cells at
+    /// the size the pane draws it there (`drawn`, `bar_drawn`); `coach --line` fits its line to it (L0 at
     /// ≥ 80, L1 at ≥ 40, L2 below; 80 when not given).
     #[arg(long, global = true, value_parser = clap::value_parser!(u16).range(1..=1024))]
     columns: Option<u16>,
+    /// Which of the page's details is open: with `--columns`, the charts
+    /// behind it are drawn instead of the page's.
+    #[arg(long, global = true, value_parser = cctop::pane_draw::BODIES)]
+    body: Option<String>,
     /// The background the asker's charts sit on: the overview's cells are
     /// drawn in the palette for it.
     #[arg(long, global = true, default_value = "dark", value_parser = ["dark", "light"])]
@@ -796,9 +800,10 @@ fn query(q: QueryArgs) {
                 "light" => cctop::overview::Palette::Light,
                 _ => cctop::overview::Palette::Dark,
             };
+            let screen = cctop::pane_draw::Screen::of(q.body.as_deref()).unwrap_or_default();
             let mut draw = q
                 .columns
-                .map(|c| cctop::pane_draw::PaneDraw::new(c, None, 0, palette));
+                .map(|c| cctop::pane_draw::PaneDraw::new(c, None, 0, palette, screen));
             match what {
                 QueryWhat::Round { verbs, max_turns } => {
                     let round = qy::answer_round_drawn(

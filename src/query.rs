@@ -800,8 +800,8 @@ pub fn overview(state: &State, max_turns: usize) -> Value {
     overview_drawn(state, max_turns, Palette::Dark, None)
 }
 
-/// [`overview`] with each chart also drawn at the pane's box (`drawn`,
-/// `bar_drawn`) when a [`PaneDraw`] is given (`cctop query --columns`,
+/// [`overview`] with each chart on the screen also drawn at the pane's box
+/// (`drawn`, `bar_drawn`) when a [`PaneDraw`] is given (`cctop query --columns`,
 /// `cctop serve`, #77); `palette` is what `fallback_cells` are drawn in.
 pub fn overview_drawn(
     state: &State,

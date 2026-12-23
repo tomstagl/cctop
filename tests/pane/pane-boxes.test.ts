@@ -9,26 +9,33 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { imagePlan } from '../../plugin/hooks/charts';
 import { overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
+import { pageJobs, pageLayout, pageOf } from '../../plugin/hooks/views/overview-page';
+import { DETAILS } from '../../plugin/hooks/model';
 import { fixture } from './fixture';
 
 export type PinBox = { key: string; cols: number; rows: number; widest: number; cells_only: boolean; sha256: string; sha256_light: string };
-export type PinEntry = { fixture: string; columns: number; overview: number; boxes: PinBox[]; plan: Record<string, string[]> };
+export type PinEntry = { fixture: string; columns: number; body: keyof typeof DETAILS | null; overview: number; boxes: PinBox[]; plan: Record<string, string[]> };
 export type Pin = { overviews: unknown[]; entries: PinEntry[] };
 
 export const pin = fixture<Pin>('pane-boxes');
 
 const jobsOf = (e: PinEntry) => {
+  if (e.body === null) {
+    const p = pageOf(pin.overviews[e.overview]);
+    assert.ok(p, `${e.fixture} at ${e.columns}: no page`);
+    return pageJobs(p, e.columns);
+  }
   const o = overviewOf(pin.overviews[e.overview]);
   assert.ok(o, `${e.fixture} at ${e.columns}: no overview`);
-  return pictureJobs(o, e.columns);
+  return pictureJobs(o, e.columns, undefined, DETAILS[e.body]);
 };
 
-test('Rust gives every chart the box pictureJobs gives it, for every fixture and width', () => {
-  assert.ok(pin.entries.length >= 40);
+test('Rust gives every chart the box the pane gives it, for every fixture, width and screen', () => {
+  assert.ok(pin.entries.length >= 200);
   for (const e of pin.entries) {
     const got = jobsOf(e).map((job) => ({ key: job.key, cols: job.cols, rows: job.rows, widest: job.widest ?? job.cols, cells_only: job.cells }));
     const want = e.boxes.map(({ sha256: _dark, sha256_light: _light, ...rest }) => rest);
-    assert.deepEqual(got, want, `${e.fixture} at ${e.columns} columns`);
+    assert.deepEqual(got, want, `${e.fixture} at ${e.columns} columns, ${e.body}`);
   }
 });
 
@@ -49,6 +56,12 @@ test('the pin covers the sparkline, both forms, the countdown and a capped turn 
   assert.ok(pin.entries.some((e) => e.boxes.some((b) => b.key === 'chart-cache-bar')), 'a warm cache with its countdown');
   const long = pin.entries.filter((e) => e.fixture === 'long').map((e) => overviewOf(pin.overviews[e.overview]));
   assert.ok(long.some((o) => o?.charts.some((c) => c.label?.startsWith('last ') === true)), 'the long fixture shows `last N turns`');
+  // The page keeps as many turns as it has slots, and folds the rest.
+  for (const e of pin.entries.filter((e) => e.fixture === 'long' && e.body === null)) {
+    const p = pageOf(pin.overviews[e.overview]);
+    assert.equal(p?.slots.length, pageLayout(e.columns).slots, `${e.columns}`);
+    assert.equal(p?.slots[0]?.fold, 301 - (p?.slots.length ?? 0), `${e.columns}`);
+  }
   // Some plan leaves a box out: the budget is exercised, not only filled.
   assert.ok(pin.entries.some((e) => (e.plan['16x32'] ?? []).length > 0 && (e.plan['16x32'] ?? []).length < e.boxes.filter((b) => !b.cells_only).length));
 });

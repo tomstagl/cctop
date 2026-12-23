@@ -1,9 +1,9 @@
-//! The pane's chart boxes, computed in Rust (#77): every box the pane's
-//! overview draws a chart in at a given body width, and which of them its
-//! picture budget lets be pictures. These are the twins of the pane's
-//! `pictureJobs` (plugin/hooks/views/overview-charts.tsx) and `imagePlan`
-//! (plugin/hooks/charts.ts), on top of the TUI's own sizes
-//! ([`crate::ui::overview_view`]), so that `cctop` can draw each chart at
+//! The pane's chart boxes, computed in Rust (#77): every box the screen that
+//! is open ([`Screen`], #79) draws a chart in at a given body width, and
+//! which of them its picture budget lets be pictures. These are the twins of
+//! the pane's `pageJobs` and `pictureJobs` (plugin/hooks/views/) and
+//! `imagePlan` (plugin/hooks/charts.ts), on top of the TUI's own sizes
+//! ([`crate::ui::overview_page`], [`crate::ui::overview_view`]), so that `cctop` can draw each chart at
 //! exactly the box the pane shows it in. `tests/pane_boxes.rs` pins them and
 //! a node test compares the pin with the pane's own functions; a box that
 //! does not match is drawn by the pane's wasm, as before.
@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::overview::{Chart, ChartSpec, Overview, Palette, Raster};
+use crate::ui::overview_page::page_dims;
 use crate::ui::overview_view::{chart_size, countdown_width, dims, layout, COUNTDOWN, GUTTER};
 
 /// Below this many body columns every chart is one row of cells (the pane's `SPARKLINE`).
@@ -37,15 +38,93 @@ pub struct CellPx {
     pub h: u32,
 }
 
+/// What the pane shows of the overview: the page, or the charts behind one
+/// of its four.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Screen {
+    #[default]
+    Page,
+    Context,
+    Cache,
+    Cost,
+    Tools,
+}
+
+/// The names of the details (`query --body`, a want's `body`).
+pub const BODIES: [&str; 4] = ["context", "cache", "cost", "tools"];
+
+impl Screen {
+    /// The page without a name, the detail named, `None` for any other name.
+    pub fn of(body: Option<&str>) -> Option<Screen> {
+        Some(match body {
+            None => Screen::Page,
+            Some("context") => Screen::Context,
+            Some("cache") => Screen::Cache,
+            Some("cost") => Screen::Cost,
+            Some("tools") => Screen::Tools,
+            Some(_) => return None,
+        })
+    }
+
+    /// The name [`Screen::of`] takes.
+    pub fn body(self) -> Option<&'static str> {
+        match self {
+            Screen::Page => None,
+            Screen::Context => Some(BODIES[0]),
+            Screen::Cache => Some(BODIES[1]),
+            Screen::Cost => Some(BODIES[2]),
+            Screen::Tools => Some(BODIES[3]),
+        }
+    }
+
+    /// The ids in [`Overview::charts`] this detail shows; none for the page.
+    pub fn charts(self) -> &'static [&'static str] {
+        match self {
+            Screen::Page => &[],
+            Screen::Context => &["context"],
+            Screen::Cache => &["cache"],
+            Screen::Cost => &["spend", "cost_per_turn"],
+            Screen::Tools => &["tool_calls"],
+        }
+    }
+}
+
+/// Which drawing of the overview a box holds, by index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Holds {
+    /// A chart of [`Overview::page`].
+    Page(usize),
+    /// A chart of [`Overview::charts`].
+    Chart(usize),
+    /// ... and its one-row bar.
+    Bar(usize),
+}
+
+impl Holds {
+    pub fn spec(self, o: &Overview) -> &ChartSpec {
+        match self {
+            Holds::Page(i) => &o.page.charts[i].spec,
+            Holds::Chart(i) => &o.charts[i].spec,
+            Holds::Bar(i) => o.charts[i].bar.as_ref().unwrap_or(&o.charts[i].spec),
+        }
+    }
+
+    pub fn drawn(self, o: &mut Overview) -> &mut Option<Drawn> {
+        match self {
+            Holds::Page(i) => &mut o.page.charts[i].drawn,
+            Holds::Chart(i) => &mut o.charts[i].drawn,
+            Holds::Bar(i) => &mut o.charts[i].bar_drawn,
+        }
+    }
+}
+
 /// One box the pane draws a chart (or a chart's bar) in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PaneBox {
-    /// `chart-<id>` or `chart-<id>-bar`: the pane's picture key.
+    /// `page-<id>`, `chart-<id>` or `chart-<id>-bar`: the pane's picture key.
     pub key: String,
-    /// The chart's index in [`Overview::charts`].
-    pub chart: usize,
-    /// The chart's bar, not its spec.
-    pub bar: bool,
+    pub holds: Holds,
     pub cols: u16,
     pub rows: u16,
     /// What the picture plan charges: the widest this box gets at this width.
@@ -55,7 +134,11 @@ pub struct PaneBox {
 }
 
 /// The pane's picture order: the area charts first, the countdown last.
-const PICTURE_ORDER: [&str; 7] = [
+const PICTURE_ORDER: [&str; 11] = [
+    "page-context",
+    "page-cost",
+    "page-tools",
+    "page-cache",
     "chart-context",
     "chart-spend",
     "chart-context-bar",
@@ -82,13 +165,34 @@ fn widest_cols(c: &Chart, w: usize, cols: u16) -> u16 {
     chart_size(c, w.saturating_sub(GUTTER)).0
 }
 
-/// Every box the pane draws at `columns` body columns, in its picture order.
-pub fn boxes(o: &Overview, columns: u16) -> Vec<PaneBox> {
-    let l = layout(columns);
+/// Every box `screen` draws at `columns` body columns, in its picture order.
+/// A detail has the width to itself: one column whatever the width.
+pub fn boxes(o: &Overview, columns: u16, screen: Screen) -> Vec<PaneBox> {
     let sparkline = columns < SPARKLINE;
     let mut out = Vec::new();
-    for (i, c) in o.charts.iter().enumerate() {
-        let w = l.section_width(c.id);
+    if screen == Screen::Page {
+        for (i, c) in o.page.charts.iter().enumerate() {
+            let d = page_dims(&o.page, c, columns);
+            out.push(PaneBox {
+                key: format!("page-{}", c.id),
+                holds: Holds::Page(i),
+                cols: d.cols,
+                rows: d.rows,
+                widest: d.cols,
+                cells_only: sparkline,
+            });
+        }
+    }
+    let w = layout(columns).inner;
+    let shown = |c: &&(usize, &Chart)| screen.charts().contains(&c.1.id);
+    for (i, c) in o
+        .charts
+        .iter()
+        .enumerate()
+        .collect::<Vec<_>>()
+        .iter()
+        .filter(shown)
+    {
         let (cols, rows) = if sparkline {
             (chart_size(c, w).0, 1)
         } else {
@@ -97,8 +201,7 @@ pub fn boxes(o: &Overview, columns: u16) -> Vec<PaneBox> {
         };
         out.push(PaneBox {
             key: format!("chart-{}", c.id),
-            chart: i,
-            bar: false,
+            holds: Holds::Chart(*i),
             cols,
             rows,
             widest: widest_cols(c, w, cols),
@@ -109,8 +212,7 @@ pub fn boxes(o: &Overview, columns: u16) -> Vec<PaneBox> {
         }
         let bar = |cols: usize, widest: usize| PaneBox {
             key: format!("chart-{}-bar", c.id),
-            chart: i,
-            bar: true,
+            holds: Holds::Bar(*i),
             cols: cols as u16,
             rows: 1,
             widest: widest as u16,
@@ -193,6 +295,7 @@ pub struct Drawn {
 fn same_shape(a: &ChartSpec, b: &ChartSpec) -> bool {
     a.kind == b.kind
         && a.x == b.x
+        && a.fold == b.fold
         && a.series.len() == b.series.len()
         && a.series.iter().zip(&b.series).all(|(s, t)| {
             s.points.len() == t.points.len()
@@ -290,6 +393,7 @@ pub struct PaneDraw {
     cell: Option<CellPx>,
     frames: u8,
     palette: Palette,
+    screen: Screen,
     memo: HashMap<String, Memo>,
     rendered: usize,
 }
@@ -297,13 +401,20 @@ pub struct PaneDraw {
 impl PaneDraw {
     /// For a pane `columns` wide; `cell` asks for pictures where the plan
     /// lets them be (cells otherwise); `frames` for #80's in-between frames;
-    /// `palette` for the background it sits on.
-    pub fn new(columns: u16, cell: Option<CellPx>, frames: u8, palette: Palette) -> PaneDraw {
+    /// `palette` for the background it sits on; `screen` for what is open.
+    pub fn new(
+        columns: u16,
+        cell: Option<CellPx>,
+        frames: u8,
+        palette: Palette,
+        screen: Screen,
+    ) -> PaneDraw {
         PaneDraw {
             columns,
             cell,
             frames,
             palette,
+            screen,
             memo: HashMap::new(),
             rendered: 0,
         }
@@ -326,21 +437,16 @@ impl PaneDraw {
         self.rendered
     }
 
-    /// Fills every chart's `drawn` and `bar_drawn` at its box. A box whose
+    /// Fills `drawn` (and `bar_drawn`) of every chart on the screen at its box. A box whose
     /// spec, size and mode did not move since the last call keeps its
     /// drawing; a box that is gone is forgotten.
     pub fn draw(&mut self, o: &mut Overview) {
-        let boxes = boxes(o, self.columns);
+        let boxes = boxes(o, self.columns, self.screen);
         let planned = plan(&boxes, self.cell);
         self.rendered = 0;
         let mut memo = HashMap::with_capacity(boxes.len());
         for b in &boxes {
-            let c = &o.charts[b.chart];
-            let spec = if b.bar {
-                c.bar.as_ref().unwrap_or(&c.spec)
-            } else {
-                &c.spec
-            };
+            let spec = b.holds.spec(o);
             let png = self.cell.filter(|_| planned.contains(&b.key));
             let before = self.memo.remove(&b.key);
             let m = match before {
@@ -367,12 +473,7 @@ impl PaneDraw {
                     }
                 }
             };
-            let c = &mut o.charts[b.chart];
-            if b.bar {
-                c.bar_drawn = Some(m.drawn.clone());
-            } else {
-                c.drawn = Some(m.drawn.clone());
-            }
+            *b.holds.drawn(o) = Some(m.drawn.clone());
             memo.insert(b.key.clone(), m);
         }
         self.memo = memo;
@@ -405,18 +506,54 @@ mod tests {
 
     const CELL: CellPx = CellPx { w: 16, h: 32 };
 
+    const SCREENS: [Screen; 5] = [
+        Screen::Page,
+        Screen::Context,
+        Screen::Cache,
+        Screen::Cost,
+        Screen::Tools,
+    ];
+
     #[test]
-    fn boxes_are_the_tui_dims_in_the_two_column_form() {
+    fn a_screen_has_the_name_it_is_asked_by() {
+        for s in SCREENS {
+            assert_eq!(Screen::of(s.body()), Some(s));
+        }
+        assert_eq!(Screen::of(Some("page")), None);
+        assert!(BODIES.iter().all(|b| Screen::of(Some(b)).is_some()));
+    }
+
+    #[test]
+    fn boxes_of_the_page_are_the_tui_dims() {
+        for w in [59u16, 62, 80, 99, 105, 122, 140, 190, 340] {
+            let o = crate::ui::overview_page::build_page(&fixture("fixtures/session-t.jsonl"), w);
+            let b = boxes(&o, w, Screen::Page);
+            assert_eq!(b.len(), 4, "{w}");
+            for (i, c) in o.page.charts.iter().enumerate() {
+                let own = b.iter().find(|x| x.holds == Holds::Page(i)).unwrap();
+                let d = page_dims(&o.page, c, w);
+                assert_eq!((own.cols, own.rows), (d.cols, d.rows), "{} at {w}", c.id);
+                assert_eq!(own.cells_only, w < 60);
+            }
+            // Every picture fits, up to the widest a pane gets.
+            if (60..=190).contains(&w) {
+                let keys = ["page-context", "page-cost", "page-tools", "page-cache"];
+                assert_eq!(plan(&b, Some(CELL)), keys, "{w}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_details_boxes_have_the_width_to_themselves() {
         let o = overview_at(122);
-        let l = layout(122);
-        let b = boxes(&o, 122);
+        let w = layout(122).inner;
         for (i, c) in o.charts.iter().enumerate() {
-            let w = l.section_width(c.id);
+            let screen = SCREENS.into_iter().find(|s| s.charts().contains(&c.id));
+            let b = boxes(&o, 122, screen.unwrap());
             let d = dims(c, w);
-            let own = b.iter().find(|x| x.chart == i && !x.bar).unwrap();
+            let own = b.iter().find(|x| x.holds == Holds::Chart(i)).unwrap();
             assert_eq!((own.cols, own.rows), (d.cols, d.rows), "{}", c.id);
-            assert!(!own.cells_only);
-            let bar = b.iter().find(|x| x.chart == i && x.bar);
+            let bar = b.iter().find(|x| x.holds == Holds::Bar(i));
             match (c.id, &c.bar, c.note.as_deref()) {
                 ("context", Some(_), _) => {
                     let bar = bar.unwrap();
@@ -433,76 +570,65 @@ mod tests {
     }
 
     #[test]
+    fn only_the_open_screen_is_drawn() {
+        for screen in SCREENS {
+            let mut o = overview_at(122);
+            PaneDraw::new(122, None, 0, Palette::Dark, screen).draw(&mut o);
+            let page = o.page.charts.iter().filter(|c| c.drawn.is_some()).count();
+            assert_eq!(page, if screen == Screen::Page { 4 } else { 0 });
+            for c in &o.charts {
+                let shown = screen.charts().contains(&c.id);
+                assert_eq!(c.drawn.is_some(), shown, "{screen:?} {}", c.id);
+                assert_eq!(c.bar_drawn.is_some(), shown && c.bar.is_some(), "{}", c.id);
+            }
+        }
+    }
+
+    #[test]
     fn below_sixty_columns_every_box_is_one_row_of_cells() {
         let o = overview_at(59);
-        let b = boxes(&o, 59);
-        assert!(!b.is_empty());
-        assert!(b.iter().all(|x| x.rows == 1 && x.cells_only), "{b:?}");
-        assert!(plan(&b, Some(CELL)).is_empty());
+        for screen in SCREENS {
+            let b = boxes(&o, 59, screen);
+            assert!(!b.is_empty());
+            assert!(b.iter().all(|x| x.rows == 1 && x.cells_only), "{b:?}");
+            assert!(plan(&b, Some(CELL)).is_empty());
+        }
     }
 
     #[test]
     fn boxes_come_in_picture_order() {
-        let keys: Vec<String> = boxes(&overview_at(122), 122)
-            .into_iter()
-            .map(|b| b.key)
-            .collect();
-        let mut at = 0;
-        for k in &keys {
-            let i = PICTURE_ORDER[at..]
-                .iter()
-                .position(|o| o == k)
-                .unwrap_or_else(|| panic!("{k} out of order in {keys:?}"));
-            at += i + 1;
-        }
-        assert!(keys.len() >= 5, "{keys:?}");
-    }
-
-    fn spec_of<'a>(o: &'a Overview, b: &PaneBox) -> &'a ChartSpec {
-        let c = &o.charts[b.chart];
-        if b.bar {
-            c.bar.as_ref().unwrap()
-        } else {
-            &c.spec
+        for screen in SCREENS {
+            let b = boxes(&overview_at(122), 122, screen);
+            let ranks: Vec<usize> = b.iter().map(|b| rank(&b.key)).collect();
+            assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{b:?}");
+            assert!(ranks.iter().all(|r| *r < PICTURE_ORDER.len()), "{b:?}");
         }
     }
 
     #[test]
     fn drawn_cells_are_render_cells_at_the_box() {
-        let mut o = overview_at(122);
-        let mut d = PaneDraw::new(122, None, 0, Palette::Dark);
-        d.draw(&mut o);
-        let b = boxes(&o, 122);
-        assert!(b.len() >= 6, "{b:?}");
-        for x in &b {
-            let c = &o.charts[x.chart];
-            let drawn = if x.bar { &c.bar_drawn } else { &c.drawn };
-            let drawn = drawn
-                .as_ref()
-                .unwrap_or_else(|| panic!("{} not drawn", x.key));
-            assert_eq!(
-                (drawn.key.as_str(), drawn.cols, drawn.rows),
-                (x.key.as_str(), x.cols, x.rows)
-            );
-            assert_eq!(
-                drawn.cells.as_deref(),
-                Some(
-                    Raster::of(spec_of(&o, x), x.cols, x.rows, Palette::Dark)
-                        .cells
-                        .as_str()
-                ),
-                "{}",
-                x.key
-            );
-            assert!(drawn.png.is_none() && drawn.cell.is_none() && drawn.frames.is_empty());
+        for screen in SCREENS {
+            let mut o = overview_at(122);
+            PaneDraw::new(122, None, 0, Palette::Dark, screen).draw(&mut o);
+            for x in &boxes(&o, 122, screen) {
+                let want = Raster::of(x.holds.spec(&o), x.cols, x.rows, Palette::Dark).cells;
+                let drawn = x.holds.drawn(&mut o).as_ref();
+                let drawn = drawn.unwrap_or_else(|| panic!("{} not drawn", x.key));
+                assert_eq!(
+                    (drawn.key.as_str(), drawn.cols, drawn.rows),
+                    (x.key.as_str(), x.cols, x.rows)
+                );
+                assert_eq!(drawn.cells.as_deref(), Some(want.as_str()), "{}", x.key);
+                assert!(drawn.png.is_none() && drawn.cell.is_none() && drawn.frames.is_empty());
+            }
         }
     }
 
     #[test]
     fn an_unchanged_box_is_not_drawn_again() {
         let base = overview_at(122);
-        let n = boxes(&base, 122).len();
-        let mut d = PaneDraw::new(122, None, 0, Palette::Dark);
+        let n = boxes(&base, 122, Screen::Page).len();
+        let mut d = PaneDraw::new(122, None, 0, Palette::Dark, Screen::Page);
         let mut o = base.clone();
         d.draw(&mut o);
         assert_eq!(d.rendered(), n);
@@ -510,11 +636,11 @@ mod tests {
         d.draw(&mut o);
         assert_eq!(d.rendered(), 0);
         assert!(
-            o.charts.iter().all(|c| c.drawn.is_some()),
+            o.page.charts.iter().all(|c| c.drawn.is_some()),
             "reused, still filled"
         );
         let mut o = base.clone();
-        let p = &mut o.charts[0].spec.series[0].points;
+        let p = &mut o.page.charts[0].spec.series[0].points;
         let last = p.len() - 1;
         p[last].y += 1.0;
         d.draw(&mut o);
@@ -526,16 +652,14 @@ mod tests {
     fn a_light_palette_draws_light_cells_and_pictures() {
         let light = Palette::Light;
         let mut o = overview_at(140);
-        PaneDraw::new(140, Some(CELL), 0, light).draw(&mut o);
-        let b = boxes(&o, 140);
+        PaneDraw::new(140, Some(CELL), 0, light, Screen::Context).draw(&mut o);
+        let b = boxes(&o, 140, Screen::Context);
         let planned = plan(&b, Some(CELL));
         assert!(!planned.is_empty() && planned.len() <= b.len());
         for x in &b {
-            let c = &o.charts[x.chart];
-            let drawn = if x.bar { &c.bar_drawn } else { &c.drawn };
-            let drawn = drawn.as_ref().unwrap();
+            let drawn = x.holds.drawn(&mut o).clone().unwrap();
             assert_eq!(drawn.palette, light, "{}", x.key);
-            let spec = spec_of(&o, x);
+            let spec = x.holds.spec(&o);
             if let Some(png) = &drawn.png {
                 let (w, h) = (x.cols as u32 * CELL.w, x.rows as u32 * CELL.h);
                 let rgba = cctop_charts::render_rgba(spec, w, h, &cctop_charts::Theme::LIGHT);
@@ -543,12 +667,11 @@ mod tests {
                 assert!(unbase64(png) == want, "{}", x.key);
             }
         }
-        PaneDraw::new(140, None, 0, light).draw(&mut o);
+        PaneDraw::new(140, None, 0, light, Screen::Context).draw(&mut o);
         for x in &b {
-            let c = &o.charts[x.chart];
-            let drawn = if x.bar { &c.bar_drawn } else { &c.drawn };
-            let cells = drawn.as_ref().unwrap().cells.as_deref();
-            let of = |p| Raster::of(spec_of(&o, x), x.cols, x.rows, p).cells;
+            let drawn = x.holds.drawn(&mut o).clone().unwrap();
+            let cells = drawn.cells.as_deref();
+            let of = |p| Raster::of(x.holds.spec(&o), x.cols, x.rows, p).cells;
             assert_eq!(cells, Some(of(light).as_str()), "{}", x.key);
             assert_ne!(of(light), of(Palette::Dark), "{}", x.key);
         }
@@ -573,15 +696,13 @@ mod tests {
     #[test]
     fn a_planned_box_is_a_small_png_at_the_cell() {
         let mut o = overview_at(140);
-        let mut d = PaneDraw::new(140, Some(CELL), 0, Palette::Dark);
+        let mut d = PaneDraw::new(140, Some(CELL), 0, Palette::Dark, Screen::Page);
         d.draw(&mut o);
-        let b = boxes(&o, 140);
+        let b = boxes(&o, 140, Screen::Page);
         let planned = plan(&b, Some(CELL));
         assert!(!planned.is_empty());
         for x in &b {
-            let c = &o.charts[x.chart];
-            let drawn = if x.bar { &c.bar_drawn } else { &c.drawn };
-            let drawn = drawn.as_ref().unwrap();
+            let drawn = x.holds.drawn(&mut o).clone().unwrap();
             if planned.contains(&x.key) {
                 let png = unbase64(drawn.png.as_deref().unwrap());
                 assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{}", x.key);
@@ -695,20 +816,20 @@ mod tests {
     fn no_frames_unless_asked() {
         let base = overview_at(122);
         let mut moved = base.clone();
-        let p = &mut moved.charts[0].spec.series[0].points;
+        let p = &mut moved.page.charts[0].spec.series[0].points;
         let last = p.len() - 1;
         p[last].y *= 2.0;
         for (asked, want) in [(0u8, 0usize), (4, 3)] {
-            let mut d = PaneDraw::new(122, None, asked, Palette::Dark);
+            let mut d = PaneDraw::new(122, None, asked, Palette::Dark, Screen::Page);
             d.draw(&mut base.clone());
             let mut o = moved.clone();
             d.draw(&mut o);
-            let context = o.charts[0].drawn.as_ref().unwrap();
+            let context = o.page.charts[0].drawn.as_ref().unwrap();
             assert_eq!(context.frames.len(), want, "frames {asked}");
             let text = serde_json::to_string(context).unwrap();
             assert_eq!(text.contains("\"frames\""), want > 0, "{asked}");
             assert!(
-                o.charts[1].drawn.as_ref().unwrap().frames.is_empty(),
+                o.page.charts[1].drawn.as_ref().unwrap().frames.is_empty(),
                 "unchanged: none"
             );
         }
@@ -723,8 +844,7 @@ mod tests {
     fn synthetic(key: &str, cols: u16, rows: u16) -> PaneBox {
         PaneBox {
             key: key.into(),
-            chart: 0,
-            bar: false,
+            holds: Holds::Chart(0),
             cols,
             rows,
             widest: cols,

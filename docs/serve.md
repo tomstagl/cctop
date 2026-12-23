@@ -30,7 +30,7 @@ From the engine:
 | line | when |
 |---|---|
 | `{"kind":"hello","schema":1,"version":"0.12.0","verbs":[…],"draws":["cells","png"],"palettes":["dark","light"]}` | at once, before any load |
-| `{"kind":"round","seq":n,"ms":t,"answers":{verb: answer},"errors":{verb: text},"answered":[verb, …],"pictures":{key: drawing or null},"drawnFor":{"columns":n,"cell":c,"palette":p}}` | an answer or a picture changed, an error appeared or cleared, a `poll`, or a beat |
+| `{"kind":"round","seq":n,"ms":t,"answers":{verb: answer},"errors":{verb: text},"answered":[verb, …],"pictures":{key: drawing or null},"drawnFor":{"columns":n,"cell":c,"palette":p,"body":b}}` | an answer or a picture changed, an error appeared or cleared, a `poll`, or a beat |
 | `{"kind":"failed","seq":n,"ms":t,"error":"…"}` | the session cannot be loaded (it keeps trying at its cadence) |
 
 `answers` holds only the verbs whose answer differs from the one last sent;
@@ -46,7 +46,7 @@ From the pane:
 
 | line | meaning |
 |---|---|
-| `{"want":{"verbs":[…],"maxTurns":n,"busy":b,"shown":s,"columns":n or null,"cell":{"w":px,"h":px} or null,"frames":n,"palette":"dark" or "light"}}` | what to compute and how often, and what to draw; sent when any of it changed |
+| `{"want":{"verbs":[…],"maxTurns":n,"busy":b,"shown":s,"columns":n or null,"cell":{"w":px,"h":px} or null,"frames":n,"palette":"dark" or "light","body":null or "context", "cache", "cost", "tools"}}` | what to compute and how often, and what to draw; sent when any of it changed |
 | `{"poll":{"verbs":[…] or null,"fresh":b}}` | compute now (null: every wanted verb); `fresh` forgets what was sent, so those verbs come in full |
 | `{"lease":true}` | every heartbeat (10 s), shown or hidden |
 
@@ -59,10 +59,12 @@ its text) and counts as a lease.
 
 With `columns` in the want (the pane's body width, 1 to 1024, sent only
 while the overview is among the verbs; null or absent: none),
-the engine draws every chart of the overview at the box the pane gives it at
-that width, the same boxes `cctop query overview --columns N` draws at
-(`src/pane_draw.rs`, pinned against the pane's own `pictureJobs` and
-`imagePlan` by `tests/pane/fixtures/pane-boxes.json`). With `cell` (the
+the engine draws every chart of the screen that is open at the box the pane
+gives it at that width: the Overview page's four (`body` null or absent), or
+the charts behind one of them (`body`; any other name makes a want line that
+is not read). They are the same boxes `cctop query overview --columns N
+[--body B]` draws at (`src/pane_draw.rs`, pinned against the pane's own
+`pageJobs`, `pictureJobs` and `imagePlan` by `tests/pane/fixtures/pane-boxes.json`). With `cell` (the
 cell's pixels, sent only when the pane draws pictures, 1 to 64 a side as
 charts.wasm takes them; a want line with any other cell is not read and
 counts as a lease) the boxes the pane's
@@ -74,11 +76,11 @@ the pane sits on; any other word makes a want line that is not read.
 The drawings travel beside the answer, never in it: the overview answer from
 the engine carries no `drawn` or `bar_drawn`, so a new drawing does not make
 the overview's text differ. A round's `pictures` holds only the keys
-(`chart-<id>`, `chart-<id>-bar`) whose drawing differs from the one last
+(`page-<id>`, `chart-<id>`, `chart-<id>-bar`) whose drawing differs from the one last
 sent: `{key, cols, rows, palette, cells}` (base64 of little-endian u32 triplets, as
 the pane's Raster takes them) or `{key, cols, rows, palette, png, cell}`; `null` when
-the box is gone. `drawnFor` is the `{columns, cell, palette}` they were drawn for;
-the pane draws nothing new until it matches its own width, cell and palette, and the
+the box is gone. `drawnFor` is the `{columns, cell, palette, body}` they were drawn for;
+the pane draws nothing new until it matches its own width, cell, palette and body, and the
 bundled `charts.wasm` draws only a box the engine did not draw, or every box
 when no engine that `draws` runs.
 

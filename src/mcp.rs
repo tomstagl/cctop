@@ -22,7 +22,7 @@ pub fn tools() -> Vec<Value> {
         json!({"name":"cctop_agents","description":"Per subagent: type, model, state, status, tokens, priced cost, returned tokens, waste with its reason, cold start; totals; workflow runs; the team led (own cost, liveness, turns, waste); MCP servers.","inputSchema":obj(json!({"session":session}), vec![])}),
         json!({"name":"cctop_advice","description":"The coach's nudge (primary: class, headline, action_text, evidence, saving, explanation), the ranked queue, snoozed rules, session mode.","inputSchema":obj(json!({"session":session}), vec![])}),
         json!({"name":"cctop_coach","description":"The coach: state line, four lights (context, cache, limits, rework), the nudge to act on now, what is next or snoozed.","inputSchema":obj(json!({"session":session}), vec![])}),
-        json!({"name":"cctop_overview","description":"Five charts (context, spend, cost per turn, cache, tool calls): figure, verdict and what to do, chart data, readouts.","inputSchema":obj(json!({"session":session,"max_turns":{"type":"integer"}}), vec![])}),
+        json!({"name":"cctop_overview","description":"The Overview page (`page`): context, cost, cache and tools per turn, one sentence each. `charts`: the five behind it, with figure, verdict and what to do, data, readouts.","inputSchema":obj(json!({"session":session,"max_turns":{"type":"integer"}}), vec![])}),
         json!({"name":"cctop_prefix","description":"What is in the context window: what rides on every request (CLAUDE.md, tool schemas, skills, memory) and, as `sources`, the rest by kind since the last boundary, with per-file tokens.","inputSchema":obj(json!({"session":session}), vec![])}),
         json!({"name":"cctop_lineage","description":"The session chain: ancestors, descendants, cost per member and in total, missing transcripts.","inputSchema":obj(json!({"session":session}), vec![])}),
         json!({"name":"cctop_events","description":"Recent events (tool start/end, hooks, permissions, compactions, alerts). `since` like 10m, 2h.","inputSchema":obj(json!({"session":session,"since":{"type":"string"}}), vec![])}),
@@ -300,6 +300,15 @@ mod tests {
                 .len(),
             3
         );
+        let page = &v["page"];
+        assert_eq!(page["charts"].as_array().unwrap().len(), 4);
+        let labels: Vec<&Value> = page["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| &s["label"])
+            .collect();
+        assert_eq!(labels, ["‹4", "5", "6"]);
         let state = Server::default()
             .state_for(&json!({"session":fixture}))
             .unwrap();

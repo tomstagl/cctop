@@ -151,37 +151,81 @@ fn query_at(args: &[&str]) -> serde_json::Value {
 /// `--max-turns` the pane sends beside `--columns 122` (the TUI's `max_turns`).
 const TURNS_122: &str = "20";
 
+fn drawn_keys(charts: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in charts.as_array().unwrap() {
+        for field in ["drawn", "bar_drawn"] {
+            let d = &c[field];
+            if d.is_null() {
+                continue;
+            }
+            let cells = d["cols"].as_u64().unwrap() * d["rows"].as_u64().unwrap();
+            assert_eq!(d["cells"].as_str().unwrap().len() as u64, cells * 16);
+            assert!(d.get("png").is_none());
+            out.push(d["key"].as_str().unwrap().to_string());
+        }
+    }
+    out
+}
+
+/// #79: four charts, one axis, whatever the turns that are asked for.
 #[test]
-fn columns_draws_every_chart_at_the_panes_box() {
+fn the_page_has_four_charts_on_one_axis() {
+    for (turns, slots) in [("17", 6), ("3", 3)] {
+        let v = query_at(&["overview", "--max-turns", turns]);
+        let page = &v["page"];
+        let charts = page["charts"].as_array().unwrap();
+        let ids: Vec<&str> = charts.iter().map(|c| c["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["context", "cost", "cache", "tools"]);
+        assert_eq!(page["slots"].as_array().unwrap().len(), slots);
+        for c in charts {
+            assert_eq!(c["spec"]["x"], charts[0]["spec"]["x"], "{}", c["id"]);
+            assert_eq!(c["spec"]["fold"], charts[0]["spec"]["fold"], "{}", c["id"]);
+        }
+    }
+}
+
+#[test]
+fn columns_draws_the_page() {
     let v = query_at(&["overview", "--columns", "122", "--max-turns", TURNS_122]);
-    let charts = v["charts"].as_array().unwrap();
-    assert_eq!(charts.len(), 5);
-    for c in charts {
-        let d = &c["drawn"];
-        let (cols, rows) = (d["cols"].as_u64().unwrap(), d["rows"].as_u64().unwrap());
-        assert_eq!(d["key"], format!("chart-{}", c["id"].as_str().unwrap()));
-        assert_eq!(
-            d["cells"].as_str().unwrap().len() as u64,
-            cols * rows * 16,
-            "{}",
-            c["id"]
-        );
-        assert!(d.get("png").is_none());
+    assert_eq!(
+        drawn_keys(&v["page"]["charts"]),
+        ["page-context", "page-cost", "page-cache", "page-tools"]
+    );
+    assert!(drawn_keys(&v["charts"]).is_empty());
+    for c in v["charts"].as_array().unwrap() {
         assert!(
             c["fallback_cells"]["cells"].is_string(),
             "kept for older plugins"
         );
     }
-    assert!(
-        charts[0]["bar_drawn"]["cells"].is_string(),
-        "the context bar"
-    );
-    for c in charts.iter().filter(|c| c["id"] != "context") {
-        let warm = c["id"] == "cache" && c["note"].is_string();
-        assert_eq!(c.get("bar_drawn").is_some(), warm, "{}", c["id"]);
-    }
     let plain = query_at(&["overview", "--max-turns", TURNS_122]);
-    assert!(plain["charts"][0].get("drawn").is_none());
+    assert!(drawn_keys(&plain["page"]["charts"]).is_empty());
+}
+
+#[test]
+fn body_draws_a_detail() {
+    for (body, want) in [
+        ("context", &["chart-context", "chart-context-bar"][..]),
+        ("cache", &["chart-cache"]),
+        ("cost", &["chart-spend", "chart-cost_per_turn"]),
+        ("tools", &["chart-tool_calls"]),
+    ] {
+        let args = ["overview", "--columns", "122", "--max-turns", TURNS_122];
+        let v = query_at(&[&args[..], &["--body", body]].concat());
+        let mut keys = drawn_keys(&v["charts"]);
+        // The countdown is there while the cache is warm.
+        keys.retain(|k| k != "chart-cache-bar");
+        assert_eq!(keys, want, "{body}");
+        assert!(drawn_keys(&v["page"]["charts"]).is_empty());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_cctop"))
+        .args(["query", "overview", "--body", "limits"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("context, cache, cost, tools"), "{err}");
 }
 
 #[test]
@@ -208,26 +252,25 @@ fn palette_changes_the_cells_and_nothing_else() {
     assert_eq!(of("dark"), dark);
     let mut light = of("light");
     let mut drawings = 0;
-    for (c, was) in light["charts"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .zip(dark["charts"].as_array().unwrap())
-    {
-        for field in ["fallback_cells", "bar_fallback_cells", "drawn", "bar_drawn"] {
-            if was.get(field).is_none() {
-                continue;
+    for path in ["/charts", "/page/charts"] {
+        let was = dark.pointer(path).unwrap().as_array().unwrap();
+        let now = light.pointer_mut(path).unwrap().as_array_mut().unwrap();
+        for (c, was) in now.iter_mut().zip(was) {
+            for field in ["fallback_cells", "bar_fallback_cells", "drawn"] {
+                if was.get(field).is_none() {
+                    continue;
+                }
+                assert_ne!(c[field]["cells"], was[field]["cells"], "{field}");
+                c[field]["cells"] = was[field]["cells"].clone();
+                if field == "drawn" {
+                    assert_eq!(c[field]["palette"], "light");
+                    c[field]["palette"] = was[field]["palette"].clone();
+                }
+                drawings += 1;
             }
-            assert_ne!(c[field]["cells"], was[field]["cells"], "{field}");
-            c[field]["cells"] = was[field]["cells"].clone();
-            if field.ends_with("drawn") {
-                assert_eq!(c[field]["palette"], "light");
-                c[field]["palette"] = was[field]["palette"].clone();
-            }
-            drawings += 1;
         }
     }
-    assert!(drawings >= 12, "{drawings}");
+    assert!(drawings >= 10, "{drawings}");
     assert_eq!(light, dark);
     let round = query_at(&["round", "--verbs", "overview", "--palette", "light"]);
     let alone = query_at(&["overview", "--palette", "light"]);
@@ -246,4 +289,5 @@ fn query_help_lists_columns() {
             .any(|l| l.trim_start().starts_with("--columns <COLUMNS>")),
         "{help}"
     );
+    assert!(help.contains("--body <BODY>"), "{help}");
 }

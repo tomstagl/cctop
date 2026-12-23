@@ -91,7 +91,7 @@ function axisOf(v: unknown): Axis {
   return { from: num(at(v, 'from')), to: num(at(v, 'to')), unit: stringAt(v, 'unit') ?? '' };
 }
 
-function specOf(v: unknown): ChartSpec | null {
+export function specOf(v: unknown): ChartSpec | null {
   if (v === null || typeof v !== 'object') return null;
   const kind = stringAt(v, 'kind');
   if (kind === null) return null;
@@ -200,6 +200,9 @@ export function layout(columns: number): Layout {
   const left = Math.floor(Math.max(0, inner - 1) / 2);
   return { inner, two: columns >= PAIRS, left, right: Math.max(0, inner - 1) - left, sparkline: columns < SPARKLINE };
 }
+
+/** A detail (#79) has the width to itself: one column whatever the width. */
+const oneColumn = (l: Layout, only: readonly string[] | undefined): Layout => (only === undefined ? l : { ...l, two: false });
 
 /** The cells a chart's section is drawn in (the TUI's `Layout::section_width`). */
 export function sectionWidth(l: Layout, id: string): number {
@@ -345,16 +348,18 @@ function countdownWidth(note: string, w: number): number {
  * Every picture the overview draws at `columns`, at the size it is drawn and
  * in the order pictures are given out (PICTURE_ORDER): what pane.tsx renders
  * off the render hook. Each carries `cctop`'s own drawing of it when there is
- * one: the engine's (`engine`, by key) before the answer's `drawn`.
+ * one: the engine's (`engine`, by key) before the answer's `drawn`. With
+ * `only`, the charts behind one of the page's (#79), in one column.
  */
-export function pictureJobs(o: Overview, columns: number, engine?: ReadonlyMap<string, Drawn>): PictureJob[] {
-  const l = layout(columns);
+export function pictureJobs(o: Overview, columns: number, engine?: ReadonlyMap<string, Drawn>, only?: readonly string[]): PictureJob[] {
+  const l = oneColumn(layout(columns), only);
   const jobs: PictureJob[] = [];
   const nativeOf = (key: string, drawn: Drawn | undefined) => {
     const n = engine?.get(key) ?? drawn;
     return n === undefined ? {} : { native: n };
   };
   for (const c of o.charts) {
+    if (only !== undefined && !only.includes(c.id)) continue;
     const w = sectionWidth(l, c.id);
     const d = dims(c, w, l.sparkline);
     const key = chartKey(c.id);

@@ -125,17 +125,18 @@ test('native and wasm cells are identical for every chart fixture', () => {
   }
   type Spec = { kind: string };
   type Pin = {
-    overviews: { charts: { id: string; spec: Spec; bar?: Spec }[] }[];
+    overviews: { charts: { id: string; spec: Spec; bar?: Spec }[]; page?: { charts: { id: string; spec: Spec }[] } }[];
     entries: { fixture: string; columns: number; overview: number; boxes: { key: string; cols: number; rows: number; sha256: string; sha256_light: string }[] }[];
   };
   const pin: Pin = JSON.parse(readFileSync(join(root, 'tests', 'pane', 'fixtures', 'pane-boxes.json'), 'utf8'));
   let compared = 0;
   for (const e of pin.entries) {
-    const charts = pin.overviews[e.overview]!.charts;
+    const { charts, page } = pin.overviews[e.overview]!;
     for (const b of e.boxes) {
       const bar = b.key.endsWith('-bar');
-      const id = b.key.slice('chart-'.length, bar ? -'-bar'.length : undefined);
-      const c = charts.find((x) => x.id === id);
+      const id = b.key.slice(b.key.indexOf('-') + 1, bar ? -'-bar'.length : undefined);
+      const from: { id: string; spec: Spec; bar?: Spec }[] = b.key.startsWith('page-') ? page!.charts : charts;
+      const c = from.find((x) => x.id === id);
       const spec = bar ? c?.bar : c?.spec;
       assert.ok(spec, `${e.fixture} at ${e.columns}: ${b.key} has no spec`);
       const text = ascii(render({ name: b.key, cols: b.cols, rows: b.rows, spec }, 1, 1));

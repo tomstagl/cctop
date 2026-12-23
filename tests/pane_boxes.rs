@@ -1,22 +1,23 @@
 //! The pane's chart boxes as Rust computes them (#77), pinned in
-//! `tests/pane/fixtures/pane-boxes.json`: for each fixture and pane width, the
+//! `tests/pane/fixtures/pane-boxes.json`: for each fixture, pane width and
+//! screen (the Overview page, or one of its details), the part of the
 //! overview the pane reads (an index into `overviews`), every box `cctop_tui::pane_draw::boxes` gives
 //! its charts, the hash of the native cells drawn at that box in the dark and
 //! the light palette, and the
 //! pictures `pane_draw::plan` picks for three cell sizes. A node test
 //! (`tests/pane/pane-boxes.test.ts`) compares the boxes and plans with the
-//! pane's own `pictureJobs` and `imagePlan`, and the cells with the wasm's.
+//! pane's own `pageJobs`, `pictureJobs` and `imagePlan`, and the cells with the wasm's.
 //! `CCTOP_PINS_UPDATE=1 cargo test --test pane_boxes` rewrites the pin.
 
 use std::path::{Path, PathBuf};
 
 use cctop::overview::{build_with, Options, Palette, Raster};
-use cctop::pane_draw::{boxes, plan, CellPx};
-use cctop::ui::overview_view::max_turns;
+use cctop::pane_draw::{boxes, plan, CellPx, Holds, Screen, BODIES};
+use cctop::ui::{overview_page::page_turns, overview_view::max_turns};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const WIDTHS: [u16; 8] = [59, 80, 99, 105, 122, 140, 190, 340];
+const WIDTHS: [u16; 9] = [59, 62, 80, 99, 105, 122, 140, 190, 340];
 const CELLS: [(u32, u32); 3] = [(16, 32), (15, 32), (12, 32)];
 const PIN: &str = "tests/pane/fixtures/pane-boxes.json";
 
@@ -89,18 +90,43 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
         std::env::set_var("CCTOP_FAKE_NOW", last_ms(&path).to_string());
         let state =
             cctop::load::state_from(&path, cctop::ui::state::SessionInfo::from_fixture(&path));
-        for columns in WIDTHS {
+        let screens = std::iter::once(None).chain(BODIES.map(Some));
+        for (columns, body) in WIDTHS
+            .into_iter()
+            .flat_map(|w| screens.clone().map(move |b| (w, b)))
+        {
+            let screen = Screen::of(body).unwrap();
+            let max_turns = match screen {
+                Screen::Page => page_turns(columns),
+                _ => max_turns(columns),
+            };
             let o = build_with(
                 &state,
                 &Options {
-                    max_turns: max_turns(columns),
+                    max_turns,
                     chain_usd: state.chain_usd(),
                     fallback_cells: false,
                     palette: Palette::Dark,
                 },
             );
-            let b = boxes(&o, columns);
+            let b = boxes(&o, columns, screen);
+            // What this screen reads: the page, or the charts behind it.
             let mut overview = serde_json::to_value(&o).unwrap();
+            let all = overview["charts"].take();
+            overview["charts"] = all
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    b.iter()
+                        .any(|b| matches!(b.holds, Holds::Chart(n) if n == *i))
+                })
+                .map(|(_, c)| c.clone())
+                .collect();
+            if screen != Screen::Page {
+                overview.as_object_mut().unwrap().remove("page");
+            }
             for c in overview["charts"].as_array_mut().unwrap() {
                 let c = c.as_object_mut().unwrap();
                 c.remove("fallback_cells");
@@ -109,12 +135,7 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
             let drawn: Vec<Value> = b
                 .iter()
                 .map(|x| {
-                    let c = &o.charts[x.chart];
-                    let spec = if x.bar {
-                        c.bar.as_ref().unwrap()
-                    } else {
-                        &c.spec
-                    };
+                    let spec = x.holds.spec(&o);
                     json!({
                         "key": x.key,
                         "cols": x.cols,
@@ -140,6 +161,7 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
             out.push(json!({
                 "fixture": name,
                 "columns": columns,
+                "body": body,
                 "overview": at,
                 "boxes": drawn,
                 "plan": plans,

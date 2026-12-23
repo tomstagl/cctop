@@ -40,6 +40,15 @@ export const HIDDEN_VERBS: readonly QueryVerb[] = ['coach', 'summary'];
 /** Verbs read only while the pane shows them: the overview's charts are drawn for body 1 of the Overview alone. */
 export const SHOWN_ONLY_VERBS: readonly QueryVerb[] = ['overview'];
 export type QueryVerb = (typeof QUERY_VERBS)[number];
+
+/** The bodies behind the Overview page's charts (#79), each with the overview's charts it shows (src/pane_draw.rs `Screen`). */
+export const DETAILS = {
+  context: ['context'],
+  cache: ['cache'],
+  cost: ['spend', 'cost_per_turn'],
+  tools: ['tool_calls'],
+} as const satisfies Record<string, readonly string[]>;
+export type Detail = keyof typeof DETAILS;
 /** The parsed JSON of the last successful `cctop query <verb>`, per verb. */
 export type QueryData = Partial<Record<QueryVerb, unknown>>;
 /** What a section draws when its verb is not in this binary's `cctop query --help`. */
