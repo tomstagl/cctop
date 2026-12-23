@@ -383,9 +383,9 @@ pub const SPEND_LIMIT: Threshold = Threshold {
     unit: "ratio",
     dir: Dir::Above,
     watch: Some(0.80),
-    act: None,
+    act: Some(1.0),
     source:
-        "mod-pane task 2 review; the coach's limits light is ◐ at ≥ 80 % (registry coach_limits)",
+        "mod-pane task 2 review; the coach's limits light is ◐ at ≥ 80 % and ● once it is reached (registry coach_limits)",
 };
 
 pub const SPEND_PRICED_GAP: Threshold = Threshold {
@@ -990,6 +990,10 @@ pub struct CostTurnFacts {
     pub agents: std::collections::BTreeMap<usize, f64>,
     /// USD of each turn's located cache rebuilds, at the cache-write price.
     pub rebuilds: std::collections::BTreeMap<usize, f64>,
+    /// Turns whose rebuild only the API's own reason tells of: no price.
+    pub rebuilt: std::collections::BTreeSet<usize>,
+    /// The turns that made an API call, priced or not.
+    pub turns: usize,
 }
 
 /// What made the latest turns dear.
@@ -999,6 +1003,8 @@ pub enum Cause {
     Context,
     Agents(f64),
     Rebuilds(f64),
+    /// The dearer turn rebuilt the cache, for a price nobody located.
+    Rebuilt(usize),
 }
 
 impl CostTurnFacts {
@@ -1009,11 +1015,14 @@ impl CostTurnFacts {
             over_200k: state.status_facts.exceeds_200k_tokens,
             agents: agent_costs(state),
             rebuilds: rebuild_costs(state),
+            rebuilt: crate::overview::rebuilt_unlocated(state),
+            turns: state.agg.turns.iter().filter(|t| t.api_calls > 0).count(),
         }
     }
 
     /// The cause of the `turns`' cost: agents or rebuilds when either is at
-    /// least [`COST_CAUSE_SHARE`] of it (the larger wins), else the context.
+    /// least [`COST_CAUSE_SHARE`] of it (the larger wins), a rebuild without
+    /// a price in the dearest of them, else the context.
     pub fn cause(&self, turns: &[(usize, f64)]) -> Cause {
         let total: f64 = turns.iter().map(|(_, c)| *c).sum();
         let sum = |m: &std::collections::BTreeMap<usize, f64>| -> f64 {
@@ -1026,7 +1035,11 @@ impl CostTurnFacts {
         } else if r > 0.0 && r >= total * share {
             Cause::Rebuilds(r)
         } else {
-            Cause::Context
+            let dearest = turns.iter().max_by(|a, b| a.1.total_cmp(&b.1));
+            match dearest.filter(|(t, _)| self.rebuilt.contains(t)) {
+                Some((t, _)) => Cause::Rebuilt(*t),
+                None => Cause::Context,
+            }
         }
     }
 
@@ -1094,10 +1107,13 @@ pub fn cost_per_turn_from(f: &CostTurnFacts) -> Verdict {
         Cause::Context => format!("every turn now re-sends {}", fmt::tokens(f.context)),
         Cause::Agents(a) => format!("helper agents account for {}", money(a)),
         Cause::Rebuilds(r) => format!("cache rebuilds account for {}", money(r)),
+        Cause::Rebuilt(t) => format!("the cache was rebuilt in turn {t}"),
     };
     let todo = |act: bool| match cause {
         Cause::Agents(_) => "Do: give helper agents narrower tasks, or a cheaper model.",
-        Cause::Rebuilds(_) => "Do: keep the cache warm; the cache chart says how.",
+        Cause::Rebuilds(_) | Cause::Rebuilt(_) => {
+            "Do: keep the cache warm; the cache chart says how."
+        }
         Cause::Context if act => "Do: /compact now, or write a hand-off note and /clear.",
         Cause::Context => "Do: /compact at the next break.",
     };
@@ -1638,6 +1654,7 @@ pub fn cost_brief(s: &SpendFacts, c: &CostTurnFacts) -> Brief {
                 "Nothing spent yet.".to_string()
             }
             (0, _) => "No price for this model.".to_string(),
+            (1, _) if c.turns > 1 => "One priced turn so far.".to_string(),
             (1, _) => "One turn so far.".to_string(),
             (_, t) => format!("A typical turn is {}.", money(t.unwrap_or(0.0))),
         };
@@ -1655,6 +1672,12 @@ pub fn cost_brief(s: &SpendFacts, c: &CostTurnFacts) -> Brief {
             turns.level,
             format!("Cache rebuilds took {}.", money(r)),
             format!("Rebuilds took {}.", money(r)),
+            "keep the cache warm",
+            id,
+        ),
+        Cause::Rebuilt(t) => brief_same(
+            turns.level,
+            format!("Cache rebuilt in turn {t}."),
             "keep the cache warm",
             id,
         ),
@@ -2177,6 +2200,8 @@ mod tests {
             over_200k: false,
             agents: Default::default(),
             rebuilds: Default::default(),
+            rebuilt: Default::default(),
+            turns: v.len(),
         }
     }
 
@@ -2630,6 +2655,32 @@ mod tests {
             assert!(b.level > Level::Good, "{n}");
             assert!(!b.text.contains("turn"), "{n}: {}", b.text);
         }
+    }
+
+    #[test]
+    fn a_spend_limit_that_is_used_up_is_act_everywhere() {
+        let f = |used: f64| SpendFacts {
+            total: Some(500.0),
+            spend_limit: Some((used, "spend $500 / $500".into())),
+            ..Default::default()
+        };
+        for (used, level) in [(0.79, Level::Good), (0.8, Level::Watch), (1.0, Level::Act)] {
+            assert_eq!(spend_from(&f(used)).level, level, "{used}");
+            let b = cost_brief(&f(used), &CostTurnFacts::default());
+            assert_eq!(b.level, level, "{used}");
+        }
+    }
+
+    #[test]
+    fn one_priced_turn_of_several_is_not_one_turn() {
+        let f = |turns| CostTurnFacts {
+            costs: vec![(turns, 0.5)],
+            turns,
+            ..Default::default()
+        };
+        let said = |n| cost_brief(&SpendFacts::default(), &f(n)).text;
+        assert_eq!(said(1), "One turn so far.");
+        assert_eq!(said(5), "One priced turn so far.");
     }
 
     /// 99.7 % is not all of it, on the page and behind `3` alike.

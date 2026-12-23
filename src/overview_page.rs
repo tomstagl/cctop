@@ -381,23 +381,36 @@ fn context(t: &Turns) -> PageChart {
     let facts = verdict::ContextFacts::of(t.state);
     let watch = verdict::gate(&verdict::CTX_SIZE);
     let compacts = !t.state.bands().disabled;
+    // The threshold is the current model's: a turn of a model with another
+    // window was as full as that one's.
+    let window_of = |m: Option<&str>| {
+        let own = crate::metrics::context::default_window(m);
+        let version = t.state.claude_version();
+        t.state.autocompact.window_for(m, own, version).window
+    };
+    let window = window_of(t.state.model());
     let old = t.fold.and_then(|x| Some((x, mean(contexts(t.old))?)));
-    let turns: Vec<(f64, f64)> = t
+    let turns: Vec<(f64, f64, bool)> = t
         .shown
         .iter()
         .filter(|t| t.api_calls > 0)
-        .map(|t| (t.number as f64, t.context_size as f64))
+        .map(|t| {
+            let model = t.models.last().map(String::as_str);
+            let same = model.is_none() || window_of(model) == window;
+            (t.number as f64, t.context_size as f64, same)
+        })
         .collect();
-    let highest = turns.iter().chain(&old).map(|p| p.1).fold(0.0, f64::max);
+    let sizes = turns.iter().map(|p| p.1).chain(old.map(|o| o.1));
+    let highest = sizes.fold(0.0, f64::max);
     let mut top = nice_ceil(highest);
     if v.window > 0 {
         top = top.min(v.window as f64).max(highest);
     }
     let mut spec = t.spec(Kind::TurnArea, top, "tokens");
     let mut points: Vec<Point> = old.iter().map(|(x, y)| point(*x, *y)).collect();
-    for (x, y) in &turns {
+    for (x, y, same) in &turns {
         let near = verdict::CTX_HEADROOM.level((v.threshold as f64 - y).max(0.0));
-        let role = if compacts && v.threshold > 0 && near == verdict::Level::Act {
+        let role = if *same && v.threshold > 0 && near == verdict::Level::Act {
             Some(Role::Crit)
         } else {
             (*y >= watch).then_some(Role::Warn)
@@ -1141,6 +1154,62 @@ mod tests {
         assert_eq!(at(cost, 0, 13.0).role, Some(Role::Crit));
         assert!(p.slots[13].readout.ends_with(", 1 helper"));
         assert!(page(&session(&[30_000; 3]), 14).key.is_empty());
+    }
+
+    /// A turn is held against its own model's window, not the current one's.
+    #[test]
+    fn a_smaller_window_does_not_fill_the_older_turns() {
+        let mut s = session(&[150_000, 250_000, 280_000, 60_000]);
+        for (i, t) in s.agg.turns.iter_mut().enumerate() {
+            let model = if i < 3 {
+                "claude-opus-5"
+            } else {
+                "claude-haiku-4-5"
+            };
+            t.models = vec![model.into()];
+        }
+        s.agg.model = Some("claude-haiku-4-5".into());
+        assert!(s.context().threshold < 200_000);
+        let p = page(&s, 14);
+        let roles: Vec<_> = by(&p, "context").spec.series[0]
+            .points
+            .iter()
+            .map(|p| p.role)
+            .collect();
+        assert_eq!(roles, [None; 4]);
+        assert!(p.key.is_empty(), "{:?}", p.key);
+        // Its own turn next to its threshold is marked.
+        let near = s.context().threshold - 5_000;
+        s.agg.turns[3].context_size = near;
+        let p = page(&s, 14);
+        assert_eq!(at(by(&p, "context"), 0, 4.0).role, Some(Role::Crit));
+        assert_eq!(at(by(&p, "context"), 0, 3.0).role, None);
+    }
+
+    /// The sentence says Act with auto-compact off, and so does the column.
+    #[test]
+    fn an_almost_full_window_is_marked_with_auto_compact_off() {
+        let mut s = session(&[100_000, 985_000]);
+        s.autocompact.disabled = true;
+        let p = page(&s, 14);
+        let c = by(&p, "context");
+        assert_eq!(
+            (c.brief.level, c.brief.text.as_str()),
+            (Level::Act, "Almost full.")
+        );
+        assert_eq!(at(c, 0, 2.0).role, Some(Role::Crit));
+        assert_eq!(p.key[0].text, "almost full");
+    }
+
+    /// The cost sentence and the marks of the same page agree on a rebuild
+    /// that only the API's own reason tells of.
+    #[test]
+    fn a_dear_turn_marked_as_rebuilt_is_not_blamed_on_the_context() {
+        let p = page(&fixture("d"), 14);
+        let c = by(&p, "cost");
+        assert_eq!(at(c, 0, 7.0).role, Some(Role::Crit));
+        assert_eq!(c.brief.text, "Cache rebuilt in turn 7.");
+        assert_eq!(c.brief.todo.as_deref(), Some("Do: keep the cache warm."));
     }
 
     /// The checker of a turn next to auto-compact is not a failure's.

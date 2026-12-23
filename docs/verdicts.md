@@ -18,7 +18,7 @@ One row per threshold. `Watch` and `Act` are the values where the verdict reache
 | spend | spend_rate | spend over the last 15 minutes, per minute (registry burn_rate) | USD/min | ≥ 0.3 | ≥ 1 | drafted; coach PRD §3.1: a turn at > 600k costs $7.32 against $0.41 below 100k |
 | spend | spend_budget | share of the --max-budget-usd budget used | ratio | ≥ 0.75 | ≥ 0.9 | drafted; registry budget_usd |
 | spend | spend_halt | minutes until the budget halts the session at the current rate | min | ≤ 60 | ≤ 15 | drafted; registry budget_halt_eta |
-| spend | spend_limit | share of the account's spend limit used (status line, PRD 2) | ratio | ≥ 0.8 | — | mod-pane task 2 review; the coach's limits light is ◐ at ≥ 80 % (registry coach_limits) |
+| spend | spend_limit | share of the account's spend limit used (status line, PRD 2) | ratio | ≥ 0.8 | ≥ 1 | mod-pane task 2 review; the coach's limits light is ◐ at ≥ 80 % and ● once it is reached (registry coach_limits) |
 | spend | spend_priced_gap | gap between the priced turns (the line) and Claude Code's own count (the figure) before a readout names both | ratio | ≥ 0.02 | — | mod-pane task 2 review |
 | spend | spend_jump_from | priced turns before any turn can be a jump (the first turn, which writes the cache, never is) | turns | ≥ 3 | — | drafted: a median needs a few turns |
 | cost_per_turn | cost_turn_ratio | the last two turns' mean cost over the median of the turns before them | × | ≥ 2 | ≥ 4 | drafted; coach PRD §3.1: the context-size gradient (18× between < 100k and > 600k) |

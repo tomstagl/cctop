@@ -764,6 +764,22 @@ pub(crate) struct PerTurn<'a> {
     pub(crate) first_call_turn: Option<usize>,
 }
 
+/// The turns whose rebuild only the API's own reason tells of.
+pub(crate) fn rebuilt_unlocated(state: &State) -> std::collections::BTreeSet<usize> {
+    let located: std::collections::BTreeSet<usize> = state
+        .requests
+        .misses()
+        .iter()
+        .filter_map(|m| m.turn)
+        .collect();
+    let mut calls = state.agg.turns.iter().filter(|t| t.api_calls > 0);
+    let first = calls.next().map(|t| t.number);
+    let causes = state.agg.miss_causes_by_turn.iter().map(|(t, _)| *t);
+    causes
+        .filter(|t| Some(*t) != first && !located.contains(t))
+        .collect()
+}
+
 impl<'a> PerTurn<'a> {
     pub(crate) fn of(state: &'a State, shown: &[&'a Turn]) -> PerTurn<'a> {
         let mut located: BTreeMap<usize, &crate::requests::LocatedMiss> = BTreeMap::new();
