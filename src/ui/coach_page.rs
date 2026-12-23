@@ -284,7 +284,7 @@ pub fn lane(l: &Lane, p: &CoachPage, columns: u16, width: usize) -> Vec<(String,
 
 /// Runs broken at blanks into rows of at most `w` cells, at most `most` rows,
 /// the last one cut with `…` when there is more.
-fn wrap(runs: &[Run], w: usize, most: usize) -> Vec<Vec<Run>> {
+pub(super) fn wrap(runs: &[Run], w: usize, most: usize) -> Vec<Vec<Run>> {
     let mut words: Vec<Vec<(char, bool)>> = vec![Vec::new()];
     for r in runs {
         for c in r.text.chars() {
@@ -396,13 +396,13 @@ fn band_role(p: &CoachPage) -> Role {
 }
 
 /// A block of rows written cell by cell; what does not fit is cut.
-struct Block {
+pub(super) struct Block {
     w: usize,
-    rows: Vec<Vec<(char, Style)>>,
+    pub(super) rows: Vec<Vec<(char, Style)>>,
 }
 
 impl Block {
-    fn new(w: usize) -> Block {
+    pub(super) fn new(w: usize) -> Block {
         Block {
             w,
             rows: Vec::new(),
@@ -410,12 +410,12 @@ impl Block {
     }
 
     /// The number of a new blank row.
-    fn row(&mut self) -> usize {
+    pub(super) fn row(&mut self) -> usize {
         self.rows.push(vec![(' ', Style::default()); self.w]);
         self.rows.len() - 1
     }
 
-    fn put(&mut self, row: usize, x: usize, text: &str, style: Style) {
+    pub(super) fn put(&mut self, row: usize, x: usize, text: &str, style: Style) {
         for (i, c) in text.chars().enumerate() {
             if let Some(cell) = self.rows[row].get_mut(x + i) {
                 *cell = (c, style);
@@ -426,6 +426,19 @@ impl Block {
     /// `text` ending before column `end`.
     fn put_end(&mut self, row: usize, end: usize, text: &str, style: Style) {
         self.put(row, end.saturating_sub(chars(text)), text, style);
+    }
+
+    /// The rows of both, `gap` cells between them.
+    pub(super) fn beside(mut self, mut right: Block, gap: usize) -> Vec<Vec<(char, Style)>> {
+        let blank = |w| vec![(' ', Style::default()); w];
+        let n = self.rows.len().max(right.rows.len());
+        self.rows.resize(n, blank(self.w));
+        right.rows.resize(n, blank(right.w));
+        self.rows
+            .into_iter()
+            .zip(right.rows)
+            .map(|(a, b)| [a, blank(gap), b].concat())
+            .collect()
     }
 }
 
@@ -638,18 +651,7 @@ impl Draw<'_> {
         right.row();
         self.band(&mut right);
         self.words(&mut right);
-        let blank = |w| vec![(' ', Style::default()); w];
-        let (gap, n) = (
-            l.inner - l.left - l.words,
-            left.rows.len().max(right.rows.len()),
-        );
-        left.rows.resize(n, blank(l.left));
-        right.rows.resize(n, blank(l.words));
-        left.rows
-            .into_iter()
-            .zip(right.rows)
-            .map(|(a, b)| [a, blank(gap), b].concat())
-            .collect()
+        left.beside(right, l.inner - l.left - l.words)
     }
 }
 
@@ -677,29 +679,29 @@ pub fn page_rows_in<'a>(t: &Theme, p: &CoachPage, columns: u16, height: usize) -
 pub fn page_rows<'a>(t: &Theme, p: &CoachPage, columns: u16) -> Vec<Line<'a>> {
     let l = Layout::of(p, columns);
     let d = Draw { t, p, columns, l };
-    d.rows()
-        .into_iter()
-        .map(|row| {
-            let mut spans: Vec<Span> = vec![Span::raw(" ")];
-            let mut run = String::new();
-            let mut style = Style::default();
-            for (c, s) in row {
-                if s != style && !run.is_empty() {
-                    spans.push(Span::styled(std::mem::take(&mut run), style));
-                }
-                style = s;
-                run.push(c);
-            }
-            // Blank cells at the end of a row are nothing to write.
-            if style == Style::default() {
-                run.truncate(run.trim_end().len());
-            }
-            if !run.is_empty() {
-                spans.push(Span::styled(run, style));
-            }
-            Line::from(spans)
-        })
-        .collect()
+    d.rows().into_iter().map(line_of).collect()
+}
+
+/// A block's row after a margin of one cell.
+pub(super) fn line_of<'a>(row: Vec<(char, Style)>) -> Line<'a> {
+    let mut spans: Vec<Span> = vec![Span::raw(" ")];
+    let mut run = String::new();
+    let mut style = Style::default();
+    for (c, s) in row {
+        if s != style && !run.is_empty() {
+            spans.push(Span::styled(std::mem::take(&mut run), style));
+        }
+        style = s;
+        run.push(c);
+    }
+    // Blank cells at the end of a row are nothing to write.
+    if style == Style::default() {
+        run.truncate(run.trim_end().len());
+    }
+    if !run.is_empty() {
+        spans.push(Span::styled(run, style));
+    }
+    Line::from(spans)
 }
 
 #[cfg(test)]

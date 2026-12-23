@@ -550,6 +550,7 @@ pub struct State {
     pub tasks: Vec<crate::tasks::Task>,
     pub files: crate::files::Files,
     pub files_sort: FileSort,
+    pub files_ui: FilesUi,
     /// `git diff --numstat HEAD`: `(added, removed, files)` not committed.
     pub uncommitted: Option<(u64, u64, usize)>,
     /// Exact context figures from the status line (shim), when present.
@@ -780,6 +781,17 @@ impl EventsUi {
             self.scroll = Some(i);
         }
     }
+}
+
+/// The Files panel: its page (#91), or every file behind it.
+#[derive(Debug, Clone, Default)]
+pub struct FilesUi {
+    /// `e`: the table of every file.
+    pub every: bool,
+    /// The table's first row on the screen, and how far it goes (what the
+    /// last frame found).
+    pub top: usize,
+    pub top_max: std::cell::Cell<usize>,
 }
 
 /// Sort order of the Files panel.

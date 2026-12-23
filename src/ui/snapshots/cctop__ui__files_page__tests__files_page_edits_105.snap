@@ -1,0 +1,20 @@
+---
+source: src/ui/files_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ◆ src/state.rs was read 6 times         Read most often     Reads
+   One read alone took about 22k       ◆ src/state.rs            6  ▆▆▆▆▆▆▆▆▆▆▆▆  ≈22k in one read
+   tokens, in turn 9.                    src/hooks.rs            4  ▆▆▆▆▆▆▆▆▆▆▆▆
+   Next: ask Claude to read only the     docs/metrics.md         3  ▆▆▆▆▆▆▆▆▆▆▆▆  never changed
+   lines it needs.                       src/tail.rs             3  ▆▆▆▆▆▆▆▆▆▆▆▆  never changed
+                                         8 more files, read once or twice
+
+   3 edits are not tested yet
+                                         Changed most        Edits
+                                         docs/hooks.md           2  ▆▆▆▆▆▆▆▆▆▆▆▆
+                                         src/main.rs             2  ▆▆▆▆▆▆▆▆▆▆▆▆
+                                         src/hooks.rs            1  ▆▆▆▆▆▆▆▆▆▆▆▆
+                                         src/state.rs            1  ▆▆▆▆▆▆▆▆▆▆▆▆
+                                         tests/hooks.rs          1  ▆▆▆▆▆▆▆▆▆▆▆▆
+                                         No line counts: this folder is not a git repository.

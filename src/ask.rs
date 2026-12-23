@@ -85,6 +85,10 @@ pub fn compose(state: &State, panel: u8) -> Option<String> {
             state.procs.mcp.len(),
             state.tasks.len()
         ),
+        // The file that stands out has a prompt of its own: the page's.
+        7 if crate::advisor::rules::token::reread(&state.files).is_some() => {
+            crate::files_page::page(state).tip?.button.text
+        }
         7 => {
             let rereads: Vec<_> = state.files.files.values().filter(|f| f.reread_warning()).map(|f| f.path.clone()).collect();
             format!(

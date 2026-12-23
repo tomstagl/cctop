@@ -126,6 +126,14 @@ pub fn page(state: &State) -> FilesPage {
     page
 }
 
+/// An estimate, so without the tenths `fmt::tokens` gives small ones.
+fn thousands(tokens: u64) -> String {
+    match tokens {
+        1_000..=9_999 => format!("{}k", (tokens + 500) / 1_000),
+        n => fmt::tokens(n),
+    }
+}
+
 fn untested(edits: usize) -> Option<String> {
     match edits {
         0 => None,
@@ -168,7 +176,7 @@ fn tip(f: &FileStats, why: Reread, names: &[String], big: Option<&(u64, usize)>)
             };
             format!(
                 "One read alone took about {} tokens{turn}.",
-                fmt::tokens(*tokens)
+                thousands(*tokens)
             )
         }
         (None, Reread::Whole) => {
@@ -258,7 +266,9 @@ fn read_section(
         value: Some(f.reads as u64),
         share: share(f.reads as u64, largest),
         note: match size(f) {
-            n if n >= BIG_READ => format!("≈{} in one read", fmt::tokens(n)),
+            // In the 16 cells of a note.
+            n if n >= 100_000 => format!("≈{} at once", thousands(n)),
+            n if n >= BIG_READ => format!("≈{} in one read", thousands(n)),
             _ if never_changed(f) => "never changed".into(),
             _ => String::new(),
         },
@@ -776,11 +786,15 @@ mod tests {
             );
         }
         let text = serde_json::to_string(&page(&reads(5_000))).unwrap();
-        assert!(text.contains("≈5.0k in one read"), "{text}");
-        assert!(
-            text.contains("took about 5.0k tokens, in turn 1."),
-            "{text}"
-        );
+        assert!(text.contains("≈5k in one read"), "{text}");
+        assert!(text.contains("took about 5k tokens, in turn 1."), "{text}");
+        for big in [reads(9_600), reads(31_000), reads(150_000)] {
+            let note = &page(&big).read.unwrap().rows[0].note;
+            assert!(
+                note.starts_with('≈') && note.chars().count() <= 16,
+                "{note}"
+            );
+        }
         let churn = page(&witness::a04_churn()).tip.unwrap();
         assert_eq!(
             churn.why,
@@ -814,7 +828,7 @@ mod tests {
         }
         assert_eq!(
             told(&page(&s).read.unwrap()),
-            ["◆ src/a.rs 3 ≈7.0k in one read"]
+            ["◆ src/a.rs 3 ≈7k in one read"]
         );
     }
 

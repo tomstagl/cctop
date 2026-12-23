@@ -675,8 +675,7 @@ impl App {
                 // Console: the open body's panel, full-screen.
                 let id = crate::dashboard::BODY_PANELS[self.state.console_body()];
                 if self.panels.iter().any(|p| p.id() == id) {
-                    self.state.open = Some(id);
-                    self.state.overlay = None;
+                    self.open_panel(id);
                 }
             }
             KeyCode::Enter => {
@@ -790,12 +789,18 @@ impl App {
                 // one of the nine stays reachable.
                 let id = c as u8 - b'0';
                 if self.panels.iter().any(|p| p.id() == id) {
-                    self.state.open = Some(id);
-                    self.state.overlay = None;
+                    self.open_panel(id);
                 }
             }
             _ => {}
         }
+    }
+
+    /// A panel full-screen; the Files panel starts on its page.
+    fn open_panel(&mut self, id: PanelId) {
+        self.state.open = Some(id);
+        self.state.overlay = None;
+        self.state.files_ui = Default::default();
     }
 
     /// The coach view's keys (§6.5); global keys fall through. What only the
@@ -1059,7 +1064,12 @@ impl App {
                         .trim_start()
                         .to_string()
                 } else {
-                    "Esc back  a ask  c coach  t theme  L sessions  q".to_string()
+                    let first = match (self.state.open, self.state.files_ui.every) {
+                        (Some(7), false) => "e every file  Esc back",
+                        (Some(7), true) => "Esc files  j/k scroll  s sort",
+                        _ => "Esc back",
+                    };
+                    format!("{first}  a ask  c coach  t theme  L sessions  q")
                 },
                 dim,
             ));
@@ -2203,5 +2213,67 @@ mod tests {
         assert_eq!(k[3].code, KeyCode::Char('?'));
         assert_eq!(parse_size("60x51"), Some((60, 51)));
         assert_eq!(parse_size("bad"), None);
+    }
+
+    /// The Files panel opens on its page; `e` lists every file, `Esc` comes
+    /// back a step at a time (#91).
+    #[test]
+    fn e_opens_every_file_and_esc_comes_back() {
+        use crate::files_page::tests_support::{drawing, session, touch};
+        let mut a = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        a.state = drawing();
+        a.state.open = Some(5);
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        a.handle_key(key('7'));
+        let page = render_to_string(&a, 80, 40);
+        assert!(page.contains("Read most often"), "{page}");
+        assert!(
+            page.contains("e every file") && !page.contains("R×"),
+            "{page}"
+        );
+        // The panel's question is the page's prompt.
+        a.handle_key(key('a'));
+        let (_, asked) = a.state.ask.take().unwrap();
+        assert!(
+            asked.starts_with("You already have src/state.rs"),
+            "{asked}"
+        );
+        a.handle_key(key('e'));
+        let every = render_to_string(&a, 80, 40);
+        assert!(
+            every.contains("R×6") && every.contains("Esc files"),
+            "{every}"
+        );
+        a.handle_key(esc);
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        // Another panel and back: the page again.
+        for k in ['e', '5', '7'] {
+            a.handle_key(key(k));
+        }
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        a.handle_key(esc);
+        assert_eq!(a.state.open, None);
+
+        a.state = session(1, |s, t| {
+            for i in 0..200 {
+                touch(s, t, "Read", &format!("src/file{i:03}.rs"), 1);
+            }
+        });
+        a.state.files_sort = crate::ui::state::FileSort::Name;
+        a.state.open = Some(7);
+        a.handle_key(key('e'));
+        assert!(!render_to_string(&a, 80, 20).contains("file199"));
+        for _ in 0..250 {
+            a.handle_key(key('j'));
+        }
+        let end = render_to_string(&a, 80, 20);
+        assert!(end.contains("file199.rs"), "{end}");
+        // From the end back at once, and a taller screen shows its rows.
+        a.handle_key(key('k'));
+        assert!(!render_to_string(&a, 80, 20).contains("file199"));
+        assert!(render_to_string(&a, 80, 220).contains("file000"));
     }
 }

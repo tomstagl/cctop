@@ -291,6 +291,11 @@ impl Theme {
         Theme::reduce(caps, Color::Rgb(c.0, c.1, c.2))
     }
 
+    /// Nothing is told by colour here (`NO_COLOR`).
+    pub fn is_mono(&self) -> bool {
+        self.caps.mono
+    }
+
     /// The charts' palette: light when the theme file's background is.
     pub fn palette(&self) -> cctop_charts::Palette {
         let light = match self.source_bg {

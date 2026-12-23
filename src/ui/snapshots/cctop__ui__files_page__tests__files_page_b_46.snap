@@ -1,0 +1,19 @@
+---
+source: src/ui/files_page.rs
+expression: "lines.join(\"\\n\")"
+---
+   Read most often    Reads
+   src/c1c889.rs          3
+   lorem_ipsum_.rs        3  never changed
+   35 more files, read once or twice
+
+   Changed most       Edits
+   src/7d0f18.tsx         4
+   src/9b16db.ts          4
+   src/2d280a.md          3
+   src/2ab7e9.md          2
+   src/500710.ts          2
+   11 more files changed
+   No line counts: the session's folder is
+   gone.
+   3 more files, touched by a command
