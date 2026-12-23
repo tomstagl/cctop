@@ -391,6 +391,7 @@ impl Theme {
                 '→' => '>',
                 '≈' => '~',
                 '…' => '.',
+                '‹' => '<',
                 '×' => 'x',
                 '↵' => '>',
                 c => c,
@@ -807,7 +808,7 @@ mod render_tests {
         app.state.console_body = Some(0);
         let (text, _) = render(&app);
         insta::assert_snapshot!("dashboard_ascii", text);
-        assert!(text.contains("###"), "ASCII gauge: {text}");
+        assert!(text.contains("## ##"), "ASCII columns: {text}");
         assert!(
             !text.contains('▇') && !text.contains('╭') && !text.contains('█'),
             "{text}"
@@ -864,6 +865,7 @@ mod fixture_b_snapshots {
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         let mut app = app();
         app.state.console_body = Some(0);
+        app.state.console_detail = true;
         let _ = render_to_string(&app, 85, 24);
         let max = app.state.console_offset_max.get();
         assert!(max > 20, "{max}");
@@ -923,13 +925,15 @@ mod fixture_b_snapshots {
             "fixture_b_console_context_85x24",
             render_to_string(&app, 85, 24)
         );
-        // Scrolled to the cache section: the hints name what is cut.
+        // The charts behind it, scrolled to the cache: the hints name what is cut.
+        app.state.console_detail = true;
         app.state.console_offset = 44;
         insta::assert_snapshot!(
             "fixture_b_console_context_scrolled_85x24",
             render_to_string(&app, 85, 24)
         );
         app.state.console_offset = 0;
+        app.state.console_detail = false;
         app.state.console_body = Some(3);
         insta::assert_snapshot!(
             "fixture_b_console_cost_85x24",

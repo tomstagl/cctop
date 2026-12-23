@@ -259,6 +259,7 @@ fn rule_line<'a>(
     body: &dashboard::Body,
     width: usize,
     home: bool,
+    again: Option<&str>,
     keys: bool,
 ) -> Line<'a> {
     let border = Style::default().fg(t.border);
@@ -272,11 +273,16 @@ fn rule_line<'a>(
         Span::styled(" ", border),
     ];
     let sep = || Span::styled(t.coach_text("  ·  "), border);
-    let mut tail = vec![
-        Span::styled(" ", border),
-        Span::styled("0: ", key),
-        Span::styled("home", t.dim()),
-    ];
+    let mut tail = vec![Span::styled(" ", border)];
+    // ` 1: detail  ·  0: home ───` beside the title, where there is room.
+    if let Some(what) = again.filter(|w| cells_of(&head) + w.len() + 4 + 5 + 7 + 4 <= width) {
+        let one = t.accent().add_modifier(Modifier::BOLD);
+        tail.push(Span::styled("1: ", one));
+        tail.push(Span::styled(what.to_string(), t.dim()));
+        tail.push(sep());
+    }
+    tail.push(Span::styled("0: ", key));
+    tail.push(Span::styled("home", t.dim()));
     if keys {
         let map = if body.keys.is_empty() {
             GLOBAL_KEYS.to_string()
@@ -378,7 +384,14 @@ pub fn compose_scrolled<'a>(
     out.extend(cell_rows(t, d, width, open));
     out.extend(act_rows(t, d, width, open));
     if let Some(body) = d.bodies.get(open) {
-        out.push(rule_line(t, body, w, body.id == "events", keys));
+        // What a second `1` shows, named only here: the body's own keys are
+        // part of the object the pane reads.
+        let again = match (body.id, d.detail) {
+            ("context", false) => Some("detail"),
+            ("context", true) => Some("page"),
+            _ => None,
+        };
+        out.push(rule_line(t, body, w, body.id == "events", again, keys));
         // Body 1 is the overview: the charts, drawn from the overview object
         // (built by the caller, which knows the width); the body's own rows
         // are drawn by neither surface.
@@ -386,7 +399,10 @@ pub fn compose_scrolled<'a>(
             let all = d
                 .overview
                 .as_ref()
-                .map(|o| crate::ui::overview_view::rows(t, o, width))
+                .map(|o| match d.detail {
+                    true => crate::ui::overview_view::rows(t, o, width),
+                    false => crate::ui::overview_page::page_rows(t, &o.page, width),
+                })
                 .unwrap_or_default();
             let room = h.saturating_sub(out.len());
             let (rows, max) = scrolled(t, all, d.scroll, room);

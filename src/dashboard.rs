@@ -410,6 +410,10 @@ pub struct Dashboard {
     /// reads it through `cctop query overview`).
     #[serde(skip)]
     pub overview: Option<crate::overview::Overview>,
+    /// Body 1 shows the charts behind the page, not the page (TUI only, a
+    /// second `1`).
+    #[serde(skip)]
+    pub detail: bool,
     /// Rows of the overview scrolled off the top (TUI only).
     #[serde(skip)]
     pub scroll: usize,
@@ -457,6 +461,7 @@ pub fn snapshot(state: &State, engine: &Engine) -> Dashboard {
             .cost_combined()
             .map(|c| crate::query::CostValue::new(c, "cost_combined")),
         overview: None,
+        detail: false,
         scroll: 0,
     }
 }

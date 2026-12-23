@@ -1,0 +1,32 @@
+---
+source: src/ui/overview_page.rs
+expression: text(&lines)
+---
+ 1: Context  380k of 1M
+ Watch  Every call re-reads all of it. Do: start fresh soon.
+ 400k     ▆▆
+          █• 300k
+          ██
+          ██
+ 0        ██
+
+ 4: Cost     ≈$25.37 so far, at API prices    last turn $0.48
+ Watch  $0.48 a minute. Do: /clear between tasks.
+ $0.48    ██
+          ██
+          ██
+          ██
+ $0       ██
+          1
+ • context past 300k
+
+ 3: Cache ▄▄                                                —
+ Good   The first turn fills it.
+
+ Bash     ██                                                1
+ Workflow ██                                                1
+ 6: Tools taller = more calls
+ Good   2 calls, 0 failed.
+
+ Turn 1: $0.48, 2 calls, 380k context
+ 2: Limits  unknown, run cctop install                5: Work

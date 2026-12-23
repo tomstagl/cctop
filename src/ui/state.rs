@@ -602,6 +602,9 @@ pub struct State {
     /// Console's open body, an index into `Dashboard::bodies` (`1`–`6`, `a`,
     /// `0`); `None` is events, the way home (`console_body()`).
     pub console_body: Option<usize>,
+    /// Body 1 shows the charts behind the Overview page (`1` again); any other
+    /// body key goes back to the page.
+    pub console_detail: bool,
     /// Console's rule line expanded into the open body's key map (`?`).
     pub console_keys: bool,
     /// Rows the open body is scrolled down (body 1, the overview, is taller

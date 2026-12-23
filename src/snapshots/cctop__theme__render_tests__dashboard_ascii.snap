@@ -7,42 +7,34 @@ expression: text
  3: cache 50m~ 1h TTL         4: spend $9.90 ~$16.3/h
  5: v none rework 1 open      6: 257 calls 5 err
  > Edited 1 src file, no test/build run yet
---- context ------------------------- 0: home  .  ? keys ---
- Context window  396k of 1M . 40 %
- Watch  About 12 more turns before Claude Code compacts on
-        its own. Do: /compact at the next break, not
-        mid-task.
+--- context ----------- 1: detail  .  0: home  .  ? keys ---
+ 1: Context  396k of 1M                 about 12 turns left
+ Watch  Auto-compact in about 12 turns. Do: /compact soon.
+ 400k                                            #*
+          - - - - - - - - - - - - - - - - - - __-## 300k
+                                           ## ## ##
+             == ==       ##       ## ## ## ## ## ##
+ 0        ## ## ##       ##       ## ## ## ## ## ##
 
-                                          auto-compact 967k
- 1M    - - - - - - - - - - - - - - - - - - - - - - - -_-=-#
-                                                  _ = # # #
-                                            _ = # # # # # #
-                                      _ = # # # # # # # # #
- 500k                            __ = # # # # # # # # # # #
-                              __=## # # # # # # # # # # # #
-         ___________________=###### # # # # # # # # # # # #
- 0    =############################ # # # # # # # # # # # #
-      turn 1                                  26 . forecast
- ----------------------------------------------------------
- Spend                         $10.03 . ~ $26.30 in an hour
- Good  $0.27 a minute. Two jumps: a costly turn in turn 12
-       ($2.09) and a costly turn in turn 14 ($4.07). Do:
-       /clear between unrelated tasks to keep it that way.
+ 4: Cost     ~$10.03 so far, at API prices  last turn $4.07
+ Act    6 times a typical turn. Do: /compact now.
+ $4.07                                           ##
+                                                 ##
+                                           ==    ##
+                                           ## __ ##
+ $0       __ == __       ::       __ __ :: ## ## ##
+          1  2  3  4  5  6  7  8  9  10 11 12 13 14
+ % rebuilt or failed  * context past 300k
 
- $30
-                                                      _ = #
-                                                _ = # # # #
-                                        _ _ = # # # # # # #
- $15                              _ = = # # # # # # # # # #
-                          ____! # # # # # # # # # # # # # #
-                  !__===######! # # # # # # # # # # # # # #
- $0   _____======#!###########! # # # # # # # # # # # # # #
-      0 min                   now                   113 min
- ! turn 12 . costly turn $2.09
- ! now . priced turns $9.65 . Claude Code's own count $10..
+ 3: Cache == ## ## == == %% == == ## ## %% ## ## ##     98%
+ Good   98% reused. Rebuilt 2 times, last in turn 11.
 
- Cost per turn                              ~ $0.56 typical
- Act  The last two turns cost $1.02 and $4.07, 6x the
-      turns before: every turn now re-sends 396k. Do:
-      /compact now, or write a hand-off note and /clear.
- v 38 more
+ claude-.                               __ %% __ ##     214
+ RemoteT.    __                         __               16
+ Bash     %% __ %%       __                   __ %%      15
+ Other    __ __ __       __             __    __         12
+ 6: Tools taller = more calls
+ Good   257 calls, 4 failed.
+
+ Turn 14: $4.07, 125 calls, 396k context
+ 2: Limits  unknown, run cctop install              5: Work

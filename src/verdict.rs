@@ -59,6 +59,22 @@ pub struct Brief {
 }
 
 impl Brief {
+    /// The words under the chart's title in rows of `w` cells: one where the
+    /// sentence fits, in its shorter form if need be.
+    pub fn rows(&self, w: usize) -> Vec<(String, usize)> {
+        for s in [&self.text, &self.side] {
+            let n = s.chars().count();
+            let row = match &self.todo {
+                Some(todo) => format!("{s} {todo}"),
+                None => s.clone(),
+            };
+            if row.chars().count() <= w {
+                return vec![(row, n)];
+            }
+        }
+        self.side_rows(w)
+    }
+
     /// The words beside the chart in rows of `w` cells, each with the cell
     /// its bold part (the `todo`) starts at. The `todo` starts a row of its
     /// own unless that makes one row more.
@@ -104,7 +120,7 @@ impl Brief {
 }
 
 /// `s` in rows of at most `w` cells, broken at blanks; a longer word is cut.
-fn words(s: &str, w: usize) -> Vec<String> {
+pub(crate) fn words(s: &str, w: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in s.split_whitespace() {
         let word = fmt::clip(word, w);
@@ -122,7 +138,7 @@ fn words(s: &str, w: usize) -> Vec<String> {
 /// The cells beside `Watch  ` in a row of 60.
 pub const BRIEF_CELLS: usize = 53;
 /// The cells beside `Watch  ` in the narrowest column of words.
-pub const SIDE_CELLS: usize = 24;
+pub const SIDE_CELLS: usize = 25;
 
 /// Which way a measure gets worse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1535,9 +1551,10 @@ fn brief_same(level: Level, text: impl Into<String>, todo: &str, id: &'static st
     brief(level, text.clone(), text, todo, id)
 }
 
-/// `97%`, as the page prints a share.
+/// `97%`, as the page prints a share; 100 only for all of it.
 pub fn percent(r: f64) -> String {
-    format!("{:.0}%", r * 100.0)
+    let n = (r * 100.0).round();
+    format!("{:.0}%", if r < 1.0 { n.min(99.0) } else { n })
 }
 
 /// `about 12 turns`.

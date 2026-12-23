@@ -674,6 +674,13 @@ pub(crate) mod tests_support {
         if let Some(c) = s.tools.calls.last_mut() {
             c.is_error = true;
         }
+        s.apply(&response(
+            "last",
+            "2026-01-01T23:01:00.000Z",
+            5,
+            1_000,
+            410_995,
+        ));
         if n > 1 {
             s.agg
                 .miss_causes_by_turn

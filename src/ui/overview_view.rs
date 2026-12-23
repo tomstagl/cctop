@@ -37,7 +37,7 @@ pub const TOTALS: usize = 6;
 /// A chart's or a key's glyph on a terminal without block elements: marks
 /// with different shapes stay different, heights keep three steps, and a bar's
 /// segment that ends inside a cell ends in `|` or `]`, never in a full one.
-fn ascii(ch: char) -> char {
+pub(super) fn ascii(ch: char) -> char {
     match ch {
         ' ' => ' ',
         '▁' | '▂' | '▃' => '_',
@@ -82,7 +82,7 @@ fn cell_spans<'a>(t: &Theme, cells: &[Cell]) -> Vec<Span<'a>> {
 }
 
 /// A chart drawn at `cols` × `rows`: one span list per row.
-fn chart_rows<'a>(
+pub(super) fn chart_rows<'a>(
     t: &Theme,
     spec: &cctop_charts::ChartSpec,
     cols: u16,
@@ -94,19 +94,19 @@ fn chart_rows<'a>(
         .collect()
 }
 
-fn width_of(spans: &[Span]) -> usize {
+pub(super) fn width_of(spans: &[Span]) -> usize {
     spans.iter().map(|s| s.content.chars().count()).sum()
 }
 
-fn pad(n: usize) -> Span<'static> {
+pub(super) fn pad(n: usize) -> Span<'static> {
     Span::raw(" ".repeat(n))
 }
 
-fn role_color(t: &Theme, role: Role) -> Color {
+pub(super) fn role_color(t: &Theme, role: Role) -> Color {
     t.cell_color(Some(charts(t).role(role)))
 }
 
-fn role_style(t: &Theme, role: Role) -> Style {
+pub(super) fn role_style(t: &Theme, role: Role) -> Style {
     match role {
         Role::Fg => Style::default().fg(t.fg),
         Role::Dim => t.dim(),
@@ -254,10 +254,15 @@ pub fn max_turns(width: u16) -> usize {
 
 /// The overview for a terminal `width` columns wide.
 pub fn build(state: &State, width: u16) -> Overview {
+    build_at(state, max_turns(width))
+}
+
+/// The overview with `max_turns` turns, drawn by the TUI itself.
+pub(super) fn build_at(state: &State, max_turns: usize) -> Overview {
     crate::overview::build_with(
         state,
         &Options {
-            max_turns: max_turns(width),
+            max_turns,
             chain_usd: state.chain_usd(),
             fallback_cells: false,
             palette: state.theme.palette(),
@@ -265,7 +270,7 @@ pub fn build(state: &State, width: u16) -> Overview {
     )
 }
 
-fn level_tone(l: Level) -> Tone {
+pub(super) fn level_tone(l: Level) -> Tone {
     match l {
         Level::Good => Tone::Ok,
         Level::Watch => Tone::Warn,
@@ -315,7 +320,7 @@ fn title_line<'a>(t: &Theme, c: &Chart, w: usize) -> Line<'a> {
     ])
 }
 
-fn dashboard_style(t: &Theme, tone: Tone) -> Style {
+pub(super) fn dashboard_style(t: &Theme, tone: Tone) -> Style {
     crate::ui::dashboard::tone_style(t, tone)
 }
 

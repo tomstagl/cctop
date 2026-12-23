@@ -7,22 +7,22 @@ expression: "render_to_string(&app, 85, 24)"
  4: spend $18.7 · ≈$1.01/h  5: ✓ python3 -… 9h01 · re… 6: 140 calls · 6 err
  ▸ A shell command blocked the turn for 9:09 — queue: 'run builds and     a: advisor
    test suites longer than a …  LATER · turn 6
-─── context ────────────────────────────────────────────────── 0: home  ·  ? keys ───
- Context window  142k of 1M · 14 %                              per /context, 2m ago
- Good  Plenty of room: 425k before Claude Code compacts on its own.
+─── context ──────────────────────────────────── 1: detail  ·  0: home  ·  ? keys ───
+ 1: Context  142k of 1M
+ Good   Plenty of room.
+ 800k                 ▖▖
+                    • ▚•
+                   ▁▁ ▚▚
+          ━ ━▅▅ ▅▅━██ ▚▚  ━ 300k
+ 0        ▇▇ ██ ██ ██ ▚▚ ▇▇
 
- ███▍▌██▍▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▚▚
- ■ system + tools 41k  ■ memory + skills 4.8k  ■ conversation 42k  free 877k
- ▚ reserve 33k
-                                                                   auto-compact 567k
- 1M
-
-                                                                 ▂▃▅▆▄▁
-       ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━ ━▂━▅━█━█━█━█━▄━ ━ ━ ━ ━ ━
- 500k                                                  ▂▃▅▆████████████████▅▃▁
-                                      ▁▁▁▂▂▂▃▃▃▄▄▄▅▅▅▆████████████████████████▆▄▁
-      ▁▂▂▃▃▃▄▄▅▅▆▆▇▇█████████████████████████████████████████████████████████████▇▅┃
- 0    ▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃┃
-      turn 1                                                          6 · now · 142k
- ───────────────────────────────────────────────────────────────────────────────────
- ↓ 52 more
+ 4: Cost     $18.75 so far, at API prices                            last turn $0.36
+ Good   About $2.07 a turn.
+ $9.26             ██
+             ▂▂    ██
+             ██    ██
+          ▂▂ ██    ██
+ $0       ██ ██ ▁▁ ██ ██ ▂▂
+          1  2  3  4  5  6
+ ▚ rebuilt or failed  • context past 300k
+ ↓ 13 more

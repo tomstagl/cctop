@@ -2053,6 +2053,7 @@ mod autocompact_surfaces {
         );
         crate::attach::attach_headless(&mut app, &at.path, SessionInfo::from_fixture(&at.path));
         app.state.console_body = Some(context_body(&dash).0);
+        app.state.console_detail = true;
         let screen = crate::app::render_to_string(&app, 120, 40);
         assert!(screen.contains("1: ctx 15% · ≈219k left"), "{screen}");
         assert!(screen.contains("auto-compact ≈ 367k"), "{screen}");

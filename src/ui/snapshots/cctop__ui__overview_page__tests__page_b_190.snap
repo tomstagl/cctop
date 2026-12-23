@@ -1,0 +1,25 @@
+---
+source: src/ui/overview_page.rs
+expression: text(&lines)
+---
+ 800k                     ▖▖▖           1: Context  142k of 1M
+                          ▚•▚           Good   Plenty of room.
+                       •  ▚▚▚
+          ━ ━ ━ ━ ━ ━ ▄▄▄ ▚▚▚ ━ ━ 300k
+              ▇▇▇ ▇▇▇ ███ ▚▚▚ ▁▁▁
+ 0        ███ ███ ███ ███ ▚▚▚ ███
+
+ $9.26                ███               4: Cost  $18.75, at API prices
+              ▂▂▂     ███               Good   About $2.07 a turn.
+              ███     ███
+          ▂▂▂ ███     ███
+ $0       ███ ███ ▁▁▁ ███ ███ ▂▂▂              ▚ rebuilt, failed  • past 300k
+          1   2   3   4   5   6
+
+ 3: Cache ▄▄▄ ███ ███ ███ ███ ███  99%  Good   99% reused.
+ Bash     ▚▚▚ ▄▄▄     ▚▚▚ ▂▂▂ ▁▁▁   78  Good   140 calls, 2 failed.
+ Read     ▂▂▂ ▃▃▃ ▁▁▁ ▂▂▂           30
+ Edit         ▄▄▄     ▃▃▃           29
+ Other    ▁▁▁             ▁▁▁ ▁▁▁    3  6: Tools  taller = more calls
+
+ Turn 6: $0.36, 4 calls, 142k context                                                                                                          2: Limits  unknown, run cctop install  5: Work

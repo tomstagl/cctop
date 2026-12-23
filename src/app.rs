@@ -777,8 +777,13 @@ impl App {
             }
             KeyCode::Char(c @ '1'..='6') if self.state.open.is_none() => {
                 // Console: the cell's body swaps in; the header never moves.
+                // A second `1` swaps the Overview page and its charts in detail.
+                let body = (c as u8 - b'1') as usize;
+                let again = body == 0 && self.state.console_body() == 0;
+                let detail = again && !self.state.console_detail;
                 reset_scroll(&mut self.state);
-                self.state.console_body = Some((c as u8 - b'1') as usize);
+                self.state.console_detail = detail;
+                self.state.console_body = Some(body);
             }
             KeyCode::Char(c @ '1'..='9') if self.state.open.is_some() => {
                 // Inside a panel the digits still switch panels, so every
@@ -936,7 +941,12 @@ impl App {
                 let mut d = crate::dashboard::snapshot(&self.state, &self.advisor);
                 // Body 1 is the overview, built here where the width is known.
                 if self.state.console_body() == 0 {
-                    d.overview = Some(crate::ui::overview_view::build(&self.state, body.width));
+                    d.detail = self.state.console_detail;
+                    d.overview = Some(if d.detail {
+                        crate::ui::overview_view::build(&self.state, body.width)
+                    } else {
+                        crate::ui::overview_page::build_page(&self.state, body.width)
+                    });
                     d.scroll = self.state.console_offset;
                 }
                 crate::ui::dashboard::render(
@@ -1339,9 +1349,10 @@ pub fn run_loop<W: Write, I: Input>(
     Ok(())
 }
 
-/// A body change starts at the top of the new body.
+/// A body change starts at the top of the new body, body 1 with the page.
 fn reset_scroll(state: &mut State) {
     state.console_offset = 0;
+    state.console_detail = false;
 }
 
 pub fn now_ms() -> i64 {
@@ -1659,6 +1670,46 @@ mod tests {
         assert!(a.state.open.is_some());
         a.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(a.state.open, None);
+    }
+
+    /// #79: body 1 is the page; everything today's overview showed is one more
+    /// press away.
+    #[test]
+    fn one_opens_the_page_and_again_the_detail() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-r.jsonl");
+        let mut a = App::new(crate::ui::panels::all(), Box::new(|l, s| s.apply(l)));
+        a.caps = crate::theme::Caps::full();
+        let info = crate::ui::state::SessionInfo::from_fixture(&path);
+        crate::attach::attach_headless(&mut a, &path, info);
+        let shows = |a: &App, page: bool| {
+            let out = render_to_string(a, 122, 90);
+            assert_eq!(out.contains("1: Context "), page, "{out}");
+            assert_eq!(out.contains("1: detail"), page, "{out}");
+            for s in [
+                "Context window",
+                "Cost per turn",
+                "How to avoid each rebuild",
+                "1: page",
+            ] {
+                assert_eq!(out.contains(s), !page, "{s}: {out}");
+            }
+        };
+        a.handle_key(key('1'));
+        shows(&a, true);
+        a.state.console_offset = 3;
+        a.handle_key(key('1'));
+        shows(&a, false);
+        assert_eq!(a.state.console_offset, 0);
+        a.handle_key(key('1'));
+        shows(&a, true);
+        for other in ['3', 'a', '0'] {
+            a.handle_key(key('1'));
+            assert!(a.state.console_detail);
+            a.handle_key(key(other));
+            a.handle_key(key('1'));
+            shows(&a, true);
+        }
     }
 
     #[test]
