@@ -55,10 +55,11 @@ fn source_edits_since(state: &State, since_ms: i64) -> Vec<&Call> {
 }
 
 /// Commands whose shape alone runs nothing: what they run is in their
-/// arguments (`npx vitest run`, `python -m pytest`), which a shape drops.
+/// arguments (`npx vitest run`, `python -m pytest`, `npm run test:unit`),
+/// which a shape drops.
 const BARE_RUNNERS: &[&str] = &[
-    "npx", "bunx", "pnpx", "uvx", "python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl",
-    "php", "poetry", "pipenv", "env", "time", "nice", "sudo", "xargs", "exec",
+    "npm run", "npx", "bunx", "pnpx", "uvx", "python", "python3", "node", "bash", "sh", "zsh",
+    "ruby", "perl", "php", "poetry", "pipenv", "env", "time", "nice", "sudo", "xargs", "exec",
 ];
 
 /// What a fix prompt calls a test command whose shape would not run it.
@@ -67,7 +68,8 @@ const THE_TESTS: &str = "the tests";
 /// The test command this session runs: the last confirmed check, else the
 /// last test-class Bash; its shape (`cargo test`, `make check`), never its
 /// arguments. A shape that would not run the command when typed (a bare
-/// runner like `npx`, or a script reached by a path, cut to its basename)
+/// runner like `npx` or `npm run`, or a script reached by a path, cut to its
+/// basename)
 /// is "the tests": the fix prompts go to Claude, who ran the command.
 fn known_test(state: &State) -> Option<String> {
     let tests = || {
@@ -89,7 +91,7 @@ fn known_test(state: &State) -> Option<String> {
         .into_iter()
         .find(|w| !crate::tools::is_env_assignment(w))
         .unwrap_or("");
-    let bare = !shape.contains(' ') && BARE_RUNNERS.contains(&shape.as_str());
+    let bare = BARE_RUNNERS.contains(&shape.as_str());
     Some(if bare || argv0.contains('/') {
         THE_TESTS.to_string()
     } else {
@@ -1924,6 +1926,8 @@ mod tests {
             ("python -m pytest tests/", "the tests"),
             ("./node_modules/.bin/vitest run", "the tests"),
             ("pytest -q", "pytest"),
+            ("npm run test:unit", "the tests"),
+            ("npm test", "npm test"),
         ]
         .into_iter()
         .enumerate()
