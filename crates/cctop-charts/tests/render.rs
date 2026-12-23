@@ -362,6 +362,17 @@ fn turn_area_marks_the_watch_line_without_colour() {
         ]
         .map(|r| r.to_string())
     );
+    // The dashes stop a cell before the label beside the chart.
+    let short = per_turn(Kind::TurnArea, &[10.0, 10.0, 500.0], 500.0);
+    let limited = ChartSpec {
+        thresholds: past_the_limit().thresholds,
+        ..short
+    };
+    let short = ChartSpec {
+        x: axis(1.0, 5.0),
+        ..limited
+    };
+    assert_eq!(columns(&short, 15, 5)[14], "     ");
     for row in cells.chunks(12) {
         let warn = |c: &Cell| c.ch != '━' && c.fg == Some(t.warn);
         assert!(!row[..6].iter().any(warn), "{row:?}");

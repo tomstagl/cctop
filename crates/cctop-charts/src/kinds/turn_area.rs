@@ -55,7 +55,8 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
             .filter(|c| c.1 >= th.y)
             .map(|c| slots.span(c.0, w))
             .collect();
-        for x in (0..w).step_by(2) {
+        // Not in the last cell: the limit's label stands right after it.
+        for x in (0..w.saturating_sub(1)).step_by(2) {
             if g.at(x, row).ch == ' ' && !past.iter().any(|p| p.contains(&x)) {
                 g.put(x, row, '━', t.role(th.role), None);
             }
