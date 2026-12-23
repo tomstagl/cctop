@@ -508,16 +508,16 @@ pub(crate) enum Reread {
 }
 
 /// The one file read too often: A04 speaks of it, and the Files page marks
-/// it. Churn goes first; of two alike the later path.
+/// it. Churn goes first; of two alike the one read more, then the later path.
 pub(crate) fn reread(files: &crate::files::Files) -> Option<(&crate::files::FileStats, Reread)> {
     let all = || files.files.values();
     let churn = all()
         .filter(|f| f.edit_reread_edit >= 2)
-        .max_by_key(|f| f.edit_reread_edit);
+        .max_by_key(|f| (f.edit_reread_edit, f.reads));
     let whole = || {
         all()
             .filter(|f| f.reread_warning())
-            .max_by_key(|f| f.reads_since_edit)
+            .max_by_key(|f| (f.reads_since_edit, f.reads))
     };
     churn
         .map(|f| (f, Reread::Churn))
@@ -2333,6 +2333,20 @@ mod tests {
         assert_eq!(a.headline, "render.rs: edit → re-read → edit ×2");
         assert_eq!(a.action_kind, ActionKind::Prompt);
         assert!(a.action_text.starts_with("After an Edit"));
+    }
+
+    #[test]
+    fn of_two_files_alike_the_one_read_more_stands_out() {
+        for (churn, since) in [(4, 0), (0, 3)] {
+            let mut files = crate::files::Files::default();
+            for (path, reads) in [("/p/a.rs", 60), ("/p/b.rs", 21)] {
+                let mut f = crate::files::FileStats::default();
+                f.path = path.into();
+                (f.reads, f.edit_reread_edit, f.reads_since_edit) = (reads, churn, since);
+                files.files.insert(f.path.clone(), f);
+            }
+            assert_eq!(reread(&files).unwrap().0.path, "/p/a.rs");
+        }
     }
 
     #[test]
