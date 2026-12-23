@@ -34,6 +34,11 @@
       "action_text": "/compact ",
       "actions": [
         {
+          "kind": "prompt",
+          "label": "Put the fix prompt in the box",
+          "payload": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
+        },
+        {
           "kind": "slash",
           "label": "Put /compact in the box",
           "payload": "/compact "
@@ -46,7 +51,7 @@
       "evidence_rows": [],
       "explain": "Every API call re-reads the whole context at the cache-read price, and a turn is many calls. Past 300 k on a 1M window each call costs several times what it did at 100 k, so a clean stop (end_turn, nothing in the background) is the moment to /compact with a focus or to write a hand-off note and /clear. The projection uses this session's own calls per turn, never a constant.",
       "family": "context-reset",
-      "fix_prompt": null,
+      "fix_prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
       "foot": "goes away after a /compact or /clear",
       "headline": "ctx 396k → ≈$.08/call, ≈$.66/turn (was ≈$.18)",
       "name": "The context is getting expensive",

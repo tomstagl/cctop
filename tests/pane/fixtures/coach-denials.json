@@ -79,6 +79,11 @@
   "next": {
     "actions": [
       {
+        "kind": "prompt",
+        "label": "Put the fix prompt in the box",
+        "payload": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
+      },
+      {
         "kind": "slash",
         "label": "Put /compact in the box",
         "payload": "/compact "
@@ -90,7 +95,7 @@
       "15 calls per turn on this session · next 30 calls ≈$11"
     ],
     "family": "context-reset",
-    "fix_prompt": null,
+    "fix_prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
     "foot": "goes away after a /compact or /clear",
     "headline": "ctx 720k → ≈$.37/call, ≈$5.6/turn (was ≈$.96)",
     "id": "A23",

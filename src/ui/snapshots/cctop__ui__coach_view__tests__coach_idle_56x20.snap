@@ -14,8 +14,8 @@ expression: "render_to_string(&app, 56, 20)"
 │   clean stop: /compact <focus>, or hand-off + /clear │
 │   NEXT · since turn 4 · +2 queued (n)                │
 │ The context is getting expensive                     │
-│ At 333k tokens every call re-reads the whole         │
-│ context: about $0.18 a call and $6.33 a turn at this │
+│ fix ↵ Write a short hand-off note to HANDOFF.md:     │
+│       goal, decisions, open items, next step.        │
 │ … e shows the whole advice                           │
 │                                                      │
 │ next     prefix-tip → when the slot frees · Fixed p… │

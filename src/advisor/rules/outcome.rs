@@ -9,7 +9,7 @@
 //! in prompt text.
 
 use super::{count, phrase, PriceKind};
-use crate::advisor::{ActionKind, Advice, Rule, Saving, Ttl, Urgency, Words};
+use crate::advisor::{ActionKind, Advice, Rule, Saving, Ttl, Urgency, Words, HANDOFF};
 use crate::phase::{BashClass, ToolClass};
 use crate::tools::Call;
 use crate::transcript::DenialKind;
@@ -1152,7 +1152,7 @@ impl Rule for Checkpoint {
             Words {
                 variant: "",
                 body: "{why} with {ctx} tokens in context. If the next task is unrelated, every call would keep re-reading all of it; a fresh session starts at about {fresh}, {times}× less per call. Ask for a hand-off note, /rename this session, then /clear.",
-                fix_prompt: Some("Write a short hand-off note for the next session: what is done, what is still open, and the files that matter."),
+                fix_prompt: Some(HANDOFF),
                 foot: "goes away after a /clear",
             },
         ]

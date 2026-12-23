@@ -551,4 +551,45 @@ mod tests {
             }
         }
     }
+
+    /// Every witness state with its clock, as `docs/coach-copy.md` reads it.
+    fn witnesses() -> Vec<(&'static str, State)> {
+        let mut all = witness::all();
+        for (_, s) in &mut all {
+            s.clock_override = s.now_ms != 0;
+        }
+        all
+    }
+
+    /// #88: a clean stop on `ctx` tokens, where the tip is to start fresh.
+    fn clean_stop(ctx: u64) -> State {
+        let mut s = witness::big(ctx);
+        s.apply(&crate::transcript::Line::parse(r#"{"type":"system","subtype":"turn_duration","timestamp":"2026-01-01T10:59:59Z","durationMs":6000}"#).unwrap());
+        s
+    }
+
+    #[test]
+    fn the_hand_off_prompt_is_one() {
+        use crate::advisor::{ActionKind, HANDOFF};
+        let states = [clean_stop(420_000), witness::a42()];
+        for id in ["A23", "A42"] {
+            let rule = all().into_iter().find(|r| r.id() == id).unwrap();
+            let a = states.iter().find_map(|s| rule.evaluate(s)).unwrap();
+            assert_eq!(a.fix_prompt.as_deref(), Some(HANDOFF), "{id}");
+            assert_eq!(a.actions[0].kind, ActionKind::Prompt, "{id}");
+            assert_eq!(a.actions[0].payload, HANDOFF, "{id}");
+            assert_eq!(a.act(), (HANDOFF.to_string(), true), "{id}");
+        }
+        // Coming back to a cold cache: a note there would pay for the
+        // rebuild the tip warns of.
+        let rule = all().into_iter().find(|r| r.id() == "A30").unwrap();
+        for (_, s) in witnesses() {
+            if let Some(a) = rule.evaluate(&s) {
+                assert_eq!(
+                    (a.fix_prompt.as_deref(), a.actions[0].payload.as_str()),
+                    (None, "/clear")
+                );
+            }
+        }
+    }
 }

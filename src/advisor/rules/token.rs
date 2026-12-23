@@ -8,7 +8,7 @@ use super::{
     about_usd, calls_per_turn, count, human_turns_since, model_short, money, percent, phrase,
     recent_turns, spoken, usd_label, PriceKind,
 };
-use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words};
+use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, HANDOFF};
 use crate::harness_facts::context_suggestions as ctx_rules;
 use crate::metrics::context::Mode;
 use crate::phase::ToolClass;
@@ -2962,7 +2962,7 @@ impl Rule for ContextCost {
             Words {
                 variant: "",
                 body: "At {ctx} tokens every call re-reads the whole context: about {per_call} a call and {per_turn} a turn at this session's {calls} per turn, against {at_100k} a turn at 100k. The next 30 calls cost about {next30}. {when}: /compact with a focus, or a hand-off note and /clear, brings it back down.",
-                fix_prompt: None,
+                fix_prompt: Some(HANDOFF),
                 foot: "goes away after a /compact or /clear",
             },
         ]

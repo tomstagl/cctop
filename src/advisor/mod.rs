@@ -206,6 +206,11 @@ pub struct Words {
     pub foot: &'static str,
 }
 
+/// The prompt of the tips to start fresh; the note is what the next session
+/// starts with.
+pub const HANDOFF: &str =
+    "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.";
+
 /// `template` with each `{name}` replaced by its hole's value. A missing
 /// hole is a bug in the rule: it fails tests (debug builds) and is left
 /// empty in a release build.
