@@ -17,7 +17,7 @@ use crate::overview_page::{Page, PageChart};
 use crate::theme::Theme;
 use crate::ui::fmt;
 use crate::ui::State;
-use crate::verdict::Brief;
+use crate::verdict::{Brief, Level};
 
 /// The labels left of the charts: `3: Cache` and a gap.
 const GUTTER: usize = 9;
@@ -343,7 +343,13 @@ impl<'t> Draw<'t> {
     fn limits<'a>(&self, text: &str) -> Vec<Span<'a>> {
         let mut out = self.view('2', "Limits");
         out.push(pad(2));
-        out.push(self.dim(text));
+        out.push(match self.p.limits_level {
+            Level::Good => self.dim(text),
+            level => {
+                let style = dashboard_style(self.t, level_tone(level));
+                Span::styled(self.t.coach_text(text), style.add_modifier(Modifier::BOLD))
+            }
+        });
         out
     }
 
@@ -787,6 +793,29 @@ mod tests {
                 spend += s.contains("at API prices") as usize;
             }
             assert_eq!(spend, 1, "{w}");
+        }
+    }
+
+    #[test]
+    fn the_limits_are_loud_only_at_a_threshold() {
+        let mut s = session(&[30_000]);
+        s.theme = fixture("b").theme;
+        for (five, style) in [
+            (8.0, s.theme.dim()),
+            (96.0, s.theme.warn().add_modifier(Modifier::BOLD)),
+        ] {
+            s.limits = Some(crate::ui::state::Limits {
+                five_hour_pct: five,
+                seven_day_pct: 28.0,
+                ..Default::default()
+            });
+            for w in WIDTHS {
+                let lines = rows_of(&s, w);
+                let said = lines.iter().flat_map(|l| &l.spans);
+                let said: Vec<_> = said.filter(|x| x.content.contains("% of 5")).collect();
+                assert_eq!(said.len(), 1, "{w}");
+                assert_eq!(said[0].style, style, "{five} at {w}");
+            }
         }
     }
 

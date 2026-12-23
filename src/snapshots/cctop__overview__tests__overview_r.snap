@@ -1224,6 +1224,7 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
       }
     ],
     "limits": "unknown, run cctop install",
-    "limits_short": "unknown, run cctop install"
+    "limits_short": "unknown, run cctop install",
+    "limits_level": "good"
   }
 }

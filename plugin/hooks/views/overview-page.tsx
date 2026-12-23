@@ -33,10 +33,11 @@ export type PageChart = {
   rows: { name: string; total: number }[];
   drawn: Drawn | undefined;
 };
-export type Page = { slots: Slot[]; charts: PageChart[]; key: PageKey[]; limits: string; limitsShort: string };
+export type Page = { slots: Slot[]; charts: PageChart[]; key: PageKey[]; limits: string; limitsShort: string; limitsLevel: Level };
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const textAt = (v: unknown, key: string): string => stringAt(v, key) ?? '';
+const levelOf = (v: unknown): Level => (v === 'watch' || v === 'act' ? v : 'good');
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** The charts of a page, in its order. */
@@ -45,7 +46,6 @@ const IDS = ['context', 'cost', 'cache', 'tools'];
 function chartOf(c: unknown): PageChart | null {
   const spec = specOf(at(c, 'spec'));
   if (spec === null) return null;
-  const level = stringAt(c, 'brief', 'level');
   const limit = at(c, 'limit');
   return {
     id: textAt(c, 'id'),
@@ -56,7 +56,7 @@ function chartOf(c: unknown): PageChart | null {
     aside: textAt(c, 'aside'),
     asideSide: textAt(c, 'aside_side'),
     brief: {
-      level: level === 'watch' || level === 'act' ? level : 'good',
+      level: levelOf(at(at(c, 'brief'), 'level')),
       text: stringAt(c, 'brief', 'text') ?? '',
       side: stringAt(c, 'brief', 'side') ?? '',
       todo: stringAt(c, 'brief', 'todo'),
@@ -82,6 +82,7 @@ export function pageOf(query: unknown): Page | null {
     key: list(at(page, 'key')).map((k) => ({ role: textAt(k, 'role'), glyph: textAt(k, 'glyph'), text: textAt(k, 'text'), short: textAt(k, 'short') })),
     limits: textAt(page, 'limits'),
     limitsShort: textAt(page, 'limits_short'),
+    limitsLevel: levelOf(at(page, 'limits_level')),
   };
 }
 
@@ -471,7 +472,11 @@ function turnBox(d: Draw, w: number): RenderElement {
   );
 }
 
-const limitsParts = (d: Draw, said: string): Part[] => [...viewParts(d, '2', 'Limits', 'limits'), seg('  '), dim(said)];
+/** The limits: quiet, or in their level's colour from Watch on. */
+const limitsParts = (d: Draw, said: string): Part[] => {
+  const level = d.p.limitsLevel;
+  return [...viewParts(d, '2', 'Limits', 'limits'), seg('  '), level === 'good' ? dim(said) : seg(said, { color: LEVEL[level].color, bold: true })];
+};
 const workParts = (d: Draw): Part[] => viewParts(d, '5', 'Work', 'work');
 
 /** `2: Limits  41% of 5 hours, …` and `5: Work`, short where they are too long. */

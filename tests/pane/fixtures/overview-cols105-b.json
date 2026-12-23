@@ -1350,6 +1350,7 @@
       }
     ],
     "limits": "unknown, run cctop install",
+    "limits_level": "good",
     "limits_short": "unknown, run cctop install",
     "slots": [
       {

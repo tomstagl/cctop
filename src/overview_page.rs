@@ -16,7 +16,7 @@ use crate::tools::Call;
 use crate::ui::fmt;
 use crate::ui::overview_view::axis_label;
 use crate::ui::State;
-use crate::verdict::{self, money, Brief};
+use crate::verdict::{self, money, Brief, Level};
 
 /// Tools shown by name; a fifth and all after it share `Other`.
 const NAMED_TOOLS: usize = 4;
@@ -33,6 +33,8 @@ pub struct Page {
     pub limits: String,
     /// `41% of 5h, 28% of week`.
     pub limits_short: String,
+    /// How the limits line is drawn: quiet at Good, else in the level's colour.
+    pub limits_level: Level,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -178,6 +180,21 @@ pub(crate) fn page(state: &State, max_slots: usize) -> Page {
         charts,
         limits,
         limits_short,
+        limits_level: limits_level(state),
+    }
+}
+
+/// The level of the coach's limits light, and Watch from where the bar of the
+/// week turns behind `2: Limits`. Unknown limits are no warning.
+fn limits_level(state: &State) -> Level {
+    let Some(l) = &state.limits else {
+        return Level::Good;
+    };
+    match crate::coach::limits_light(state).level {
+        crate::coach::Level::Act => Level::Act,
+        crate::coach::Level::Watch => Level::Watch,
+        crate::coach::Level::Quiet if l.seven_day_pct >= 80.0 => Level::Watch,
+        crate::coach::Level::Quiet => Level::Good,
     }
 }
 
@@ -697,7 +714,6 @@ mod tests {
     use super::tests_support::{busy, session, turns};
     use super::*;
     use crate::metrics::Pricing;
-    use crate::verdict::Level;
 
     fn fixture(name: &str) -> State {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -907,6 +923,31 @@ mod tests {
         let p = page(&s, 14);
         assert_eq!(p.limits, "41% of 5 hours, 28% of the week");
         assert_eq!(p.limits_short, "41% of 5h, 28% of week");
+    }
+
+    /// The coach's limits light says when, and the week's bar behind `2`.
+    #[test]
+    fn the_limits_have_the_level_of_the_limits_light() {
+        let mut s = session(&[30_000]);
+        assert_eq!(page(&s, 14).limits_level, Level::Good, "unknown");
+        let mut level = |five: f64, week: f64, exhausted: Option<i64>| {
+            s.limits = Some(crate::ui::state::Limits {
+                five_hour_pct: five,
+                seven_day_pct: week,
+                five_hour_resets_at_ms: Some(2_000),
+                exhaustion_ms: exhausted,
+                ..Default::default()
+            });
+            page(&s, 14).limits_level
+        };
+        assert_eq!(level(8.0, 28.0, None), Level::Good);
+        assert_eq!(level(79.0, 79.0, Some(3_000)), Level::Good);
+        assert_eq!(level(80.0, 28.0, None), Level::Watch);
+        assert_eq!(level(96.0, 28.0, None), Level::Watch);
+        assert_eq!(level(41.0, 80.0, None), Level::Watch, "the week");
+        assert_eq!(level(41.0, 28.0, Some(1_000)), Level::Watch, "out first");
+        s.status_facts.spend_limit_pct = Some(100.0);
+        assert_eq!(page(&s, 14).limits_level, Level::Act);
     }
 
     #[test]

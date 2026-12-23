@@ -9,7 +9,7 @@ import { drawPicture, imagePlan, instantiateCharts, type ChartRenderer, type Cha
 import { DETAILS, initialModel, reduce, type Action, type Model } from '../../plugin/hooks/model';
 import { coachOf, type CoachActions } from '../../plugin/hooks/views/coach';
 import { NEEDS_BINARY, renderOverview, type OverviewActions } from '../../plugin/hooks/views/overview';
-import { PALETTES, overviewOf, pictureJobs, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
+import { LEVEL, PALETTES, overviewOf, pictureJobs, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
 import { bandOf, pageJobs, pageLayout, pageOf, pageTurns, renderPage, slotScope, type Page, type PageActions } from '../../plugin/hooks/views/overview-page';
 import { renderToText } from './render';
 import { fixture, older } from './fixture';
@@ -343,6 +343,20 @@ test('the key\'s and the limit\'s colours are the charts\', the spend has none',
   assert.equal(colourOf('▐'), PALETTES.dark.s1);
   const spend = texts.find((t) => (t.children ?? []).join('').includes('at API prices'));
   assert.ok(spend !== undefined && spend.props?.color === undefined);
+});
+
+test('the limits turn yellow at Watch and red at Act, and are quiet below and from a page without a level', async () => {
+  const query = JSON.parse(JSON.stringify(TUI().page_b_105)) as { page: Record<string, unknown> };
+  Object.assign(query.page, { limits: '96% of 5 hours, 28% of the week', limits_short: '96% of 5h, 28% of week' });
+  for (const [level, want] of [['good', [undefined, true, undefined]], [undefined, [undefined, true, undefined]], ['watch', [LEVEL.watch.color, undefined, true]], ['act', [LEVEL.act.color, undefined, true]]] as const) {
+    query.page.limits_level = level;
+    for (const columns of WIDTHS) {
+      const { tree } = await draw(pageOf(query)!, columns);
+      const said = all(tree, 'Text').filter((t) => /^96% of 5/.test(String((t.children ?? [])[0])));
+      assert.equal(said.length, 1, `${level} at ${columns}`);
+      assert.deepEqual([said[0]?.props?.color, said[0]?.props?.dimColor, said[0]?.props?.bold], want, `${level} at ${columns}`);
+    }
+  }
 });
 
 test('the page stays far under the engine\'s 2000 nodes, and its keyed text rows are metric ids', async () => {
