@@ -12,6 +12,7 @@ counterpart prints, so `docs/query.md` describes the shapes.
 | `cctop_agents` | `cctop query agents` |
 | `cctop_advice` | `cctop query advice` |
 | `cctop_coach` | `cctop query coach` |
+| `cctop_overview` (`max_turns`) | `cctop query overview --max-turns N`: the Overview page and the charts behind it |
 | `cctop_prefix` | `cctop query prefix`, plus `cctop query sources` as the `sources` key — the whole window, both halves |
 | `cctop_lineage` | `cctop query lineage` |
 | `cctop_events` (`since`) | `cctop query events --since` |
@@ -26,8 +27,8 @@ was written since. It reads nothing between two calls.
 
 ## Cost of registering it
 
-Measured after `cctop_agents` was added (0.4.0+; the team in 0.5.0; lineage and events since): the ten tool schemas serialise to **3 503 bytes ≈ 875
-tokens** (`cctop mcp` → `tools/list`; a unit test keeps it under 900). That rides on every request of any
+Measured on 2026-12-23: the eleven tool schemas serialise to **3 928 bytes ≈ 980
+tokens** (`cctop mcp` → `tools/list`; a unit test keeps it under 1000). That rides on every request of any
 session that has the server registered — which is exactly what Advisor rule
 A07 warns about. So:
 

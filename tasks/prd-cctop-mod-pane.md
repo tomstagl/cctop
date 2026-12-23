@@ -81,6 +81,8 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 - [ ] `claude plugin validate --strict ./plugin` lists the wasm with its size and exports, without error.
 
 ### US-005: The overview in the TUI (text version)
+**Replaced on 2026-12-23 (#79):** body 1 and the pane's Overview open on a page of four charts over one row of turns; the layout below (the POC 7 board) is what a second `1`, or a press on a chart's number, shows in parts.
+
 **Description:** As a TUI user, I want the same overview, verdicts and cell charts as the pane, so that both surfaces tell me the same thing.
 
 **Acceptance criteria:**
@@ -109,6 +111,8 @@ Today the pane mirrors the TUI. Every coach string is cut at 52 cells, rule ids 
 - [ ] If the wasm fails to compile, the pane logs once and draws the cell version from `render_cells` output that the query carries as a fallback field. Nothing breaks.
 
 ### US-007: The overview in the pane
+**Replaced on 2026-12-23 (#79):** see US-005.
+
 **Description:** As a pane user, I want the POC 6 overview, smooth in Ghostty (POC 7) and in cells in Terminal.app (POC 8) and, since #78, iTerm2.
 
 **Acceptance criteria:**

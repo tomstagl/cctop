@@ -57,7 +57,7 @@ Claude Code as a panel when the build supports it, otherwise attached as a
   14:46  tool    TaskUpdate completed ▶
 ```
 
-Claude Code keeps running in the left pane; `cctop` attaches to it from the right. A header that never moves and one body that fills the rest: the identity line with the phase cell (`● COMMITTING 8h 40m`) at the right; six cells — context, limits, cache, spend, work, tools — three per row from 80 columns and two below, each a target whose digit opens its body in place; the act line, the coach's slot, wrapped rather than cut, `a` for the advisor; the rule line naming the open body, `0` the way home, `?` its key map; then the body — `1` above opens the overview, the same five charts the pane draws (`cctop query overview`) — context across the width, then spend beside cost per turn, then the cache beside the tool calls, each with its verdict and the one thing to do, wrapped rather than cut (retries, the located rebuilds and the `/context` composition appear when the session has them); it scrolls with `j`/`k` and `PgUp`/`PgDn`; `4` the spend with its provenance and the token mix; `6` the by-tool table with the agents and the team. `Enter` opens the body's full-screen panel (`Esc` back), and inside a panel the digits `1`–`9` still switch panels: inside panels 1 and 2 `Enter` opens the turn ledger; inside panel 6 it opens the agents view — one row per subagent with its model, time, tokens, priced cost, what came back (`ret`) and what was wasted, with the reason (`failed`, `killed`, `no ret`, `idle`), workflow runs folded into one row each, and the team the session leads as a second group — one row per teammate with its context, tokens, its own cost (Claude Code's own figure once it ended) and turns — sorted with `s`/`S`. Press `c` for the coach view: the same four lights as a 56-column card with the nudge, what is next and what is snoozed.
+Claude Code keeps running in the left pane; `cctop` attaches to it from the right. A header that never moves and one body that fills the rest: the identity line with the phase cell (`● COMMITTING 8h 40m`) at the right; six cells — context, limits, cache, spend, work, tools — three per row from 80 columns and two below, each a target whose digit opens its body in place; the act line, the coach's slot, wrapped rather than cut, `a` for the advisor; the rule line naming the open body, `0` the way home, `?` its key map; then the body — `1` opens the Overview page the pane opens on (`cctop query overview`): context, cost, cache and tools over one row of turns, so you read a turn from top to bottom, each chart with one short sentence and a `Do:` only when there is something to do; a session longer than the row keeps its newest turns and one grey column in front, the average of the older ones (`‹47`); a second `1` shows the charts behind the page, context with its forecast and composition, spend, cost per turn, the cache with how to avoid each rebuild, tool calls; it scrolls with `j`/`k` and `PgUp`/`PgDn`; `4` the spend with its provenance and the token mix; `6` the by-tool table with the agents and the team. `Enter` opens the body's full-screen panel (`Esc` back), and inside a panel the digits `1`–`9` still switch panels: inside panels 1 and 2 `Enter` opens the turn ledger; inside panel 6 it opens the agents view — one row per subagent with its model, time, tokens, priced cost, what came back (`ret`) and what was wasted, with the reason (`failed`, `killed`, `no ret`, `idle`), workflow runs folded into one row each, and the team the session leads as a second group — one row per teammate with its context, tokens, its own cost (Claude Code's own figure once it ended) and turns — sorted with `s`/`S`. Press `c` for the coach view: the same four lights as a 56-column card with the nudge, what is next and what is snoozed.
 
 ## Best look
 
@@ -93,9 +93,9 @@ dashboard lets the terminal rest; `+` / `-` set the most often that can be.
 **Panel view.** On a Claude Code build with function hooks enabled, `/cctop`
 docks the same dashboard *inside* Claude Code, above the prompt, drawn in
 Claude Code's own frame and colour style — no multiplexer needed. Its
-Overview is Console above, row for row — the cells, the act line and
-`0: home` are the engine's own clickable chrome, the digit each draws being
-its hotkey; its Coach view is the coach's advice in full, with buttons:
+Overview is the page behind `1` above, row for row, with the coach's nudge as
+a band on top; the number at each chart is clickable and opens what is behind
+it, `0: overview` comes back; its Coach view is the coach's advice in full, with buttons:
 
 ```
 ╭coach ─ opus-5 · turn 5 ──────────────────────────────────╮
@@ -166,7 +166,7 @@ The nine panels of the terminal view collapse into eight bodies on Console; ever
 <!-- panels:start -->
 | key | Body | Answers | `Enter` opens |
 |---|---|---|---|
-| `1` | **overview** | The five charts the pane draws (`cctop query overview`): context, spend, cost per turn, cache and tool calls, each with its verdict and the one thing to do | panel 1 Context |
+| `1` | **overview** | The page the pane opens on (`cctop query overview`): context, cost, cache and tools over one row of turns, each with one short sentence. `1` again: the five charts behind it, each with its verdict in full | panel 1 Context |
 | `2` | **limits** | 5 h and 7 d usage as meters, reset countdown, the model's weight, will I run out before the reset | panel 3 Limits |
 | `3` | **cache** | The countdown while the entry is warm, misses, the hit ratio, the re-write at stake if it goes cold | panel 2 Tokens & Cost |
 | `4` | **cost** | The session's spend with its provenance (ledger, since, agents, team), the token mix, burn rate, the cost of continuing, who spent it | panel 2 Tokens & Cost |

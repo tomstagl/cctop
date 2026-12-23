@@ -645,7 +645,7 @@ def chart_glyphs(tree):
 # or None for Claude Code's own). `large` opens on the whole recording: what the
 # first pictures weigh decides whether Claude Code takes the pane at all.
 # `growing` opens at line 700 and gets the rest live. The 340-column ones give
-# the pane a body of 152 columns: the overview in two columns.
+# the pane a body of 152 columns: the words beside the charts.
 LAYOUTS = [
     (140, "cells", "growing", None),
     (140, "image", "growing", None),
@@ -667,9 +667,19 @@ def layout_name(cols, charts, session, dock):
     return f"{cols} columns, charts {charts}, {session} session" + (f", dock {dock}" if dock else "")
 
 
-def two_columns(body):
-    """Whether the overview draws its charts in pairs: two of their titles on one row."""
-    return any(re.match(r"\s*Spend\b.*│\s*Cost per turn\b", line) for line in body.split("\n"))
+def words_beside(body):
+    """Whether the Overview page has its words beside the charts (from 100 columns): the axis' top left of the context's title."""
+    return any(re.match(r"\s*\d+[kM]\s.*1: Context\b", line) for line in body.split("\n"))
+
+
+def details_open(pane):
+    """A press on `3: Cache` opens what is behind it, one on `0: overview` the page again."""
+    for press, shown in (("3: Cache", "Prompt cache"), ("0: overview", "6: Tools")):
+        # Claude Code 2.1.332 drops a click that comes right after another.
+        time.sleep(2)
+        if not pane.click(press) or not pane.wait(lambda _: shown in pane.body(), 30):
+            return [f"a click on {press} does not show {shown!r}"]
+    return []
 
 
 def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed=None):
@@ -696,8 +706,8 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
                     time.sleep(0.5)
                 if got() != want:
                     problems.append(f"kitty in tmux without passthrough: the marker's charts are {got()}, expected {want}")
-            elif dock and not two_columns(pane.body()):
-                problems.append("the charts are not in two columns, so this layout proves nothing")
+            elif dock and not words_beside(pane.body()):
+                problems.append("the words are not beside the charts, so this layout proves nothing")
             elif not pane.click("Tools") or not pane.wait(lambda _: "Bash" in pane.body(), 30):
                 problems.append("a click on Tools does not open the Tools view")
             elif session == "growing":
@@ -712,6 +722,8 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
                     problems.append("data appended to the session does not reach the pane")
             if not problems and cols == 140 and charts == "cells":
                 problems += cells_as_queried(pane, binary)
+            if not problems and session == "growing" and has_page(binary):
+                problems += details_open(pane)
             got = ((pane.marker() or {}).get("feed") or {}).get("kind")
             if feed is not None and got != feed:
                 problems.append(f"the marker's feed is {(pane.marker() or {}).get('feed')}, expected {feed}")
@@ -731,9 +743,16 @@ def draws_charts(binary):
     return "--columns" in out and "--palette" in out
 
 
+def has_page(binary):
+    """Whether this `cctop` sends the Overview page (#79)."""
+    out = subprocess.run([binary, "query", "--help"], capture_output=True, text=True, timeout=30).stdout
+    return "--body" in out
+
+
 def cells_as_queried(pane, binary):
-    """The context chart and its bar on screen against what `cctop query
-    overview` draws for the pane's width: the same characters, row for row."""
+    """The page's four charts on screen against what `cctop query overview`
+    draws for the pane's width: the same characters, row for row. Before #79
+    the context chart and its bar."""
     body = (pane.marker() or {}).get("bodyColumns")
     turns = re.findall(r'"maxTurns":(\d+)', pane.serve_in())
     if not draws_charts(binary):
@@ -746,18 +765,19 @@ def cells_as_queried(pane, binary):
     for _ in range(5):
         overview = json.loads(subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env).stdout)
         context = overview["charts"][0]
+        page = [c["drawn"] for c in (overview.get("page") or {}).get("charts", [])]
         rows = []
-        for drawn in (context.get("bar_drawn"), context["drawn"]):
+        for drawn in page or (context.get("bar_drawn"), context["drawn"]):
             if drawn:
                 raw = base64.b64decode(drawn["cells"])
                 text = "".join(chr(int.from_bytes(raw[i:i + 4], "little")) for i in range(0, len(raw), 12))
                 rows += [text[i:i + drawn["cols"]].rstrip() for i in range(0, len(text), drawn["cols"])]
         screen = pane.body().split("\n")
-        missing = [row for row in rows if row.strip() and not any(line.endswith(row) for line in screen)]
+        missing = [row for row in rows if row.strip() and not any(row in line for line in screen)]
         if not missing:
             return []
         time.sleep(2)
-    return [f"{len(missing)} of {len(rows)} rows of the context chart are not what `cctop query --columns {body}` draws, first: {missing[0]!r}"]
+    return [f"{len(missing)} of {len(rows)} rows of the charts are not what `cctop query --columns {body}` draws, first: {missing[0]!r}"]
 
 
 def charts_drawn_by(binary, charts, feed, mode, passes):
@@ -935,7 +955,7 @@ def check_theme(tree, binary, theme, tmux):
 
     with Pane(tree, binary, 140, 60, None, env, theme=theme, tmux=tmux) as pane:
         pane.click("Overview")
-        pane.wait(lambda _: "Cost per turn" in pane.body(), 30)
+        pane.wait(lambda _: re.search(r"4: Cost|Cost per turn", pane.body()), 30)
         side = "light" if theme.startswith("light") else "dark"
         wrong, n = until(pane, side, 15)
         problems += wrong
@@ -1025,7 +1045,7 @@ def check_pictures(tree, binary, preset):
 
             # The counter runs from before `/cctop-pane`: the mount is everything up to the append.
             pane.click("Overview")
-            pane.wait(lambda _: "Cost per turn" in pane.body(), 30)
+            pane.wait(lambda _: re.search(r"4: Cost|Cost per turn", pane.body()), 30)
             time.sleep(5)
             mount = images(pane.chunks())
             twice = repeats(mount)
@@ -1139,7 +1159,7 @@ def check_redraw(tree, binary, charts, feed, n):
         time.sleep(2)
         # Claude Code 2.1.332 drops a click that comes right after another.
         pane.click("Overview")
-        if not pane.wait(lambda _: "Context" in pane.body() and "Cost per turn" in pane.body(), 30):
+        if not pane.wait(lambda _: "Context" in pane.body() and re.search(r"4: Cost|Cost per turn", pane.body()), 30):
             problems.append("a click on Overview does not open the Overview")
             return "", problems
         time.sleep(15)

@@ -70,16 +70,30 @@ lit and pressed as one area. It shows the same views as the TUI:
 | View | TUI | What it shows |
 |---|---|---|
 | Coach | `c` | The NOW card: the state line and the nudge in full (plain name, age, rule id, headline, body, evidence), its fix prompt as a card a click puts in the prompt box, Buttons by action kind and snooze, and `a` (or a press on the headline) while the pane has focus opening the act dialog: the items on the left, the selected one's detail on the right (an allow rule as a settings diff, the exact text, Buttons; a key step such as "Press Esc to stop the turn" first; cctop never stops a turn); "Up next" and the four lights opening in place (context: what fills the window and what put it there) |
-| Overview | the dashboard | Console: the header, the six cells (`1`–`6`), the act line (`a`), the rule line (`0` home, `? keys`), the open body in place — every figure the TUI's nine panels carry, one body at a time |
+| Overview | the dashboard's `1` | The coach's nudge as a band, then context, cost, cache and tools over one row of turns, each with one short sentence; a press on a number opens what is behind it |
 | Tools | 5 | Calls, errors, p50/p95, tokens pushed into context, per tool |
 | Agents | 6 | Subagents, MCP servers, background tasks |
 | Files | 7 | Touched files, edits, re-reads |
 | Events | 8 | Tool / hook / permission / compaction / coach / cost stream |
 | Advisor | 9 | The slot's occupant, then what is queued and what is snoozed |
 
+**The Overview page.** The band is the coach's current nudge, and gone
+without one. Its buttons put the nudge's text into an empty prompt box (never
+sent), snooze it, or open the Coach view. Below it every chart has the same
+turns, so a turn reads from top to bottom: how full the context was (`•` past
+300k), what it cost, whether the cache held, which tools ran (taller = more
+calls). A session longer than the row keeps its newest turns and one grey
+column in front, the average of the older ones, labelled with how many
+(`‹47`). The pointer over a turn's number, or a press on it, shows that turn
+in the last line. The numbers at the charts and in the last lines (`1: Context`,
+`4: Cost`, `3: Cache`, `6: Tools`, `2: Limits`, `5: Work`) open what is behind
+each: the forecast and the composition, the spend curve, how to avoid each
+rebuild. `0: overview` comes back. They are pressed with the pointer, or with
+`ctrl+x tab`, `tab` and `enter`; a digit typed into the composer is yours.
+With a `cctop` before 0.12.0 the Overview shows the charts it had.
+
 The Coach and Overview views draw `cctop query coach` and `cctop query
-dashboard` verbatim, with the Overview's body 1 (its charts) drawn from
-`cctop query overview`. These are the same objects the TUI draws, so the
+overview` verbatim (behind `2` and `5`, `cctop query dashboard`). These are the same objects the TUI draws, so the
 pane and the terminal show the same nudge at the same moment. The frames inside the other
 views carry the TUI's panel digits (`╭5 Tools ─ 257 calls╮`), the same
 numbers the guide and `cctop query` use. A fix prompt or a command goes

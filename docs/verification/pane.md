@@ -1205,6 +1205,123 @@ hooks are off or before its module is accepted.
     call. `tests/tui_pty.rs`: `NO_COLOR` writes no colour and still draws
     `█`, `▚` and `━`.
 
+72. **The Overview page in iTerm2** (#79).
+    Setup: iTerm2 3.5+, not in tmux, `CCTOP_PANE_CHARTS` unset (cells).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. No seam between the cells of one column.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-23 (Claude Code 2.1.354 in the harness, not a
+    pass, for this item and the five after it): the page at 62, 89 and 105 pane
+    columns, dark and light, with 6 and with 56 turns: no broken line in the
+    debug log, the four charts character for character what
+    `cctop query overview --columns` draws, `•` and `━` one cell each. Every
+    number opened its body and `0: overview` came back; the band's first
+    button put its text in the prompt box and nothing was sent.
+    `pictures --preset kitty`: the four charts and the probe at mount, none of
+    them twice. `theme` and `quiet` pass. Not read: the pointer over a number,
+    and any of these terminals.
+
+73. **The Overview page in Ghostty** (#79).
+    Setup: Ghostty, not in tmux (pictures).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. The context is a smooth area, and its
+    turns stand over the cost bars below it; the grey column is a bar of its
+    own beside the area.
+    Claude Code version:
+    Result: pending
+
+74. **The Overview page in kitty** (#79).
+    Setup: kitty, not in tmux (pictures).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. The context is a smooth area, and its
+    turns stand over the cost bars below it; the grey column is a bar of its
+    own beside the area.
+    Claude Code version:
+    Result: pending
+
+75. **The Overview page in WezTerm** (#79).
+    Setup: WezTerm, not in tmux (cells).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. No seam between the cells of one column.
+    Claude Code version:
+    Result: pending
+
+76. **The Overview page in Terminal.app** (#79).
+    Setup: Terminal.app (cells, 256 colours).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. The steps from sand to red are
+    told apart by their height where two share a colour.
+    Claude Code version:
+    Result: pending
+
+77. **The Overview page in the VS Code panel** (#79).
+    Setup: the Claude Code panel in VS Code, narrow, as it opens.
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the first 12 rows make sense alone: the nudge, the context with its
+    figure and sentence, the cost with its figure. Nothing is cut in the
+    middle of a word. Blank boxes where the charts would be are the known
+    state until #82; note what is there instead.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
