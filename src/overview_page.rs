@@ -328,16 +328,26 @@ fn key(charts: &[PageChart]) -> Vec<PageKey> {
     if role("cost", Role::S1) {
         out.push(entry(Role::S1, '▐', "with a helper", "helper"));
     }
-    if role("cache", Role::Crit) || role("cost", Role::Crit) || marker("failed") {
-        out.push(entry(
-            Role::Crit,
-            '▚',
-            "rebuilt or failed",
-            "rebuilt, failed",
-        ));
+    let broken = role("cache", Role::Crit) || role("cost", Role::Crit) || marker("failed");
+    // A turn inside the last 20k before auto-compact.
+    let full = role("context", Role::Crit);
+    let checker = match (broken, full) {
+        (true, false) => Some(("rebuilt or failed", "rebuilt, failed")),
+        (false, true) => Some(("almost full", "almost full")),
+        (true, true) => Some(("rebuilt, failed, almost full", "rebuilt, failed, full")),
+        (false, false) => None,
+    };
+    if let Some((text, short)) = checker {
+        out.push(entry(Role::Crit, '▚', text, short));
     }
     if marker("past_watch") {
-        out.push(entry(Role::Warn, '•', "context past 300k", "past 300k"));
+        // One row holds every mark at 62 columns.
+        let text = if broken && full {
+            "past 300k"
+        } else {
+            "context past 300k"
+        };
+        out.push(entry(Role::Warn, '•', text, "past 300k"));
     }
     out
 }
@@ -1040,6 +1050,38 @@ mod tests {
         assert_eq!(at(cost, 0, 13.0).role, Some(Role::Crit));
         assert!(p.slots[13].readout.ends_with(", 1 helper"));
         assert!(page(&session(&[30_000; 3]), 14).key.is_empty());
+    }
+
+    /// The checker of a turn next to auto-compact is not a failure's.
+    #[test]
+    fn the_key_names_a_context_that_is_almost_full() {
+        let near = session(&[100_000]).context().threshold - 10_000;
+        let checker = |s: &State| {
+            let p = page(s, 14);
+            let of: Vec<_> = p.key.iter().filter(|k| k.glyph == '▚').collect();
+            assert_eq!(of.len(), 1, "{:?}", p.key);
+            (of[0].text, of[0].short)
+        };
+        let mut s = session(&[100_000, 120_000, near]);
+        assert_eq!(checker(&s), ("almost full", "almost full"));
+        s.agg.miss_causes_by_turn.push((2, "model changed".into()));
+        assert_eq!(
+            checker(&s),
+            ("rebuilt, failed, almost full", "rebuilt, failed, full")
+        );
+        // All marks at once still take one row at 62 columns, two beside.
+        let mut agent = crate::agents::Agent::new("a1", Default::default());
+        agent.launched_turn = Some(3);
+        s.agents.insert("a1".into(), agent);
+        let cells: usize = page(&s, 14)
+            .key
+            .iter()
+            .map(|k| 4 + k.text.chars().count())
+            .sum();
+        assert!(cells - 2 <= 60, "{cells}");
+        for k in page(&s, 14).key {
+            assert!(2 + k.short.chars().count() <= 25, "{k:?}");
+        }
     }
 
     #[test]

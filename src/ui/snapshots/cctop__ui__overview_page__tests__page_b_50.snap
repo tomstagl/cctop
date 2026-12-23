@@ -9,7 +9,7 @@ expression: text(&lines)
  Good   A typical turn is $2.07.
           ▂▂▅▅▁▁██▂▂▁▁
           1 2 3 4 5 6
- ▚ rebuilt or failed  • context past 300k
+ ▚ rebuilt, failed, almost full  • past 300k
  3: Cache ▄▄██████████                        99%
  Good   99% reused.
  6: Tools ▚▚▄▄▁▁▚▚▂▂▁▁                        140

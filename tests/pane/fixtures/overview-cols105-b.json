@@ -1339,14 +1339,14 @@
       {
         "glyph": "▚",
         "role": "crit",
-        "short": "rebuilt, failed",
-        "text": "rebuilt or failed"
+        "short": "rebuilt, failed, full",
+        "text": "rebuilt, failed, almost full"
       },
       {
         "glyph": "•",
         "role": "warn",
         "short": "past 300k",
-        "text": "context past 300k"
+        "text": "past 300k"
       }
     ],
     "limits": "unknown, run cctop install",

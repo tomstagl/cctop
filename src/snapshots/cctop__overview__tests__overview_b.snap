@@ -1354,13 +1354,13 @@ expression: "serde_json::to_string_pretty(&o).unwrap()"
       {
         "role": "crit",
         "glyph": "▚",
-        "text": "rebuilt or failed",
-        "short": "rebuilt, failed"
+        "text": "rebuilt, failed, almost full",
+        "short": "rebuilt, failed, full"
       },
       {
         "role": "warn",
         "glyph": "•",
-        "text": "context past 300k",
+        "text": "past 300k",
         "short": "past 300k"
       }
     ],
