@@ -22,6 +22,7 @@ pub mod dashboard;
 pub mod discover;
 pub mod events;
 pub mod files;
+pub mod files_page;
 pub mod git;
 pub mod harness_facts;
 pub mod history;

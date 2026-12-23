@@ -477,6 +477,11 @@ pub fn files(state: &State) -> Value {
     )
 }
 
+/// The Files page (`crate::files_page`), as `cctop run` and the pane draw it.
+pub fn files_page(state: &State) -> Value {
+    serde_json::to_value(crate::files_page::page(state)).unwrap_or(Value::Null)
+}
+
 pub fn agents(state: &State) -> Value {
     use crate::agent_ledger::{self, Sort};
     let rows = agent_ledger::rows(state, Sort::Spend, false);
@@ -853,7 +858,7 @@ pub fn take_advice(state: &mut State) {
 /// Every verb [`answer`] knows. A verb answers only when it is here, so the
 /// tests that read this list (`tests/clock_steps.rs` compares every verb 10 s
 /// apart, `clock::FIELDS` may name only these) cannot miss a new one.
-pub const VERBS: [&str; 14] = [
+pub const VERBS: [&str; 15] = [
     "summary",
     "ledger",
     "dashboard",
@@ -861,6 +866,7 @@ pub const VERBS: [&str; 14] = [
     "coach",
     "tools",
     "files",
+    "files-page",
     "agents",
     "advice",
     "events",
@@ -893,6 +899,7 @@ pub fn answer_drawn(
         "ledger" => ledger_json(state, None),
         "tools" => tools(state),
         "files" => files(state),
+        "files-page" => files_page(state),
         "agents" => agents(state),
         "advice" => advice(state),
         "dashboard" => dashboard(state),

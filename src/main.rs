@@ -146,6 +146,8 @@ enum QueryWhat {
     Tools,
     /// Files touched.
     Files,
+    /// The Files page: read most often, changed most.
+    FilesPage,
     /// Subagents, MCP servers, background tasks.
     Agents,
     /// Ranked Advisor recommendations with explanations.
@@ -822,6 +824,7 @@ fn query(q: QueryArgs) {
                 QueryWhat::Ledger { last } => qy::ledger_json(&state, *last),
                 QueryWhat::Tools => qy::tools(&state),
                 QueryWhat::Files => qy::files(&state),
+                QueryWhat::FilesPage => qy::files_page(&state),
                 QueryWhat::Agents => qy::agents(&state),
                 QueryWhat::Advice => qy::advice(&state),
                 QueryWhat::Dashboard => qy::dashboard(&state),

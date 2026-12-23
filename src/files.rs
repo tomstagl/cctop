@@ -35,6 +35,9 @@ pub struct FileStats {
     /// The person edited it in the IDE, or a stale-read recovery happened,
     /// since the model last touched it.
     pub stale: bool,
+    /// Something other than Claude's file tools changed it: the IDE, a
+    /// command, or a stale-read recovery said so. Never taken back.
+    pub changed_outside: bool,
     /// Times the person edited it in the IDE (`edited_text_file`).
     pub ide_edits: usize,
     /// When the IDE last edited it (epoch ms), 0 = never.
@@ -110,6 +113,7 @@ impl FileStats {
         self.last_was_edit = false;
         self.reread_after_edit = false;
         self.stale = stale;
+        self.changed_outside |= stale;
     }
 }
 
@@ -187,10 +191,10 @@ impl Files {
 
     /// The key a Bash path maps to: an existing entry it ends with, else the
     /// path resolved against the working directory.
-    fn resolve(&self, raw: &str) -> String {
-        if let Some(k) = self.files.keys().find(|k| {
-            k.as_str() == raw || k.ends_with(&format!("/{}", raw.trim_start_matches("./")))
-        }) {
+    pub(crate) fn key_of(&self, raw: &str) -> String {
+        let end = format!("/{}", raw.trim_start_matches("./"));
+        let is_it = |k: &&String| k.as_str() == raw || k.ends_with(&end);
+        if let Some(k) = self.files.keys().find(is_it) {
             return k.clone();
         }
         if raw.starts_with('/') {
@@ -226,7 +230,7 @@ impl Files {
             Line::User(u) => self.push_user(u),
             Line::Attachment(att) => {
                 if let AttachmentKind::EditedTextFile { filename, .. } = att.kind() {
-                    let key = self.resolve(&filename);
+                    let key = self.key_of(&filename);
                     let at = att.timestamp.as_deref().and_then(parse_ts_ms).unwrap_or(0);
                     if let Some(f) = self.files.get_mut(&key) {
                         f.reset(true);
@@ -237,7 +241,7 @@ impl Files {
             }
             Line::FileHistoryDelta(d) => {
                 if let (Some(p), Some(b)) = (&d.tracking_path, &d.backup) {
-                    let key = self.resolve(p);
+                    let key = self.key_of(p);
                     if let Some(f) = self.files.get_mut(&key) {
                         f.checkpoint_version = Some(b.version);
                     }
@@ -323,7 +327,7 @@ impl Files {
             if let Some(paths) = self.pending_bash.remove(&r.tool_use_id) {
                 if !r.is_error {
                     for raw in paths {
-                        let key = self.resolve(&raw);
+                        let key = self.key_of(&raw);
                         let f = self.entry(&key);
                         f.bash_reads += 1;
                         f.note_read(false);
@@ -341,8 +345,14 @@ impl Files {
                 }
             }
             if let Some(ToolUseDetail::Bash(b)) = &detail {
+                for raw in &b.bash_edit_files {
+                    let key = self.key_of(raw);
+                    if let Some(f) = self.files.get_mut(&key) {
+                        f.changed_outside = true;
+                    }
+                }
                 for raw in &b.stale_read_paths {
-                    let key = self.resolve(raw);
+                    let key = self.key_of(raw);
                     self.entry(&key).reset(true);
                 }
             }

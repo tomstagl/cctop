@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-const VERBS: [&str; 14] = [
+const VERBS: [&str; 15] = [
     "summary",
     "ledger",
     "dashboard",
@@ -20,6 +20,7 @@ const VERBS: [&str; 14] = [
     "coach",
     "tools",
     "files",
+    "files-page",
     "agents",
     "advice",
     "events",
@@ -313,7 +314,7 @@ fn answers_a_poll_and_sends_nothing_unchanged() {
     let first = s.round(30.0);
     assert_eq!(
         first["answers"].as_object().unwrap().len(),
-        14,
+        15,
         "{}",
         first["errors"]
     );
@@ -326,7 +327,7 @@ fn answers_a_poll_and_sends_nothing_unchanged() {
     let r = s.round(5.0);
     assert!(t.elapsed() < Duration::from_secs(5));
     assert_eq!(r["answers"], json!({}));
-    assert_eq!(r["answered"].as_array().unwrap().len(), 14);
+    assert_eq!(r["answered"].as_array().unwrap().len(), 15);
     assert!(r["seq"].as_u64().unwrap() > first["seq"].as_u64().unwrap());
 }
 

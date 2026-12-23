@@ -493,6 +493,37 @@ impl Rule for RunawayResult {
     }
 }
 
+/// What A04 and the Files page ask Claude for.
+pub(crate) const CHURN_PROMPT: &str =
+    "After an Edit, trust the tool result — don't re-read the file before the next edit.";
+pub(crate) const REREAD_PROMPT: &str = "You already have {file} in context: don't read it whole again. Read only the lines you need, with offset and limit.";
+
+/// Why a file stands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reread {
+    /// Edited, read again and edited, over and over.
+    Churn,
+    /// Read whole again and again with no edit in between.
+    Whole,
+}
+
+/// The one file read too often: A04 speaks of it, and the Files page marks
+/// it. Churn goes first; of two alike the later path.
+pub(crate) fn reread(files: &crate::files::Files) -> Option<(&crate::files::FileStats, Reread)> {
+    let all = || files.files.values();
+    let churn = all()
+        .filter(|f| f.edit_reread_edit >= 2)
+        .max_by_key(|f| f.edit_reread_edit);
+    let whole = || {
+        all()
+            .filter(|f| f.reread_warning())
+            .max_by_key(|f| f.reads_since_edit)
+    };
+    churn
+        .map(|f| (f, Reread::Churn))
+        .or_else(|| whole().map(|f| (f, Reread::Whole)))
+}
+
 /// A04 — edit → re-read → edit churn on one file, or a file read ≥ 3×
 /// whole with no edit in between (Bash `cat`/`sed -n`/`head`/`tail`
 /// count; ranged and unchanged reads do not).
@@ -515,7 +546,7 @@ impl Rule for Rereads {
                     "The edit's own result already shows the new text.",
                 ],
                 body: "{file} went through edit, re-read, edit {n} times. The Edit result already shows the new text, so each re-read puts about {tokens} tokens into the context again.",
-                fix_prompt: Some("After an Edit, trust the tool result — don't re-read the file before the next edit."),
+                fix_prompt: Some(CHURN_PROMPT),
                 foot: "goes away after three turns",
                 ..PLAIN
             },
@@ -528,7 +559,7 @@ impl Rule for Rereads {
                     "Reading only the lines needed costs a fraction.",
                 ],
                 body: "{file} was read {n} times with no edit in between, and each read puts about {tokens} tokens into the context again. A ranged read (offset and limit) costs a fraction; better, Claude keeps the lines it needs in its own notes.",
-                fix_prompt: Some("You already have {file} in context: don't read it whole again. Read only the lines you need, with offset and limit."),
+                fix_prompt: Some(REREAD_PROMPT),
                 foot: "goes away after three turns",
                 ..PLAIN
             },
@@ -559,13 +590,8 @@ impl Rule for Rereads {
                 .unwrap_or(1_000)
         };
         let mut a = Advice::new("A04", "reread", Urgency::Later);
-        if let Some(f) = state
-            .files
-            .files
-            .values()
-            .filter(|f| f.edit_reread_edit >= 2)
-            .max_by_key(|f| f.edit_reread_edit)
-        {
+        let (f, why) = reread(&state.files)?;
+        if why == Reread::Churn {
             let tokens = per_read(&f.path);
             a.headline = format!(
                 "{}: edit → re-read → edit ×{}",
@@ -579,9 +605,7 @@ impl Rule for Rereads {
             a.action =
                 "queue: 'after an Edit, trust the result — don't re-read before the next edit'"
                     .into();
-            a.action_text =
-                "After an Edit, trust the tool result — don't re-read the file before the next edit."
-                    .into();
+            a.action_text = CHURN_PROMPT.into();
             a.action_kind = ActionKind::Prompt;
             a.saving = Saving::Tokens(tokens);
             a.variant = "churn";
@@ -590,12 +614,6 @@ impl Rule for Rereads {
             a.hole("tokens", fmt::tokens(tokens));
             return Some(a);
         }
-        let f = state
-            .files
-            .files
-            .values()
-            .filter(|f| f.reread_warning())
-            .max_by_key(|f| f.reads_since_edit)?;
         let tokens = per_read(&f.path);
         a.headline = format!(
             "{} was read {}× with no edit in between",
