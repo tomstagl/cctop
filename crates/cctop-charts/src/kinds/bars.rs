@@ -1,6 +1,7 @@
 //! Cost per turn: one bar per turn from the baseline, coloured by the
 //! point's role (a helper agent, a cache rebuild) or the series'. A marker
-//! (`over_200k`) sits on top of its turn's bar.
+//! (`over_200k`) sits on top of its turn's bar, or in one of its cells where
+//! the bar leaves no row free.
 
 use super::{frac, Slots};
 use crate::canvas::{polyline, rounded_top, vertical, Canvas, Hatch};
@@ -38,14 +39,12 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     for (i, v, role) in bars(spec) {
         let (e, h, c) = (eighths(v), halves(v), t.role(role));
         let patterned = matches!(role, Role::Crit | Role::S1);
-        tops.push((
-            i,
-            if patterned {
-                h.div_ceil(2)
-            } else {
-                e.div_ceil(8)
-            },
-        ));
+        let top = if patterned {
+            h.div_ceil(2)
+        } else {
+            e.div_ceil(8)
+        };
+        tops.push((i, top, c));
         for x in slots.cols(i, g.cols) {
             match role {
                 Role::Crit => g.textured(x, h, '▚', '▖', c),
@@ -56,11 +55,16 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     }
     for m in &spec.markers {
         let Some(i) = slots.index(m.x) else { continue };
-        let top = tops.iter().find(|b| b.0 == i).map_or(0, |b| b.1);
-        // The row above the bar, or the top one of a bar that fills them all.
-        let row = rows.saturating_sub(top + 1);
-        for x in slots.cols(i, g.cols) {
-            g.put(x, row, '━', t.role(m.role), None);
+        let bar = tops.iter().find(|b| b.0 == i);
+        match bar.filter(|b| b.1 >= rows) {
+            Some(b) => g.mark(slots.cols(i, g.cols), t.role(m.role), b.2),
+            // The row above the bar.
+            None => {
+                let row = rows.saturating_sub(1 + bar.map_or(0, |b| b.1));
+                for x in slots.cols(i, g.cols) {
+                    g.put(x, row, '━', t.role(m.role), None);
+                }
+            }
         }
     }
 }

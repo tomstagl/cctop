@@ -31,12 +31,10 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     for m in &spec.markers {
         let Some(i) = slots.index(m.x) else { continue };
         let pill = pills.iter().rev().find(|p| p.0 == i).map(|p| p.1);
-        for x in slots.cols(i, g.cols) {
-            if g.rows == 1 {
-                g.put(x, 0, '▀', t.role(m.role), pill);
-            } else {
-                g.put(x, 0, '━', t.role(m.role), None);
-            }
+        let cols = slots.cols(i, g.cols);
+        match pill {
+            Some(pill) if g.rows == 1 => g.mark(cols, t.role(m.role), pill),
+            _ => cols.for_each(|x| g.put(x, 0, '━', t.role(m.role), None)),
         }
     }
 }

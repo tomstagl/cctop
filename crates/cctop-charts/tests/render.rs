@@ -325,6 +325,66 @@ fn a_line_charts_parts_are_told_apart_without_colour() {
     assert!(c[18].contains('█'));
 }
 
+/// A marker on a bar that leaves no row free takes one of the bar's cells and
+/// leaves it the others, so what the turn cost is still there.
+#[test]
+fn a_marked_bar_keeps_its_height() {
+    let marked = |values: &[f64], cols: u16, rows: u16| {
+        let mut b = bars(values, 8.0);
+        for i in 0..values.len() {
+            b.markers
+                .push(marker("over_200k", i as f64 + 1.0, None, Role::Warn));
+        }
+        b.series[0].points[1].role = Some(Role::Crit);
+        columns(&b, cols, rows)
+    };
+    // Two cells a turn and one of gap, in one row: a pane under 60 columns.
+    let c = marked(&[8.0, 8.0, 2.0], 9, 1);
+    assert_eq!(c, ["█", "━", " ", "▚", "━", " ", "▂", "━", " "]);
+    // In eight rows only the bar that reaches the top one shares it.
+    let c = marked(&[8.0, 1.0, 7.0], 9, 8);
+    assert_eq!((&c[0][..], &c[1][..]), ("████████", "━███████"));
+    assert_eq!((&c[6][..], &c[7][..]), ("━███████", "━███████"));
+    // One cell a turn: the mark, on the bar's colour.
+    let mut b = bars(&[8.0], 8.0);
+    b.markers.push(marker("over_200k", 1.0, None, Role::Warn));
+    let t = Theme::DARK;
+    let cell = render_cells(&b, 1, 1, &t)[0];
+    assert_eq!(
+        (cell.ch, cell.fg, cell.bg),
+        ('━', Some(t.warn), Some(t.accent))
+    );
+}
+
+/// The cache strip in one row: the pill beside its mark, as the key shows it.
+#[test]
+fn a_marked_pill_in_one_row_keeps_a_cell() {
+    let mut p = ChartSpec::new(Kind::Pills, axis(1.0, 2.0), axis(0.0, 1.0));
+    p.series
+        .push(series(Role::Ok, vec![point(1.0, 1.0), point(2.0, 1.0)]));
+    p.markers
+        .push(marker("thinking_dropped", 2.0, None, Role::Warn));
+    assert_eq!(columns(&p, 6, 1), ["█", "█", " ", "█", "━", " "]);
+    let t = Theme::DARK;
+    let cell = render_cells(&p, 2, 1, &t)[1];
+    assert_eq!((cell.ch, cell.fg, cell.bg), ('━', Some(t.warn), Some(t.ok)));
+}
+
+/// In one row a limit has no height to show, so it leaves the line alone and
+/// is drawn where nothing else is.
+#[test]
+fn a_limit_in_one_row_does_not_cover_the_line() {
+    let mut s = ChartSpec::new(Kind::AreaForecast, axis(0.0, 8.0), axis(0.0, 8.0));
+    s.series
+        .push(series(Role::Accent, vec![point(0.0, 4.0), point(4.0, 4.0)]));
+    s.thresholds.push(Threshold {
+        name: String::new(),
+        y: 7.0,
+        role: Role::Warn,
+    });
+    assert_eq!(columns(&s, 8, 1).concat(), "▄▄▄▄ ━ ━");
+}
+
 /// A forecast one column wide is drawn whichever column that is, and a wider
 /// one only in every second column.
 #[test]

@@ -11,8 +11,9 @@
 //! Past the line's end the forecast rises in every second column in the
 //! ramp's quietest step; one too narrow to hold such a column takes the one
 //! it has. A threshold is a dash on the other columns, over everything, so a
-//! budget stays visible once the line passes it. A marker is a line from its
-//! value to the axis. `now` is not drawn in cells (the line's end is now); a
+//! budget stays visible once the line passes it; in a chart one row high it
+//! has no height to show and takes blank cells only. A marker is a line from
+//! its value to the axis. `now` is not drawn in cells (the line's end is now); a
 //! picture gives it a dot.
 
 use super::{col_of, frac, row_of, value_at};
@@ -99,8 +100,11 @@ pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
     for th in &spec.thresholds {
         let f = frac(th.y, &spec.y);
         if (0.0..=1.0).contains(&f) {
+            let row = row_of(f, h);
             for c in (1..w).step_by(2) {
-                g.put(c, row_of(f, h), '━', t.role(th.role), None);
+                if h > 1 || g.at(c, row).ch == ' ' {
+                    g.put(c, row, '━', t.role(th.role), None);
+                }
             }
         }
     }

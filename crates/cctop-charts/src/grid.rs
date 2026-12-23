@@ -70,6 +70,15 @@ impl Grid {
         }
     }
 
+    /// A `━` in the top row of a mark that fills it: in the last of its cells,
+    /// so the others still show the mark, or on its colour where it has one.
+    pub fn mark(&mut self, cols: std::ops::Range<usize>, c: Rgb, under: Rgb) {
+        let bg = (cols.len() == 1).then_some(under);
+        if let Some(x) = cols.last() {
+            self.put(x, 0, '━', c, bg);
+        }
+    }
+
     /// A solid run in `row`, `eighths` long from the start of cell `from`.
     pub fn run(&mut self, row: usize, from: usize, eighths: usize, c: Rgb) {
         for i in 0..eighths.div_ceil(8) {
