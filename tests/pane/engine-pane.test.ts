@@ -234,7 +234,7 @@ test('a snooze asks the engine for the coach afresh', async () => {
 // -- #77: the charts from the engine ----------------------------------------
 
 const CHART_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'];
-const CHART_HELP = `Commands:\n${CHART_VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n      --columns <COLUMNS>  The asker's width\n`;
+const CHART_HELP = `Commands:\n${CHART_VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n      --columns <COLUMNS>  The asker's width\n      --palette <PALETTE>  The background\n`;
 const BODY = 105;
 type RawChart = { id: string; spec: { kind: string; series: { points: { y: number }[] }[] }; bar?: { kind: string }; drawn?: Drawn; bar_drawn?: Drawn };
 type RawOverview = { charts: RawChart[] };
@@ -300,8 +300,8 @@ function chartsBoot(env: Record<string, string>, opts: { children?: Boot['childr
   };
   const child = () => $.children?.opened.at(-1) as FakeChild;
   const wants = () => child().sent.filter((t) => t.startsWith('{"want"')).map((t) => (JSON.parse(t) as { want: Record<string, unknown> }).want);
-  const hello = (draws: string[] | undefined) =>
-    child().out(`${JSON.stringify({ kind: 'hello', schema: 1, version: '0.12.0', verbs: CHART_VERBS, ...(draws ? { draws } : {}) })}\n`);
+  const hello = (draws: string[] | undefined, palettes: string[] | null = draws ? ['dark', 'light'] : null) =>
+    child().out(`${JSON.stringify({ kind: 'hello', schema: 1, version: '0.12.0', verbs: CHART_VERBS, ...(draws ? { draws } : {}), ...(palettes ? { palettes } : {}) })}\n`);
   let seq = 0;
   const round = (answers: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
     seq += 1;
@@ -494,6 +494,26 @@ test('an engine without draws: the wasm draws as before', async () => {
   await b.advance(1);
   assert.equal(chartsRenderer()?.renders, pictureJobs(overviewOf(bare)!, BODY).length);
 });
+
+// A binary between #77 and #78 draws, in dark only, and refuses `--palette`.
+for (const theme of ['dark', 'light']) {
+  test(`an engine that draws but names no palettes, ${theme} theme: the wasm draws, and no query says --palette`, async () => {
+    const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+    b.$.config.theme = theme;
+    await b.open();
+    b.hello(['cells', 'png'], null);
+    await b.advance(1);
+    const { bare } = cols105();
+    b.round(b.answers(bare));
+    await b.advance(1);
+    await b.advance(1);
+    assert.equal(b.wants().at(-1)?.columns, null, 'asked for no drawing');
+    assert.equal(b.wants().at(-1)?.palette, theme);
+    assert.equal(chartsRenderer()?.renders, pictureJobs(overviewOf(bare)!, BODY).length);
+    assert.ok(chartNodes(await b.render(), 'Raster').length >= 6);
+    assert.deepEqual(b.$.process.calls.filter((a) => a.includes('--palette')), []);
+  });
+}
 
 test('polling pictures, a settled resize reads the overview again only for cells or new turns', async () => {
   assert.equal(maxTurnsFor(BODY + 2), maxTurnsFor(BODY), 'the same turns fit');

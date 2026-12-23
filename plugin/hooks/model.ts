@@ -99,7 +99,7 @@ export type DrawnFor = { columns: number; cell: CellPx | null; palette: Palette 
 export type Model = {
   /** Where the figures come from: the engine, or polling and why. */
   feed: Feed;
-  /** Whether the engine's hello said it draws the charts (#77). */
+  /** Whether the engine's hello said it draws the charts, in either palette (`drawsCharts`; #77, #78). */
   engineDraws: boolean;
   /** The overview's charts as the engine drew them, by picture key; merged from each round's `pictures`. */
   drawn: Readonly<Record<string, Drawn>>;
@@ -147,7 +147,7 @@ export type Model = {
   verbs: readonly QueryVerb[] | null;
   /** Whether the binary answers several verbs over one load (`cctop query round`). */
   isRoundSupported: boolean;
-  /** Whether `cctop query --help` lists `--columns`: the overview then comes with its charts drawn at the pane's width (#77). */
+  /** Whether `cctop query --help` lists `--columns` and `--palette`: the overview then comes with its charts drawn at the pane's width in its palette (#77, #78). */
   isColumnsSupported: boolean;
   view: View;
   open: boolean;
@@ -244,7 +244,7 @@ export type Action =
   // `answered` every verb that answered (its error, if any, is cleared).
   | { type: 'round'; answers: QueryData; answered: readonly QueryVerb[]; pictures?: Readonly<Record<string, Drawn | null>>; drawnFor?: DrawnFor }
   // The engine's hello: whether it draws the charts.
-  | { type: 'engine.hello'; draws: readonly string[] }
+  | { type: 'engine.hello'; draws: boolean }
   // The cell's pixels the pictures are drawn at, read by a charts pass.
   | { type: 'charts.cell'; cell: CellPx }
   // Claude Code's theme was read or changed.
@@ -521,10 +521,8 @@ export function reduce(model: Model, action: Action): Model {
       if (changed.length === 0 && queryErrors === model.queryErrors && pictures === null) return model;
       return { ...model, query: changed.length === 0 ? model.query : { ...model.query, ...action.answers }, queryErrors, ...(pictures ?? {}) };
     }
-    case 'engine.hello': {
-      const draws = action.draws.includes('cells');
-      return model.engineDraws === draws ? model : { ...model, engineDraws: draws };
-    }
+    case 'engine.hello':
+      return model.engineDraws === action.draws ? model : { ...model, engineDraws: action.draws };
     case 'charts.cell':
       return model.cellPx !== null && model.cellPx.w === action.cell.w && model.cellPx.h === action.cell.h ? model : { ...model, cellPx: action.cell };
     case 'charts.palette':

@@ -800,7 +800,8 @@ test('a default threshold is drawn as the estimate cctop query marks it (#95)', 
 
 // -- #77: the charts drawn by `cctop` at the pane's width ------------------
 
-const HELP_COLUMNS = `${HELP}      --columns <COLUMNS>  The asker's width\n`;
+const HELP_ONLY_COLUMNS = `${HELP}      --columns <COLUMNS>  The asker's width\n`;
+const HELP_COLUMNS = `${HELP_ONLY_COLUMNS}      --palette <PALETTE>  The background\n`;
 const COLUMNS_ARGV = (columns: number) => `${OVERVIEW_ARGV(columns)} --columns ${columns} --palette dark`;
 const COLS105 = () => fixture<{ charts: { id: string; drawn?: { key: string; cells: string }; bar_drawn?: { key: string; cells: string } }[] }>('overview-cols105-b');
 
@@ -839,6 +840,16 @@ test('a binary that lists --columns: the overview is asked at the pane width and
 
 test('an older binary: no --columns, and the wasm draws as before', async () => {
   const { $, advance } = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 105, 'tools');
+  await advance(1);
+  $.ui.press('overview');
+  await advance(1);
+  await advance(1);
+  assert.deepEqual(overviewQueries($).at(-1), OVERVIEW_ARGV(105).split(' '));
+  assert.equal(chartsRenderer()!.renders, pictureJobs(B(), 105).length);
+});
+
+test('a binary with --columns but no --palette is asked for neither, and the wasm draws', async () => {
+  const { $, advance } = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 105, 'tools', fixture('overview-b'), HELP_ONLY_COLUMNS);
   await advance(1);
   $.ui.press('overview');
   await advance(1);

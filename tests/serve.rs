@@ -803,6 +803,7 @@ fn the_engine_draws_what_query_round_columns_draws() {
         json!(["cells", "png"]),
         "the hello says it draws"
     );
+    assert_eq!(hello["palettes"], json!(["dark", "light"]), "and in what");
     want_drawn(&mut s, 122, Value::Null);
     let r = s.round(60.0);
     assert_eq!(

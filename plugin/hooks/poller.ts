@@ -20,7 +20,7 @@
 // slice of `$` it uses, built there by a top-level function.
 import type { EngineInterface, Timer } from 'claude-code';
 import { chartsDecision, chartsMarker, type ChartsMode } from './charts';
-import { createEngineLink, LEASE_TEXT, pollText, wantText, type Children, type DownWhy, type EngineLink, type EngineMessage, type Want } from './engine';
+import { createEngineLink, drawsCharts, LEASE_TEXT, pollText, wantText, type Children, type DownWhy, type EngineLink, type EngineMessage, type Want } from './engine';
 import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
 import { maxTurnsFor } from './views/overview-charts';
 
@@ -144,19 +144,23 @@ export function hasRound(help: string): boolean {
 }
 
 /**
- * Whether `cctop query --help` lists `--columns` among its options (#77):
- * the overview then carries its charts drawn at the pane's width. An older
- * binary has it only under `query coach`, whose help this is not.
+ * Whether `cctop query --help` lists `--columns` (#77) and `--palette` (#78)
+ * among its options: the overview then carries its charts drawn at the pane's
+ * width in its palette. A binary between the two refuses `--palette`, so it is
+ * asked for neither. An older one has `--columns` only under `query coach`,
+ * whose help this is not.
  */
 export function hasColumns(help: string): boolean {
   const lines = help.split('\n');
   const start = lines.findIndex((line) => line.trim() === 'Options:');
   if (start < 0) return false;
+  const found = new Set<string>();
   for (const line of lines.slice(start + 1)) {
     if (line.trim() === '') break;
-    if (/^\s+(-\w, )?--columns\b/.test(line)) return true;
+    const option = /^\s+(?:-\w, )?--([a-z-]+)/.exec(line)?.[1];
+    if (option) found.add(option);
   }
-  return false;
+  return found.has('columns') && found.has('palette');
 }
 
 // The marker's `facts` (cctop's header badges read them), without the
@@ -219,8 +223,8 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
  * What a verb takes beyond the session: the overview keeps as many turns as
  * the pane's body draws at two cells a turn, the TUI's sizing for the same
  * width (none before the first render: the binary's default), and, from a
- * binary that lists `--columns`, comes with its charts drawn at that width in
- * the theme's palette (such a binary takes `--palette` too).
+ * binary that lists `--columns` and `--palette`, comes with its charts drawn
+ * at that width in the theme's palette.
  */
 export function verbArgs(verb: QueryVerb, model: Model): string[] {
   if (verb !== 'overview' || model.bodyColumns === null) return [];
@@ -591,9 +595,10 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
   const handle = async (m: EngineMessage): Promise<void> => {
     if (!active) return;
     if (m.kind === 'hello') {
-      dispatch({ type: 'engine.hello', draws: m.draws });
-      // An engine that draws is a binary whose `query` takes `--columns`: the poll after it, if any, asks with it.
-      dispatch({ type: 'verbs', verbs: QUERY_VERBS.filter((verb) => m.verbs.includes(verb)), isRoundSupported: true, isColumnsSupported: m.draws.includes('cells') });
+      const draws = drawsCharts(m);
+      dispatch({ type: 'engine.hello', draws });
+      // An engine that draws in either palette is a binary whose `query` takes `--columns` and `--palette`: the poll after it, if any, asks with it.
+      dispatch({ type: 'verbs', verbs: QUERY_VERBS.filter((verb) => m.verbs.includes(verb)), isRoundSupported: true, isColumnsSupported: draws });
       sendWant();
       return;
     }

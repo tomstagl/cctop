@@ -33,7 +33,7 @@ export type Children = {
 export type Want = { verbs: readonly QueryVerb[]; maxTurns: number | null; busy: boolean; shown: boolean; columns: number | null; cell: CellPx | null; frames: number; palette: Palette };
 
 export type EngineMessage =
-  | { kind: 'hello'; version: string; verbs: string[]; draws: string[] }
+  | { kind: 'hello'; version: string; verbs: string[]; draws: string[]; palettes: string[] }
   | {
       kind: 'round';
       seq: number;
@@ -97,6 +97,15 @@ function drawnForOf(v: unknown): DrawnFor | undefined {
   return { columns: v.columns, cell: { w: v.cell.w, h: v.cell.h }, palette };
 }
 
+/**
+ * Whether the engine draws the charts as this pane asks for them: a `cctop`
+ * between #77 and #78 draws them too, but in dark only, and says no
+ * `palettes`; its `query` refuses `--palette`. The wasm draws for it.
+ */
+export function drawsCharts(hello: { draws: readonly string[]; palettes: readonly string[] }): boolean {
+  return hello.draws.includes('cells') && hello.palettes.includes('dark') && hello.palettes.includes('light');
+}
+
 /** One line of the engine's, or null when it is none the pane knows (a newer engine's). */
 export function parseEngineLine(line: string): EngineMessage | null {
   let v: unknown;
@@ -108,8 +117,8 @@ export function parseEngineLine(line: string): EngineMessage | null {
   if (!isObject(v)) return null;
   if (v.kind === 'hello') {
     if (typeof v.version !== 'string' || !Array.isArray(v.verbs)) return null;
-    const draws = Array.isArray(v.draws) ? v.draws.filter((x): x is string => typeof x === 'string') : [];
-    return { kind: 'hello', version: v.version, verbs: v.verbs.filter((x): x is string => typeof x === 'string'), draws };
+    const words = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
+    return { kind: 'hello', version: v.version, verbs: words(v.verbs), draws: words(v.draws), palettes: words(v.palettes) };
   }
   if (v.kind === 'round') {
     if (!isNumber(v.seq) || !isNumber(v.ms) || !isObject(v.answers)) return null;

@@ -186,13 +186,14 @@ test('hasRound: only a binary that lists the round has it', () => {
 
 // #77: `--columns` is a query-level option of a current binary; an older one
 // has `--columns` only under `query coach`, whose help the pane never reads.
-const HELP_COLUMNS = HELP.replace('  -h, --help ', '      --columns <COLUMNS>  The asker\'s width\n  -h, --help ');
+const HELP_COLUMNS = HELP.replace('  -h, --help ', '      --columns <COLUMNS>  The asker\'s width\n      --palette <PALETTE>  The background\n  -h, --help ');
 
-test('hasColumns: only a query --help that lists --columns among its options', () => {
+test('hasColumns: only a query --help that lists --columns and --palette among its options', () => {
   assert.equal(hasColumns(HELP_COLUMNS), true);
   assert.equal(hasColumns(HELP), false);
   assert.equal(hasColumns(HELP.replace('  help      Print', '  columns   A verb named so\n  help      Print')), false, 'a verb named columns is no option');
   assert.equal(hasColumns(''), false);
+  assert.equal(hasColumns(HELP_COLUMNS.replace(/ +--palette.*\n/, '')), false, 'a binary between #77 and #78 refuses --palette');
 });
 
 test('queryNow before the help was read reads it first, so the overview is asked with --columns', async () => {

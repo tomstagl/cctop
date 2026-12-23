@@ -45,6 +45,7 @@ test('the parser keeps the known kinds and verbs', () => {
     version: '0.12.0',
     verbs: ['summary', 'coach', 'later'],
     draws: [],
+    palettes: [],
   });
   assert.deepEqual(parseEngineLine('{"kind":"round","seq":3,"ms":12,"answers":{"summary":{"a":1},"nope":{}},"errors":{"coach":"x","nope":"y"},"answered":["summary","nope"]}'), {
     kind: 'round',
@@ -119,7 +120,7 @@ test('the link opens cctop serve with the key and hears its lines', async () => 
   assert.equal(messages.length, 0, 'half a line waits');
   child().out(HELLO.slice(20));
   await settle();
-  assert.deepEqual(messages, [{ kind: 'hello', version: '0.12.0', verbs: ['summary'], draws: [] }]);
+  assert.deepEqual(messages, [{ kind: 'hello', version: '0.12.0', verbs: ['summary'], draws: [], palettes: [] }]);
   assert.equal(link.state(), 'serving');
   assert.deepEqual(downs, []);
 });
@@ -224,8 +225,8 @@ test('wantText puts columns, cell, frames and the palette after shown', () => {
 });
 
 test('parseEngineLine reads draws, pictures and drawnFor, and drops a malformed picture', () => {
-  const hello = parseEngineLine('{"kind":"hello","schema":1,"version":"0.12.0","verbs":["summary"],"draws":["cells","png"]}');
-  assert.deepEqual(hello, { kind: 'hello', version: '0.12.0', verbs: ['summary'], draws: ['cells', 'png'] });
+  const hello = parseEngineLine('{"kind":"hello","schema":1,"version":"0.12.0","verbs":["summary"],"draws":["cells","png"],"palettes":["dark","light"]}');
+  assert.deepEqual(hello, { kind: 'hello', version: '0.12.0', verbs: ['summary'], draws: ['cells', 'png'], palettes: ['dark', 'light'] });
   const round = parseEngineLine(
     JSON.stringify({
       kind: 'round',
@@ -257,5 +258,5 @@ test('parseEngineLine reads draws, pictures and drawnFor, and drops a malformed 
 
 test('a hello without draws is an engine that does not draw', () => {
   const hello = parseEngineLine('{"kind":"hello","schema":1,"version":"0.11.0","verbs":["summary"]}');
-  assert.deepEqual(hello, { kind: 'hello', version: '0.11.0', verbs: ['summary'], draws: [] });
+  assert.deepEqual(hello, { kind: 'hello', version: '0.11.0', verbs: ['summary'], draws: [], palettes: [] });
 });

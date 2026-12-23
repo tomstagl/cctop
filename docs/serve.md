@@ -29,7 +29,7 @@ From the engine:
 
 | line | when |
 |---|---|
-| `{"kind":"hello","schema":1,"version":"0.12.0","verbs":[…],"draws":["cells","png"]}` | at once, before any load |
+| `{"kind":"hello","schema":1,"version":"0.12.0","verbs":[…],"draws":["cells","png"],"palettes":["dark","light"]}` | at once, before any load |
 | `{"kind":"round","seq":n,"ms":t,"answers":{verb: answer},"errors":{verb: text},"answered":[verb, …],"pictures":{key: drawing or null},"drawnFor":{"columns":n,"cell":c,"palette":p}}` | an answer or a picture changed, an error appeared or cleared, a `poll`, or a beat |
 | `{"kind":"failed","seq":n,"ms":t,"error":"…"}` | the session cannot be loaded (it keeps trying at its cadence) |
 
@@ -38,7 +38,9 @@ From the engine:
 round took. A beat is a `round` with no answers, sent when nothing else was
 for 10 s while the pane is shown, so the pane knows the engine is there.
 `draws` says the engine draws the overview's charts (see Charts below); an
-engine without it does not, and its rounds carry no `pictures`.
+engine without it does not, and its rounds carry no `pictures`. `palettes` are
+the ones it draws in; the pane has its `charts.wasm` draw for an engine that
+does not name both, as one that draws in dark only does not.
 
 From the pane:
 
@@ -106,7 +108,7 @@ Intel Core i7-9750H Mac (macOS 26.7), release builds, Claude Code 2.1.354:
 The base is the branch before #77 (`c765ba8`); `wasm=` is the sum of the
 pane's `cctop: charts pass` trace (`CCTOP_PANE_TRACE=1`) over the run.
 `pane_e2e.py check` fails a cell-mode or engine layout whose trace shows a
-wasm call, and an older `cctop` (no `--columns`) whose trace shows none.
+wasm call, and an older `cctop` (no `--columns` or no `--palette`) whose trace shows none.
 
 ## When it computes
 

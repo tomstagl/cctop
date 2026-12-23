@@ -726,9 +726,9 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
 
 
 def draws_charts(binary):
-    """Whether this `cctop` draws the pane's charts itself: its `query` takes `--columns` (#77)."""
+    """Whether this `cctop` draws the pane's charts itself: its `query` takes `--columns` (#77) and `--palette` (#78)."""
     out = subprocess.run([binary, "query", "--help"], capture_output=True, text=True, timeout=30).stdout
-    return "--columns" in out
+    return "--columns" in out and "--palette" in out
 
 
 def cells_as_queried(pane, binary):

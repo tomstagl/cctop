@@ -691,6 +691,8 @@ pub fn run<W: std::io::Write>(
         "verbs": crate::query::VERBS,
         // A want with `columns` gets the overview's charts drawn (#77).
         "draws": ["cells", "png"],
+        // What `palette` in the want may be (#78): without this the pane's wasm draws.
+        "palettes": ["dark", "light"],
     });
     if write_line(&mut engine.out, &hello).is_err() {
         return Exit::StdoutBroken;
