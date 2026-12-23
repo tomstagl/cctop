@@ -441,6 +441,8 @@ pub(crate) fn bash_read_paths(cmd: &str) -> Vec<String> {
 pub struct Base {
     root: PathBuf,
     commit: String,
+    /// The repository had no commit yet; `commit` is the empty tree.
+    is_unborn: bool,
 }
 
 impl Base {
@@ -473,25 +475,28 @@ impl Base {
             let id = line_of(&ask(&root, args)?);
             (!id.is_empty()).then_some(id)
         };
-        // The reflog knows what was checked out then; without one, the
-        // newest commit from before.
-        let then = since_ms.map(crate::git::iso).and_then(|t| {
-            commit_of(&["rev-parse", "--verify", "-q", &format!("HEAD@{{{t}}}")]).or_else(|| {
-                commit_of(&[
-                    "rev-list",
-                    "-1",
-                    "--first-parent",
-                    &format!("--before={t}"),
-                    "HEAD",
-                ])
-            })
-        });
-        let commit = then
-            .or_else(|| commit_of(&["rev-parse", "--verify", "-q", "HEAD"]))
-            // No commit yet: the empty tree.
+        let head = || commit_of(&["rev-parse", "--verify", "-q", "HEAD"]);
+        // The reflog knows what was checked out then; without an entry that
+        // old, the newest commit from before.
+        let found = match since_ms.map(|ms| (ms.div_euclid(1000), crate::git::iso(ms))) {
+            None => head(),
+            Some((secs, t)) if reflog_reaches(&root, secs) => {
+                commit_of(&["rev-parse", "--verify", "-q", &format!("HEAD@{{{t}}}")])
+            }
+            Some((_, t)) => {
+                let before = format!("--before={t}");
+                commit_of(&["rev-list", "-1", "--first-parent", &before, "HEAD"])
+            }
+        };
+        let is_unborn = found.is_none();
+        let commit = found
             .or_else(|| commit_of(&["hash-object", "-t", "tree", "--stdin"]))
             .ok_or(LineCounts::Unread)?;
-        Ok(Base { root, commit })
+        Ok(Base {
+            root,
+            commit,
+            is_unborn,
+        })
     }
 
     /// `path` from the root, for a file under it.
@@ -528,6 +533,19 @@ impl Base {
     }
 }
 
+/// Whether HEAD's reflog has an entry from `secs` or before. For an earlier
+/// time `HEAD@{time}` is its oldest entry, and only a message says so.
+fn reflog_reaches(root: &Path, secs: i64) -> bool {
+    let args = ["log", "-g", "--no-show-signature", "--date=unix"];
+    let Some(out) = ask(root, &[&args[..], &["--format=%gd", "HEAD", "--"]].concat()) else {
+        return false;
+    };
+    // `HEAD@{1767261600}`
+    let at = |l: &str| l.split_once("@{")?.1.strip_suffix('}')?.parse().ok();
+    let out = String::from_utf8_lossy(&out);
+    out.lines().filter_map(at).any(|t: i64| t <= secs)
+}
+
 fn line_of(out: &[u8]) -> String {
     let text = String::from_utf8_lossy(out);
     text.strip_suffix('\n').unwrap_or(&text).to_string()
@@ -557,6 +575,9 @@ fn lines_by_path(files: &Files, base: &Base) -> Option<HashMap<String, (u64, u64
     let inside: Vec<(&str, &FileStats)> = files
         .files
         .values()
+        // Without a commit from before, git cannot say what was in a file
+        // that was there already.
+        .filter(|f| f.created || !base.is_unborn)
         .filter_map(|f| Some((base.inside(&f.path)?, f)))
         .collect();
     let mut out = HashMap::new();
@@ -1068,6 +1089,47 @@ mod tests {
             (r.count(&f, "a.rs"), f.counts),
             (Some((3, 0)), LineCounts::Known)
         );
+    }
+
+    /// `HEAD@{time}` answers with the oldest entry for a time before the
+    /// reflog begins: the first commit made in the session.
+    #[test]
+    fn a_session_older_than_the_repository_counts_from_nothing() {
+        let r = Repo::new("young");
+        r.write("made.rs", 3);
+        r.write("there.rs", 500);
+        r.write("read.rs", 7);
+        r.write("gone.rs", 7);
+        r.commit("40");
+        r.write("made.rs", 5);
+        r.commit("50");
+        std::fs::remove_file(r.0.join("gone.rs")).unwrap();
+        let mut f = r.edits(&["made.rs", "there.rs", "gone.rs"]);
+        f.entry(&r.path("made.rs")).created = true;
+        f.entry(&r.path("read.rs")).reads = 1;
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "made.rs"), Some((5, 0)));
+        for n in ["there.rs", "gone.rs", "read.rs"] {
+            assert_eq!(r.count(&f, n), None, "{n}: git cannot say what was there");
+        }
+        assert_eq!(f.counts, LineCounts::Known);
+    }
+
+    /// A reflog that begins in the session, with commits from before it: a
+    /// clone, or a reflog that has expired.
+    #[test]
+    fn a_reflog_younger_than_the_session_leaves_the_commits_dates() {
+        let r = Repo::new("cloned");
+        r.write("a.rs", 4);
+        r.commit("10");
+        r.write("a.rs", 6);
+        r.commit("40");
+        std::fs::remove_file(r.0.join(".git/logs/HEAD")).unwrap();
+        r.write("a.rs", 7);
+        r.commit("50");
+        let mut f = r.edits(&["a.rs"]);
+        r.counted("", &mut f);
+        assert_eq!(r.count(&f, "a.rs"), Some((3, 0)));
     }
 
     #[test]

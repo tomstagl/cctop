@@ -325,7 +325,7 @@ fn changed_section(
         share: share(value(f).unwrap_or(0), largest),
         note: match f.lines() {
             _ if !has_lines => String::new(),
-            None => "not in git".into(),
+            None => "no line count".into(),
             Some((0, 0)) => "back as it was".into(),
             Some((a, 0)) => format!("+{a}"),
             Some((0, d)) => format!("−{d}"),
@@ -343,7 +343,7 @@ fn changed_section(
         why: (!has_lines).then_some(match counts {
             LineCounts::NoRepo => "No line counts: this folder is not a git repository.",
             LineCounts::NoFolder => "No line counts: the session's folder is gone.",
-            LineCounts::Known => "No line counts: git does not track these files.",
+            LineCounts::Known => "No line counts: git has no earlier version of these files.",
             LineCounts::Unread => "No line counts: git did not answer.",
         }),
     })
@@ -839,7 +839,10 @@ mod tests {
         for (counts, why) in [
             (LineCounts::NoRepo, "this folder is not a git repository."),
             (LineCounts::NoFolder, "the session's folder is gone."),
-            (LineCounts::Known, "git does not track these files."),
+            (
+                LineCounts::Known,
+                "git has no earlier version of these files.",
+            ),
             (LineCounts::Unread, "git did not answer."),
         ] {
             s.files.counts = counts;
@@ -875,7 +878,7 @@ mod tests {
             [
                 "src/main.rs 2 +2",
                 "src/state.rs 0 back as it was",
-                "docs/hooks.md — not in git"
+                "docs/hooks.md — no line count"
             ]
         );
         assert_eq!(c.rest.as_deref(), Some("1 more file changed"));
