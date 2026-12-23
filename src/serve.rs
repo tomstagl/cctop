@@ -416,7 +416,9 @@ impl Answers {
         // screen no longer wanted is `keep_only`'s to forget.
         let verb = draw.map(|d| d.screen).unwrap_or_default().verb();
         let wants_drawing = verbs.iter().any(|v| v == verb);
-        if wants_drawing {
+        // What is behind a page asks for its verb and no drawing.
+        let is_left = draw.is_none() && verbs.iter().any(|v| v == self.drawn_verb());
+        if wants_drawing || is_left {
             self.set_drawing(draw.map(|d| (d, palette)));
         }
         let (kept, target) = (&mut self.kept, &self.target);
@@ -1268,6 +1270,15 @@ mod tests {
         assert_eq!(
             keys(&r),
             ["page-cache", "page-context", "page-cost", "page-tools"]
+        );
+        // Behind `Why?` the coach's answer goes on without its page's charts.
+        a.round(coach, 20, want, Palette::Dark).unwrap();
+        a.forget(Some(coach));
+        let r = a.round(coach, 20, None, Palette::Dark).unwrap();
+        assert!(r.pictures.is_empty() && r.drawn_for.is_none());
+        assert!(
+            !has_drawn(&r.answers["coach"]),
+            "still drawn behind the page"
         );
         // Another view asks for neither: no pictures and nothing drawn.
         let r = a
