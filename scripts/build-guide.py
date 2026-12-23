@@ -259,7 +259,7 @@ PANELS = [
      "Header", "The header is drawn in every view, terminal and docked."),
     ("coach", "c", "Coach",
      "The four lights behind Console's cells — context, cache, limits, rework — and the one nudge the coach keeps on the act line.",
-     "Coach", "○ quiet · ◐ watch · ● act. <kbd>c</kbd> opens the card; the cells read the same four lights."),
+     "Coach", "○ quiet · ◐ watch · ● act. <kbd>c</kbd>, then <kbd>e</kbd>, opens the card; the cells read the same four lights."),
     ("context", "1", "Context",
      "How full the context window is, how fast it's filling, and how many turns are left before the next compaction rewrites it.",
      "Context", "Amber inside Claude Code's own warn band (20k under the autocompact threshold), red at the block."),

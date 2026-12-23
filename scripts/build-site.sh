@@ -65,7 +65,7 @@ mockup = must_sub(r"^( ▸ .*)$", r'<b class="nudge">\1</b>', mockup, "the act l
 mockup = must_sub(r"^(─── \w+ ─+ .*)$", r'<span class="d">\1</span>', mockup, "the rule line", re.M)
 # panel mockup: the fenced block under "**Panel view.**" in the same section
 panel_mockup = html.escape(must_search(r"\*\*Panel view\.\*\*.*?\n```\n(.*?)\n```", readme, "the panel-view fence", re.S))
-panel_mockup = must_sub(r"╭(coach|[○◐●] \w+)", r'╭<span class="t">\1</span>', panel_mockup, "the panel-view card title")
+panel_mockup = must_sub(r"^(   Start fresh .*)$", r'<span class="t">\1</span>', panel_mockup, "the panel view's band", re.M)
 
 # The demo block needs assets produced by `make demo`; drop it until they exist.
 if not pathlib.Path("site/assets/two-pane.png").exists():

@@ -370,7 +370,7 @@ tr:target td{background:var(--spot-soft)}
         <p class="do"><b>Do</b><span>WAITING and you didn't notice? Look at the session — nothing happens until you answer, and the cache entry keeps expiring on its clock.</span></p></div></li>
       <li><span class="n k">1–6</span><div><h3>The six cells</h3>
         <p><strong>ctx</strong>: how full the window is and what is left before autocompact — amber inside Claude Code's own band, red at the block. <strong>5h</strong>: the 5-hour window and its reset. <strong>cache</strong>: how long the entry that holds your context stays warm, and the TTL. <strong>spend</strong>: the session's whole spend and the burn rate. <strong>✓ / ✗</strong>: the last check and the rework light's state — <code>ok</code>, <code>3 open</code>, <code>4 unchecked</code>. <strong>calls</strong>: the tool calls so far and the errors among them.</p>
-        <p class="do"><b>Do</b><span>Read the reds first; the act line under the cells is usually about one of them. Press the digit for the body behind it; <kbd>c</kbd> opens the coach card with the four lights and the why behind each.</span></p></div></li>
+        <p class="do"><b>Do</b><span>Read the reds first; the act line under the cells is usually about one of them. Press the digit for the body behind it; <kbd>c</kbd> opens the coach: one tip with why, and behind <kbd>e</kbd> the four lights.</span></p></div></li>
       <li><span class="n k">▸</span><div><h3>The act line</h3>
         <p>The coach's slot, whole: what it found and the change to make, with its class — <strong>NOW</strong> interrupts, <strong>NEXT</strong> waits for the turn's end, <strong>LATER</strong> waits for a free slot — and the turn it fired on. A permission prompt or a question pre-empts it in red. While nothing has fired it reads the state line: the steer window, the silent run.</p>
         <p class="do"><b>Do</b><span><kbd>a</kbd> opens the advisor body with the evidence; there <kbd>Enter</kbd> acts on it, <kbd>x</kbd> snoozes it for five turns, <kbd>X</kbd> for the session. Snooze the wrong ones: three in a row and the rule stays quiet.</span></p></div></li>
@@ -461,42 +461,34 @@ tr:target td{background:var(--spot-soft)}
       <div>
         <span class="eyebrow">Docked panel</span>
         <h3>Inside Claude Code, above the prompt</h3>
-        <p>On a Claude Code build with function hooks enabled, the dashboard docks inside Claude Code itself, drawn in its own frame and colours — no multiplexer needed. Seven views: the Overview (Console, Fig. 2 — the cells, the act line and home are Claude Code's own clickable chrome), the Coach, then Tools, Agents, Files, Events and the Advisor. The Coach view is the same card the terminal's <kbd>c</kbd> shows, with buttons: <code>fill</code> writes the nudge's action into your prompt box — nothing is ever submitted for you — <code>snooze</code> and <code>why</code> do what the keys do. The coach's one-line form sits under the prompt. Click a view name in the top row, or give the pane the keyboard with <kbd>ctrl</kbd>+<kbd>x</kbd> <kbd>Tab</kbd>.</p>
-        <figure><div class="term"><pre>╭<span class="t">coach</span> ─ opus-5 · turn 5 ──────────────────────────────────╮
-│ PLANNING · 5 calls · silent 13m · ▸ steer window · …     │
-│ ──────────────────────────────────────────────────────── │
-│  NOW  A command keeps being blocked    7m ago · rule A45 │
-│ rm is denied by your rules                               │
-│                                                          │
-│ rm is denied by a permissions.deny rule in your          │
-│ settings, so Claude cannot run it however it tries. Tell │
-│ it the alternative, or what you need instead.            │
-│                                                          │
-│ · a permissions.deny rule in settings                    │
-│                                                          │
-│ Fix it with this prompt · click to put it in your prompt │
-│ box                                                      │
-│ ↵ You can&#x27;t run `rm` here (it&#x27;s denied by my settings).  │
-│   Use another way or tell me what you need.              │
-│                                                          │
-│ 1: Put the fix prompt in the box  2: Snooze              │
-│ goes away at the end of the turn                         │
-╰──────────────────────────────────────────────────────────╯
-╭Up next ─ click a row to open it ─────────────────────────╮
-│ NEXT  The context is getting expensive                 › │
-│       ctx 720k → ≈$.37/call, ≈$5.6/turn (was ≈$.96)      │
-╰──────────────────────────────────────────────────────────╯
-╭Session ─ click a row for the detail ─────────────────────╮
-│ ◐ context  720k ▇▇▇▇▇▇▇▁▁▁ 72% · ≈$.37/call            › │
-│ ○ cache    warm 1h00 (1h) ≈                            › │
-│ ○ limits   — no status line                            › │
-│ ● rework   4 blocked · edits 3 ✓ none 18m              ▾ │
-│   last check `python3 - lorem_i lorem…` ok 19m ago       │
-│   fails: Denied 4 · Other 2                              │
-│   rewind 1 checkpoints this turn                         │
-│   from the transcript                                    │
-╰──────────────────────────────────────────────────────────╯
-spent so far ≈$19.26 at API prices</pre></div><figcaption><b>Fig. 3</b>The Coach view of the docked panel: the state line, four lights, the nudge with its buttons, and the detail frame of the highest light.</figcaption></figure>
+        <p>On a Claude Code build with function hooks enabled, the dashboard docks inside Claude Code itself, drawn in its own frame and colours — no multiplexer needed. Seven views: the Overview (Console, Fig. 2 — the cells, the act line and home are Claude Code's own clickable chrome), the Coach, then Tools, Agents, Files, Events and the Advisor. The Coach view is the same page the terminal's <kbd>c</kbd> shows, with buttons: the first puts the tip's prompt into your prompt box — nothing is ever submitted for you — <code>Snooze</code> keeps it quiet, and <code>Why?</code> opens the whole advice, what is next and the four lights. Click a view name in the top row, or give the pane the keyboard with <kbd>ctrl</kbd>+<kbd>x</kbd> <kbd>Tab</kbd>.</p>
+        <figure><div class="term"><pre> ██████                              ▁▁▁███
+     ██                              ██████
+     ██  ██  ██   the cost        ▇▇▇██████
+     ██    ██     of turn 1    ▇▇▇█████████    about
+     ██  ██  ██          ▁▁▁███████████████    $1.81 less
+                      ▄▄▄██████████████████    per turn
+                ▃▃▃▇▇▇█████████████████████
+ ▂▂▂▂▂▂▃▃▃▅▅▅██████████████████████████████         ▂▂▂▂▂▂
+ ██████████████████████████████████████████         ██████
+ $0.28                                $2.09         ≈$0.28
+ turn 1                             turn 14    after /clear
+
+ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+<span class="t">   Start fresh after this task</span>
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Claude re-reads 412k tokens on every call. Your last turn
+ cost $2.09, the first one $0.28. A fresh start would save
+ about $1.81 per turn.
+
+ ▎ Write a short hand-off note to HANDOFF.md: goal,
+ ▎ decisions, open items, next step.
+ ▎ Then /clear, then start with the note.
+
+  p  Put the prompt in the box    s  Snooze    w  Why?
+
+ Cache ┈┈┈┈┈┈┈┈┈ ◆ rebuilt, turn 6
+ Tests ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ failed ✗  ✓ 4m ago, 3 edits since  ›</pre></div><figcaption><b>Fig. 3</b>The Coach view of the docked panel: what every turn cost and what one would cost after /clear, the tip with why and its prompt, and the last cache rebuild and test runs. A made-up session.</figcaption></figure>
       </div>
       <div>
         <span class="eyebrow">Terminal split</span>
