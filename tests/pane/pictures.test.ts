@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { CommandRunResult, ProcessRunResult, RenderElement, RenderNode } from 'claude-code';
 import { fakeEngine, fakeOn, paneRender, type FakeEngine, type ProcessScript } from './harness';
 import { RESIZE_SETTLE_MS, chartsRenderer, register } from '../../plugin/hooks/pane';
-import { fixture } from './fixture';
+import { fixture, older } from './fixture';
 import { maxTurnsFor, overviewOf, pictureJobs, type Overview } from '../../plugin/hooks/views/overview-charts';
 
 // What the overview's pictures cost on the way out (#74): the pixels they are
@@ -15,10 +15,10 @@ const VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'a
 const HELP = `Commands:\n${VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n`;
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const OVERVIEW_ARGV = (columns: number) => `cctop query overview --session ${SESSION} --surface pane --max-turns ${maxTurnsFor(columns)}`;
-const B = (): Overview => overviewOf(fixture('overview-b'))!;
+const B = (): Overview => overviewOf(older('overview-b'))!;
 
 type RawOverview = { charts: { id: string; spec: { x: { from: number; to: number }; series: { points: { y: number }[] }[] } }[] };
-const raw = (): RawOverview => JSON.parse(JSON.stringify(fixture('overview-b'))) as RawOverview;
+const raw = (): RawOverview => JSON.parse(JSON.stringify(older('overview-b'))) as RawOverview;
 
 type Node = { type: string; props?: Record<string, unknown>; children?: RenderNode[] };
 function all(tree: RenderElement | undefined, type: string): Node[] {
@@ -44,7 +44,7 @@ type Boot = { env?: Record<string, string>; columns?: number; overview?: unknown
 
 async function bootPane(opts: Boot = {}) {
   const columns = opts.columns ?? 122;
-  const overview = opts.overview ?? fixture('overview-b');
+  const overview = opts.overview ?? older('overview-b');
   const script: Record<string, ProcessScript> = {
     'cctop --version': ok('cctop 0.12.0\n'),
     'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
@@ -260,7 +260,7 @@ test('a resize in steps draws the charts once, after the last step settles', asy
   await advance(400); // the first pictures' trailing render
   const wasm = chartsRenderer()!;
   const widths = [115, 108, 101, 99];
-  for (const w of widths) $.process.script[OVERVIEW_ARGV(w)] = ok(JSON.stringify(fixture('overview-b')));
+  for (const w of widths) $.process.script[OVERVIEW_ARGV(w)] = ok(JSON.stringify(older('overview-b')));
   const renders = wasm.renders;
   const queries = overviewQueries($).length;
   const asked = $.ui.invalidates['ui.render'] ?? 0;

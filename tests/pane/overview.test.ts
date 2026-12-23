@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { RenderElement, RenderNode, SessionUsage } from 'claude-code';
 import { fakeElements, textOf } from './harness';
 import { renderToText } from './render';
-import { fixture } from './fixture';
+import { fixture, older } from './fixture';
 import { initialModel, reduce, type Action, type Binary, type Model } from '../../plugin/hooks/model';
 import {
   ACT_FULL,
@@ -459,11 +459,11 @@ test('the rules badge renders row-identical on both surfaces and is absent witho
 
 // Spec §5.2 / POC 7: the Overview opens on the charts (body 1), the act line
 // (the nudge) pinned under them above the footer; `0` still goes home.
-test('the Overview is the charts (POC 7): a blank row, the charts, the nudge under them above the footer', () => {
+test('an older cctop without a page: the Overview is the charts as before, a blank row, the charts, the nudge under them above the footer', () => {
   const base = [
     { type: 'binary', binary: 'present' },
     { type: 'query', verb: 'dashboard', data: fixture('dashboard-b') },
-    { type: 'query', verb: 'overview', data: fixture('overview-b') },
+    { type: 'query', verb: 'overview', data: older('overview-b') },
   ].reduce((m, a) => reduce(m, a as Action), initialModel());
   // Whatever body Console last had open.
   for (const model of [base, reduce(base, { type: 'overview.body', id: 'limits' })]) {
@@ -490,7 +490,7 @@ test('without the terminal\'s table the turn numbers stay Buttons', () => {
   const model = [
     { type: 'binary', binary: 'present' },
     { type: 'query', verb: 'dashboard', data: fixture('dashboard-b') },
-    { type: 'query', verb: 'overview', data: fixture('overview-b') },
+    { type: 'query', verb: 'overview', data: older('overview-b') },
   ].reduce((m, a) => reduce(m, a as Action), initialModel());
   const actions = { open: () => undefined, keys: () => undefined, readout: () => undefined };
   const tree = renderOverview(model, el, 105, 'dock', NOW, { el, actions });

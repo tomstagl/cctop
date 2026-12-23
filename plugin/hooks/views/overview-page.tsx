@@ -4,9 +4,12 @@
 // row for row (tests/pane/overview-page.test.ts reads its snapshots); the
 // band and its buttons are the pane's alone. Under 60 columns every chart is
 // one row, up to 99 the words stand above each chart, from 100 beside it.
-import type { Drawn, PictureJob } from '../charts';
+import type { RenderElement } from 'claude-code';
+import type { Drawn, Palette, PictureJob } from '../charts';
+import { fillTexts, type Coach } from './coach';
 import { at, stringAt } from './format';
-import { drawnOf, specOf, type ChartSpec, type Dims, type Level } from './overview-charts';
+import { ACCENT, THEME, dim, fit, seg, textRow, width, type Line, type Seg } from './frame';
+import { LEVEL, PALETTES, clipChars, drawnOf, pictureEl, roleStyle, specOf, turnScope, type ChartElements, type ChartSpec, type Dims, type Level, type Pictures } from './overview-charts';
 
 // ------------------------------------------------------------------ the object
 
@@ -33,7 +36,7 @@ export type PageChart = {
 export type Page = { slots: Slot[]; charts: PageChart[]; key: PageKey[]; limits: string; limitsShort: string };
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const text = (v: unknown, key: string): string => stringAt(v, key) ?? '';
+const textAt = (v: unknown, key: string): string => stringAt(v, key) ?? '';
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** The charts of a page, in its order. */
@@ -45,13 +48,13 @@ function chartOf(c: unknown): PageChart | null {
   const level = stringAt(c, 'brief', 'level');
   const limit = at(c, 'limit');
   return {
-    id: text(c, 'id'),
-    key: text(c, 'key'),
-    title: text(c, 'title'),
-    figure: text(c, 'figure'),
-    figureSide: text(c, 'figure_side'),
-    aside: text(c, 'aside'),
-    asideSide: text(c, 'aside_side'),
+    id: textAt(c, 'id'),
+    key: textAt(c, 'key'),
+    title: textAt(c, 'title'),
+    figure: textAt(c, 'figure'),
+    figureSide: textAt(c, 'figure_side'),
+    aside: textAt(c, 'aside'),
+    asideSide: textAt(c, 'aside_side'),
     brief: {
       level: level === 'watch' || level === 'act' ? level : 'good',
       text: stringAt(c, 'brief', 'text') ?? '',
@@ -60,10 +63,10 @@ function chartOf(c: unknown): PageChart | null {
       metricId: stringAt(c, 'brief', 'metric_id'),
     },
     spec,
-    top: text(c, 'top'),
-    bottom: text(c, 'bottom'),
-    limit: limit === null || typeof limit !== 'object' ? null : { y: num(at(limit, 'y')), label: text(limit, 'label') },
-    rows: list(at(c, 'rows')).map((r) => ({ name: text(r, 'name'), total: num(at(r, 'total')) })),
+    top: textAt(c, 'top'),
+    bottom: textAt(c, 'bottom'),
+    limit: limit === null || typeof limit !== 'object' ? null : { y: num(at(limit, 'y')), label: textAt(limit, 'label') },
+    rows: list(at(c, 'rows')).map((r) => ({ name: textAt(r, 'name'), total: num(at(r, 'total')) })),
     drawn: drawnOf(at(c, 'drawn')),
   };
 }
@@ -74,11 +77,11 @@ export function pageOf(query: unknown): Page | null {
   const charts = list(at(page, 'charts')).map(chartOf);
   if (!IDS.every((id, i) => charts[i]?.id === id)) return null;
   return {
-    slots: list(at(page, 'slots')).map((s) => ({ x: num(at(s, 'x')), label: text(s, 'label'), fold: num(at(s, 'fold')), readout: text(s, 'readout') })),
+    slots: list(at(page, 'slots')).map((s) => ({ x: num(at(s, 'x')), label: textAt(s, 'label'), fold: num(at(s, 'fold')), readout: textAt(s, 'readout') })),
     charts: charts.filter((c): c is PageChart => c !== null),
-    key: list(at(page, 'key')).map((k) => ({ role: text(k, 'role'), glyph: text(k, 'glyph'), text: text(k, 'text'), short: text(k, 'short') })),
-    limits: text(page, 'limits'),
-    limitsShort: text(page, 'limits_short'),
+    key: list(at(page, 'key')).map((k) => ({ role: textAt(k, 'role'), glyph: textAt(k, 'glyph'), text: textAt(k, 'text'), short: textAt(k, 'short') })),
+    limits: textAt(page, 'limits'),
+    limitsShort: textAt(page, 'limits_short'),
   };
 }
 
@@ -127,4 +130,510 @@ export function pageJobs(p: Page, columns: number, engine?: ReadonlyMap<string, 
   });
   const rank = (key: string): number => PICTURE_ORDER.findIndex((id) => pageKey(id) === key);
   return jobs.sort((a, b) => rank(a.key) - rank(b.key));
+}
+
+// -------------------------------------------------------------------- the rows
+
+/** `Watch` and two cells. */
+const LEVEL_CELLS = 7;
+/** Where the figures start in the titles above a chart. */
+const FIGURE = 12;
+const TALLER = 'taller = more calls';
+
+/** A run of text, or a press: a Button drawn `1: Context` with the digit the engine's own chrome. */
+type Part = Seg & { press?: { hotkey: string; onPress: () => void } };
+/** What stands on a row, each run at its column. */
+type Placed = [number, Part[]];
+
+const partWidth = (p: Part): number => width(p.text) + (p.press === undefined ? 0 : p.press.hotkey.length + 2);
+const partsWidth = (ps: Part[]): number => ps.reduce((n, p) => n + partWidth(p), 0);
+
+/** Runs placed on a row `w` cells wide; what would lie over an earlier one starts after it (the TUI's `place`). */
+function place(w: number, parts: Placed[]): Part[] {
+  const out: Part[] = [];
+  let used = 0;
+  for (const [x, runs] of parts) {
+    if (x > used) {
+      out.push(seg(' '.repeat(x - used)));
+      used = x;
+    }
+    for (const run of runs) {
+      const room = w - used;
+      const n = partWidth(run);
+      if (room <= 0 || n === 0) continue;
+      used += Math.min(n, room);
+      // A press that does not fit is its text alone, cut.
+      out.push(n > room ? { ...run, text: clipChars(run.press === undefined ? run.text : `${run.press.hotkey}: ${run.text}`, room), press: undefined } : run);
+    }
+  }
+  return out;
+}
+
+/** `s` in rows of at most `w` cells, broken at blanks; a longer word is cut (the TUI's `verdict::words`). */
+function words(s: string, w: number): string[] {
+  const out: string[] = [];
+  for (const raw of s.split(/\s+/).filter((x) => x !== '')) {
+    const word = clipChars(raw, w);
+    const last = out.at(-1);
+    if (last !== undefined && width(last) + 1 + width(word) <= w) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+  }
+  return out;
+}
+
+/** A row of a brief and the character its bold part (the `Do:`) starts at. */
+type BriefRow = [string, number];
+
+/** The words beside a chart (the TUI's `Brief::side_rows`): the `Do:` starts a row of its own unless that makes one row more. */
+export function sideRows(b: Brief, w: number): BriefRow[] {
+  const side = words(b.side, w).map((r): BriefRow => [r, width(r)]);
+  if (b.todo === null) return side;
+  const apart = [...side, ...words(b.todo, w).map((r): BriefRow => [r, 0])];
+  let left = b.side.split(/\s+/).filter((x) => x !== '').length;
+  const joined = words(`${b.side} ${b.todo}`, w).map((r): BriefRow => {
+    const here = r.split(' ');
+    const n = Math.min(left, here.length);
+    left -= n;
+    const at = here.slice(0, n).reduce((sum, x) => sum + width(x) + 1, 0);
+    return [r, n === here.length ? at - 1 : at];
+  });
+  return joined.length < apart.length ? joined : apart;
+}
+
+/** The words under a title: one row where the sentence fits, in its shorter form if need be (the TUI's `Brief::rows`). */
+export function briefRows(b: Brief, w: number): BriefRow[] {
+  for (const s of [b.text, b.side]) {
+    const row = b.todo === null ? s : `${s} ${b.todo}`;
+    if (width(row) <= w) return [[row, width(s)]];
+  }
+  return sideRows(b, w);
+}
+
+/** The turns' labels, each at its slot's first cell: the newest first, then the average of the older turns, then from the left whatever keeps a blank on both sides (the TUI's `label_places`). */
+export function labelPlaces(p: Page, turn: number): { at: number; label: string }[] {
+  const n = p.slots.length;
+  const order = p.slots.map((_, i) => i).sort((a, b) => Number(a !== n - 1) - Number(b !== n - 1) || Number(p.slots[a]?.fold === 0) - Number(p.slots[b]?.fold === 0) || a - b);
+  const out: { at: number; label: string }[] = [];
+  for (const i of order) {
+    const start = i * turn;
+    const label = p.slots[i]?.label ?? '';
+    const end = start + width(label);
+    if (out.every((o) => end < o.at || start > o.at + width(o.label))) out.push({ at: start, label });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+// ------------------------------------------------------------------ the band
+
+/** The coach's current nudge as the page says it: its urgency, its words, what it saves, the text its first button puts in the prompt box, its rule. */
+export type Band = { cls: string; title: string; saving: string; fill: string | null; id: string };
+
+/** The band of a coach object: none without a nudge. */
+export function bandOf(coach: Coach | null): Band | null {
+  const n = coach?.nudge ?? null;
+  if (n === null) return null;
+  // The coach words a saving as `~8.16M/turn`; any other text is a sentence of its own.
+  return { cls: n.cls, title: n.headline, saving: n.saving.startsWith('~') ? `saves ${n.saving}` : n.saving, fill: fillTexts(n)[0] ?? n.fixPrompt, id: n.id };
+}
+
+/** The band's colour by the nudge's urgency. */
+const BAND: Record<string, string> = { NOW: THEME.red, NEXT: THEME.yellow, LATER: ACCENT };
+
+export type PageActions = {
+  /** A chart's number, `2: Limits` or `5: Work` pressed: what is behind it. */
+  open(id: string): void;
+  /** A turn's number pressed: the page's last line says that turn. */
+  readout(turn: number): void;
+  /** Puts `text` in an empty prompt box; never sends it. */
+  fill(text: string): void;
+  snooze(rule: string): void;
+  /** The Coach view, which explains the nudge. */
+  why(): void;
+};
+
+export type PageInput = {
+  el: ChartElements;
+  pictures?: Pictures;
+  palette?: Palette;
+  band: Band | null;
+  /** The live workflow run's row, in place of a blank one. */
+  strip: Line | null;
+  /** The turn whose number was pressed. */
+  picked?: number;
+  actions?: PageActions;
+};
+
+/** Everything a row is drawn from. */
+type Draw = { p: Page; l: PageLayout; columns: number; input: PageInput; palette: Palette };
+
+const bold = (text: string): Part => seg(text, { bold: true });
+
+/** `1: Context`: a Button where the pane can act, its text otherwise. */
+function viewParts(d: Draw, hotkey: string, name: string, id: string): Part[] {
+  const actions = d.input.actions;
+  if (actions === undefined) return [seg(`${hotkey}: `, { color: ACCENT, bold: true }), bold(name)];
+  return [{ ...bold(name), press: { hotkey, onPress: () => actions.open(id) } }];
+}
+
+const chartView = (d: Draw, c: PageChart): Part[] => viewParts(d, c.key, c.title, c.id);
+
+/** One row as an element: a Text, or a Box of Texts and Buttons when something on it is pressed. */
+function rowEl(d: Draw, parts: Part[], key?: string): RenderElement {
+  const { Box, Button, Text } = d.input.el;
+  if (parts.every((p) => p.press === undefined)) return textRow(partsWidth(parts) === 0 ? [seg(' ')] : parts, d.input.el, key);
+  const out: RenderElement[] = [];
+  let run: Line = [];
+  const flush = (): void => {
+    if (run.length > 0) out.push(textRow(run, d.input.el));
+    run = [];
+  };
+  for (const p of parts) {
+    if (p.press === undefined) {
+      run.push(p);
+      continue;
+    }
+    flush();
+    out.push(
+      <Button key={`page-open-${p.press.hotkey}`} label={p.text} hotkey={p.press.hotkey} plain onPress={p.press.onPress}>
+        <Text bold>{p.text}</Text>
+      </Button>,
+    );
+  }
+  flush();
+  return (
+    <Box {...(key === undefined ? {} : { key })} flexDirection="row">
+      {out}
+    </Box>
+  );
+}
+
+const row = (d: Draw, parts: Placed[], key?: string): RenderElement => rowEl(d, place(d.l.inner, parts), key);
+/** A blank row: a Text without a character would take none in Claude Code. */
+const blank = (d: Draw): RenderElement => textRow([seg(' ')], d.input.el);
+const chart = (d: Draw, id: string): PageChart => d.p.charts.find((c) => c.id === id)!;
+const rightAt = (end: number, parts: Part[]): Placed => [Math.max(0, end - partsWidth(parts)), parts];
+
+const levelPart = (b: Brief): Part => seg(LEVEL[b.level].label, { color: LEVEL[b.level].color, bold: true });
+const briefParts = ([text, at]: BriefRow): Part[] => {
+  const chars = [...text];
+  return [seg(chars.slice(0, at).join('')), bold(chars.slice(at).join(''))];
+};
+
+/** A brief's rows from column `x`, the level in front of the first. */
+const sentence = (b: Brief, rows: BriefRow[], x: number): Placed[][] => rows.map((r, i) => [...(i === 0 ? ([[x, [levelPart(b)]]] as Placed[]) : []), [x + LEVEL_CELLS, briefParts(r)]]);
+
+/** `1: Context  412k of 1M      about 12 turns left`. */
+function titleRow(d: Draw, c: PageChart): RenderElement {
+  const used = FIGURE + width(c.figure);
+  const aside: Placed[] = c.aside !== '' && used + 2 + width(c.aside) <= d.l.inner ? [rightAt(d.l.inner, [dim(c.aside)])] : [];
+  return row(d, [[0, chartView(d, c)], [FIGURE, [seg(c.figure)]], ...aside], c.brief.metricId ?? undefined);
+}
+
+const brief = (d: Draw, c: PageChart): RenderElement[] => sentence(c.brief, briefRows(c.brief, Math.max(1, d.l.inner - LEVEL_CELLS)), 0).map((r) => row(d, r));
+
+/** A chart's picture on its rows, the runs left of it and right of it (`after`, by column) beside each. */
+function band(d: Draw, c: PageChart, before: Placed[][], after: Placed[][]): RenderElement {
+  const { Box } = d.input.el;
+  const dims = pageDims(d.p, c, d.columns);
+  const start = GUTTER + dims.cols;
+  const alt = d.p.slots.at(-1)?.readout ?? `${c.title} ${c.figure}`;
+  const pic = pictureEl(pageKey(c.id), dims.cols, dims.rows, alt === '' ? c.title : alt, { el: d.input.el, pictures: d.input.pictures });
+  const side = (rows: Placed[][], x: number, w: number, key: string): RenderElement => (
+    <Box key={key} flexDirection="column" width={w} flexShrink={0}>
+      {Array.from({ length: dims.rows }, (_, i) => rowEl(d, place(w, (rows[i] ?? []).map(([at, parts]): Placed => [at - x, parts]))))}
+    </Box>
+  );
+  return (
+    <Box flexDirection="row" height={dims.rows}>
+      {side(before, 0, GUTTER, `page-before-${c.id}`)}
+      <Box key={`page-plot-${c.id}`} width={dims.cols} height={dims.rows} flexShrink={0}>
+        {pic.el}
+      </Box>
+      {side(after, start, Math.max(0, d.l.inner - start), `page-after-${c.id}`)}
+    </Box>
+  );
+}
+
+/** The axis' ends left of a chart, and the Watch line's label right of it on the row the renderer draws it. */
+function axisSides(d: Draw, c: PageChart): { before: Placed[][]; after: Placed[][] } {
+  const { cols, rows } = pageDims(d.p, c, d.columns);
+  const last = rows - 1;
+  const before: Placed[][] = Array.from({ length: rows }, (_, i) => (last > 0 && (i === 0 || i === last) ? [[0, [dim(i === 0 ? c.top : c.bottom)]]] : []));
+  const at = c.limit === null || last === 0 ? -1 : last - Math.min(last, Math.floor((c.limit.y / c.spec.y.to) * rows));
+  const after: Placed[][] = Array.from({ length: rows }, (_, i) => (i === at && c.limit !== null ? [[GUTTER + cols, [seg(c.limit.label, { color: PALETTES[d.palette].warn })]]] : []));
+  return { before, after };
+}
+
+const withWords = (after: Placed[][], said: Placed[][], rows: number): Placed[][] => Array.from({ length: rows }, (_, i) => [...(after[i] ?? []), ...(said[i] ?? [])]);
+
+/** The hover scope a turn's number shares with what the page's last line says of it. */
+export const slotScope = (x: number): string => turnScope('page', x);
+
+/**
+ * The turn numbers, one keyed Box per slot in the flow: the pointer over one
+ * shows that turn in the last line, a press keeps it there. The newest is
+ * bold. `after`: what else stands on the row.
+ */
+function numbers(d: Draw, after: Placed[] = []): RenderElement {
+  const { Box, Button, Text } = d.input.el;
+  const cols = pageDims(d.p, chart(d, 'cache'), d.columns).cols;
+  let text = '';
+  for (const o of labelPlaces(d.p, d.l.turn)) text += ' '.repeat(Math.max(0, o.at - width(text))) + o.label;
+  const chars = [...text.padEnd(cols)];
+  const actions = d.input.actions;
+  const n = d.p.slots.length;
+  // The newest turn's label may pass its slot: the last Box takes the rest.
+  const cells = d.p.slots.map((s, i) => ({ s, label: chars.slice(i * d.l.turn, i === n - 1 ? undefined : (i + 1) * d.l.turn).join('') }));
+  const used = GUTTER + chars.length;
+  return (
+    <Box flexDirection="row">
+      {textRow([seg(' '.repeat(GUTTER))], d.input.el)}
+      {cells.map(({ s, label }, i) => {
+        const style = i === n - 1 ? { bold: true } : { dimColor: true };
+        return (
+          <Box key={`page-hover-${s.x}`} width={width(label)} flexShrink={0} hover={{ scope: slotScope(s.x) }}>
+            {actions === undefined ? (
+              <Text wrap="truncate" {...style}>
+                {label}
+              </Text>
+            ) : (
+              <Button key={`page-turn-${s.x}`} label={label} plain onPress={() => actions.readout(s.x)}>
+                <Text {...style}>{label}</Text>
+              </Button>
+            )}
+          </Box>
+        );
+      })}
+      {n === 0 ? textRow([seg(' '.repeat(cols))], d.input.el) : null}
+      {after.length > 0 ? rowEl(d, place(Math.max(0, d.l.inner - used), after.map(([x, parts]): Placed => [x - used, parts]))) : null}
+    </Box>
+  );
+}
+
+/** The marks' key in rows of `w`: each entry in the first row with room (the TUI's `key`). */
+function keyRows(d: Draw, w: number, short: boolean): Part[][] {
+  const rows: { used: number; parts: Part[] }[] = [];
+  for (const k of d.p.key) {
+    const said = short ? k.short : k.text;
+    const n = 2 + width(said);
+    const entry: Part[] = [seg(k.glyph, roleStyle(k.role, d.palette)), dim(` ${said}`)];
+    const fits = rows.find((r) => r.used + 2 + n <= w);
+    if (fits === undefined) rows.push({ used: n, parts: entry });
+    else {
+      fits.used += 2 + n;
+      fits.parts.push(seg('  '), ...entry);
+    }
+  }
+  return rows.map((r) => r.parts);
+}
+
+/** The cache's strip with its share right of it, ending at column `end`. */
+function strip(d: Draw, end: number, said: Placed[] = []): RenderElement {
+  const c = chart(d, 'cache');
+  return band(d, c, [[[0, chartView(d, c)]]], [[rightAt(end, [seg(c.figure)]), ...said]]);
+}
+
+/** The tools' rows: name, cells, the calls of the whole session. */
+function tools(d: Draw, end: number, said: Placed[][] = []): RenderElement {
+  const c = chart(d, 'tools');
+  const names = c.rows.map((r): Placed[] => [[0, [bold(clipChars(r.name, GUTTER - 1))]]]);
+  const totals = c.rows.map((r): Placed[] => [rightAt(end, [seg(String(r.total))])]);
+  return band(d, c, names, withWords(totals, said, Math.max(1, c.rows.length)));
+}
+
+/** `Turn 14 (now): $2.33, …`: its head bold, cut to `w`. */
+function readoutParts(readout: string, w: number): Part[] {
+  const at = readout.indexOf(':');
+  const head = at < 0 ? `${readout}:` : readout.slice(0, at + 1);
+  return place(w, [[0, [bold(head), seg(at < 0 ? '' : readout.slice(at + 1))]]]);
+}
+
+/** The page's word on a turn: the newest, the one pressed, or the one under the pointer over it. */
+function turnBox(d: Draw, w: number): RenderElement {
+  const { Box, Text } = d.input.el;
+  const slots = d.p.slots;
+  const shown = slots.find((s) => s.x === d.input.picked) ?? slots.at(-1);
+  const base = shown === undefined ? [dim('No turn yet.')] : readoutParts(shown.readout, w);
+  return (
+    <Box key="page-turn" width={w} height={1} flexShrink={0} position="relative">
+      {textRow(base, d.input.el)}
+      {slots.map((s) => (
+        <Box key={`page-readout-${s.x}`} position="absolute" top={0} left={0} width={w} height={1} display="none" hover={{ scope: slotScope(s.x), display: 'flex' }}>
+          <Text wrap="truncate">
+            {readoutParts(s.readout, w).map((p) => (
+              <Text bold={p.bold === true}>{p.text}</Text>
+            ))}
+            {' '.repeat(Math.max(0, w - width(s.readout)))}
+          </Text>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+const limitsParts = (d: Draw, said: string): Part[] => [...viewParts(d, '2', 'Limits', 'limits'), seg('  '), dim(said)];
+const workParts = (d: Draw): Part[] => viewParts(d, '5', 'Work', 'work');
+
+/** `2: Limits  41% of 5 hours, …` and `5: Work`, short where they are too long. */
+function limitsRow(d: Draw): RenderElement {
+  const work = rightAt(d.l.inner, workParts(d));
+  const long = limitsParts(d, d.p.limits);
+  const said = partsWidth(long) + 2 <= work[0] ? long : limitsParts(d, d.p.limitsShort);
+  return row(d, partsWidth(said) + 2 <= work[0] ? [[0, said], work] : [[0, said]]);
+}
+
+function axisChart(d: Draw, id: string): RenderElement {
+  const c = chart(d, id);
+  const { before, after } = axisSides(d, c);
+  return band(d, c, before, after);
+}
+
+function narrow(d: Draw): RenderElement[] {
+  const c = chart(d, 'tools');
+  const total = String(c.rows.reduce((n, r) => n + r.total, 0));
+  return [
+    ...['context', 'cost'].flatMap((id) => [titleRow(d, chart(d, id)), ...brief(d, chart(d, id)), axisChart(d, id)]),
+    numbers(d),
+    ...keyRows(d, d.l.inner, false).map((k) => row(d, [[0, k]])),
+    strip(d, d.l.inner),
+    ...brief(d, chart(d, 'cache')),
+    band(d, c, [[[0, chartView(d, c)]]], [[rightAt(d.l.inner, [seg(total)])]]),
+    ...brief(d, c),
+    turnBox(d, d.l.inner),
+    limitsRow(d),
+  ];
+}
+
+function stackedRows(d: Draw): RenderElement[] {
+  const c = chart(d, 'tools');
+  return [
+    titleRow(d, chart(d, 'context')),
+    ...brief(d, chart(d, 'context')),
+    axisChart(d, 'context'),
+    blank(d),
+    titleRow(d, chart(d, 'cost')),
+    ...brief(d, chart(d, 'cost')),
+    axisChart(d, 'cost'),
+    numbers(d),
+    ...keyRows(d, d.l.inner, false).map((k) => row(d, [[0, k]])),
+    blank(d),
+    strip(d, d.l.inner),
+    ...brief(d, chart(d, 'cache')),
+    blank(d),
+    tools(d, d.l.inner),
+    row(d, [[0, chartView(d, c)], [GUTTER, [dim(TALLER)]]]),
+    ...brief(d, c),
+    blank(d),
+    turnBox(d, d.l.inner),
+    limitsRow(d),
+  ];
+}
+
+function besideRows(d: Draw): RenderElement[] {
+  // The words follow the chart, however few its turns, two cells from the figures between them.
+  const end = GUTTER + pageDims(d.p, chart(d, 'cache'), d.columns).cols + RIGHT - 1;
+  const x = end + 2;
+  const room = d.l.words - LEVEL_CELLS;
+  const title = (c: PageChart): Placed[] => [[x, [...chartView(d, c), seg('  '), seg(c.figureSide)]]];
+  const said = (c: PageChart): Placed[][] => sentence(c.brief, sideRows(c.brief, room), x);
+  // `rows` words, the last ones at the bottom.
+  const spread = (top: Placed[][], bottom: Placed[][], from: number): Placed[][] => [...top, ...Array.from({ length: Math.max(0, from - top.length) }, (): Placed[] => []), ...bottom];
+  const ctx = chart(d, 'context');
+  const aside = words(ctx.asideSide, room).map((a): Placed[] => [[x + LEVEL_CELLS, [dim(a)]]]);
+  const ctxSides = axisSides(d, ctx);
+  const cost = chart(d, 'cost');
+  const key = keyRows(d, room, true).map((k): Placed[] => [[x + LEVEL_CELLS, k]]);
+  const costWords = spread([title(cost), ...said(cost)], key, 4);
+  const costSides = axisSides(d, cost);
+  const c = chart(d, 'tools');
+  const last: Placed[] = [[x, [...chartView(d, c), seg('  '), dim(TALLER)]]];
+  const low = spread([...said(chart(d, 'cache')), ...said(c)], [last], 4);
+  const drawn = Math.max(1, c.rows.length);
+  const limits = (text: string): Placed => rightAt(d.l.inner, [...limitsParts(d, text), seg('  '), ...workParts(d)]);
+  const newest = d.p.slots.at(-1)?.readout ?? 'No turn yet.';
+  let right = limits(d.p.limits);
+  if (width(newest) + 2 > right[0]) right = limits(d.p.limitsShort);
+  const turnWidth = Math.max(0, right[0] - 2);
+  const { Box } = d.input.el;
+  return [
+    band(d, ctx, ctxSides.before, withWords(ctxSides.after, spread([title(ctx), ...said(ctx)], aside, 6 - Math.min(6, aside.length)), 6)),
+    blank(d),
+    band(d, cost, costSides.before, withWords(costSides.after, costWords, 5)),
+    numbers(d, costWords[5] ?? []),
+    blank(d),
+    strip(d, end, low[0]),
+    tools(d, end, low.slice(1)),
+    ...low.slice(1 + drawn).map((r) => row(d, r)),
+    blank(d),
+    <Box flexDirection="row">
+      {turnBox(d, turnWidth)}
+      {rowEl(d, place(d.l.inner - turnWidth, [[right[0] - turnWidth, right[1]]]))}
+    </Box>,
+  ];
+}
+
+/** The nudge as a band across the page, its saving dropped before its words are cut. */
+function bandRows(d: Draw, b: Band): RenderElement[] {
+  const w = d.l.inner;
+  const color = BAND[b.cls] ?? ACCENT;
+  const saving = b.saving !== '' && 2 + width(b.title) + 2 + width(b.saving) + 2 <= w ? b.saving : '';
+  const title = clipChars(b.title, Math.max(1, w - 4));
+  const gap = Math.max(0, w - 4 - width(title) - width(saving));
+  const style = { color, inverse: true };
+  const said = textRow([seg('  ', style), seg(title, { ...style, bold: true }), seg(' '.repeat(gap), style), seg(`${saving}  `, style)], d.input.el, 'advice_saving');
+  if (d.l.form === 'narrow') return [said];
+  return [textRow([seg('▄'.repeat(w), { color })], d.input.el), said, textRow([seg('▀'.repeat(w), { color })], d.input.el)];
+}
+
+/** The band's buttons: put its text in the prompt box (never sent), snooze it, the Coach view; as many as fit. */
+function buttonsRow(d: Draw, b: Band): RenderElement {
+  const { Box, Button, Text } = d.input.el;
+  const actions = d.input.actions;
+  const all: { hotkey: string; label: string; press: () => void }[] = [];
+  const fill = b.fill;
+  if (fill !== null) all.push({ hotkey: 'p', label: d.l.form === 'narrow' ? 'Put in the box' : 'Put the prompt in the box', press: () => actions?.fill(fill) });
+  all.push({ hotkey: 's', label: 'Snooze', press: () => actions?.snooze(b.id) }, { hotkey: 'w', label: 'Why?', press: () => actions?.why() });
+  const out: RenderElement[] = [];
+  let used = 0;
+  for (const x of all) {
+    const n = 5 + width(x.label);
+    if (used + (used > 0 ? 2 : 0) + n > d.l.inner) break;
+    if (used > 0) out.push(textRow([seg('  ')], d.input.el));
+    used += (used > 0 ? 2 : 0) + n;
+    out.push(
+      <Button key={`page-band-${x.hotkey}`} label={x.label} plain onPress={x.press}>
+        <Text inverse bold dimColor>{` ${x.hotkey} `}</Text>
+        <Text>{` ${x.label} `}</Text>
+      </Button>,
+    );
+  }
+  return (
+    <Box key="page-band" flexDirection="row">
+      {out}
+    </Box>
+  );
+}
+
+/** The whole page at `columns`: the band and its buttons while the coach has a nudge, then the TUI's rows. The pane's body scrolls. */
+export function renderPage(p: Page, columns: number, input: PageInput): RenderElement {
+  const { Box } = input.el;
+  const l = pageLayout(columns);
+  // A page read at a wider body shows its newest turns until the next answer.
+  const cut = p.slots.length > l.slots ? { ...p, slots: p.slots.slice(-l.slots) } : p;
+  const d: Draw = { p: cut, l, columns, input, palette: input.palette ?? 'dark' };
+  const out: RenderElement[] = [];
+  // The strip as Console draws it brings its own margin.
+  const run = input.strip === null ? [] : [textRow(fit(input.strip.map((s, i) => (i === 0 ? { ...s, text: s.text.replace(/^ /, '') } : s)), l.inner), input.el, 'workflow_failed')];
+  if (input.band !== null) {
+    out.push(...bandRows(d, input.band));
+    if (l.form !== 'narrow') out.push(blank(d));
+    out.push(buttonsRow(d, input.band));
+    out.push(...(run.length > 0 ? run : l.form === 'narrow' ? [] : [blank(d)]));
+  } else out.push(...run);
+  out.push(...(l.form === 'narrow' ? narrow(d) : l.form === 'stacked' ? stackedRows(d) : besideRows(d)));
+  return (
+    <Box flexDirection="column" paddingLeft={1}>
+      {out}
+    </Box>
+  );
 }

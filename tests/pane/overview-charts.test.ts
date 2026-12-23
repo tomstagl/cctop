@@ -7,7 +7,8 @@ import { fakeElements, fakeEngine, fakeOn, imageBytes, paneRender, textOf, type 
 import { RESIZE_SETTLE_MS, chartsRenderer, register } from '../../plugin/hooks/pane';
 import { initialModel, reduce } from '../../plugin/hooks/model';
 import { renderToText } from './render';
-import { fixture } from './fixture';
+import { fixture, older } from './fixture';
+import { pageJobs, pageOf } from '../../plugin/hooks/views/overview-page';
 import { IMAGE_MAX_CELLS, PROBE_KEY, PROBE_PNG, clipCells, drawPicture, fromBase64, imagePlan, toBase64, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture } from '../../plugin/hooks/charts';
 import {
   PAIRS,
@@ -82,8 +83,8 @@ async function draw(o: Overview, columns: number, opts: Opts = {}): Promise<{ tr
   return { tree, lines: renderToText(tree, columns) };
 }
 
-const B = (): Overview => overviewOf(fixture('overview-b'))!;
-const LONG = (): Overview => overviewOf(fixture('overview-long'))!;
+const B = (): Overview => overviewOf(older('overview-b'))!;
+const LONG = (): Overview => overviewOf(older('overview-long'))!;
 
 type Node = { type: string; props?: Record<string, unknown>; children?: RenderNode[] };
 
@@ -380,7 +381,7 @@ test('the whole Console with the overview stays under the engine\'s 2000 nodes a
 // PRD 1–7 contributions the overview carries (US-011): each is drawn when the
 // object has it and gone when it does not.
 function edit(id: string, f: (c: Record<string, unknown>) => void): Overview {
-  const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: Record<string, unknown>[] };
+  const raw = JSON.parse(JSON.stringify(older('overview-b'))) as { charts: Record<string, unknown>[] };
   f(raw.charts.find((c) => c.id === id)!);
   return overviewOf(raw)!;
 }
@@ -439,14 +440,14 @@ test('the key\'s glyphs come from the query: the shape of the mark, `■` withou
         { role: 'warn', text: 'an older binary' },
       ];
       return raw;
-    })(JSON.parse(JSON.stringify(fixture('overview-b')))),
+    })(JSON.parse(JSON.stringify(older('overview-b')))),
   )!;
   const { lines } = await draw(o, 105);
   assert.ok(lines.some((l) => l.includes('▚ rebuilt  ■ an older binary')), JSON.stringify(lines));
 });
 
 test('a marker\'s key names the shape on screen: cells draw a line or a dash, a picture a dot', async () => {
-  const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: { id: string; legend: unknown[] }[] };
+  const raw = JSON.parse(JSON.stringify(older('overview-b'))) as { charts: { id: string; legend: unknown[] }[] };
   const legend = (id: string) => raw.charts.find((c) => c.id === id)!.legend;
   legend('spend').push({ role: 'warn', text: 'budget $25.00', glyph: '━' });
   legend('cost_per_turn').push({ role: 'warn', text: 'past 200k', glyph: '━' });
@@ -461,7 +462,7 @@ test('a marker\'s key names the shape on screen: cells draw a line or a dash, a 
 });
 
 test('PRD 2, 4, 5, 7: the markers\' legend rows and readout sentences are drawn when the object has them, and gone when it does not', async () => {
-  const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: { id: string; legend: unknown[]; readouts: { x: number; text: string }[] }[] };
+  const raw = JSON.parse(JSON.stringify(older('overview-b'))) as { charts: { id: string; legend: unknown[]; readouts: { x: number; text: string }[] }[] };
   const chart = (id: string) => raw.charts.find((c) => c.id === id)!;
   const readout = (id: string, x: number, text: string) => (chart(id).readouts.find((r) => r.x === x)!.text = text);
   chart('cache').legend.push({ role: 'warn', text: 'thinking dropped' });
@@ -507,12 +508,12 @@ type RawOverview = { charts: { id: string; spec: { x: { from: number; to: number
 /** A body where fixture B with as many turns as it keeps has more charts than the budget holds: cost per turn is cells. */
 const CROWDED = 204;
 const crowded = (): RawOverview => {
-  const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as RawOverview;
+  const raw = JSON.parse(JSON.stringify(older('overview-b'))) as RawOverview;
   for (const c of raw.charts) if (['cost_per_turn', 'cache', 'tool_calls'].includes(c.id)) c.spec.x.to = c.spec.x.from + maxTurnsFor(CROWDED) - 1;
   return raw;
 };
 
-async function bootPane(env: Record<string, string>, columns = 122, view = 'overview', overview: unknown = fixture('overview-b'), help = HELP) {
+async function bootPane(env: Record<string, string>, columns = 122, view = 'overview', overview: unknown = older('overview-b'), help = HELP) {
   const script: Record<string, ProcessScript> = {
     'cctop --version': ok('cctop 0.12.0\n'),
     'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
@@ -572,7 +573,7 @@ test('the pane draws only the charts whose spec changed, off the render hook, an
   assert.equal(wasm.renders, jobs.length);
   assert.equal($.ui.blits.length, 0);
   // One spec moves: one wasm call, one blit of that Raster at its mounted size.
-  const moved = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: { id: string; spec: { series: { points: { y: number }[] }[] } }[] };
+  const moved = JSON.parse(JSON.stringify(older('overview-b'))) as { charts: { id: string; spec: { series: { points: { y: number }[] }[] } }[] };
   moved.charts.find((c) => c.id === 'cost_per_turn')!.spec.series[0]!.points[5]!.y = 3.5;
   $.process.script[OVERVIEW_ARGV(122)] = ok(JSON.stringify(moved));
   await advance(10_000);
@@ -667,7 +668,7 @@ test('a session that grows while the pane is open keeps updating, under the limi
   await advance(1);
   const small = await render();
   assert.ok(!renderToText(small, 80).some((l) => l.includes('142k of 1M')));
-  $.process.script[OVERVIEW_ARGV(80)] = ok(JSON.stringify(fixture('overview-b')));
+  $.process.script[OVERVIEW_ARGV(80)] = ok(JSON.stringify(older('overview-b')));
   await advance(10_000);
   await advance(1);
   const tree = await render();
@@ -723,7 +724,7 @@ test('a new width redraws the overview at the TUI\'s sizes for it and reads the 
   await advance(1);
   await advance(1);
   await render();
-  $.process.script[OVERVIEW_ARGV(99)] = ok(JSON.stringify(fixture('overview-b')));
+  $.process.script[OVERVIEW_ARGV(99)] = ok(JSON.stringify(older('overview-b')));
   surface.bodyColumns = 99;
   await render();
   await advance(RESIZE_SETTLE_MS);
@@ -818,10 +819,10 @@ test('a default threshold is drawn as the estimate cctop query marks it (#95)', 
 const HELP_ONLY_COLUMNS = `${HELP}      --columns <COLUMNS>  The asker's width\n`;
 const HELP_COLUMNS = `${HELP_ONLY_COLUMNS}      --palette <PALETTE>  The background\n`;
 const COLUMNS_ARGV = (columns: number) => `${OVERVIEW_ARGV(columns)} --columns ${columns} --palette dark`;
-const COLS105 = () => fixture<{ charts: { id: string; drawn?: { key: string; cells: string }; bar_drawn?: { key: string; cells: string } }[] }>('overview-cols105-b');
+const COLS105 = () => fixture<{ page: { charts: { id: string; drawn?: { key: string; cells: string } }[] } }>('overview-cols105-b');
 
 async function bootColumns(env: Record<string, string>, columns: number) {
-  const boot = await bootPane(env, columns, 'tools', fixture('overview-b'), HELP_COLUMNS);
+  const boot = await bootPane(env, columns, 'tools', older('overview-b'), HELP_COLUMNS);
   boot.$.process.script[COLUMNS_ARGV(columns)] = ok(JSON.stringify(COLS105()));
   return boot;
 }
@@ -839,12 +840,9 @@ test('a binary that lists --columns: the overview is asked at the pane width and
   assert.equal(wasm.renders, 0, 'no wasm call');
   const tree = await render();
   const drawn = new Map<string, string>();
-  for (const c of COLS105().charts) {
-    if (c.drawn) drawn.set(c.drawn.key, c.drawn.cells);
-    if (c.bar_drawn) drawn.set(c.bar_drawn.key, c.bar_drawn.cells);
-  }
-  const jobs = pictureJobs(overviewOf(COLS105())!, 105);
-  assert.ok(jobs.length >= 6);
+  for (const c of COLS105().page.charts) if (c.drawn) drawn.set(c.drawn.key, c.drawn.cells);
+  const jobs = pageJobs(pageOf(COLS105())!, 105);
+  assert.equal(jobs.length, 4);
   for (const j of jobs) {
     const node = pictureOf(tree, j.key);
     assert.equal(node?.type, 'Raster', j.key);
@@ -864,7 +862,7 @@ test('an older binary: no --columns, and the wasm draws as before', async () => 
 });
 
 test('a binary with --columns but no --palette is asked for neither, and the wasm draws', async () => {
-  const { $, advance } = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 105, 'tools', fixture('overview-b'), HELP_ONLY_COLUMNS);
+  const { $, advance } = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 105, 'tools', older('overview-b'), HELP_ONLY_COLUMNS);
   await advance(1);
   $.ui.press('overview');
   await advance(1);
@@ -893,7 +891,7 @@ test('with --columns a settled new width asks the overview again at that width',
 
 test('a pane that opens on the Overview with a binary that lists --columns: no wasm call, from the first frame', async () => {
   // The harness's case: the first answer comes before the width is known, without drawings.
-  const boot = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 105, 'overview', fixture('overview-b'), HELP_COLUMNS);
+  const boot = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 105, 'overview', older('overview-b'), HELP_COLUMNS);
   const { $, advance, render } = boot;
   $.process.script[COLUMNS_ARGV(105)] = ok(JSON.stringify(COLS105()));
   for (let i = 0; i < 3; i++) {
@@ -903,7 +901,7 @@ test('a pane that opens on the Overview with a binary that lists --columns: no w
   }
   assert.deepEqual(overviewQueries($).at(-1), COLUMNS_ARGV(105).split(' '));
   assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
-  assert.ok(all(await render(), 'Raster').length >= 6);
+  assert.equal(all(await render(), 'Raster').length, 4);
 });
 
 test('polling, a light theme reads the overview again in its palette and draws it with no wasm call', async () => {
@@ -922,16 +920,16 @@ test('polling, a light theme reads the overview again in its palette and draws i
   await advance(1);
   assert.deepEqual(overviewQueries($).slice(before).map((a) => a.join(' ')), [argv]);
   assert.equal(chartsRenderer()!.renders, 0, 'no wasm call');
-  assert.ok(all(await render(), 'Raster').length >= 6);
-  // The swatches and the title's figure follow.
+  assert.equal(all(await render(), 'Raster').length, 4);
+  // The key's swatches and the limit's label follow.
   const colours = new Set(all(await render(), 'Text').map((t) => t.props?.color));
-  assert.ok(colours.has('#004477') && !colours.has('#44CCCC'), [...colours].join(' '));
+  assert.ok(colours.has('#774400') && !colours.has('#DDAA44'), [...colours].join(' '));
 });
 
 test('image mode in poll mode: pictures still come from the wasm, the cells-only boxes from the answer', async () => {
   // 340 columns: the context chart and its bar are wider than an Image takes, so they are cells.
   const columns = 340;
-  const raw = JSON.parse(JSON.stringify(fixture('overview-b'))) as { charts: { id: string; spec: { kind: string }; bar?: { kind: string }; drawn?: unknown; bar_drawn?: unknown }[] };
+  const raw = JSON.parse(JSON.stringify(older('overview-b'))) as { charts: { id: string; spec: { kind: string }; bar?: { kind: string }; drawn?: unknown; bar_drawn?: unknown }[] };
   const local = await renderer();
   for (const job of pictureJobs(overviewOf(raw)!, columns)) {
     const bar = job.key.endsWith('-bar');
@@ -940,7 +938,7 @@ test('image mode in poll mode: pictures still come from the wasm, the cells-only
     if (bar) c.bar_drawn = drawn;
     else c.drawn = drawn;
   }
-  const { $, advance } = await bootPane({ TERM_PROGRAM: 'ghostty' }, columns, 'tools', fixture('overview-b'), HELP_COLUMNS);
+  const { $, advance } = await bootPane({ TERM_PROGRAM: 'ghostty' }, columns, 'tools', older('overview-b'), HELP_COLUMNS);
   $.process.script[COLUMNS_ARGV(columns)] = ok(JSON.stringify(raw));
   await advance(1);
   $.ui.press('overview');

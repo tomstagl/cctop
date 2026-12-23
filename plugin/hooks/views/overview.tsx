@@ -14,10 +14,12 @@
 // prompt) is the strip: the status line, the coach's L1 line, the act line.
 import type { ElementTable, RenderElement } from 'claude-code';
 import type { Palette } from '../charts';
-import { TESTED_WITH, failedBeforeAnswer, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
+import { DETAILS, TESTED_WITH, detailOf, failedBeforeAnswer, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
+import { coachOf, type CoachActions } from './coach';
 import { DASH, ageCountdown, ageLong, agesOf, at, isMissing, shownClock, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
 import { PALETTES, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
+import { bandOf, pageOf, renderPage, type Page } from './overview-page';
 
 /** The elements a view draws with, as `$.ui.resolve(e)` answers them. */
 export type ViewElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text'>;
@@ -260,8 +262,10 @@ export type OverviewActions = {
   keys(keys: boolean): void;
   /** A turn number pressed under one of the overview's per-turn charts: show that turn's readout. */
   readout(chart: string, turn: number): void;
-  /** The nudge's `open in Coach` pressed: the Coach view. */
+  /** The nudge's `open in Coach`, or the band's `Why?`, pressed: the Coach view. */
   coach?(): void;
+  /** The band's buttons (#79): the coach's own, so a fill never sends and never replaces a draft. */
+  nudge?: Pick<CoachActions, 'fill' | 'snooze'>;
 };
 
 /** What body 1 draws its charts with: the full element table (Raster, Image) and the pictures pane.tsx rendered. */
@@ -512,7 +516,7 @@ function renderInline(model: Model, el: ViewElements, columns: number, now: numb
  * nudge) pinned under them above the footer; a line until the binary has
  * answered.
  */
-function overviewBody(model: Model, el: ViewElements, columns: number, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined, pinned: RenderElement[]): RenderElement {
+function overviewBody(model: Model, el: ViewElements, columns: number, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined, pinned: RenderElement[], only?: readonly string[]): RenderElement {
   const { Box } = el;
   const o = overviewOf(model.query.overview);
   if (o === null) {
@@ -538,8 +542,66 @@ function overviewBody(model: Model, el: ViewElements, columns: number, buttons: 
     ...(buttons?.charts ? { pictures: buttons.charts.pictures } : {}),
     readouts: model.readouts,
     pinned,
+    ...(only === undefined ? {} : { only }),
     ...(actions ? { actions: { readout: (chart: string, turn: number) => actions.readout(chart, turn) } } : {}),
   });
+}
+
+/** The Overview page (#79), the coach's nudge as a band above it. */
+function pageBody(model: Model, d: Dashboard, page: Page, columns: number, el: ViewElements, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined): RenderElement {
+  // Without the terminal's table the pictures are blank boxes, as in `overviewBody`.
+  const bare = { ...el, Button: buttons?.el.Button ?? el.Box, Raster: el.Box, Image: el.Box } as unknown as ChartElements;
+  const actions = buttons?.actions;
+  const picked = model.readouts.page;
+  return renderPage(page, columns, {
+    el: buttons?.charts?.el ?? bare,
+    ...(buttons?.charts ? { pictures: buttons.charts.pictures } : {}),
+    palette: model.palette,
+    // The control arm of the coach's own measurement sees no nudge.
+    band: d.exposed ? bandOf(coachOf(model.query.coach)) : null,
+    strip: d.workflow,
+    ...(picked === undefined ? {} : { picked }),
+    ...(actions === undefined
+      ? {}
+      : {
+          actions: {
+            open: actions.open,
+            readout: (turn: number) => actions.readout('page', turn),
+            fill: (text: string) => actions.nudge?.fill(text),
+            snooze: (rule: string) => actions.nudge?.snooze(rule),
+            why: () => actions.coach?.(),
+          },
+        }),
+  });
+}
+
+/** What is behind one of the page's numbers: its charts as the overview drew them before #79, or the dashboard's rows; `0: overview` goes back. */
+function detailBody(model: Model, d: Dashboard, shown: Body, columns: number, el: ViewElements, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined): RenderElement[] {
+  const { Box } = el;
+  const actions = buttons?.actions;
+  const head: Line = [dim('─── '), seg(shown.title, { bold: true }), dim(' ')];
+  const back = '0: overview';
+  const rule = dim('─'.repeat(Math.max(0, columns - lineWidth(head) - 1 - width(back) - 4)));
+  const Button = buttons?.el.Button;
+  const out: RenderElement[] = [
+    actions === undefined || Button === undefined ? (
+      textRow([...head, rule, dim(' '), seg('0: ', { color: ACCENT, bold: true }), dim('overview'), dim(' ───')], el, `rule_${shown.id}`)
+    ) : (
+      <Box key={`rule_${shown.id}`} flexDirection="row">
+        {textRow([...head, rule, dim(' ')], el)}
+        <Button key="page-back" label="overview" hotkey="0" plain dimColor onPress={() => actions.open('overview')} />
+        {textRow([dim(' ───')], el)}
+      </Box>
+    ),
+  ];
+  if (d.workflow !== null) out.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));
+  const detail = detailOf(model);
+  if (detail === null) {
+    shown.rows.forEach((row, i) => out.push(textRow(row.length === 0 ? [seg('')] : fit(row, columns), el, i === 0 ? `body_${shown.id}` : undefined)));
+    return out;
+  }
+  out.push(overviewBody(model, el, columns, buttons, [], DETAILS[detail]));
+  return out;
 }
 
 /** The urgency word an act line's tag opens with (`NEXT · turn 8`), and its colour. */
@@ -577,12 +639,15 @@ function nudgeRow(d: Dashboard, palette: Palette, columns: number, el: OverviewE
   );
 }
 
+/** The bodies behind the page's numbers. */
+const PAGE_BODIES: readonly string[] = [...Object.keys(DETAILS), 'limits', 'work'];
+
 /**
- * Console: the header line, the six cells, the act line, the rule line and
- * the open body's rows. Over the charts (a binary with the overview verb)
- * the approved board's layout instead (POC 7): a blank row, the charts, the
- * coach's nudge, the footer — the view bar carries the session's facts.
- * Inline placement draws the strip (renderInline).
+ * The Overview: the page (#79), or the body behind one of its numbers. On a
+ * `cctop` that sends no page, the overview it drew before: a blank row, the
+ * charts, the coach's nudge, the footer. Without the overview verb, Console:
+ * the header line, the six cells, the act line, the rule line and the open
+ * body's rows. Inline placement draws the strip (renderInline).
  */
 export function renderOverview(
   model: Model,
@@ -616,7 +681,15 @@ export function renderOverview(
   }
   const bel: OverviewElements = buttons?.el ?? { ...el, Button: el.Box as OverviewElements['Button'] };
   const actions = buttons?.actions;
+  const page = isSupported(model, 'overview') ? pageOf(model.query.overview) : null;
+  if (page !== null) {
+    const shown = d.bodies.find((b) => b.id === model.body);
+    // Only the numbers on the page open a body: any other id is the page.
+    if (shown === undefined || !PAGE_BODIES.includes(shown.id)) return pageBody(model, d, page, columns, el, buttons);
+    return <Box flexDirection="column">{detailBody(model, d, shown, columns, el, buttons)}</Box>;
+  }
   if (isSupported(model, 'overview')) {
+    // Before its first answer, or a `cctop` without a page: the charts as they were.
     body.push(textRow([seg('')], el, 'session_status'));
     // The workflow strip, verbatim, while a run is live.
     if (d.workflow !== null) body.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));
@@ -624,7 +697,7 @@ export function renderOverview(
     body.push(overviewBody(model, el, columns, buttons, nudge === null ? [] : [nudge]));
     return <Box flexDirection="column">{body}</Box>;
   }
-  const open = model.body;
+  const open = model.body === 'overview' ? 'context' : model.body;
   body.push(textRow(headerLine(d, columns), el, 'session_status'));
   // The workflow strip, verbatim, above the cells while a run is live (the TUI's row 2).
   if (d.workflow !== null) body.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));

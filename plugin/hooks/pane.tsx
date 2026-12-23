@@ -13,6 +13,8 @@ import {
   initialModel,
   needsRender,
   outcomeText,
+  DETAILS,
+  detailOf,
   overviewShown,
   reduce,
   seatOf,
@@ -41,6 +43,7 @@ import { agentRows } from './views/agents';
 import { renderView } from './views/index';
 import { barFacts, type OverviewActions } from './views/overview';
 import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
+import { pageJobs, pageOf, pageTurns } from './views/overview-page';
 
 // Re-exported so the checked-in `$` contract's own version (US-009) has one
 // source (`model.ts`, already imported by both this file and the views) and
@@ -348,7 +351,7 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
     // (polled pictures are the wasm's: no process for them). An engine that draws is told the width
     // (the want carries it) and answers with the pictures.
     const draws = (model.feed.kind === 'engine' && model.engineDraws) || (model.isColumnsSupported && modeOf(model) === 'cells');
-    if (before.bodyColumns === null || draws || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns)) chartsQuery = true;
+    if (before.bodyColumns === null || draws || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns) || pageTurns(before.bodyColumns) !== pageTurns(e.props.bodyColumns)) chartsQuery = true;
     if (before.bodyColumns === null) scheduleCharts($);
     else settleResize($);
   }
@@ -491,6 +494,7 @@ function overviewActions($: EngineInterface): OverviewActions {
     keys: (keys) => apply($, { type: 'overview.keys', keys }),
     readout: (chart, turn) => apply($, { type: 'overview.readout', chart, turn }),
     coach: () => selectView($, 'coach'),
+    nudge: coachActions($),
   };
 }
 
@@ -508,9 +512,11 @@ function overviewChanged($: EngineInterface, before: Model): void {
   const opened = !overviewShown(before);
   const recoloured = model.palette !== before.palette;
   // Polled, the overview's cells come drawn in the palette: read again for another one.
-  if (opened || recoloured) chartsQuery = true;
+  // So do those of another body (#79), which an engine draws once the want names it.
+  const turned = model.body !== before.body;
+  if (opened || recoloured || turned) chartsQuery = true;
   // The engine's pictures (#77) are a change too, as is the engine starting or stopping to draw.
-  if (opened || recoloured || model.query.overview !== before.query.overview || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws) scheduleCharts($);
+  if (opened || recoloured || turned || model.query.overview !== before.query.overview || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws) scheduleCharts($);
 }
 
 // (Re)arms the resize settle: the refresh waits until the width has held
@@ -569,23 +575,29 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       poller?.reschedule();
     }
     const o = overviewOf(model.query.overview);
+    const page = pageOf(model.query.overview);
+    const detail = detailOf(model);
     const columns = model.bodyColumns;
     const palette = model.palette;
     if (!overviewShown(model) || o === null || columns === null) return;
+    // The dashboard's bodies have no charts; the page's stay for the way back.
+    if (page !== null && detail === null && (model.body === 'limits' || model.body === 'work')) return;
     // An engine that draws (#77) draws every chart: the pane waits for its
-    // pictures at this width, cell and palette rather than call the wasm, and keeps
+    // pictures at this width, cell, palette and body rather than call the wasm, and keeps
     // what is on screen meanwhile.
     const engineDrawing = model.feed.kind === 'engine' && model.engineDraws && columns >= 1 && columns <= 1024;
     if (engineDrawing) {
       const want = modeOf(model) === 'image' ? cell : null;
       const f = model.drawnFor;
-      if (f === null || f.columns !== columns || f.palette !== palette || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) {
+      if (f === null || f.columns !== columns || f.palette !== palette || f.body !== detail || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) {
         // The engine drew for another mode or palette (charts.info, a probe or the theme moved it): the want says so now, not at the engine's next line.
         poller?.reschedule();
         return;
       }
     }
-    const jobs = pictureJobs(o, columns, engineDrawing ? new Map(Object.entries(model.drawn)) : undefined);
+    const drawn = engineDrawing ? new Map(Object.entries(model.drawn)) : undefined;
+    // A `cctop` without a page (before 0.12.0) keeps the overview it has, whole.
+    const jobs = page === null ? pictureJobs(o, columns, drawn) : detail === null ? pageJobs(page, columns, drawn) : pictureJobs(o, columns, drawn, DETAILS[detail]);
     const plan = imagePlan(jobs, modeOf(model), cell);
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
@@ -1743,10 +1755,10 @@ async function closePane($: EngineInterface): Promise<void> {
 }
 
 // A view-bar press: the view changes, the choice is remembered, the pane
-// redraws.
+// redraws. The Overview opens on its page, also from one of its bodies.
 function selectView($: EngineInterface, view: View): void {
   const before = model;
-  model = { ...model, view };
+  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}) };
   overviewChanged($, before);
   if (view === 'agents') void readAgents($);
   persistPane($);

@@ -102,8 +102,8 @@ export type AgentLimits = { concurrent: number; depth: number; isBackgroundEnabl
  */
 export type Feed = { kind: 'engine' } | { kind: 'poll'; why: 'off' | 'no process.open' | 'no serve' | 'no hello' | 'exited' };
 
-/** What the engine's pictures were drawn for: the pane's body width, for pictures the cell's pixels (#77), and the palette. */
-export type DrawnFor = { columns: number; cell: CellPx | null; palette: Palette };
+/** What the engine's pictures were drawn for: the pane's body width, for pictures the cell's pixels (#77), the palette, and the page's detail (#79; null: the page). */
+export type DrawnFor = { columns: number; cell: CellPx | null; palette: Palette; body: string | null };
 
 export type Model = {
   /** Where the figures come from: the engine, or polling and why. */
@@ -204,7 +204,11 @@ export type Model = {
   actSel: string | null;
   /** What the last action in the dialog did, drawn in it (toasts are held while it is open). */
   actNote: string | null;
-  /** Console's open body (its id): the overview's charts (`context`, key 1) by default, as spec §5.2 opens the Overview; `0` is events, the way home. */
+  /**
+   * What the Overview shows: `overview`, the page (#79), or the body behind
+   * one of its numbers. On a binary without the overview verb it is
+   * Console's open body: `overview` is `context`, `0` events, the way home.
+   */
   body: string;
   /** Console's rule line expanded into the key map (`? keys` pressed). */
   keys: boolean;
@@ -370,7 +374,7 @@ export function initialModel(): Model {
     actOpen: false,
     actSel: null,
     actNote: null,
-    body: 'context',
+    body: 'overview',
     keys: false,
     readouts: {},
     openRun: null,
@@ -712,6 +716,11 @@ export function outcomeText(model: Model, viewLabel?: string): string {
 export function overviewShown(model: Model): boolean {
   // The Overview view is the charts (POC 7): whatever body Console last had open.
   return model.open && model.view === 'overview' && model.placement === 'dock';
+}
+
+/** The detail the Overview has open, or null: the page, or a body without charts. */
+export function detailOf(model: Model): Detail | null {
+  return Object.prototype.hasOwnProperty.call(DETAILS, model.body) ? (model.body as Detail) : null;
 }
 
 /** Whether `verb` may be polled: unknown until `--help` is read, then as listed. */

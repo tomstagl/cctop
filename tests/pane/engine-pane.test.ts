@@ -11,7 +11,8 @@ import { renderToText } from './render';
 import { QUERY_FIXTURES, fixture } from './fixture';
 import { chartsRenderer, probeCharts, register } from '../../plugin/hooks/pane';
 import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
-import { maxTurnsFor, overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
+import { maxTurnsFor } from '../../plugin/hooks/views/overview-charts';
+import { pageJobs, pageOf } from '../../plugin/hooks/views/overview-page';
 import { LEASE_TEXT, pollText, serveArgv } from '../../plugin/hooks/engine';
 
 const SURFACE = { columns: 160, bodyColumns: 72 };
@@ -237,14 +238,14 @@ const CHART_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'file
 const CHART_HELP = `Commands:\n${CHART_VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n      --columns <COLUMNS>  The asker's width\n      --palette <PALETTE>  The background\n`;
 const BODY = 105;
 type RawChart = { id: string; spec: { kind: string; series: { points: { y: number }[] }[] }; bar?: { kind: string }; drawn?: Drawn; bar_drawn?: Drawn };
-type RawOverview = { charts: RawChart[] };
+type RawOverview = { charts: RawChart[]; page: { charts: RawChart[] } };
 
 /** Fixture B's overview as a binary with `--columns 105` answers it, and the same without its drawings (what the engine's answer carries). */
 function cols105(): { full: RawOverview; bare: RawOverview; drawn: Map<string, Drawn> } {
   const full = fixture<RawOverview>('overview-cols105-b');
   const drawn = new Map<string, Drawn>();
   const bare = JSON.parse(JSON.stringify(full)) as RawOverview;
-  for (const c of bare.charts) {
+  for (const c of [...bare.charts, ...bare.page.charts]) {
     if (c.drawn) drawn.set(c.drawn.key, c.drawn);
     if (c.bar_drawn) drawn.set(c.bar_drawn.key, c.bar_drawn);
     delete c.drawn;
@@ -322,7 +323,7 @@ const chartNodes = (tree: unknown, type: string): { props?: Record<string, unkno
     if (n === null || typeof n !== 'object') return;
     if (Array.isArray(n)) return n.forEach(walk);
     const node = n as { type?: unknown; props?: Record<string, unknown>; children?: unknown };
-    if (node.type === type && typeof node.props?.key === 'string' && (node.props.key as string).startsWith('chart-')) out.push(node);
+    if (node.type === type && typeof node.props?.key === 'string' && /^(page|chart)-(context|cost|cache|tools|spend|cost_per_turn|tool_calls)(-bar)?$/.test(node.props.key as string)) out.push(node);
     walk(node.children);
     walk(node.props?.children);
   };
@@ -397,7 +398,7 @@ test('engine cells: the pane mounts the engine\'s cells and calls no wasm', asyn
   await b.advance(1);
   assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
   const rasters = chartNodes(await b.render(), 'Raster');
-  assert.ok(rasters.length >= 6, String(rasters.length));
+  assert.equal(rasters.length, 4);
   for (const r of rasters) assert.equal(r.props?.cells, drawn.get(r.props?.key as string)?.cells, String(r.props?.key));
   assert.deepEqual(b.$.process.calls.filter((a) => a[2] === 'overview'), [], 'no query process for the overview');
 });
@@ -405,7 +406,7 @@ test('engine cells: the pane mounts the engine\'s cells and calls no wasm', asyn
 /** The engine's pictures at 16 × 32 px a cell: PNGs for the planned boxes, cells for the rest, drawn by the test's own renderer. */
 async function enginePictures(bare: RawOverview, columns: number): Promise<Record<string, Drawn>> {
   const r = await local();
-  const jobs = pictureJobs(overviewOf(bare)!, columns);
+  const jobs = pageJobs(pageOf(bare)!, columns);
   const plan = imagePlan(jobs, 'image', { w: 16, h: 32 });
   const out: Record<string, Drawn> = {};
   for (const j of jobs) {
@@ -451,17 +452,16 @@ test('a round that changes one picture blits that one alone, and its frames are 
   await b.advance(1);
   await b.advance(1);
   await b.render();
-  const spend = drawn.get('chart-spend')!;
-  const other = drawn.get('chart-cost_per_turn')!;
-  // Another drawing of the same size stands for a changed spend chart.
-  const moved = { ...spend, cells: (await local()).cells({ ...bare.charts.find((c) => c.id === 'spend')!.spec, kind: 'bars' }, spend.cols, spend.rows) ?? other.cells };
+  const cost = drawn.get('page-cost')!;
+  // Another drawing of the same size stands for a changed cost chart.
+  const moved = { ...cost, cells: (await local()).cells({ ...bare.page.charts.find((c) => c.id === 'cost')!.spec, kind: 'pills' }, cost.cols, cost.rows)! };
   // #80's in-between frames ride along: the pane does not draw them yet.
-  b.round({}, { pictures: { 'chart-spend': { ...moved, frames: [spend.cells, moved.cells] } }, drawnFor: { columns: BODY, cell: null } });
+  b.round({}, { pictures: { 'page-cost': { ...moved, frames: [cost.cells, moved.cells] } }, drawnFor: { columns: BODY, cell: null } });
   await b.advance(1);
   await b.advance(1);
   assert.equal(b.$.ui.blits.length, 1, 'one blit: the final cells, no frame');
   const blit = b.$.ui.blits[0] as { key: string; cells?: string };
-  assert.deepEqual([blit.key, blit.cells], ['chart-spend', moved.cells]);
+  assert.deepEqual([blit.key, blit.cells], ['page-cost', moved.cells]);
   assert.equal(chartsRenderer()?.renders, 0);
 });
 
@@ -479,7 +479,7 @@ test('until the engine drew for this width and cell, the wasm is not called', as
   b.round({}, { pictures: Object.fromEntries(drawn), drawnFor: { columns: BODY, cell: null } });
   await b.advance(1);
   await b.advance(1);
-  assert.ok(chartNodes(await b.render(), 'Raster').length >= 6, 'mounted once drawn for this width');
+  assert.equal(chartNodes(await b.render(), 'Raster').length, 4, 'mounted once drawn for this width');
   assert.equal(chartsRenderer()?.renders, 0);
 });
 
@@ -492,7 +492,7 @@ test('an engine without draws: the wasm draws as before', async () => {
   b.round(b.answers(bare));
   await b.advance(1);
   await b.advance(1);
-  assert.equal(chartsRenderer()?.renders, pictureJobs(overviewOf(bare)!, BODY).length);
+  assert.equal(chartsRenderer()?.renders, pageJobs(pageOf(bare)!, BODY).length);
 });
 
 // A binary between #77 and #78 draws, in dark only, and refuses `--palette`.
@@ -509,8 +509,8 @@ for (const theme of ['dark', 'light']) {
     await b.advance(1);
     assert.equal(b.wants().at(-1)?.columns, null, 'asked for no drawing');
     assert.equal(b.wants().at(-1)?.palette, theme);
-    assert.equal(chartsRenderer()?.renders, pictureJobs(overviewOf(bare)!, BODY).length);
-    assert.ok(chartNodes(await b.render(), 'Raster').length >= 6);
+    assert.equal(chartsRenderer()?.renders, pageJobs(pageOf(bare)!, BODY).length);
+    assert.equal(chartNodes(await b.render(), 'Raster').length, 4);
     assert.deepEqual(b.$.process.calls.filter((a) => a.includes('--palette')), []);
   });
 }
@@ -546,7 +546,7 @@ test('the engine exits: the poll fallback asks --columns and still calls no wasm
   const asked = b.$.process.calls.filter((a) => a[2] === 'overview').map((a) => a.join(' '));
   assert.ok(asked.includes(`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY} --palette dark`), asked.join('\n'));
   assert.equal(chartsRenderer()?.renders, 0);
-  assert.ok(chartNodes(await b.render(), 'Raster').length >= 6);
+  assert.equal(chartNodes(await b.render(), 'Raster').length, 4);
 });
 
 // -- #78: the charts follow Claude Code's dark or light theme --------------
@@ -603,16 +603,16 @@ test('/theme: the answer of the change counts, not the list, which still has the
   assert.equal(b.wants().at(-1)?.palette, 'light', 'the engine is told at once');
   assert.equal(paletteNow(b), 'light');
   // What the engine drew for a dark pane stays on screen, and nothing more of it is drawn.
-  const other = { ...dark, 'chart-spend': { ...dark['chart-spend']!, cells: 'DARKAGAIN' } };
+  const other = { ...dark, 'page-cost': { ...dark['page-cost']!, cells: 'DARKAGAIN' } };
   b.round({}, { pictures: other, drawnFor: { columns: BODY, cell: null, palette: 'dark' } });
   await b.advance(1);
   await b.advance(1);
   const cellsOf = async () => new Map(chartNodes(await b.render(), 'Raster').map((r) => [r.props?.key as string, r.props?.cells]));
-  assert.equal((await cellsOf()).get('chart-spend'), dark['chart-spend']!.cells);
+  assert.equal((await cellsOf()).get('page-cost'), dark['page-cost']!.cells);
   // The light round is.
   const r = await local();
   const light: Record<string, Drawn> = {};
-  for (const j of pictureJobs(overviewOf(bare)!, BODY)) light[j.key] = { key: j.key, cols: j.cols, rows: j.rows, palette: 'light', cells: r.cells(j.spec, j.cols, j.rows, 'light')! };
+  for (const j of pageJobs(pageOf(bare)!, BODY)) light[j.key] = { key: j.key, cols: j.cols, rows: j.rows, palette: 'light', cells: r.cells(j.spec, j.cols, j.rows, 'light')! };
   b.round({}, { pictures: light, drawnFor: { columns: BODY, cell: null, palette: 'light' } });
   await b.advance(1);
   await b.advance(1);

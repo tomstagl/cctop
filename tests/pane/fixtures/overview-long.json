@@ -3701,5 +3701,556 @@
     }
   ],
   "footer": "spent so far ≈$16.18 at API prices",
+  "page": {
+    "charts": [
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "0",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_context",
+          "side": "Plenty of room.",
+          "text": "Plenty of room.",
+          "todo": null
+        },
+        "figure": "170k of 1M",
+        "figure_side": "170k of 1M",
+        "id": "context",
+        "key": "1",
+        "spec": {
+          "fold": 285.0,
+          "forecast": null,
+          "kind": "turn_area",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "context",
+              "points": [
+                {
+                  "x": 285.0,
+                  "y": 92005.0
+                },
+                {
+                  "x": 286.0,
+                  "y": 163505.0
+                },
+                {
+                  "x": 287.0,
+                  "y": 164005.0
+                },
+                {
+                  "x": 288.0,
+                  "y": 164505.0
+                },
+                {
+                  "x": 289.0,
+                  "y": 165005.0
+                },
+                {
+                  "x": 290.0,
+                  "y": 165505.0
+                },
+                {
+                  "x": 291.0,
+                  "y": 166005.0
+                },
+                {
+                  "x": 292.0,
+                  "y": 166505.0
+                },
+                {
+                  "x": 293.0,
+                  "y": 167005.0
+                },
+                {
+                  "x": 294.0,
+                  "y": 167505.0
+                },
+                {
+                  "x": 295.0,
+                  "y": 168005.0
+                },
+                {
+                  "x": 296.0,
+                  "y": 168505.0
+                },
+                {
+                  "x": 297.0,
+                  "y": 169005.0
+                },
+                {
+                  "x": 298.0,
+                  "y": 169505.0
+                },
+                {
+                  "x": 299.0,
+                  "y": 170005.0
+                },
+                {
+                  "x": 300.0,
+                  "y": 170505.0
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 285.0,
+            "to": 300.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 200000.0,
+            "unit": "tokens"
+          }
+        },
+        "title": "Context",
+        "top": "200k"
+      },
+      {
+        "aside": "last turn $0.09",
+        "aside_side": "",
+        "bottom": "$0",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_cost_per_turn",
+          "side": "About $0.05 a turn.",
+          "text": "About $0.05 a turn.",
+          "todo": null
+        },
+        "figure": "≈$16.18 so far, at API prices",
+        "figure_side": "≈$16.18, at API prices",
+        "id": "cost",
+        "key": "4",
+        "spec": {
+          "fold": 285.0,
+          "forecast": null,
+          "kind": "bars",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 285.0,
+                  "y": 0.052050000000000006
+                },
+                {
+                  "x": 286.0,
+                  "y": 0.0878
+                },
+                {
+                  "x": 287.0,
+                  "y": 0.08805
+                },
+                {
+                  "x": 288.0,
+                  "y": 0.0883
+                },
+                {
+                  "x": 289.0,
+                  "y": 0.08855
+                },
+                {
+                  "x": 290.0,
+                  "y": 0.0888
+                },
+                {
+                  "x": 291.0,
+                  "y": 0.08905
+                },
+                {
+                  "x": 292.0,
+                  "y": 0.0893
+                },
+                {
+                  "x": 293.0,
+                  "y": 0.08955
+                },
+                {
+                  "x": 294.0,
+                  "y": 0.0898
+                },
+                {
+                  "x": 295.0,
+                  "y": 0.09005
+                },
+                {
+                  "x": 296.0,
+                  "y": 0.0903
+                },
+                {
+                  "x": 297.0,
+                  "y": 0.09055
+                },
+                {
+                  "x": 298.0,
+                  "y": 0.0908
+                },
+                {
+                  "x": 299.0,
+                  "y": 0.09105
+                },
+                {
+                  "x": 300.0,
+                  "y": 0.0913
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 285.0,
+            "to": 300.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 0.0913,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost",
+        "top": "$0.09"
+      },
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_cache",
+          "side": "99% reused.",
+          "text": "99% reused.",
+          "todo": null
+        },
+        "figure": "99%",
+        "figure_side": "99%",
+        "id": "cache",
+        "key": "3",
+        "spec": {
+          "fold": 285.0,
+          "forecast": null,
+          "kind": "pills",
+          "markers": [],
+          "roles": [
+            "ok"
+          ],
+          "series": [
+            {
+              "name": "turns",
+              "points": [
+                {
+                  "x": 285.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 286.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 287.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 288.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 289.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 290.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 291.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 292.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 293.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 294.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 295.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 296.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 297.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 298.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 299.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 300.0,
+                  "y": 1.0
+                }
+              ],
+              "role": "ok"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 285.0,
+            "to": 300.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.0,
+            "unit": "turn"
+          }
+        },
+        "title": "Cache",
+        "top": ""
+      },
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_tool_calls",
+          "side": "300 calls, 0 failed.",
+          "text": "300 calls, 0 failed.",
+          "todo": null
+        },
+        "figure": "300 calls",
+        "figure_side": "300 calls",
+        "id": "tools",
+        "key": "6",
+        "rows": [
+          {
+            "name": "Bash",
+            "total": 300
+          }
+        ],
+        "spec": {
+          "fold": 285.0,
+          "forecast": null,
+          "kind": "heat",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "Bash",
+              "points": [
+                {
+                  "x": 285.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 286.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 287.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 288.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 289.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 290.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 291.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 292.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 293.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 294.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 295.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 296.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 297.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 298.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 299.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 300.0,
+                  "y": 1.0
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 285.0,
+            "to": 300.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.0,
+            "unit": "calls"
+          }
+        },
+        "title": "Tools",
+        "top": ""
+      }
+    ],
+    "key": [],
+    "limits": "unknown, run cctop install",
+    "limits_short": "unknown, run cctop install",
+    "slots": [
+      {
+        "fold": 285,
+        "label": "‹285",
+        "readout": "Turns 1 to 285, on average: $0.05, 1 call, 92k context",
+        "x": 285.0
+      },
+      {
+        "fold": 0,
+        "label": "286",
+        "readout": "Turn 286: $0.09, 1 call, 163k context",
+        "x": 286.0
+      },
+      {
+        "fold": 0,
+        "label": "287",
+        "readout": "Turn 287: $0.09, 1 call, 164k context",
+        "x": 287.0
+      },
+      {
+        "fold": 0,
+        "label": "288",
+        "readout": "Turn 288: $0.09, 1 call, 164k context",
+        "x": 288.0
+      },
+      {
+        "fold": 0,
+        "label": "289",
+        "readout": "Turn 289: $0.09, 1 call, 165k context",
+        "x": 289.0
+      },
+      {
+        "fold": 0,
+        "label": "290",
+        "readout": "Turn 290: $0.09, 1 call, 165k context",
+        "x": 290.0
+      },
+      {
+        "fold": 0,
+        "label": "291",
+        "readout": "Turn 291: $0.09, 1 call, 166k context",
+        "x": 291.0
+      },
+      {
+        "fold": 0,
+        "label": "292",
+        "readout": "Turn 292: $0.09, 1 call, 166k context",
+        "x": 292.0
+      },
+      {
+        "fold": 0,
+        "label": "293",
+        "readout": "Turn 293: $0.09, 1 call, 167k context",
+        "x": 293.0
+      },
+      {
+        "fold": 0,
+        "label": "294",
+        "readout": "Turn 294: $0.09, 1 call, 167k context",
+        "x": 294.0
+      },
+      {
+        "fold": 0,
+        "label": "295",
+        "readout": "Turn 295: $0.09, 1 call, 168k context",
+        "x": 295.0
+      },
+      {
+        "fold": 0,
+        "label": "296",
+        "readout": "Turn 296: $0.09, 1 call, 168k context",
+        "x": 296.0
+      },
+      {
+        "fold": 0,
+        "label": "297",
+        "readout": "Turn 297: $0.09, 1 call, 169k context",
+        "x": 297.0
+      },
+      {
+        "fold": 0,
+        "label": "298",
+        "readout": "Turn 298: $0.09, 1 call, 169k context",
+        "x": 298.0
+      },
+      {
+        "fold": 0,
+        "label": "299",
+        "readout": "Turn 299: $0.09, 1 call, 170k context",
+        "x": 299.0
+      },
+      {
+        "fold": 0,
+        "label": "300",
+        "readout": "Turn 300: $0.09, 1 call, 170k context",
+        "x": 300.0
+      }
+    ]
+  },
   "schema": 1
 }

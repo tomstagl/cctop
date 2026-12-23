@@ -72,14 +72,14 @@ test('what the pane sends is verbs, numbers and booleans only', () => {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   };
-  const want = /^\{"want":\{"verbs":\[("[a-z]+"(,"[a-z]+")*)?\],"maxTurns":(null|\d+),"busy":(true|false),"shown":(true|false),"columns":(null|\d+),"cell":(null|\{"w":\d+,"h":\d+\}),"frames":\d,"palette":"(dark|light)"\}\}\n$/;
+  const want = /^\{"want":\{"verbs":\[("[a-z]+"(,"[a-z]+")*)?\],"maxTurns":(null|\d+),"busy":(true|false),"shown":(true|false),"columns":(null|\d+),"cell":(null|\{"w":\d+,"h":\d+\}),"frames":\d,"palette":"(dark|light)","body":(null|"(context|cache|cost|tools)")\}\}\n$/;
   const poll = /^\{"poll":\{"verbs":(null|\[("[a-z]+"(,"[a-z]+")*)?\]),"fresh":(true|false)\}\}\n$/;
   for (let i = 0; i < 200; i++) {
     const verbs: QueryVerb[] = QUERY_VERBS.filter(() => random() < 0.5);
     const maxTurns = random() < 0.2 ? null : 1 + Math.floor(random() * 200);
     const columns = random() < 0.5 ? null : 1 + Math.floor(random() * 300);
     const cell = random() < 0.5 ? null : { w: 12 + Math.floor(random() * 5), h: 32 };
-    const text = wantText({ verbs, maxTurns, busy: random() < 0.5, shown: random() < 0.5, columns, cell, frames: 0, palette: random() < 0.5 ? 'dark' : 'light' });
+    const text = wantText({ verbs, maxTurns, busy: random() < 0.5, shown: random() < 0.5, columns, cell, frames: 0, palette: random() < 0.5 ? 'dark' : 'light', body: random() < 0.5 ? null : 'cache' });
     assert.match(text, want);
     assert.match(pollText(random() < 0.3 ? null : verbs, random() < 0.5), poll);
   }
@@ -215,12 +215,12 @@ test('sends go out in order and one failure is logged once', async () => {
 
 // -- #77: the engine draws the charts --------------------------------------
 
-test('wantText puts columns, cell, frames and the palette after shown', () => {
-  const text = wantText({ verbs: ['overview'], maxTurns: 16, busy: false, shown: true, columns: 105, cell: { w: 16, h: 32 }, frames: 0, palette: 'light' });
-  assert.equal(text, '{"want":{"verbs":["overview"],"maxTurns":16,"busy":false,"shown":true,"columns":105,"cell":{"w":16,"h":32},"frames":0,"palette":"light"}}\n');
+test('wantText puts columns, cell, frames, the palette and the body after shown', () => {
+  const text = wantText({ verbs: ['overview'], maxTurns: 16, busy: false, shown: true, columns: 105, cell: { w: 16, h: 32 }, frames: 0, palette: 'light', body: null });
+  assert.equal(text, '{"want":{"verbs":["overview"],"maxTurns":16,"busy":false,"shown":true,"columns":105,"cell":{"w":16,"h":32},"frames":0,"palette":"light","body":null}}\n');
   assert.equal(
-    wantText({ verbs: [], maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0, palette: 'dark' }),
-    '{"want":{"verbs":[],"maxTurns":null,"busy":false,"shown":true,"columns":null,"cell":null,"frames":0,"palette":"dark"}}\n',
+    wantText({ verbs: [], maxTurns: null, busy: false, shown: true, columns: null, cell: null, frames: 0, palette: 'dark', body: null }),
+    '{"want":{"verbs":[],"maxTurns":null,"busy":false,"shown":true,"columns":null,"cell":null,"frames":0,"palette":"dark","body":null}}\n',
   );
 });
 
@@ -242,11 +242,11 @@ test('parseEngineLine reads draws, pictures and drawnFor, and drops a malformed 
         'chart-bad': { key: 'chart-bad', cols: 'wide', rows: 1, cells: 'AAAA' },
         'chart-nothing': { key: 'chart-nothing', cols: 4, rows: 1 },
       },
-      drawnFor: { columns: 105, cell: { w: 16, h: 32 }, palette: 'light' },
+      drawnFor: { columns: 105, cell: { w: 16, h: 32 }, palette: 'light', body: 'cost' },
     }),
   );
   assert.ok(round !== null && round.kind === 'round');
-  assert.deepEqual(round.drawnFor, { columns: 105, cell: { w: 16, h: 32 }, palette: 'light' });
+  assert.deepEqual(round.drawnFor, { columns: 105, cell: { w: 16, h: 32 }, palette: 'light', body: 'cost' });
   assert.deepEqual(Object.keys(round.pictures ?? {}).sort(), ['chart-cache-bar', 'chart-context', 'chart-spend']);
   assert.equal(round.pictures?.['chart-cache-bar'], null);
   assert.deepEqual(round.pictures?.['chart-context'], { key: 'chart-context', cols: 98, rows: 8, palette: 'light', png: 'iVBOR', cell: { w: 16, h: 32 }, frames: ['A', 'B'] });

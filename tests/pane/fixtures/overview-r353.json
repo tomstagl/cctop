@@ -737,5 +737,489 @@
     }
   ],
   "footer": "spent so far ≈$2.20 at API prices",
+  "page": {
+    "charts": [
+      {
+        "aside": "about 83 turns left",
+        "aside_side": "About 83 turns until Claude shortens the chat",
+        "bottom": "0",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_context",
+          "side": "Plenty of room.",
+          "text": "Plenty of room.",
+          "todo": null
+        },
+        "figure": "147k of 1M",
+        "figure_side": "147k of 1M",
+        "id": "context",
+        "key": "1",
+        "spec": {
+          "forecast": null,
+          "kind": "turn_area",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "context",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 135978.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 139407.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 140846.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 143122.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 146408.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 147889.0
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 7.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 150000.0,
+            "unit": "tokens"
+          }
+        },
+        "title": "Context",
+        "top": "150k"
+      },
+      {
+        "aside": "last turn $0.40",
+        "aside_side": "",
+        "bottom": "$0",
+        "brief": {
+          "level": "watch",
+          "metric_id": "verdict_spend",
+          "side": "$0.40 a minute.",
+          "text": "$0.40 a minute.",
+          "todo": "Do: /clear between tasks."
+        },
+        "figure": "≈$2.20 so far, at API prices",
+        "figure_side": "≈$2.20, at API prices",
+        "id": "cost",
+        "key": "4",
+        "spec": {
+          "forecast": null,
+          "kind": "bars",
+          "markers": [],
+          "roles": [
+            "warm",
+            "crit"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "role": "crit",
+                  "x": 1.0,
+                  "y": 1.1988305
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0773179
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.04194060000000001
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.08113370000000002
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "role": "crit",
+                  "x": 6.0,
+                  "y": 0.4048651
+                },
+                {
+                  "role": "crit",
+                  "x": 7.0,
+                  "y": 0.39602659999999995
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 7.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.1988305,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost",
+        "top": "$1.20"
+      },
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_cache",
+          "side": "Rebuilt 3 times, last in turn 7.",
+          "text": "91% reused. Rebuilt 3 times, last in turn 7.",
+          "todo": null
+        },
+        "figure": "91%",
+        "figure_side": "91%",
+        "id": "cache",
+        "key": "3",
+        "spec": {
+          "forecast": null,
+          "kind": "pills",
+          "markers": [],
+          "roles": [
+            "ok",
+            "crit",
+            "dim"
+          ],
+          "series": [
+            {
+              "name": "turns",
+              "points": [
+                {
+                  "role": "crit",
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "dim",
+                  "x": 5.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "crit",
+                  "x": 6.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "crit",
+                  "x": 7.0,
+                  "y": 1.0
+                }
+              ],
+              "role": "ok"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 7.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.0,
+            "unit": "turn"
+          }
+        },
+        "title": "Cache",
+        "top": ""
+      },
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_tool_calls",
+          "side": "34 calls, 1 failed.",
+          "text": "34 calls, 1 failed.",
+          "todo": null
+        },
+        "figure": "34 calls",
+        "figure_side": "34 calls",
+        "id": "tools",
+        "key": "6",
+        "rows": [
+          {
+            "name": "Bash",
+            "total": 26
+          },
+          {
+            "name": "Agent",
+            "total": 6
+          },
+          {
+            "name": "Skill",
+            "total": 1
+          },
+          {
+            "name": "ToolSearch",
+            "total": 1
+          }
+        ],
+        "spec": {
+          "forecast": null,
+          "kind": "heat",
+          "markers": [
+            {
+              "kind": "failed",
+              "role": "crit",
+              "row": 0,
+              "x": 1.0
+            }
+          ],
+          "roles": [
+            "warm",
+            "crit"
+          ],
+          "series": [
+            {
+              "name": "Bash",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 17.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 2.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 3.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 2.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 1.0
+                }
+              ],
+              "role": "warm"
+            },
+            {
+              "name": "Agent",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 6.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                }
+              ],
+              "role": "warm"
+            },
+            {
+              "name": "Skill",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                }
+              ],
+              "role": "warm"
+            },
+            {
+              "name": "ToolSearch",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 7.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 17.0,
+            "unit": "calls"
+          }
+        },
+        "title": "Tools",
+        "top": ""
+      }
+    ],
+    "key": [
+      {
+        "glyph": "▚",
+        "role": "crit",
+        "short": "rebuilt, failed",
+        "text": "rebuilt or failed"
+      }
+    ],
+    "limits": "unknown, run cctop install",
+    "limits_short": "unknown, run cctop install",
+    "slots": [
+      {
+        "fold": 0,
+        "label": "1",
+        "readout": "Turn 1: $1.20, 25 calls, 135k context, 6 helpers",
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "label": "2",
+        "readout": "Turn 2: $0.08, 2 calls, 139k context",
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "label": "3",
+        "readout": "Turn 3: $0.04, 1 call, 140k context",
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "label": "4",
+        "readout": "Turn 4: $0.08, 3 calls, 143k context",
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "label": "5",
+        "readout": "Turn 5: no API call",
+        "x": 5.0
+      },
+      {
+        "fold": 0,
+        "label": "6",
+        "readout": "Turn 6: $0.40, 2 calls, 146k context",
+        "x": 6.0
+      },
+      {
+        "fold": 0,
+        "label": "7",
+        "readout": "Turn 7: $0.40, 1 call, 147k context",
+        "x": 7.0
+      }
+    ]
+  },
   "schema": 1
 }

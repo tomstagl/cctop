@@ -1185,5 +1185,759 @@
     }
   ],
   "footer": "spent so far ≈$10.03 at API prices",
+  "page": {
+    "charts": [
+      {
+        "aside": "about 12 turns left",
+        "aside_side": "About 12 turns until Claude shortens the chat",
+        "bottom": "0",
+        "brief": {
+          "level": "watch",
+          "metric_id": "verdict_context",
+          "side": "Auto-compact in about 12 turns.",
+          "text": "Auto-compact in about 12 turns.",
+          "todo": "Do: /compact soon."
+        },
+        "figure": "396k of 1M",
+        "figure_side": "396k of 1M",
+        "id": "context",
+        "key": "1",
+        "limit": {
+          "label": "300k",
+          "y": 300000.0
+        },
+        "spec": {
+          "forecast": null,
+          "kind": "turn_area",
+          "markers": [
+            {
+              "kind": "past_watch",
+              "role": "warn",
+              "x": 14.0
+            }
+          ],
+          "roles": [
+            "warm",
+            "warn"
+          ],
+          "series": [
+            {
+              "name": "context",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 78509.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 128665.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 139992.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 153306.0
+                },
+                {
+                  "x": 9.0,
+                  "y": 154299.0
+                },
+                {
+                  "x": 10.0,
+                  "y": 155546.0
+                },
+                {
+                  "x": 11.0,
+                  "y": 162460.0
+                },
+                {
+                  "x": 12.0,
+                  "y": 242009.0
+                },
+                {
+                  "x": 13.0,
+                  "y": 274370.0
+                },
+                {
+                  "role": "warn",
+                  "x": 14.0,
+                  "y": 396365.0
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [
+            {
+              "name": "watch",
+              "role": "warn",
+              "y": 300000.0
+            }
+          ],
+          "x": {
+            "from": 1.0,
+            "to": 14.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 400000.0,
+            "unit": "tokens"
+          }
+        },
+        "title": "Context",
+        "top": "400k"
+      },
+      {
+        "aside": "last turn $4.07",
+        "aside_side": "",
+        "bottom": "$0",
+        "brief": {
+          "level": "act",
+          "metric_id": "verdict_cost_per_turn",
+          "side": "6 times a typical turn.",
+          "text": "6 times a typical turn.",
+          "todo": "Do: /compact now."
+        },
+        "figure": "≈$10.03 so far, at API prices",
+        "figure_side": "≈$10.03, at API prices",
+        "id": "cost",
+        "key": "4",
+        "spec": {
+          "forecast": null,
+          "kind": "bars",
+          "markers": [],
+          "roles": [
+            "warm",
+            "crit"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.3539906
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.5191734
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.32993340000000004
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "role": "crit",
+                  "x": 6.0,
+                  "y": 0.6063816
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 8.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 9.0,
+                  "y": 0.042590199999999995
+                },
+                {
+                  "x": 10.0,
+                  "y": 0.0354538
+                },
+                {
+                  "role": "crit",
+                  "x": 11.0,
+                  "y": 0.5946186
+                },
+                {
+                  "x": 12.0,
+                  "y": 2.0875686
+                },
+                {
+                  "x": 13.0,
+                  "y": 1.0167792
+                },
+                {
+                  "x": 14.0,
+                  "y": 4.0666826
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 14.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 4.0666826,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost",
+        "top": "$4.07"
+      },
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_cache",
+          "side": "Rebuilt 2 times, last in turn 11.",
+          "text": "98% reused. Rebuilt 2 times, last in turn 11.",
+          "todo": null
+        },
+        "figure": "98%",
+        "figure_side": "98%",
+        "id": "cache",
+        "key": "3",
+        "spec": {
+          "forecast": null,
+          "kind": "pills",
+          "markers": [],
+          "roles": [
+            "ok",
+            "dim",
+            "crit"
+          ],
+          "series": [
+            {
+              "name": "turns",
+              "points": [
+                {
+                  "role": "dim",
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "dim",
+                  "x": 4.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "dim",
+                  "x": 5.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "crit",
+                  "x": 6.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "dim",
+                  "x": 7.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "dim",
+                  "x": 8.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 9.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 10.0,
+                  "y": 1.0
+                },
+                {
+                  "role": "crit",
+                  "x": 11.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 12.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 13.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 14.0,
+                  "y": 1.0
+                }
+              ],
+              "role": "ok"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 14.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.0,
+            "unit": "turn"
+          }
+        },
+        "title": "Cache",
+        "top": ""
+      },
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_tool_calls",
+          "side": "257 calls, 4 failed.",
+          "text": "257 calls, 4 failed.",
+          "todo": null
+        },
+        "figure": "257 calls",
+        "figure_side": "257 calls",
+        "id": "tools",
+        "key": "6",
+        "rows": [
+          {
+            "name": "claude-in-chrome",
+            "total": 214
+          },
+          {
+            "name": "RemoteTrigger",
+            "total": 16
+          },
+          {
+            "name": "Bash",
+            "total": 15
+          },
+          {
+            "name": "Other",
+            "total": 12
+          }
+        ],
+        "spec": {
+          "forecast": null,
+          "kind": "heat",
+          "markers": [
+            {
+              "kind": "failed",
+              "role": "crit",
+              "row": 0,
+              "x": 12.0
+            },
+            {
+              "kind": "failed",
+              "role": "crit",
+              "row": 2,
+              "x": 1.0
+            },
+            {
+              "kind": "failed",
+              "role": "crit",
+              "row": 2,
+              "x": 3.0
+            },
+            {
+              "kind": "failed",
+              "role": "crit",
+              "row": 2,
+              "x": 14.0
+            }
+          ],
+          "roles": [
+            "warm",
+            "crit"
+          ],
+          "series": [
+            {
+              "name": "claude-in-chrome",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 8.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 9.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 10.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 11.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 12.0,
+                  "y": 66.0
+                },
+                {
+                  "x": 13.0,
+                  "y": 25.0
+                },
+                {
+                  "x": 14.0,
+                  "y": 122.0
+                }
+              ],
+              "role": "warm"
+            },
+            {
+              "name": "RemoteTrigger",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 15.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 8.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 9.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 10.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 11.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 12.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 13.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 14.0,
+                  "y": 0.0
+                }
+              ],
+              "role": "warm"
+            },
+            {
+              "name": "Bash",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 4.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 4.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 8.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 9.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 10.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 11.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 12.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 13.0,
+                  "y": 2.0
+                },
+                {
+                  "x": 14.0,
+                  "y": 3.0
+                }
+              ],
+              "role": "warm"
+            },
+            {
+              "name": "Other",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 4.0
+                },
+                {
+                  "x": 3.0,
+                  "y": 3.0
+                },
+                {
+                  "x": 4.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 5.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 6.0,
+                  "y": 2.0
+                },
+                {
+                  "x": 7.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 8.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 9.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 10.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 11.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 12.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 13.0,
+                  "y": 1.0
+                },
+                {
+                  "x": 14.0,
+                  "y": 0.0
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 14.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 122.0,
+            "unit": "calls"
+          }
+        },
+        "title": "Tools",
+        "top": ""
+      }
+    ],
+    "key": [
+      {
+        "glyph": "▚",
+        "role": "crit",
+        "short": "rebuilt, failed",
+        "text": "rebuilt or failed"
+      },
+      {
+        "glyph": "•",
+        "role": "warn",
+        "short": "past 300k",
+        "text": "context past 300k"
+      }
+    ],
+    "limits": "unknown, run cctop install",
+    "limits_short": "unknown, run cctop install",
+    "slots": [
+      {
+        "fold": 0,
+        "label": "1",
+        "readout": "Turn 1: $0.35, 2 calls, 78k context",
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "label": "2",
+        "readout": "Turn 2: $0.52, 23 calls, 128k context",
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "label": "3",
+        "readout": "Turn 3: $0.33, 7 calls, 139k context",
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "label": "4",
+        "readout": "Turn 4: no API call",
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "label": "5",
+        "readout": "Turn 5: no API call",
+        "x": 5.0
+      },
+      {
+        "fold": 0,
+        "label": "6",
+        "readout": "Turn 6: $0.61, 3 calls, 153k context",
+        "x": 6.0
+      },
+      {
+        "fold": 0,
+        "label": "7",
+        "readout": "Turn 7: no API call",
+        "x": 7.0
+      },
+      {
+        "fold": 0,
+        "label": "8",
+        "readout": "Turn 8: no API call",
+        "x": 8.0
+      },
+      {
+        "fold": 0,
+        "label": "9",
+        "readout": "Turn 9: $0.04, 0 calls, 154k context",
+        "x": 9.0
+      },
+      {
+        "fold": 0,
+        "label": "10",
+        "readout": "Turn 10: $0.04, 0 calls, 155k context",
+        "x": 10.0
+      },
+      {
+        "fold": 0,
+        "label": "11",
+        "readout": "Turn 11: $0.59, 3 calls, 162k context",
+        "x": 11.0
+      },
+      {
+        "fold": 0,
+        "label": "12",
+        "readout": "Turn 12: $2.09, 66 calls, 242k context",
+        "x": 12.0
+      },
+      {
+        "fold": 0,
+        "label": "13",
+        "readout": "Turn 13: $1.02, 28 calls, 274k context",
+        "x": 13.0
+      },
+      {
+        "fold": 0,
+        "label": "14",
+        "readout": "Turn 14: $4.07, 125 calls, 396k context",
+        "x": 14.0
+      }
+    ]
+  },
   "schema": 1
 }

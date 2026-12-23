@@ -28,9 +28,10 @@ export type Children = {
  * (shown); for an engine that draws (#77), the body width its charts are
  * drawn at (null: none drawn), the cell's pixels for pictures (null: cells)
  * and the in-between frames a changed chart brings (#80; 0 until then); and
- * the palette they are drawn in (#78).
+ * the palette they are drawn in (#78); and the detail that is open (#79;
+ * null: the page).
  */
-export type Want = { verbs: readonly QueryVerb[]; maxTurns: number | null; busy: boolean; shown: boolean; columns: number | null; cell: CellPx | null; frames: number; palette: Palette };
+export type Want = { verbs: readonly QueryVerb[]; maxTurns: number | null; busy: boolean; shown: boolean; columns: number | null; cell: CellPx | null; frames: number; palette: Palette; body: string | null };
 
 export type EngineMessage =
   | { kind: 'hello'; version: string; verbs: string[]; draws: string[]; palettes: string[] }
@@ -92,9 +93,11 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 function drawnForOf(v: unknown): DrawnFor | undefined {
   if (!isObject(v) || !isNumber(v.columns)) return undefined;
   const palette = v.palette === 'light' ? 'light' : 'dark';
-  if (v.cell === null || v.cell === undefined) return { columns: v.columns, cell: null, palette };
+  // An engine before #79 names no body: it draws the one overview it has.
+  const body = typeof v.body === 'string' ? v.body : null;
+  if (v.cell === null || v.cell === undefined) return { columns: v.columns, cell: null, palette, body };
   if (!isObject(v.cell) || !isNumber(v.cell.w) || !isNumber(v.cell.h)) return undefined;
-  return { columns: v.columns, cell: { w: v.cell.w, h: v.cell.h }, palette };
+  return { columns: v.columns, cell: { w: v.cell.w, h: v.cell.h }, palette, body };
 }
 
 /**
@@ -151,8 +154,8 @@ export function parseEngineLine(line: string): EngineMessage | null {
 
 /** The want line, its keys in a fixed order. */
 export function wantText(want: Want): string {
-  const { verbs, maxTurns, busy, shown, columns, cell, frames, palette } = want;
-  return `${JSON.stringify({ want: { verbs, maxTurns, busy, shown, columns, cell, frames, palette } })}\n`;
+  const { verbs, maxTurns, busy, shown, columns, cell, frames, palette, body } = want;
+  return `${JSON.stringify({ want: { verbs, maxTurns, busy, shown, columns, cell, frames, palette, body } })}\n`;
 }
 
 /** A poll: these verbs now (all wanted ones when null); `fresh` sends them in full. */

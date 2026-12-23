@@ -10,3 +10,9 @@ export const QUERY_FIXTURES = ['summary', 'dashboard', 'overview', 'coach', 'too
 export function fixture<T = unknown>(name: string): T {
   return JSON.parse(readFileSync(join(dir, `${name}.json`), 'utf8')) as T;
 }
+
+/** An overview fixture as a `cctop` before the Overview page (#79) answers it: the pane then draws the overview it drew before. */
+export function older<T = unknown>(name: string): T {
+  const { page: _page, ...rest } = fixture<Record<string, unknown>>(name);
+  return rest as T;
+}

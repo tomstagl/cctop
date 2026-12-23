@@ -323,5 +323,263 @@
     }
   ],
   "footer": "spent so far ≈$25.37 at API prices",
+  "page": {
+    "charts": [
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "0",
+        "brief": {
+          "level": "watch",
+          "metric_id": "verdict_context",
+          "side": "Every call re-reads it.",
+          "text": "Every call re-reads all of it.",
+          "todo": "Do: start fresh soon."
+        },
+        "figure": "380k of 1M",
+        "figure_side": "380k of 1M",
+        "id": "context",
+        "key": "1",
+        "limit": {
+          "label": "300k",
+          "y": 300000.0
+        },
+        "spec": {
+          "forecast": null,
+          "kind": "turn_area",
+          "markers": [
+            {
+              "kind": "past_watch",
+              "role": "warn",
+              "x": 1.0
+            }
+          ],
+          "roles": [
+            "warm",
+            "warn"
+          ],
+          "series": [
+            {
+              "name": "context",
+              "points": [
+                {
+                  "role": "warn",
+                  "x": 1.0,
+                  "y": 380411.0
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [
+            {
+              "name": "watch",
+              "role": "warn",
+              "y": 300000.0
+            }
+          ],
+          "x": {
+            "from": 1.0,
+            "to": 1.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 400000.0,
+            "unit": "tokens"
+          }
+        },
+        "title": "Context",
+        "top": "400k"
+      },
+      {
+        "aside": "last turn $0.48",
+        "aside_side": "",
+        "bottom": "$0",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_cost_per_turn",
+          "side": "One turn so far.",
+          "text": "One turn so far.",
+          "todo": null
+        },
+        "figure": "≈$25.37 so far, at API prices",
+        "figure_side": "≈$25.37, at API prices",
+        "id": "cost",
+        "key": "4",
+        "spec": {
+          "forecast": null,
+          "kind": "bars",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 0.47910075
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 1.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 0.47910075,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost",
+        "top": "$0.48"
+      },
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_cache",
+          "side": "The first turn fills it.",
+          "text": "The first turn fills it.",
+          "todo": null
+        },
+        "figure": "—",
+        "figure_side": "—",
+        "id": "cache",
+        "key": "3",
+        "spec": {
+          "forecast": null,
+          "kind": "pills",
+          "markers": [],
+          "roles": [
+            "ok",
+            "dim"
+          ],
+          "series": [
+            {
+              "name": "turns",
+              "points": [
+                {
+                  "role": "dim",
+                  "x": 1.0,
+                  "y": 1.0
+                }
+              ],
+              "role": "ok"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 1.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.0,
+            "unit": "turn"
+          }
+        },
+        "title": "Cache",
+        "top": ""
+      },
+      {
+        "aside": "",
+        "aside_side": "",
+        "bottom": "",
+        "brief": {
+          "level": "good",
+          "metric_id": "verdict_tool_calls",
+          "side": "2 calls, 0 failed.",
+          "text": "2 calls, 0 failed.",
+          "todo": null
+        },
+        "figure": "2 calls",
+        "figure_side": "2 calls",
+        "id": "tools",
+        "key": "6",
+        "rows": [
+          {
+            "name": "Bash",
+            "total": 1
+          },
+          {
+            "name": "Workflow",
+            "total": 1
+          }
+        ],
+        "spec": {
+          "forecast": null,
+          "kind": "heat",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "Bash",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.0
+                }
+              ],
+              "role": "warm"
+            },
+            {
+              "name": "Workflow",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 1.0
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 1.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 1.0,
+            "unit": "calls"
+          }
+        },
+        "title": "Tools",
+        "top": ""
+      }
+    ],
+    "key": [
+      {
+        "glyph": "•",
+        "role": "warn",
+        "short": "past 300k",
+        "text": "context past 300k"
+      }
+    ],
+    "limits": "unknown, run cctop install",
+    "limits_short": "unknown, run cctop install",
+    "slots": [
+      {
+        "fold": 0,
+        "label": "1",
+        "readout": "Turn 1: $0.48, 2 calls, 380k context",
+        "x": 1.0
+      }
+    ]
+  },
   "schema": 1
 }

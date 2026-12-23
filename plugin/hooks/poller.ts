@@ -21,7 +21,7 @@
 import type { EngineInterface, Timer } from 'claude-code';
 import { chartsDecision, chartsMarker, type ChartsMode } from './charts';
 import { createEngineLink, drawsCharts, LEASE_TEXT, pollText, wantText, type Children, type DownWhy, type EngineLink, type EngineMessage, type Want } from './engine';
-import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, isSupported, overviewShown, reduce, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
+import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, detailOf, isSupported, overviewShown, reduce, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
 import { maxTurnsFor } from './views/overview-charts';
 
 export type PollerEngine = {
@@ -224,13 +224,16 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
  * the pane's body draws at two cells a turn, the TUI's sizing for the same
  * width (none before the first render: the binary's default), and, from a
  * binary that lists `--columns` and `--palette`, comes with its charts drawn
- * at that width in the theme's palette.
+ * at that width in the theme's palette: the page's, or those of the detail
+ * that is open (#79: only a binary that sent a page can have one open).
  */
 export function verbArgs(verb: QueryVerb, model: Model): string[] {
   if (verb !== 'overview' || model.bodyColumns === null) return [];
   const turns = ['--max-turns', String(maxTurnsFor(model.bodyColumns))];
   // The binary takes 1 to 1024 columns; any other body is drawn by the wasm.
-  return model.isColumnsSupported && model.bodyColumns >= 1 && model.bodyColumns <= 1024 ? [...turns, '--columns', String(model.bodyColumns), '--palette', model.palette] : turns;
+  if (!model.isColumnsSupported || model.bodyColumns < 1 || model.bodyColumns > 1024) return turns;
+  const detail = detailOf(model);
+  return [...turns, '--columns', String(model.bodyColumns), '--palette', model.palette, ...(detail === null ? [] : ['--body', detail])];
 }
 
 /** The picture-or-cells mode the overview's charts are drawn in now (cells before the decision). */
@@ -570,6 +573,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       cell: draws && chartsModeOf(model) === 'image' ? model.cellPx : null,
       frames: 0,
       palette: model.palette,
+      body: draws ? detailOf(model) : null,
     };
   };
   // Sends the want when it changed; whether it did.

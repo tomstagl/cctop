@@ -282,7 +282,7 @@ function yLabels(spec: ChartSpec, rows: number): [string, string, string] {
 }
 
 /** `s` cut to `max` characters with `…`, as the TUI's `fmt::clip` (zero keeps the ellipsis). */
-function clipChars(s: string, max: number): string {
+export function clipChars(s: string, max: number): string {
   const chars = [...s];
   if (chars.length <= max) return s;
   return `${chars.slice(0, Math.max(0, max - 1)).join('')}…`;
@@ -397,14 +397,14 @@ export const PALETTES: Record<Palette, Record<'accent' | 'ok' | 'warn' | 'crit' 
   light: { accent: '#004477', ok: '#007700', warn: '#774400', crit: '#CC1111', s0: '#4477AA', s1: '#7744AA', s2: '#004477' },
 };
 
-const roleStyle = (role: string, palette: Palette): Omit<Seg, 'text'> => {
+export const roleStyle = (role: string, palette: Palette): Omit<Seg, 'text'> => {
   if (role === 'dim') return { dim: true };
   if (role === 'fg') return {};
   const color = (PALETTES[palette] as Record<string, string>)[role];
   return color === undefined ? {} : { color };
 };
 
-const LEVEL: Record<Level, { label: string; color: string }> = {
+export const LEVEL: Record<Level, { label: string; color: string }> = {
   good: { label: 'Good', color: THEME.green },
   watch: { label: 'Watch', color: THEME.yellow },
   act: { label: 'Act', color: THEME.red },
@@ -653,7 +653,7 @@ function numbersRow(c: Chart, indent: number, cols: number, ctx: Ctx): Block {
 }
 
 /** A picture placed on whole cells, or a blank box its size until it is drawn. */
-function pictureEl(key: string, cols: number, rows: number, alt: string, ctx: Ctx): { el: RenderElement; cols: number; rows: number } {
+export function pictureEl(key: string, cols: number, rows: number, alt: string, ctx: Pick<Ctx, 'el' | 'pictures'>): { el: RenderElement; cols: number; rows: number } {
   const { Box, Raster, Image } = ctx.el;
   const p = ctx.pictures?.get(key);
   if (p === undefined) return { el: <Box width={cols} height={rows} flexShrink={0} />, cols, rows };
@@ -933,15 +933,30 @@ export type OverviewChartsInput = {
   palette?: Palette;
   readouts?: Record<string, number>;
   actions?: ChartsActions;
+  /** The charts to show, in one column: what is behind one of the page's (#79). */
+  only?: readonly string[];
 };
 
 /** The overview's rows at `columns`: no height limit, the pane's body scrolls. */
 export function renderOverviewCharts(o: Overview, columns: number, input: OverviewChartsInput): RenderElement {
   const { Box } = input.el;
-  const l = layout(columns);
+  const only = input.only;
+  const l = oneColumn(layout(columns), only);
   const ctx: Ctx = { el: input.el, pictures: input.pictures, readouts: input.readouts ?? {}, actions: input.actions, sparkline: l.sparkline, palette: input.palette ?? 'dark' };
   const by = (id: string): Chart | undefined => o.charts.find((c) => c.id === id);
   const out: Block[] = [];
+  if (only !== undefined) {
+    // No rules, no footer: one body, as Console draws its own.
+    only.forEach((id, i) => {
+      const c = by(id);
+      if (c !== undefined) out.push(...(i > 0 ? [blankBlock(ctx)] : []), ...stacked(section(c, l.inner, l.inner, ctx), ctx));
+    });
+    return (
+      <Box flexDirection="column" paddingLeft={1}>
+        {out.map((b) => b.el)}
+      </Box>
+    );
+  }
   const context = by('context');
   if (context !== undefined) {
     out.push(...stacked(section(context, l.inner, l.inner, ctx), ctx), textBlock(rule(l.inner), ctx));

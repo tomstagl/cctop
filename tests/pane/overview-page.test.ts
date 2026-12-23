@@ -1,0 +1,410 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { RenderElement, RenderNode } from 'claude-code';
+import { fakeElements, fakeEngine, fakeOn, paneRender, type ProcessScript } from './harness';
+import { register } from '../../plugin/hooks/pane';
+import { drawPicture, imagePlan, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture } from '../../plugin/hooks/charts';
+import { DETAILS, initialModel, reduce, type Action, type Model } from '../../plugin/hooks/model';
+import { coachOf, type CoachActions } from '../../plugin/hooks/views/coach';
+import { NEEDS_BINARY, renderOverview, type OverviewActions } from '../../plugin/hooks/views/overview';
+import { PALETTES, overviewOf, pictureJobs, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
+import { bandOf, pageJobs, pageLayout, pageOf, pageTurns, renderPage, slotScope, type Page, type PageActions } from '../../plugin/hooks/views/overview-page';
+import { renderToText } from './render';
+import { fixture, older } from './fixture';
+
+// The Overview page (#79): the pages the TUI drew (page-rows.json, written by
+// src/ui/overview_page.rs beside its snapshots) drawn by the pane, the band
+// and the buttons above them, and what a press opens.
+
+const repo = join(__dirname, '..', '..', '..');
+const presses = new Map<string, () => void>();
+const el = fakeElements(presses) as unknown as ChartElements;
+const WIDTHS = [50, 62, 80, 105, 122, 190];
+const NOW = Date.UTC(2026, 8, 12, 12, 0, 0);
+
+let rendererP: Promise<ChartRenderer> | null = null;
+function renderer(): Promise<ChartRenderer> {
+  rendererP ??= (async () => {
+    const bytes = readFileSync(join(repo, 'plugin', 'hooks', 'charts.wasm'));
+    const wa = (globalThis as unknown as { WebAssembly: { compile(b: Uint8Array): Promise<WebAssembly.Module> } }).WebAssembly;
+    return instantiateCharts(await wa.compile(bytes));
+  })();
+  return rendererP;
+}
+
+async function picturesOf(jobs: ReturnType<typeof pageJobs>, mode: ChartsMode = 'cells'): Promise<Pictures> {
+  const wasm = await renderer();
+  const plan = imagePlan(jobs, mode);
+  const out = new Map<string, Picture>();
+  for (const job of jobs) {
+    const p = drawPicture(wasm, job, plan.has(job.key) ? 'image' : 'cells');
+    if (p !== null) out.set(job.key, p);
+  }
+  return { get: (k) => out.get(k) };
+}
+
+const quiet: PageActions = { open: () => undefined, readout: () => undefined, fill: () => undefined, snooze: () => undefined, why: () => undefined };
+
+type Opts = { band?: ReturnType<typeof bandOf>; actions?: PageActions; picked?: number; mode?: ChartsMode };
+async function draw(p: Page, columns: number, opts: Opts = {}): Promise<{ tree: RenderElement; lines: string[] }> {
+  const pictures = await picturesOf(pageJobs(p, columns), opts.mode);
+  const tree = renderPage(p, columns, { el, pictures, band: opts.band ?? null, strip: null, actions: opts.actions ?? quiet, ...(opts.picked === undefined ? {} : { picked: opts.picked }) });
+  return { tree, lines: renderToText(tree, columns) };
+}
+
+const TUI = (): Record<string, unknown> => fixture('page-rows');
+/** The rows of a TUI snapshot. */
+const snapshot = (name: string): string[] =>
+  readFileSync(join(repo, 'src', 'ui', 'snapshots', `cctop__ui__overview_page__tests__${name}.snap`), 'utf8').split('\n---\n').slice(1).join('\n---\n').replace(/\n$/, '').split('\n');
+
+type Node = { type: string; props?: Record<string, unknown>; children?: RenderNode[] };
+function all(tree: RenderElement, type?: string): Node[] {
+  const out: Node[] = [];
+  const walk = (node: RenderNode | undefined): void => {
+    if (node === undefined || node === null || typeof node === 'string' || node.type === 'engine') return;
+    const n = node as Node;
+    if (type === undefined || n.type === type) out.push(n);
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(tree);
+  return out;
+}
+
+const overviews = (): string[] => readdirSync(join(repo, 'tests', 'pane', 'fixtures')).filter((f) => /^overview.*\.json$/.test(f) && !f.includes('cells')).map((f) => f.replace('.json', ''));
+
+test('the page is the TUI\'s, row for row, at every width of its snapshots', async () => {
+  const pages = TUI();
+  assert.ok(Object.keys(pages).length >= 16);
+  for (const columns of WIDTHS) for (const s of ['b', 'busy60']) assert.ok(`page_${s}_${columns}` in pages, `${s} at ${columns}`);
+  for (const [name, query] of Object.entries(pages)) {
+    const columns = Number(name.split('_').at(-1));
+    const want = snapshot(name);
+    const p = pageOf(query);
+    assert.ok(p, name);
+    assert.deepEqual((await draw(p, columns)).lines, want, name);
+    // With a nudge the same rows follow the band and its buttons.
+    const band = bandOf(coachOf(fixture('coach-b')));
+    assert.ok(band);
+    const { lines } = await draw(p, columns, { band });
+    assert.deepEqual(lines.slice(columns < 60 ? 2 : 6), want, `${name} under a band`);
+  }
+});
+
+function modelOf(over: unknown, more: Action[] = []): Model {
+  const actions: Action[] = [
+    { type: 'binary', binary: 'present' },
+    { type: 'query', verb: 'dashboard', data: fixture('dashboard-b') },
+    { type: 'query', verb: 'overview', data: over },
+    ...more,
+  ];
+  return actions.reduce(reduce, initialModel());
+}
+
+/** The whole Overview view, its pictures as cells, with what its presses did. */
+async function view(model: Model, columns: number): Promise<{ lines: string[]; tree: RenderElement; did: string[] }> {
+  const o = overviewOf(model.query.overview)!;
+  const p = pageOf(model.query.overview);
+  const detail = Object.prototype.hasOwnProperty.call(DETAILS, model.body) ? DETAILS[model.body as keyof typeof DETAILS] : undefined;
+  const jobs = p === null ? pictureJobs(o, columns) : detail === undefined ? pageJobs(p, columns) : pictureJobs(o, columns, undefined, detail);
+  const did: string[] = [];
+  const nudge: Pick<CoachActions, 'fill' | 'snooze'> = { fill: (t) => did.push(`fill ${t}`), snooze: (r) => did.push(`snooze ${r}`) };
+  const actions: OverviewActions = { open: (id) => did.push(`open ${id}`), keys: () => undefined, readout: (c, t) => did.push(`readout ${c} ${t}`), coach: () => did.push('coach'), nudge };
+  presses.clear();
+  const tree = renderOverview(model, el, columns, 'dock', NOW, { el, actions, charts: { el, pictures: await picturesOf(jobs) } });
+  return { lines: renderToText(tree, columns), tree, did };
+}
+
+// Claude Code gives a Text without a character no row: the rows below would
+// move up. Every row, blank ones too, holds at least a space.
+test('no row is without a character', async () => {
+  const words = (n: RenderNode): string => (typeof n === 'string' ? n : n.type === 'engine' ? '' : ((n as Node).children ?? []).map(words).join(''));
+  const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
+  for (const columns of WIDTHS) {
+    const { tree } = await view(model, columns);
+    // A row's own Text, not the runs inside it.
+    for (const t of all(tree, 'Text').filter((x) => x.props?.wrap === 'truncate')) assert.notEqual(words(t as RenderNode), '', `at ${columns}`);
+  }
+});
+
+test('at most 37 rows at 62 columns and 27 at 105, band and workflow strip included', async () => {
+  for (const name of overviews()) {
+    for (const coach of [null, 'coach-b', 'coach-denials']) {
+      for (const dash of ['dashboard-b', 'dashboard-wlive']) {
+        const model = modelOf(fixture(name), [
+          { type: 'query', verb: 'dashboard', data: fixture(dash) },
+          ...(coach === null ? [] : [{ type: 'query', verb: 'coach', data: fixture(coach) } as Action]),
+        ]);
+        for (const [columns, most] of [[62, 37], [105, 27]] as const) {
+          const { lines } = await view(model, columns);
+          assert.ok(lines.length <= most, `${name} ${coach} ${dash} at ${columns}: ${lines.length} rows\n${lines.join('\n')}`);
+          const strips = lines.filter((l) => l.startsWith(' wf ')).length;
+          if (dash === 'dashboard-wlive') assert.equal(strips, 1, `${name}: the live run once\n${lines.join('\n')}`);
+        }
+      }
+    }
+  }
+});
+
+test('every chart shows the same turns: one left edge, one width', async () => {
+  for (const name of overviews()) {
+    const p = pageOf(fixture(name))!;
+    for (const columns of WIDTHS) {
+      const { tree } = await draw(p, columns);
+      const rasters = all(tree, 'Raster');
+      assert.equal(rasters.length, 4, `${name} at ${columns}`);
+      assert.equal(new Set(rasters.map((r) => r.props?.columns)).size, 1, `${name} at ${columns}`);
+      // What stands left of each is as wide.
+      const before = all(tree, 'Box').filter((b) => String(b.props?.key).startsWith('page-before-'));
+      assert.deepEqual(before.map((b) => b.props?.width), [9, 9, 9, 9], `${name} at ${columns}`);
+      const x = p.charts.map((c) => JSON.stringify([c.spec.x, (c.spec as { fold?: number }).fold ?? null]));
+      assert.equal(new Set(x).size, 1, name);
+    }
+  }
+});
+
+/** The colours of a Raster's painted cells in columns `from..to`. */
+function colours(r: Node, from: number, to: number): Set<string> {
+  const cols = r.props?.columns as number;
+  const raw = Buffer.from(r.props?.cells as string, 'base64');
+  const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const out = new Set<string>();
+  for (let i = 0; i * 12 < raw.byteLength; i++) {
+    const c = i % cols;
+    const [ch, fg] = [v.getUint32(i * 12, true), v.getUint32(i * 12 + 4, true)];
+    if (c >= from && c < to && ch !== 0x20 && ch !== 0x2501) out.add(`#${fg.toString(16).padStart(6, '0')}`);
+  }
+  return out;
+}
+
+test('more turns than fit: the newest ones and one grey column, the same in every chart', async () => {
+  // 300 turns, the page as each width asks for it.
+  const long = fixture<{ entries: { fixture: string; columns: number; body: string | null; overview: number }[]; overviews: unknown[] }>('pane-boxes');
+  for (const columns of [62, 105]) {
+    const e = long.entries.find((x) => x.fixture === 'long' && x.columns === columns && x.body === null)!;
+    const p = pageOf(long.overviews[e.overview])!;
+    const n = pageTurns(columns);
+    assert.equal(p.slots.length, n);
+    assert.equal(p.slots[0]?.label, `‹${301 - n}`);
+    const { tree, lines } = await draw(p, columns);
+    const numbers = lines.find((l) => l.includes(`‹${301 - n}`))!;
+    assert.ok(/ 300( |$)/.test(numbers), numbers);
+    const turn = pageLayout(columns).turn;
+    for (const r of all(tree, 'Raster')) {
+      assert.deepEqual([...colours(r, 0, turn)], ['#888899'], `${String(r.props?.key)} at ${columns}`);
+      assert.ok(!colours(r, turn, 99).has('#888899'), `${String(r.props?.key)}: only the fold is grey`);
+    }
+  }
+});
+
+test('no nudge: no band, no buttons, no "Do:" while every chart is Good', async () => {
+  const model = modelOf(fixture('overview-b'));
+  for (const columns of WIDTHS) {
+    const { lines, tree } = await view(model, columns);
+    assert.ok(lines.filter((l) => /(^| )Good /.test(l)).length >= 3, lines.join('\n'));
+    assert.ok(!lines.some((l) => /Do:|Watch|Act |Snooze|▄▄▄▄▄▄▄▄▄▄▄▄▄/.test(l)), lines.join('\n'));
+    assert.equal(all(tree).filter((n) => String(n.props?.key).startsWith('page-band')).length, 0);
+  }
+});
+
+test('a nudge brings the band also when every chart is Good', async () => {
+  const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
+  for (const columns of WIDTHS) {
+    const { lines, tree } = await view(model, columns);
+    const at = columns < 60 ? 0 : 1;
+    assert.ok(lines[at]?.startsWith('   A shell command blocked the turn'), lines[at]);
+    // Its saving goes first where the row is too short for both.
+    assert.equal(lines[at]?.includes('saves ~9:09/turn'), columns >= 80, `${columns}: ${lines[at]}`);
+    assert.ok(columns < 60 || /^ ▄+$/.test(lines[0]!), lines[0]);
+    const buttons = all(tree, 'Button').filter((b) => String(b.props?.key).startsWith('page-band-'));
+    assert.deepEqual(buttons.map((b) => b.props?.key), ['page-band-p', 'page-band-s', 'page-band-w'], `${columns}`);
+  }
+  // The control arm of the coach's own measurement sees none.
+  const hidden = { ...fixture<Record<string, unknown>>('dashboard-b'), exposed: false };
+  const { lines } = await view(reduce(model, { type: 'query', verb: 'dashboard', data: hidden }), 105);
+  assert.ok(!lines.some((l) => l.includes('Snooze')));
+});
+
+test('the first button fills and never sends; the others snooze that rule and open the coach', async () => {
+  const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
+  const nudge = coachOf(fixture('coach-b'))!.nudge!;
+  const { did } = await view(model, 105);
+  for (const k of ['p', 's', 'w']) presses.get(`page-band-${k}`)!();
+  assert.deepEqual(did, [`fill ${bandOf(coachOf(fixture('coach-b')))!.fill}`, `snooze ${nudge.id}`, 'coach']);
+  // A nudge to read has no text to put anywhere.
+  const read = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-waiting') }]);
+  const waiting = coachOf(fixture('coach-waiting'))!.nudge!;
+  assert.equal(waiting.fixPrompt, null);
+  await view(read, 105);
+  assert.ok(!presses.has('page-band-p') && presses.has('page-band-s'));
+});
+
+test('everything of the old overview is one press away, and 0 comes back', async () => {
+  const data = older<Record<string, unknown>>('overview-r353');
+  const r = modelOf(fixture('overview-r353'));
+  const b = modelOf(fixture('overview-b'));
+  const seen: string[] = [];
+  for (const model of [r, b]) {
+    const page = await view(model, 122);
+    const keys = [...presses.keys()].filter((k) => k.startsWith('page-open-'));
+    assert.deepEqual(keys.sort(), ['1', '2', '3', '4', '5', '6'].map((k) => `page-open-${k}`));
+    for (const k of keys) presses.get(k)!();
+    assert.deepEqual(page.did, ['open context', 'open limits', 'open cache', 'open cost', 'open work', 'open tools']);
+    for (const id of page.did.map((d) => d.slice('open '.length))) {
+      const open = await view(reduce(model, { type: 'overview.body', id }), 122);
+      assert.match(open.lines[0]!, new RegExp(`^─── ${id} ─+ 0: overview ───$`));
+      presses.get('page-back')!();
+      assert.deepEqual(open.did, ['open overview'], id);
+      seen.push(...open.lines);
+    }
+  }
+  const text = seen.join('\n');
+  // The sentences of the old charts, and what the page leaves out.
+  for (const c of overviewOf(data)!.charts) assert.ok(text.includes(c.title), c.title);
+  for (const what of ['system + tools', 'auto-compact ≈ 367k', '· forecast', 'in an hour', 'How to avoid each rebuild', 'taller = more calls', '5 hours', 'typical']) {
+    assert.ok(text.includes(what), `${what} is gone:\n${text}`);
+  }
+  const warm = modelOf(fixture('overview-cols105-b'), [{ type: 'overview.body', id: 'cache' }]);
+  const cache = overviewOf(fixture('overview-cols105-b'))!.charts.find((c) => c.id === 'cache')!;
+  assert.equal((await view(warm, 105)).lines.some((l) => l.includes('stays warm')), cache.note !== null);
+});
+
+test('the first twelve rows make sense alone', async () => {
+  const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
+  const top = (await view(model, 50)).lines.slice(0, 12).join('\n');
+  for (const what of ['A shell command blocked the turn', '142k of 1M', '$18.75 so far, at API prices']) assert.ok(top.includes(what), `${what}:\n${top}`);
+});
+
+test('the last line says the newest turn, the one pressed, or the one under the pointer', async () => {
+  const p = pageOf(fixture('overview-b'))!;
+  const turns: number[] = [];
+  for (const columns of WIDTHS) {
+    const last = async (picked?: number): Promise<string> => {
+      const { lines } = await draw(p, columns, { picked, actions: { ...quiet, readout: (t) => turns.push(t) } });
+      return lines.find((l) => /^ Turn \d+:/.test(l))!;
+    };
+    assert.match(await last(), /^ Turn 6: \$0\.36/);
+    assert.match(await last(2), /^ Turn 2: \$5\.95/);
+    const { tree } = await draw(p, columns);
+    for (const s of p.slots) {
+      const boxes = all(tree, 'Box').filter((b) => (b.props?.hover as { scope?: string } | undefined)?.scope === slotScope(s.x));
+      // Its number, always there, and its words, only under the pointer.
+      assert.deepEqual(boxes.map((b) => b.props?.display ?? 'shown'), ['shown', 'none'], `${s.label} at ${columns}`);
+    }
+  }
+  await draw(p, 105, { actions: { ...quiet, readout: (t) => turns.push(t) } });
+  presses.get('page-turn-3')!();
+  assert.deepEqual(turns, [3]);
+});
+
+test('the states: Watch, Act, a first turn, no turn, no status line, no binary; nothing overflows', async () => {
+  const at = async (name: string, columns = 62): Promise<string> => (await view(modelOf(fixture(name)), columns)).lines.join('\n');
+  assert.match(await at('overview-w'), /Watch .* Do: /);
+  assert.match(await at('overview-d'), /Act .* Do: /);
+  const first = await at('overview-wlive');
+  assert.match(first, /The first turn fills it\./);
+  assert.match(first, /2: Limits {2}unknown, run cctop install/);
+  for (const name of overviews()) {
+    const model = modelOf(fixture(name), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
+    for (let columns = 20; columns <= 200; columns += columns < 64 ? 1 : 7) {
+      const { lines } = await view(model, columns);
+      for (const l of lines) assert.ok([...l].length <= columns, `${name} at ${columns}: ${l}`);
+    }
+  }
+  const missing = [{ type: 'binary', binary: 'missing' } as Action].reduce(reduce, initialModel());
+  assert.ok(renderToText(renderOverview(missing, el, 62, 'dock', NOW), 62).some((l) => l.includes(NEEDS_BINARY)));
+});
+
+test('an older cctop draws the overview it drew before, whatever body is asked', async () => {
+  for (const id of ['overview', 'cache']) {
+    const { lines } = await view(modelOf(older('overview-b'), [{ type: 'overview.body', id }]), 105);
+    assert.ok(lines[1]?.startsWith(' Context window'), lines[1]);
+    assert.equal(lines.at(-1), ' spent so far $18.75 at API prices');
+  }
+});
+
+test('the key\'s and the limit\'s colours are the charts\', the spend has none', async () => {
+  const p = pageOf(TUI().page_busy60_105)!;
+  const { tree } = await draw(p, 105);
+  const texts = all(tree, 'Text').filter((t) => (t.children ?? []).every((c) => typeof c === 'string'));
+  const colourOf = (s: string): unknown => texts.find((t) => (t.children ?? []).join('') === s)?.props?.color;
+  assert.equal(colourOf('300k'), PALETTES.dark.warn);
+  assert.equal(colourOf('▚'), PALETTES.dark.crit);
+  assert.equal(colourOf('▐'), PALETTES.dark.s1);
+  const spend = texts.find((t) => (t.children ?? []).join('').includes('at API prices'));
+  assert.ok(spend !== undefined && spend.props?.color === undefined);
+});
+
+test('the page stays far under the engine\'s 2000 nodes, and its keyed text rows are metric ids', async () => {
+  const band = bandOf(coachOf(fixture('coach-b')));
+  const wide = await draw(pageOf(TUI().page_busy60_190)!, 190, { band });
+  assert.ok(all(wide.tree).length < 1000, `${all(wide.tree).length}`);
+  const { tree } = await draw(pageOf(TUI().page_busy60_80)!, 80, { band });
+  const ids = new Set([...readFileSync(join(repo, 'docs', 'metrics.md'), 'utf8').matchAll(/<a id="([a-z0-9_]+)"><\/a>/g)].map((m) => m[1]));
+  const keys = all(tree).map((n) => n.props?.key).filter((k): k is string => typeof k === 'string' && !k.startsWith('page-'));
+  assert.equal(keys.length, 3, keys.join(' '));
+  for (const k of keys) assert.ok(ids.has(k), k);
+});
+
+// -- the pane: what a press asks for and draws -------------------------------
+
+const SESSION = 'fake-session';
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false });
+const VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'];
+const HELP = `Commands:\n${VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n      --columns <COLUMNS>  w\n      --body <BODY>  b\n      --palette <PALETTE>  p\n`;
+
+test('polling, a press on a number asks for that body\'s charts, draws only them, and the page\'s again on the way back', async () => {
+  const asked = `cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns 105 --palette dark`;
+  const answer = fixture('overview-cols105-b');
+  const process: Record<string, ProcessScript> = {
+    'cctop --version': ok('cctop 0.12.0\n'),
+    'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
+    'cctop query --help': ok(HELP),
+    [asked]: ok(JSON.stringify(answer)),
+    [`${asked} --body cache`]: ok(JSON.stringify(answer)),
+  };
+  for (const verb of VERBS.filter((v) => v !== 'overview')) process[`cctop query ${verb} --session ${SESSION} --surface pane`] = ok(JSON.stringify(fixture(verb === 'dashboard' ? 'dashboard-b' : verb)));
+  const $ = fakeEngine({ env: { HOME: '/home/user', TERM_PROGRAM: 'Apple_Terminal' }, process });
+  const { on, dispatch } = fakeOn($, { surface: { columns: 200, bodyColumns: 105 } });
+  register(on, {});
+  const step = async (ms: number): Promise<void> => {
+    $.clock.tick(ms);
+    for (let i = 0; i < 8; i++) await settle();
+  };
+  const keys = async (): Promise<string[]> => all((await dispatch<RenderElement>('ui.render', paneRender('cctop', 200, { bodyColumns: 105 })))!, 'Raster').map((r) => String(r.props?.key)).sort();
+  await dispatch('session.start', { cwd: '/p', surface: 'terminal', isInteractive: false }, () => ({ cwd: '/p' }));
+  await step(0);
+  await dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: { kind: 'composer' } });
+  await step(0);
+  await keys();
+  await step(1);
+  await step(1);
+  const page = ['page-cache', 'page-context', 'page-cost', 'page-tools'];
+  assert.deepEqual(await keys(), page);
+  const queries = (): string[] => $.process.calls.filter((a) => a[2] === 'overview').map((a) => a.join(' '));
+  $.ui.press('page-open-3');
+  await step(1);
+  await step(1);
+  assert.equal(queries().at(-1), `${asked} --body cache`);
+  assert.deepEqual((await keys()).filter((k) => k !== 'chart-cache-bar'), ['chart-cache']);
+  $.ui.press('page-back');
+  await step(1);
+  await step(1);
+  assert.equal(queries().at(-1), asked);
+  assert.deepEqual(await keys(), page);
+  // A body of the dashboard's rows has no chart; the Overview opens on its page.
+  $.ui.press('page-open-2');
+  await step(1);
+  assert.deepEqual(await keys(), []);
+  // Another view and back: the page again.
+  $.ui.press('tools');
+  await step(1);
+  await keys();
+  $.ui.press('overview');
+  await step(1);
+  await step(1);
+  assert.deepEqual(await keys(), page);
+});
+
