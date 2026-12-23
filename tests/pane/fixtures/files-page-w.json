@@ -1,0 +1,31 @@
+{
+  "changed": {
+    "note": "",
+    "rows": [
+      {
+        "marked": false,
+        "names": [
+          "src/fecf13.md",
+          "…/fecf13.md"
+        ],
+        "note": "",
+        "share": 1.0,
+        "value": 4
+      },
+      {
+        "marked": false,
+        "names": [
+          "src/22c707.md",
+          "…/22c707.md"
+        ],
+        "note": "",
+        "share": 0.25,
+        "value": 1
+      }
+    ],
+    "title": "Changed most",
+    "unit": "Edits",
+    "why": "No line counts: the session's folder is gone."
+  },
+  "more": "8 more files, touched by a command"
+}

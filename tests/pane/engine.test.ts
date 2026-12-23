@@ -72,8 +72,8 @@ test('what the pane sends is verbs, numbers and booleans only', () => {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   };
-  const want = /^\{"want":\{"verbs":\[("[a-z]+"(,"[a-z]+")*)?\],"maxTurns":(null|\d+),"busy":(true|false),"shown":(true|false),"columns":(null|\d+),"cell":(null|\{"w":\d+,"h":\d+\}),"frames":\d,"palette":"(dark|light)","body":(null|"(context|cache|cost|tools)")\}\}\n$/;
-  const poll = /^\{"poll":\{"verbs":(null|\[("[a-z]+"(,"[a-z]+")*)?\]),"fresh":(true|false)\}\}\n$/;
+  const want = /^\{"want":\{"verbs":\[("[a-z-]+"(,"[a-z-]+")*)?\],"maxTurns":(null|\d+),"busy":(true|false),"shown":(true|false),"columns":(null|\d+),"cell":(null|\{"w":\d+,"h":\d+\}),"frames":\d,"palette":"(dark|light)","body":(null|"(context|cache|cost|tools)")\}\}\n$/;
+  const poll = /^\{"poll":\{"verbs":(null|\[("[a-z-]+"(,"[a-z-]+")*)?\]),"fresh":(true|false)\}\}\n$/;
   for (let i = 0; i < 200; i++) {
     const verbs: QueryVerb[] = QUERY_VERBS.filter(() => random() < 0.5);
     const maxTurns = random() < 0.2 ? null : 1 + Math.floor(random() * 200);

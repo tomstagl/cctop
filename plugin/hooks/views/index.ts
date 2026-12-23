@@ -8,11 +8,12 @@ import { renderCoach, type CoachActions, type CoachElements } from './coach';
 import { renderAgents, type AgentsActions } from './agents';
 import { renderEvents } from './events';
 import { renderFiles } from './files';
+import type { FilesActions } from './files-page';
 import { renderOverview, type OverviewActions, type OverviewCharts, type ViewElements } from './overview';
 import { renderTools } from './tools';
 
 /** What the pane hands the views that press: the Button element and the closures over `$`. */
-export type ViewActions = { el: CoachElements; coach: CoachActions; overview: OverviewActions; agents: Pick<AgentsActions, 'open' | 'jump'>; charts?: OverviewCharts; height?: number };
+export type ViewActions = { el: CoachElements; coach: CoachActions; overview: OverviewActions; agents: Pick<AgentsActions, 'open' | 'jump'>; files: FilesActions; charts?: OverviewCharts; height?: number };
 
 export function renderView(
   model: Model,
@@ -31,7 +32,7 @@ export function renderView(
     case 'agents':
       return renderAgents(model, el, columns, now, actions === undefined ? undefined : { el: actions.el, open: actions.agents.open, jump: actions.agents.jump });
     case 'files':
-      return renderFiles(model, el, columns);
+      return renderFiles(model, el, columns, actions === undefined ? undefined : { el: actions.el, actions: actions.files, ...(actions.height === undefined ? {} : { height: actions.height }) });
     case 'events':
       return renderEvents(model, el, columns);
     case 'advisor':

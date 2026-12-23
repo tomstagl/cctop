@@ -2,7 +2,7 @@
 // to do, the row of its buttons, and the way back from what is behind a page.
 import type { RenderElement } from 'claude-code';
 import type { Palette } from '../charts';
-import { ACCENT, dim, seg, textRow, width } from './frame';
+import { ACCENT, dim, lineWidth, seg, textRow, width, type Line } from './frame';
 import type { ViewElements } from './overview';
 import type { CoachElements } from './coach';
 import { PALETTES, clipChars } from './overview-charts';
@@ -61,6 +61,23 @@ export function buttonRows(buttons: BandButton[], w: number, palette: Palette, e
       {row}
     </Box>
   ));
+}
+
+/** A line whose whole row of `w` cells is a press: `›` stands in its last cell. */
+export function pressRow(line: Line, w: number, palette: Palette, el: CoachElements, key: string, onPress: () => void): RenderElement {
+  const { Button, Text } = el;
+  const all = [...line, seg(' '.repeat(Math.max(0, w - 1 - lineWidth(line)))), seg('›', { color: PALETTES[palette].accent, bold: true })];
+  return (
+    <Button key={key} label={all.map((s) => s.text).join('')} plain onPress={onPress}>
+      <Text wrap="truncate">
+        {all.map((s) => (
+          <Text color={s.color} dimColor={s.dim} bold={s.bold}>
+            {s.text}
+          </Text>
+        ))}
+      </Text>
+    </Button>
+  );
 }
 
 /** `─── context ─────── 0: overview ───`: the head of what is behind a page, its way back a press where the pane can act. */

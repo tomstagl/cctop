@@ -32,7 +32,9 @@ export const TESTED_WITH = '2.1.353';
 export const MIN_DOCK_COLUMNS = 110;
 
 /** The `cctop query` verbs the pane polls, in the order one tick runs them. */
-export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'] as const;
+export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files-page', 'files', 'agents', 'advice', 'events'] as const;
+/** Verbs an older `cctop` lacks with nothing lost but a page: the view draws what it drew before, and says nothing. */
+export const OPTIONAL_VERBS: readonly QueryVerb[] = ['files-page'];
 /** Verbs a tick skips while a turn runs: they change at turn boundaries, the ticks between turns read them. */
 export const IDLE_ONLY_VERBS: readonly QueryVerb[] = ['advice'];
 /** The one round a hidden pane runs when a main turn ends (#73): the coach's toasts and notifications and the placed transcript rows come from these. */
@@ -195,6 +197,8 @@ export type Model = {
   coachNext: string | null;
   /** What the Coach view shows: its page (#88), or all that is behind `Why?`. */
   coachBody: 'page' | 'why';
+  /** What the Files view shows: its page (#91), or every file behind it. */
+  filesBody: 'page' | 'every';
   /** The text the coach last put in the prompt box (`$.prompt.fill` said it took): the card's "nothing has been sent" line. Cleared by the next turn. */
   coachFilled: string | null;
   /** `id:fired_at_ms` of the nudge last toasted, and the turn it was toasted in (one toast per turn). */
@@ -279,6 +283,7 @@ export type Action =
   | { type: 'coach.next'; id: string }
   | { type: 'coach.filled'; text: string | null }
   | { type: 'coach.body'; body: 'page' | 'why' }
+  | { type: 'files.body'; body: 'page' | 'every' }
   | { type: 'coach.toasted'; key: string; turn: number }
   | { type: 'act.open'; id: string | null }
   | { type: 'act.close' }
@@ -372,6 +377,7 @@ export function initialModel(): Model {
     coachLight: null,
     coachNext: null,
     coachBody: 'page',
+    filesBody: 'page',
     coachFilled: null,
     coachToasted: null,
     coachToastTurn: null,
@@ -520,6 +526,7 @@ export function reduce(model: Model, action: Action): Model {
         coachToastTurn: null,
         coachNext: null,
         coachBody: 'page',
+        filesBody: 'page',
         coachFilled: null,
         actSel: null,
         actNote: null,
@@ -574,6 +581,8 @@ export function reduce(model: Model, action: Action): Model {
       return { ...model, coachNext: model.coachNext === action.id ? null : action.id };
     case 'coach.body':
       return model.coachBody === action.body ? model : { ...model, coachBody: action.body };
+    case 'files.body':
+      return model.filesBody === action.body ? model : { ...model, filesBody: action.body };
     case 'coach.filled':
       return model.coachFilled === action.text ? model : { ...model, coachFilled: action.text };
     case 'act.open':
@@ -654,6 +663,7 @@ export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
   coachLight: 'drawn',
   coachNext: 'drawn',
   coachBody: 'drawn',
+  filesBody: 'drawn',
   coachFilled: 'drawn',
   coachToasted: 'books',
   coachToastTurn: 'books',
@@ -775,9 +785,9 @@ export function failedBeforeAnswer(model: Model, verb: QueryVerb): string | null
   return model.query[verb] === undefined && model.queryErrors[verb] !== undefined ? `cctop query ${verb} failed` : null;
 }
 
-/** The verbs this binary lacks, for the sections that read `UNSUPPORTED`. */
+/** The verbs this binary lacks, for the sections that read `UNSUPPORTED`: not those nobody misses. */
 export function unsupportedVerbs(model: Model): QueryVerb[] {
-  return model.verbs === null ? [] : QUERY_VERBS.filter((verb) => !isSupported(model, verb));
+  return model.verbs === null ? [] : QUERY_VERBS.filter((verb) => !isSupported(model, verb) && !OPTIONAL_VERBS.includes(verb));
 }
 
 /** The p-th percentile (0..1, nearest rank) of `values`; 0 when empty. */

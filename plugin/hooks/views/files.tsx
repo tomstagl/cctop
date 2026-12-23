@@ -1,10 +1,15 @@
-// The Files view: blast radius and wasted re-reads. One row per file from
+// The Files view: the page of files-page.tsx (#91), and behind a press of one
+// of its counted lines, or from a `cctop` that sends no page, every file:
+// blast radius and wasted re-reads. One row per file from
 // `cctop query files` (newest touch first): the path (its tail kept when
 // cut), touches as `R×n E×n W×n`, lines added and removed when git knows
 // them, and a `re-read ⚠` marker on a file read again without a change.
 import type { RenderElement } from 'claude-code';
-import { failedBeforeAnswer, type Model } from '../model';
+import { failedBeforeAnswer, isSupported, type Model } from '../model';
 import { DASH, at, measured, stringAt } from './format';
+import { backRow } from './band';
+import type { CoachElements } from './coach';
+import { filesPageOf, renderFilesPage, type FilesActions } from './files-page';
 import { NEEDS_BINARY, type ViewElements } from './overview';
 import { MAX_ROWS, bodyWidth, line, panel, row, type Cell, type FrameRow } from './table';
 
@@ -51,16 +56,40 @@ const HEADER: Cell[] = [
   { text: '', width: W.reread },
 ];
 
-export function renderFiles(model: Model, el: ViewElements, columns: number): RenderElement {
+/** What the pane hands the view: the elements with a Button, what a press does, and the rows it has where it knows. */
+export type FilesRoom = { el: CoachElements; actions: FilesActions; height?: number };
+
+export function renderFiles(model: Model, el: ViewElements, columns: number, room?: FilesRoom): RenderElement {
   const all = Array.isArray(model.query.files) ? model.query.files : [];
   const failed = failedBeforeAnswer(model, 'files');
   const p = { hotkey: '7', title: 'Files', summary: model.binary === 'missing' || failed !== null ? undefined : `${all.length} touched` };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY, { key: 'file_touches' })], columns, el);
   if (failed !== null) return panel(p, [line(failed, { key: 'file_touches' })], columns, el);
+  // The answer of a `cctop` that has since been replaced by an older one is no page of it.
+  const page = isSupported(model, 'files-page') ? filesPageOf(model.query['files-page']) : null;
+  if (page !== null && model.filesBody === 'page') {
+    return renderFilesPage(page, columns, {
+      el: room?.el ?? el,
+      palette: model.palette,
+      filled: model.coachFilled,
+      isMono: model.charts?.env.noColor === true,
+      ...(room === undefined ? {} : { actions: room.actions, ...(room.height === undefined ? {} : { height: room.height }) }),
+    });
+  }
   const inner = bodyWidth(columns);
-  const files = all.slice(0, MAX_ROWS - 1);
+  // The header is a row too, and so is the line that says what was cut.
+  const files = all.slice(0, all.length < MAX_ROWS ? all.length : MAX_ROWS - 2);
   const rows: FrameRow[] = [row(HEADER, inner)];
   if (files.length === 0) rows.push(line('no files touched yet'));
   for (const f of files) rows.push(row(fileCells(f), inner, 'file_touches'));
-  return panel(p, rows, columns, el);
+  if (files.length < all.length) rows.push(line(`${all.length - files.length} more files: cctop query files`));
+  const table = panel(p, rows, columns, el);
+  if (page === null || room === undefined) return table;
+  const { Box } = el;
+  return (
+    <Box flexDirection="column">
+      {backRow('every file', 'files', columns, el, 'rule_files', { Button: room.el.Button, id: 'files-back', onPress: room.actions.page })}
+      {table}
+    </Box>
+  );
 }

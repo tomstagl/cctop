@@ -38,6 +38,8 @@ export type ChartsEnv = {
   zellij?: boolean;
   /** `STY` is set (GNU screen). */
   screen?: boolean;
+  /** `NO_COLOR` is set: Claude Code prints no colours, so nothing may be told by one. */
+  noColor?: boolean;
 };
 
 /** Which step of the decision spoke. */

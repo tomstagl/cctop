@@ -8,7 +8,7 @@
 // beside it.
 import type { RenderElement } from 'claude-code';
 import type { Drawn, Palette, PictureJob } from '../charts';
-import { bandRows, buttonRows, type BandButton } from './band';
+import { bandRows, buttonRows, pressRow, type BandButton } from './band';
 import { at, stringAt } from './format';
 import { OK, clip, dim, seg, textRow, width, type Line, type Seg } from './frame';
 import { PALETTES, drawnOf, pictureEl, roleStyle, specOf, type ChartElements, type ChartSpec, type Pictures } from './overview-charts';
@@ -188,7 +188,7 @@ function afterWords(g: Geo): { from: number; words: string[] } {
 }
 
 /** Runs broken at blanks into rows of at most `w` cells, at most `most` rows, the last one cut with `…` when there is more (the TUI's `wrap`). */
-function wrap(runs: Run[], w: number, most = Infinity): Run[][] {
+export function wrap(runs: Run[], w: number, most = Infinity): Run[][] {
   type Cell = [string, boolean];
   const words: Cell[][] = [[]];
   for (const r of runs) {
@@ -384,7 +384,7 @@ function chartItems(g: Geo, input: CoachPageInput): Item[] {
 
 /** The cache's and the tests' lines. While edits are untested the tests' whole row is a press and ends with `›`. */
 function laneItems(g: Geo, input: CoachPageInput): Item[] {
-  const { Box, Button, Text } = input.el;
+  const { Box } = input.el;
   const palette = input.palette ?? 'dark';
   const w = Math.max(1, g.l.left - 2);
   const segOf = ([text, tone]: LaneRun): Seg => {
@@ -399,20 +399,10 @@ function laneItems(g: Geo, input: CoachPageInput): Item[] {
     const press = l.press;
     const actions = input.actions;
     if (press === null || actions === undefined) return { el: textRow(line, input.el, key), rows: 1 };
-    const used = line.reduce((n, s) => n + width(s.text), 0);
-    const all = [...line, seg(' '.repeat(Math.max(0, g.l.left - 1 - used))), seg('›', { color: PALETTES[palette].accent, bold: true })];
     return {
       el: (
         <Box key={key} flexDirection="row">
-          <Button key="coach-page-tests" label={all.map((s) => s.text).join('')} plain onPress={() => actions.fill(press)}>
-            <Text wrap="truncate">
-              {all.map((s) => (
-                <Text color={s.color} dimColor={s.dim} bold={s.bold}>
-                  {s.text}
-                </Text>
-              ))}
-            </Text>
-          </Button>
+          {pressRow(line, g.l.left, palette, input.el, 'coach-page-tests', () => actions.fill(press))}
         </Box>
       ),
       rows: 1,

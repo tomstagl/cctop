@@ -1,0 +1,69 @@
+{
+  "changed": {
+    "note": "",
+    "rows": [
+      {
+        "marked": false,
+        "names": [
+          "src/054354.rs",
+          "…/054354.rs"
+        ],
+        "note": "",
+        "share": 1.0,
+        "value": 9
+      },
+      {
+        "marked": false,
+        "names": [
+          "src/d93e76.md",
+          "…/d93e76.md"
+        ],
+        "note": "",
+        "share": 0.2222222222222222,
+        "value": 2
+      },
+      {
+        "marked": false,
+        "names": [
+          "src/912bc9.md",
+          "…/912bc9.md"
+        ],
+        "note": "",
+        "share": 0.1111111111111111,
+        "value": 1
+      }
+    ],
+    "title": "Changed most",
+    "unit": "Edits",
+    "why": "No line counts: the session's folder is gone."
+  },
+  "read": {
+    "note": "",
+    "rest": "5 more files, read once or twice",
+    "rows": [
+      {
+        "marked": false,
+        "names": [
+          "src/0d057b.ts",
+          "…/0d057b.ts"
+        ],
+        "note": "never changed",
+        "share": 1.0,
+        "value": 6
+      },
+      {
+        "marked": false,
+        "names": [
+          "src/054354.rs",
+          "…/054354.rs"
+        ],
+        "note": "",
+        "share": 0.8333333333333334,
+        "value": 5
+      }
+    ],
+    "title": "Read most often",
+    "unit": "Reads"
+  },
+  "untested": "1 edit is not tested yet"
+}

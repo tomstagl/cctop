@@ -45,6 +45,7 @@ import { barFacts, type OverviewActions } from './views/overview';
 import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
 import { pageJobs, pageOf, pageTurns } from './views/overview-page';
 import { coachJobs, coachPageOf } from './views/coach-page';
+import type { FilesActions } from './views/files-page';
 
 // Re-exported so the checked-in `$` contract's own version (US-009) has one
 // source (`model.ts`, already imported by both this file and the views) and
@@ -750,6 +751,15 @@ function probeAfterRender($: EngineInterface): void {
   });
 }
 
+// The Files page's presses: its prompt goes to the box as the coach's do.
+function filesActions($: EngineInterface): FilesActions {
+  return {
+    fill: (text) => fillPrompt($, text),
+    every: () => apply($, { type: 'files.body', body: 'every' }),
+    page: () => apply($, { type: 'files.body', body: 'page' }),
+  };
+}
+
 // What the agents view's Buttons do: a run's row opens its detail, `back` the
 // list (view state); an agent's row puts its transcript in the main view.
 function agentsActions($: EngineInterface): { open(run: string | null): void; jump(agentId: string): void } {
@@ -861,7 +871,7 @@ function traceTree($: EngineInterface, tree: RenderNode): void {
 // validator reads the names off the source). Unset and empty are absent.
 async function readChartsEnv($: EngineInterface, config: string | undefined): Promise<ChartsEnv> {
   const set = (v: string | undefined): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
-  const [override, termProgram, term, kitty, tmux, zellij, screen] = await Promise.all([
+  const [override, termProgram, term, kitty, tmux, zellij, screen, noColor] = await Promise.all([
     $.env.get("CCTOP_PANE_CHARTS"),
     $.env.get("TERM_PROGRAM"),
     $.env.get("TERM"),
@@ -869,6 +879,7 @@ async function readChartsEnv($: EngineInterface, config: string | undefined): Pr
     $.env.get("TMUX"),
     $.env.get("ZELLIJ"),
     $.env.get("STY"),
+    $.env.get("NO_COLOR"),
   ]);
   const env: ChartsEnv = {
     kitty: set(kitty) !== undefined,
@@ -876,6 +887,7 @@ async function readChartsEnv($: EngineInterface, config: string | undefined): Pr
     zellij: set(zellij) !== undefined,
     screen: set(screen) !== undefined,
   };
+  if (set(noColor) !== undefined) env.noColor = true;
   if (set(override) !== undefined) env.override = set(override);
   if (config !== undefined) env.config = config;
   if (set(termProgram) !== undefined) env.termProgram = set(termProgram);
@@ -1713,9 +1725,10 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     ...model,
     open: true,
     view: view ?? model.view,
-    // Opened, or asked for by name, the Overview and the Coach are their page, never what is behind it.
+    // Opened, or asked for by name, the Overview, the Coach and the Files are their page, never what is behind it.
     ...(!opened || view === 'overview' ? { body: 'overview' } : {}),
     ...(!opened || view === 'coach' ? { coachBody: 'page' as const } : {}),
+    ...(!opened || view === 'files' ? { filesBody: 'page' as const } : {}),
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
   };
@@ -1769,10 +1782,10 @@ async function closePane($: EngineInterface): Promise<void> {
 }
 
 // A view-bar press: the view changes, the choice is remembered, the pane
-// redraws. The Overview and the Coach open on their page, also from what is behind it.
+// redraws. The Overview, the Coach and the Files open on their page, also from what is behind it.
 function selectView($: EngineInterface, view: View): void {
   const before = model;
-  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}) };
+  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}) };
   chartsChanged($, before);
   if (view === 'agents') void readAgents($);
   persistPane($);
@@ -1805,7 +1818,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   return (
     <Box flexDirection="column">
       {bar.el}
-      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
+      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
       {model.binary === 'missing' && <Text wrap="truncate">{INSTALL_HINT}</Text>}
       {model.stale && <Text wrap="truncate">cctop query stale</Text>}
       {failedVerbs(model).map(({ verb, error }) => (

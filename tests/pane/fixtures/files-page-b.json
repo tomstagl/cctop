@@ -1,0 +1,89 @@
+{
+  "changed": {
+    "note": "",
+    "rest": "11 more files changed",
+    "rows": [
+      {
+        "marked": false,
+        "names": [
+          "src/7d0f18.tsx",
+          "…/7d0f18.tsx"
+        ],
+        "note": "",
+        "share": 1.0,
+        "value": 4
+      },
+      {
+        "marked": false,
+        "names": [
+          "src/9b16db.ts",
+          "…/9b16db.ts"
+        ],
+        "note": "",
+        "share": 1.0,
+        "value": 4
+      },
+      {
+        "marked": false,
+        "names": [
+          "src/2d280a.md",
+          "…/2d280a.md"
+        ],
+        "note": "",
+        "share": 0.75,
+        "value": 3
+      },
+      {
+        "marked": false,
+        "names": [
+          "src/2ab7e9.md",
+          "…/2ab7e9.md"
+        ],
+        "note": "",
+        "share": 0.5,
+        "value": 2
+      },
+      {
+        "marked": false,
+        "names": [
+          "src/500710.ts",
+          "…/500710.ts"
+        ],
+        "note": "",
+        "share": 0.5,
+        "value": 2
+      }
+    ],
+    "title": "Changed most",
+    "unit": "Edits",
+    "why": "No line counts: the session's folder is gone."
+  },
+  "more": "3 more files, touched by a command",
+  "read": {
+    "note": "",
+    "rest": "35 more files, read once or twice",
+    "rows": [
+      {
+        "marked": false,
+        "names": [
+          "src/c1c889.rs",
+          "…/c1c889.rs"
+        ],
+        "note": "",
+        "share": 1.0,
+        "value": 3
+      },
+      {
+        "marked": false,
+        "names": [
+          "lorem_ipsum_.rs"
+        ],
+        "note": "never changed",
+        "share": 1.0,
+        "value": 3
+      }
+    ],
+    "title": "Read most often",
+    "unit": "Reads"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "read": {
+    "note": "",
+    "rest": "1 file, read once",
+    "rows": [],
+    "title": "Read most often",
+    "unit": "Reads"
+  },
+  "untested": "1 edit is not tested yet"
+}

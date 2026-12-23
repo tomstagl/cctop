@@ -1,0 +1,28 @@
+{
+  "changed": {
+    "note": "",
+    "rows": [
+      {
+        "marked": false,
+        "names": [
+          "src/ad450c.rs",
+          "…/ad450c.rs"
+        ],
+        "note": "",
+        "share": 1.0,
+        "value": 1
+      }
+    ],
+    "title": "Changed most",
+    "unit": "Edits",
+    "why": "No line counts: the session's folder is gone."
+  },
+  "read": {
+    "note": "",
+    "rest": "3 files, read once",
+    "rows": [],
+    "title": "Read most often",
+    "unit": "Reads"
+  },
+  "untested": "1 edit is not tested yet"
+}
