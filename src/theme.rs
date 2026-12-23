@@ -580,6 +580,17 @@ mod tests {
         }
     }
 
+    /// The charts' contrast is tested against the chart palettes' own copy of
+    /// the background, so the copy must be the theme's.
+    #[test]
+    fn the_chart_palettes_sit_on_the_default_themes_background() {
+        for name in ["default-dark", "default-light"] {
+            let t = Theme::bundled(name).unwrap();
+            let (r, g, b) = cctop_charts::Theme::of(t.palette()).bg;
+            assert_eq!(t.bg, Color::Rgb(r, g, b), "{name}");
+        }
+    }
+
     /// Terminal.app draws 256 colours whatever `COLORTERM` says; inside tmux
     /// it is tmux that draws.
     #[test]
