@@ -1625,7 +1625,10 @@ pub fn cost_brief(s: &SpendFacts, c: &CostTurnFacts) -> Brief {
     let id = turns.metric_id;
     if turns.level == Level::Good {
         let text = match (c.costs.len(), c.typical()) {
-            (0, _) if s.total.is_some_and(|t| t <= 0.0) => "Nothing spent yet.".to_string(),
+            // Nothing sent, or nothing it cost.
+            (0, _) if c.context == 0 || s.total.is_some_and(|t| t <= 0.0) => {
+                "Nothing spent yet.".to_string()
+            }
             (0, _) => "No price for this model.".to_string(),
             (1, _) => "One turn so far.".to_string(),
             (_, t) => format!("About {} a turn.", money(t.unwrap_or(0.0))),

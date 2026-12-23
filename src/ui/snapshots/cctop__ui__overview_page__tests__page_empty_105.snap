@@ -1,0 +1,25 @@
+---
+source: src/ui/overview_page.rs
+expression: text(&lines)
+---
+                    1: Context  0 of 1M
+                    Good   Nothing in it yet.
+
+
+
+
+
+                    4: Cost  —
+                    Good   Nothing spent yet.
+
+
+
+
+
+ 3: Cache        —  Good   The first turn fills it.
+                    Good   No tool calls yet.
+
+
+                    6: Tools  taller = more calls
+
+ No turn yet.                                             2: Limits  unknown, run cctop install  5: Work

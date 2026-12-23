@@ -846,6 +846,7 @@ mod tests {
                 c.id
             );
         }
+        assert_eq!(by(&p, "cost").brief.text, "Nothing spent yet.");
         // The first turn fills the cache, which is no rebuild and no reuse.
         assert_eq!(at(by(&one, "cache"), 0, 1.0).role, Some(Role::Dim));
     }

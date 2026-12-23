@@ -1452,6 +1452,7 @@ mod tests {
             crate::load::state_from(&path, crate::ui::state::SessionInfo::from_fixture(&path));
         let opts = crate::overview::Options {
             max_turns: 20,
+            page_slots: None,
             chain_usd: None,
             fallback_cells: false,
             palette: Palette::Dark,

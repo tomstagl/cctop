@@ -634,25 +634,47 @@ mod tests {
         }
     }
 
+    /// The rows, and the pages they were drawn from: the pane draws the same
+    /// pages and must give the same rows (tests/pane/overview-page.test.ts).
+    /// `CCTOP_PINS_UPDATE=1` rewrites its fixture.
     #[test]
     fn page_snapshots() {
-        let snap = |name: &str, s: &State, w: u16| {
-            let lines = rows_of(s, w);
+        let mut pages: Vec<String> = Vec::new();
+        let mut snap = |name: &str, s: &State, w: u16| {
+            let o = build_page(s, w);
+            let lines = page_rows(&s.theme, &o.page, w);
             for l in &lines {
                 assert!(width_of(&l.spans) < w as usize, "{name} at {w}: {l:?}");
             }
-            insta::assert_snapshot!(format!("page_{}_{w}", name.replace('-', "")), text(&lines));
+            let name = format!("page_{name}_{w}");
+            insta::assert_snapshot!(name.clone(), text(&lines));
+            let page = serde_json::to_string(&o.page).unwrap();
+            pages.push(format!("\"{name}\": {{\"page\": {page}}}"));
         };
         let b = fixture("b");
         for w in WIDTHS {
             snap("b", &b, w);
         }
         snap("t", &fixture("t"), 105);
-        snap("w-live", &fixture("w-live"), 62);
+        snap("wlive", &fixture("w-live"), 62);
         // The rows the drawings show: a helper, a rebuild, past 300k, 60 turns.
-        for w in [50, 62, 105] {
+        for w in WIDTHS {
             snap("busy60", &busy(60), w);
         }
+        for w in [62, 105] {
+            snap("empty", &session(&[]), w);
+        }
+        let got = format!("{{\n{}\n}}\n", pages.join(",\n"));
+        let pin = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/pane/fixtures/page-rows.json");
+        if std::env::var_os("CCTOP_PINS_UPDATE").is_some() {
+            std::fs::write(&pin, &got).unwrap();
+            return;
+        }
+        assert!(
+            std::fs::read_to_string(&pin).unwrap_or_default() == got,
+            "page-rows.json is stale: CCTOP_PINS_UPDATE=1 cargo test page_snapshots"
+        );
     }
 
     #[test]

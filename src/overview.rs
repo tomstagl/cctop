@@ -179,6 +179,8 @@ pub struct Legend {
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub max_turns: usize,
+    /// The page's slots, where a surface knows its width; else `max_turns`.
+    pub page_slots: Option<usize>,
     /// The chain's cost (this session and the ones it came from), PRD 4.
     pub chain_usd: Option<f64>,
     /// Fill each chart's `fallback_cells` (what `cctop query overview`
@@ -193,6 +195,7 @@ pub fn build(state: &State) -> Overview {
         state,
         &Options {
             max_turns: DEFAULT_MAX_TURNS,
+            page_slots: None,
             chain_usd: None,
             fallback_cells: true,
             palette: Palette::Dark,
@@ -225,7 +228,7 @@ pub fn build_with(state: &State, opts: &Options) -> Overview {
         schema: 1,
         charts,
         footer,
-        page: crate::overview_page::page(state, max_turns),
+        page: crate::overview_page::page(state, opts.page_slots.unwrap_or(max_turns)),
     }
 }
 
@@ -1592,6 +1595,7 @@ mod tests {
             &s,
             &Options {
                 max_turns: 40,
+                page_slots: None,
                 chain_usd: None,
                 fallback_cells: false,
                 palette: Palette::Dark,
@@ -1762,6 +1766,7 @@ mod tests {
             &s,
             &Options {
                 max_turns: 1,
+                page_slots: None,
                 chain_usd: None,
                 fallback_cells: false,
                 palette: Palette::Dark,
@@ -1959,6 +1964,7 @@ mod tests {
             &s,
             &Options {
                 max_turns: 50,
+                page_slots: None,
                 chain_usd: Some(99.0),
                 fallback_cells: false,
                 palette: Palette::Dark,

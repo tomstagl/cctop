@@ -813,6 +813,10 @@ pub fn overview_drawn(
         state,
         &crate::overview::Options {
             max_turns,
+            // At a known width the page keeps the turns that fit it.
+            page_slots: draw
+                .as_ref()
+                .map(|d| crate::ui::overview_page::page_turns(d.columns())),
             chain_usd: state.chain_usd(),
             fallback_cells: true,
             palette,

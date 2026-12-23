@@ -263,6 +263,7 @@ pub(super) fn build_at(state: &State, max_turns: usize) -> Overview {
         state,
         &Options {
             max_turns,
+            page_slots: None,
             chain_usd: state.chain_usd(),
             fallback_cells: false,
             palette: state.theme.palette(),

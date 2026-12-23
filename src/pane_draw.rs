@@ -497,6 +497,7 @@ mod tests {
             &fixture("fixtures/session-b.jsonl"),
             &Options {
                 max_turns: max_turns(columns),
+                page_slots: None,
                 chain_usd: None,
                 fallback_cells: false,
                 palette: Palette::Dark,

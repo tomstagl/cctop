@@ -96,14 +96,11 @@ fn entries(home: &Path) -> (Vec<Value>, Vec<Value>) {
             .flat_map(|w| screens.clone().map(move |b| (w, b)))
         {
             let screen = Screen::of(body).unwrap();
-            let max_turns = match screen {
-                Screen::Page => page_turns(columns),
-                _ => max_turns(columns),
-            };
             let o = build_with(
                 &state,
                 &Options {
-                    max_turns,
+                    max_turns: max_turns(columns),
+                    page_slots: Some(page_turns(columns)),
                     chain_usd: state.chain_usd(),
                     fallback_cells: false,
                     palette: Palette::Dark,

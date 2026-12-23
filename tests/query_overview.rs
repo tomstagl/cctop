@@ -201,6 +201,11 @@ fn columns_draws_the_page() {
     }
     let plain = query_at(&["overview", "--max-turns", TURNS_122]);
     assert!(drawn_keys(&plain["page"]["charts"]).is_empty());
+    // At a known width the page keeps the turns that fit it, whatever the
+    // charts behind it keep.
+    let narrow = query_at(&["overview", "--columns", "26", "--max-turns", TURNS_122]);
+    assert_eq!(narrow["page"]["slots"].as_array().unwrap().len(), 5);
+    assert_eq!(plain["page"]["slots"].as_array().unwrap().len(), 6);
 }
 
 #[test]

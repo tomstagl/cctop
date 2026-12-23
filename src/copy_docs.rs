@@ -231,8 +231,12 @@ impl Facts {
                     costs: vec![(1, 0.6), (2, 0.6), (3, 0.6)],
                     ..Default::default()
                 };
+                let unpriced = verdict::CostTurnFacts {
+                    context: 50_000,
+                    ..Default::default()
+                };
                 let none = f.total.is_none_or(|t| t <= 0.0);
-                verdict::cost_brief(f, &if none { Default::default() } else { steady })
+                verdict::cost_brief(f, if none { &unpriced } else { &steady })
             }
             Facts::CostTurn(f) => {
                 let total = f.costs.iter().map(|c| c.1).sum();
