@@ -20,7 +20,7 @@ import type { Pin } from './pane-boxes.test';
 const repo = join(__dirname, '..', '..', '..');
 const presses = new Map<string, () => void>();
 const el = fakeElements(presses) as unknown as ChartElements;
-const WIDTHS = [50, 62, 80, 105, 190];
+const WIDTHS = [46, 50, 62, 80, 105, 190];
 const NOW = Date.UTC(2026, 8, 12, 12, 0, 0);
 
 let rendererP: Promise<ChartRenderer> | null = null;

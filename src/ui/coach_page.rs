@@ -547,11 +547,13 @@ impl Draw<'_> {
         let row = b.row();
         let said = style.add_modifier(Modifier::REVERSED);
         b.put(row, 0, &" ".repeat(w), said);
-        let side = chars(self.p.tip.side);
-        let room = w.saturating_sub(4 + if side > 0 { side + 2 } else { 0 });
-        let title = crate::ui::fmt::clip(self.p.tip.title, room);
-        b.put(row, 2, &title, said.add_modifier(Modifier::BOLD));
-        b.put_end(row, w.saturating_sub(2), self.p.tip.side, said);
+        let (title, side) = (self.p.tip.title, self.p.tip.side);
+        let cut = crate::ui::fmt::clip(title, w.saturating_sub(4).max(1));
+        b.put(row, 2, &cut, said.add_modifier(Modifier::BOLD));
+        // The word at the right end goes before the title is cut.
+        if 2 + chars(title) + 2 + chars(side) + 2 <= w {
+            b.put_end(row, w.saturating_sub(2), side, said);
+        }
         if tall {
             let row = b.row();
             b.put(row, 0, &self.blocks(&"▀".repeat(w)), style);
@@ -699,7 +701,7 @@ mod tests {
     use crate::theme::Caps;
     use crate::ui::State;
 
-    const WIDTHS: [u16; 5] = [50, 62, 80, 105, 190];
+    const WIDTHS: [u16; 6] = [46, 50, 62, 80, 105, 190];
 
     fn dark(caps: Caps) -> Theme {
         Theme::bundled("default-dark").unwrap().for_caps(caps)
