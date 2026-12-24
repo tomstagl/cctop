@@ -126,7 +126,7 @@ fn check(rule: RuleId, state: &State, prev_retry_ms: u64) -> Option<String> {
             .limits
             .as_ref()
             .and_then(|l| Some((l.exhaustion_ms?, l.five_hour_resets_at_ms?)))
-            .filter(|(ex, reset)| ex < reset)
+            .filter(|(ex, reset)| now < *ex && ex < reset)
             .map(|(ex, _)| {
                 format!(
                     "5h limit projected to run out in {} — before it resets",
@@ -381,6 +381,12 @@ mod tests {
         assert!(f.iter().any(|x| x.rule == RuleId::Limit5h95));
         assert!(f.iter().any(|x| x.rule == RuleId::ExhaustionBeforeReset));
         assert!(e.evaluate(&s).is_empty(), "steady state fires nothing");
+        // The surfaces drop the projection at their clock's next step; an
+        // alert does not fire for a moment already past (#109).
+        let mut late = Engine::default();
+        lim.exhaustion_ms = Some(s.now_ms - 1);
+        s.limits = Some(lim.clone());
+        assert!(!fires(&mut late, &s, RuleId::ExhaustionBeforeReset));
         lim.five_hour_pct = 10.0;
         lim.exhaustion_ms = None;
         s.limits = Some(lim.clone());
