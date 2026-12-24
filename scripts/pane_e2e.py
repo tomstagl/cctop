@@ -15,6 +15,7 @@
     scripts/pane_e2e.py theme                       # the charts' colours in a dark and a light theme, and after `/theme`
     scripts/pane_e2e.py coach                       # the Coach page at 62 (in 30 rows), 80 and 105 columns: its charts, its presses
     scripts/pane_e2e.py files                       # the Files page at 62, 80 and 105 columns: git's own counts, its presses, a live change
+    scripts/pane_e2e.py tools                       # the Tools page at 62, 80 and 105 columns: the query's words, its presses, a push that worked
     scripts/pane_e2e.py append                      # a growing session: charts and figures are the answer's after each append, engine and polling; idle, no chart more than once a minute
     scripts/pane_e2e.py pace                        # a 5-hour limit rising over real status lines: the Coach page says to slow down, engine and polling
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
@@ -568,6 +569,15 @@ class Pane:
         """What is in the prompt box: the rows below the last rule but one."""
         return " ".join(" ".join(re.split(r"\n─{20,}[^\n]*", self.text())[-2].split()).split("❯")[-1].split())
 
+    def empty_box(self):
+        """Deletes what is in the prompt box, a row at a time."""
+        for _ in range(20):
+            if not self.box():
+                return
+            self._tmux("send-keys", "C-u")
+            time.sleep(0.3)
+        raise RuntimeError(f"pane_e2e: the prompt box does not empty; the screen:\n{self.text()}")
+
     def shot(self, out):
         """Save the screen as text, ANSI, HTML and, with Chrome, as a picture."""
         out = Path(out)
@@ -754,6 +764,11 @@ def details_open(pane, binary):
     return []
 
 
+def shows_tools(body):
+    """The Tools page's last line (#89), or the table an older plugin or `cctop` has."""
+    return re.search(r"tools? and (their|its) [\d,]+ calls?", body) or ("TOOL" in body and "Bash" in body)
+
+
 def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed=None):
     """One layout: the pane shows data, reacts to a click, follows the session, and writes nothing broken to the log and nothing to the transcript.
     With `feed` (`engine` or `poll`) the marker must say the pane runs on it."""
@@ -780,7 +795,7 @@ def check_layout(tree, binary, cols, charts, session, dock, extra_env=None, feed
                     problems.append(f"kitty in tmux without passthrough: the marker's charts are {got()}, expected {want}")
             elif dock and not words_beside(pane.body()):
                 problems.append("the words are not beside the charts, so this layout proves nothing")
-            elif not pane.click("Tools") or not pane.wait(lambda _: "Bash" in pane.body(), 30):
+            elif not pane.click("Tools") or not pane.wait(lambda _: shows_tools(pane.body()), 30):
                 problems.append("a click on Tools does not open the Tools view")
             elif session == "growing":
                 # Claude Code 2.1.332 drops a click that comes right after another.
@@ -1129,6 +1144,13 @@ def check_theme(tree, binary, theme, tmux):
             wrong, n = until(pane, side, 15, least=2, shown=text_256)
             problems += [f"the files: {x}" for x in wrong]
             said.append(f"{n} on the files")
+            # The Tools page's bars (#89), text too: fixture B has no large result, so sand alone.
+            time.sleep(2)
+            pane.click("Tools")
+            pane.wait(lambda _: shows_tools(pane.body()) and "Read most often" not in pane.body(), 30)
+            wrong, n = until(pane, side, 15, least=1, shown=text_256)
+            problems += [f"the tools: {x}" for x in wrong]
+            said.append(f"{n} on the tools")
             time.sleep(2)
             pane.click("Overview")
             pane.wait(lambda _: "4: Cost" in pane.body(), 30)
@@ -1391,6 +1413,69 @@ PICTURE_PRESETS = {
 }
 
 
+# `tools`: as FILES_LAYOUTS.
+TOOLS_LAYOUTS = [(62, 150, 40), (80, 185, 50), (105, 245, 50)]
+
+
+def check_tools(tree, binary, body, cols, rows):
+    """The Tools page (#89) on the drawing's session (scripts/tools-session.py):
+    every word `cctop query tools-page` sends is on screen; both buttons put
+    their prompt in the box and send nothing; the last line opens the table
+    and `0: tools` the page; a push that worked takes the broken line away."""
+    problems, said = [], []
+    make = [sys.executable, str(Path(tree) / "scripts/tools-session.py")]
+    with tempfile.TemporaryDirectory(prefix="cctop-e2e-tools-") as folder:
+        session = Path(folder) / "session.jsonl"
+        subprocess.run(make + [str(session)], check=True)
+        env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1"}
+        with Pane(tree, binary, cols, rows, session, env, body + 1) as pane:
+            # The words of the screen, whatever row they stand in.
+            words = lambda: " ".join(pane.body().split())
+
+            def press(label, what, test):
+                # Claude Code 2.1.332 drops a click that comes right after another.
+                time.sleep(2)
+                if not pane.click(label) or not pane.wait(lambda _: test(), 15):
+                    problems.append(f"a click on {label!r} {what}; the pane shows\n{pane.body()}\nand the box {pane.box()!r}")
+
+            press("Tools", "does not show the page", lambda: "Three results brought in about 54k of the 153k tokens" in words())
+            got = (pane.marker() or {}).get("bodyColumns")
+            if got != body:
+                problems.append(f"the body is {got} columns wide, expected {body}: this proves nothing")
+            home = {**os.environ, "HOME": str(pane.dir / "home"), "CCTOP_HOME": str(pane.dir / "cctop")}
+            page = json.loads(subprocess.run([str(binary), "query", "tools-page", "--session", str(pane.session)], capture_output=True, text=True, timeout=60, env=home).stdout)
+            advice, broken = page["advice"], page["broken"]
+            want = [page["headline"], page["caption"]["key"][0], advice["title"], advice["button"]["label"], broken["what"] + broken["said"], broken["button"]["label"], page["table"]]
+            for x in page["large"]:
+                want += [x["names"][0], x["size"][0]]
+            # Beside the chart the advice is wrapped: its words are.
+            advised = [w for row in advice["rows"] for w in ([row["text"]] if body < 100 else row["text"].split())]
+            missing = [x for x in want + advised if x not in words()]
+            if missing:
+                problems.append(f"{missing} not on screen in {rows} rows:\n{pane.body()}")
+            said.append(f"{len(want) + len(advised)} texts as queried")
+            for button in (advice["button"], broken["button"]):
+                prompt = button["text"]
+                # A box as wide as the main view wraps between words.
+                press(button["label"], "does not fill the box", lambda: "".join(pane.box().split()) == "".join(prompt.split()) and "In your prompt box, not sent." in words())
+                if [f for f in (pane.dir / "config").rglob("*.jsonl") if prompt[:30] in f.read_text()]:
+                    problems.append("the press sent its text: it is in Claude Code's own transcript")
+                pane.empty_box()
+            press(page["table"], "does not open the table", lambda: "0: tools" in pane.body() and "top ctx" in pane.body() and "p95" in pane.body())
+            press("0: tools", "does not go back", lambda: advice["title"] in words())
+            with pane.session.open("a") as f:
+                f.write(subprocess.run(make + ["--pushed"], check=True, capture_output=True, text=True).stdout)
+            started = time.time()
+            if not pane.wait(lambda _: "git push denied" not in pane.body() and "What to do next time" in words(), 60):
+                problems.append(f"a push that worked does not reach the pane:\n{pane.body()}")
+            said.append(f"the push on screen after {time.time() - started:.0f} s")
+            if pane.broken():
+                problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
+            if pane.said():
+                problems.append(f"written to the transcript: {pane.said()[0][25:260]}")
+    return "; ".join(said), problems
+
+
 def repeats(found):
     """Payloads seen more than once: `{sha8: count}`."""
     seen = {}
@@ -1543,7 +1628,7 @@ def check_redraw(tree, binary, charts, feed, n):
         if not pane.wait(lambda _: "Context" in pane.body(), 30):
             problems.append("the pane is blank")
             return "", problems
-        if not pane.click("Tools") or not pane.wait(lambda _: "Bash" in pane.body(), 30):
+        if not pane.click("Tools") or not pane.wait(lambda _: shows_tools(pane.body()), 30):
             problems.append("a click on Tools does not open the Tools view")
             return "", problems
         time.sleep(15)
@@ -1964,7 +2049,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "append", "pace", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "append", "pace", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -2038,8 +2123,8 @@ def main():
             failed |= bool(problems)
             print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
-    if a.what in ("coach", "files"):
-        check, sizes = (check_coach, COACH_LAYOUTS) if a.what == "coach" else (check_files, FILES_LAYOUTS)
+    if a.what in ("coach", "files", "tools"):
+        check, sizes = {"coach": (check_coach, COACH_LAYOUTS), "files": (check_files, FILES_LAYOUTS), "tools": (check_tools, TOOLS_LAYOUTS)}[a.what]
         failed = False
         for body, cols, rows in sizes:
             name = f"{a.what}, {body} columns in {rows} rows"

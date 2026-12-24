@@ -26,6 +26,7 @@ check-pane: build
 	python3 scripts/pane_e2e.py check
 	python3 scripts/pane_e2e.py coach
 	python3 scripts/pane_e2e.py files
+	python3 scripts/pane_e2e.py tools
 	python3 scripts/pane_e2e.py append
 	python3 scripts/pane_e2e.py pace
 
