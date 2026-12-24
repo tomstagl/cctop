@@ -133,6 +133,13 @@ filled the context, the three largest results with their turn and size, what to
 ask for next time, and the newest failure that is still open. The table of every
 tool is a press on the last line away, or `e` in the terminal view.
 
+The Agents view, and panel `6` in the terminal view, open on a page: what the
+helpers of each turn cost, who failed or still works, the team and whether its
+cost is in the session total, workflow runs, what runs in the background and
+the servers that need a login. The list with waste, returned tokens and restarts
+is a press on the last line away; in the terminal view `Enter` opens the ledger
+and `e` the servers.
+
 The Files view, and panel `7` in the terminal view, open on a page too: the file
 Claude reads over and over with a prompt against it, what was read most often,
 what changed most since the session started, and the edits no test has seen. A

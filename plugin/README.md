@@ -72,7 +72,7 @@ lit and pressed as one area. It shows the same views as the TUI:
 | Coach | `c` | What every turn cost, one tip in a band with why and its prompt, the last cache rebuild and the last test run. Behind `Why?`: the nudge in full (plain name, age, rule id, headline, body, evidence), its fix prompt as a card a click puts in the prompt box, Buttons by action kind and snooze, and `a` (or a press on the headline) while the pane has focus opening the act dialog: the items on the left, the selected one's detail on the right (an allow rule as a settings diff, the exact text, Buttons; a key step such as "Press Esc to stop the turn" first; cctop never stops a turn); "Up next" and the four lights opening in place (context: what fills the window and what put it there) |
 | Overview | the dashboard's `1` | The coach's nudge as a band, then context, cost, cache and tools over one row of turns, each with one short sentence; a press on a number opens what is behind it |
 | Tools | 5 | Which turn filled the context and with what, what to do about it next time, what is still broken; a press on the last line shows calls, errors, p50/p95 and tokens per tool |
-| Agents | 6 | Subagents, MCP servers, background tasks |
+| Agents | 6 | What each turn's helpers cost, who failed or still works, the team, workflow runs, background commands, servers that need you; a press on the last line lists them all with waste, returned tokens and restarts |
 | Files | 7 | The file Claude reads over and over and what to ask for, what was read most often, what changed most, the edits no test has seen; a press on a counted line lists every file |
 | Events | 8 | Tool / hook / permission / compaction / coach / cost stream |
 | Advisor | 9 | The slot's occupant, then what is queued and what is snoozed |
@@ -123,6 +123,17 @@ that asks for the fix; when in doubt a failure counts as open (`open_failures`
 in docs/metrics.md has the rule). The last line ends with `›`: press it for the
 table of every tool, `0: tools` comes back. With a `cctop` before 0.12.0 the
 view is that table.
+
+**The Agents page.** A bar a turn: what it cost, the part of its helpers in
+another colour, a failed one in red at the bottom. Lines lead from the bars to
+at most three helpers, failed ones first, with their time and cost. Every other
+one that failed, was stopped or still runs has a row of its own; only finished
+ones are counted. Below: the team, and whether its cost is in the session total;
+workflow runs that go on or had failures (press one for its detail); commands
+that still run in the background; servers that need a login, failed to start or
+stopped, with a button that puts `/mcp` into an empty prompt box and never sends
+it. A group without entries is left out. The last line opens the list of them
+all, `0: agents` comes back. With a `cctop` before 0.12.0 the view is that list.
 
 **The Files page.** At the top stands the file read whole three times or more
 with no change in between, or read again between Claude's own edits, with what to

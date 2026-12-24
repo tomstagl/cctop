@@ -1621,6 +1621,90 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+97. **The Agents page in iTerm2** (#90).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-24 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py agents` at
+    62, 80 and 105 pane columns: every text of `cctop query agents-page` on
+    screen; the button filled the box and nothing was sent; the run, the list
+    and back; an appended result turned the running helper into a finished one.
+    Not read: how any of these terminals draws it.
+
+98. **The Agents page in Ghostty** (#90).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+99. **The Agents page in kitty** (#90).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+100. **The Agents page in WezTerm** (#90).
+    Setup: WezTerm.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+101. **The Agents page in Terminal.app** (#90).
+    Setup: Terminal.app.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+102. **The Agents page in the VS Code panel** (#90).
+    Setup: the VS Code panel.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
