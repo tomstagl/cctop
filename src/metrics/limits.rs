@@ -8,6 +8,9 @@ pub const MIN_SAMPLES: usize = 3;
 /// this is a reset; a smaller one can be answers of parallel requests in the
 /// wrong order.
 pub const RESET_FALL_PCT: f64 = 2.0;
+/// A line that needs longer than this to 100 % is flat: the window it
+/// projects is five hours long.
+const FLAT_AHEAD_MS: f64 = 7.0 * 86_400_000.0;
 
 /// The samples since the last reset: a line through both sides of one says
 /// nothing about the limit in use, and can still rise.
@@ -53,7 +56,8 @@ pub fn exhaustion(series: &[(i64, f64)], now_ms: i64) -> Option<i64> {
         return None;
     }
     let from = if at_now < 100.0 { at_now } else { newest };
-    Some(now_ms + ((100.0 - from) / slope) as i64)
+    let ahead = (100.0 - from) / slope;
+    (ahead < FLAT_AHEAD_MS).then(|| now_ms + ahead as i64)
 }
 
 #[cfg(test)]
@@ -98,6 +102,23 @@ mod tests {
         assert!(exhaustion(&to(99.0), now).is_some());
         assert_eq!(exhaustion(&to(100.0), now), None);
         assert_eq!(exhaustion(&to(101.0), now), None);
+    }
+
+    /// The mean of equal values can miss them by the last digit, which leaves
+    /// a slope a hair above 0 and a moment past what an i64 holds.
+    #[test]
+    fn a_flat_limit_with_decimals_has_no_projection() {
+        let now = 1_790_000_000_000;
+        for tenths in 1..1000 {
+            let pct = f64::from(tenths) / 10.0;
+            for n in 3..12 {
+                // Unevenly apart: even gaps cancel the rounding.
+                let flat: Vec<(i64, f64)> = (0..n)
+                    .map(|i| (now - (n - 1 - i) * (60_000 + 1_237 * i), pct))
+                    .collect();
+                assert_eq!(exhaustion(&flat, now), None, "{n} samples of {pct}");
+            }
+        }
     }
 
     /// A rise that slowed down: the line is already past 100 %, the limit is
