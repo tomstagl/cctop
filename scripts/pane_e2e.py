@@ -440,7 +440,10 @@ class Pane:
             os.waitpid(pid, 0)
             os.close(fd)
             self.client = None
-        shutil.rmtree(self.dir, ignore_errors=True)
+        # The closing pane still writes its marker, which makes the folder again.
+        for _ in range(20):
+            shutil.rmtree(self.dir, ignore_errors=True)
+            time.sleep(0.1)
 
     def wait(self, test, seconds):
         end = time.time() + seconds
