@@ -309,13 +309,19 @@ session, `CCTOP_PANE_TRACE=1` on, every byte the pane writes counted.
   picture terminal. The 1-cell probe of #74 (inside tmux only) sends 92
   bytes twice: once in the tree, once as its blit on kitty; iTerm2 does not
   send a blit of an unchanged source again.
-- **Claude Code re-sends unchanged pictures when a render moves them.** A
-  render whose tree moves rows above a picture (an answer that changes text,
-  a resize) transmits the pictures again with the same bytes, though the
-  plugin sent nothing: one appended turn put 9 pictures on the wire for the
-  plugin's 5 (kitty), 4 of them Claude Code's re-sends; on iTerm2 2 of the
-  5 on the wire.
-  That part is Claude Code's.
+- **A blit right after a render is lost.** The tree a render hook returns is
+  mounted at the surface's next frame, after the hook returned. A `$.ui.blit`
+  that lands a few milliseconds behind the hook answers `{}`, and the tree's
+  older cells or picture are then on screen until the next render (#108; read
+  on 2.1.357 from the order of the calls, not from Claude Code's source).
+  Nothing tells a plugin when a tree is mounted, so the pane draws its charts
+  in the tree, with the words of the same answer, and blits only the probe,
+  200 ms after its render.
+- **After one appended turn** the wire carries what the plugin sent: 4
+  pictures for its 4, on kitty and on iTerm2 (2.1.357, two runs each). With
+  the blits before #108 it carried 8: the other 4 were the pane's own older
+  tree, which went out as well. This page used to call those Claude Code's
+  re-sends.
 - **A resize:** three steps 100 ms apart drew one pass of the plugin's
   (the 2 charts whose box changed), after the settle. Claude Code itself
   re-sent the pictures already shown on each render it drew meanwhile:
@@ -324,7 +330,7 @@ session, `CCTOP_PANE_TRACE=1` on, every byte the pane writes counted.
   settle) and the wire carried 11: 9 re-sends at Claude Code's renders
   during the drag. How many depends on where those renders fall: the build
   before #74 showed the same re-sends on iTerm2, and none in one kitty run
-  whose renders bunched after the drag. That part is Claude Code's too.
+  whose renders bunched after the drag. That part is Claude Code's.
 
 ### 5.9 Colours, and what a plugin learns of the theme
 
