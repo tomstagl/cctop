@@ -116,145 +116,364 @@ pub struct Act {
     shape: String,
     /// The line's exit status being 0 says that this one worked.
     is_proven: bool,
-    /// It and what it is piped into only read.
+    /// It only reads.
     is_reading: bool,
     is_test: bool,
 }
 
-/// One command between two operators.
-struct Part<'a> {
-    text: &'a str,
-    /// From the first pipe on.
-    piped: Option<&'a str>,
-    /// Behind it: `&&`, `||`, `&`, `;` (also for a new line) or none.
-    op: &'static str,
+/// Reads a shell line as far as its commands. What a quote, a substitution, a
+/// comment and a heredoc hold is none: neither its words nor its operators.
+struct Reader<'a> {
+    cmd: &'a str,
+    at: usize,
+    acts: Vec<Act>,
+    /// Their text begins behind the next new line.
+    heredocs: Vec<Heredoc<'a>>,
+    /// Open brackets, of commands and of substitutions.
+    depth: usize,
+    /// `set -e` and `set -o pipefail`, as far as it is read.
+    is_strict: bool,
+    is_pipefail: bool,
 }
 
-/// The commands of a shell line, split at the operators outside quotes. What
-/// a comment and a heredoc hold is no command.
-fn split(cmd: &str) -> Vec<Part<'_>> {
-    let b = cmd.as_bytes();
-    let line_end = |i: usize| cmd[i..].find('\n').map_or(b.len(), |n| i + n);
-    let mut out = Vec::new();
-    let (mut from, mut i) = (0, 0);
-    let (mut pipe, mut quote): (Option<usize>, Option<u8>) = (None, None);
-    let mut heredoc: Option<&str> = None;
-    let part = |from: usize, pipe: Option<usize>, to: usize, op| Part {
-        text: cmd[from..pipe.unwrap_or(to)].trim(),
-        piped: pipe.map(|p| &cmd[p + 1..to]),
-        op,
-    };
-    while i < b.len() {
-        let next = |n: usize| b.get(i + n).copied();
-        let mut op = "";
-        match (quote, b[i]) {
-            (_, b'\n') if heredoc.is_some() => {
-                // Past the line that ends it, or past everything.
-                let mark = heredoc.take().unwrap_or_default();
-                let to = i;
-                i += 1;
-                while i < b.len() {
-                    let end = line_end(i);
-                    let is_mark = cmd[i..end].trim() == mark;
-                    i = (end + 1).min(b.len());
-                    if is_mark {
-                        break;
+struct Heredoc<'a> {
+    mark: &'a str,
+    /// `<<-`: tabs may stand before the mark.
+    is_indented: bool,
+}
+
+/// Nobody writes more brackets than this into each other.
+const DEEP: usize = 60;
+
+impl<'a> Reader<'a> {
+    fn byte(&self, n: usize) -> Option<u8> {
+        self.cmd.as_bytes().get(self.at + n).copied()
+    }
+
+    fn step(&mut self, n: usize) {
+        self.at = (self.at + n).min(self.cmd.len());
+    }
+
+    fn line_end(&self) -> usize {
+        let b = &self.cmd.as_bytes()[self.at..];
+        self.at + b.iter().position(|c| *c == b'\n').unwrap_or(b.len())
+    }
+
+    /// Past the end of the line and the heredocs that begin behind it.
+    fn new_line(&mut self) {
+        self.step(1);
+        for doc in std::mem::take(&mut self.heredocs) {
+            while self.at < self.cmd.len() {
+                let end = self.line_end();
+                let line = self.cmd[self.at..end].trim_end_matches('\r');
+                let line = match doc.is_indented {
+                    true => line.trim_start_matches('\t'),
+                    false => line,
+                };
+                self.at = end;
+                self.step(1);
+                if line == doc.mark {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// To the next word: over blanks and a comment, and over new lines where
+    /// a command may still follow.
+    fn gap(&mut self, over_lines: bool) {
+        loop {
+            match self.byte(0) {
+                Some(b' ' | b'\t' | b'\r') => self.step(1),
+                Some(b'\\') if self.byte(1) == Some(b'\n') => self.step(2),
+                Some(b'#') => self.at = self.line_end(),
+                Some(b'\n') if over_lines => self.new_line(),
+                _ => return,
+            }
+        }
+    }
+
+    /// Past `end`, unless a backslash stands before it.
+    fn quoted(&mut self, end: u8) {
+        while let Some(c) = self.byte(0) {
+            self.step(1 + (c == b'\\') as usize);
+            if c == end {
+                return;
+            }
+        }
+    }
+
+    /// Past one character of a word, or past all that it opens.
+    fn skip(&mut self) {
+        match (self.byte(0), self.byte(1)) {
+            (Some(b'\\'), _) => self.step(2),
+            (Some(b'\''), _) => {
+                self.step(1);
+                while self.byte(0).is_some_and(|c| c != b'\'') {
+                    self.step(1);
+                }
+                self.step(1);
+            }
+            (Some(b'$'), Some(b'\'')) => {
+                self.step(2);
+                self.quoted(b'\'');
+            }
+            (Some(b'"'), _) => {
+                self.step(1);
+                while self.byte(0).is_some_and(|c| c != b'"') {
+                    match (self.byte(0), self.byte(1)) {
+                        (Some(b'$'), Some(b'(' | b'{')) | (Some(b'`' | b'\\'), _) => self.skip(),
+                        _ => self.step(1),
                     }
                 }
-                if quote.is_none() {
-                    out.push(part(from, pipe.take(), to, ";"));
-                    from = i;
+                self.step(1);
+            }
+            (Some(b'`'), _) => {
+                self.step(1);
+                self.quoted(b'`');
+            }
+            (Some(b'$' | b'<' | b'>'), Some(b'(')) => {
+                self.step(1);
+                self.brackets();
+            }
+            (Some(b'$'), Some(b'{')) => {
+                self.step(2);
+                self.depth += 1;
+                while self.byte(0).is_some_and(|c| c != b'}') && self.is_shallow() {
+                    self.skip();
                 }
-                continue;
+                self.depth -= 1;
+                self.step(1);
             }
-            (Some(b'\''), c) => {
-                if c == b'\'' {
-                    quote = None;
-                }
-            }
-            (_, b'\\') => i += 1,
-            (None | Some(b'"'), b'<') if next(1) == Some(b'<') && next(2) != Some(b'<') => {
-                let rest = cmd[i + 2..].trim_start_matches('-').trim_start();
-                let rest = rest.trim_start_matches(['\'', '"', '\\']);
-                let len = rest
-                    .find(|c: char| !c.is_alphanumeric() && c != '_')
-                    .unwrap_or(rest.len());
-                heredoc = Some(&rest[..len]).filter(|m| !m.is_empty());
-                // Its quotes are none of the command's.
-                i = b.len() - rest.len() + len;
-                i += matches!(b.get(i), Some(b'\'' | b'"')) as usize * heredoc.is_some() as usize;
-                i = i.max(from + 2);
-                continue;
-            }
-            (Some(q), c) => {
-                if c == q {
-                    quote = None;
+            (Some(b'('), _) => self.brackets(),
+            (Some(b'<'), Some(b'<')) => {
+                if self.byte(2) == Some(b'<') {
+                    self.step(3);
+                } else {
+                    self.heredoc();
                 }
             }
-            (None, c @ (b'"' | b'\'')) => quote = Some(c),
-            (None, b'#') if cmd[from..i].trim().is_empty() => {
-                i = line_end(i);
-                from = i;
-                continue;
-            }
-            (None, b'&') if next(1) == Some(b'&') => op = "&&",
-            (None, b'|') if next(1) == Some(b'|') => op = "||",
-            (None, b';' | b'\n') => op = ";",
-            // Not a part of `2>&1` or `&>`.
-            (None, b'&') if i.checked_sub(1).map(|p| b[p]) != Some(b'>') => {
-                if next(1) != Some(b'>') {
-                    op = "&";
+            _ => self.step(1),
+        }
+    }
+
+    /// Too deep: nothing behind it is read.
+    fn is_shallow(&mut self) -> bool {
+        if self.depth > DEEP {
+            self.at = self.cmd.len();
+        }
+        self.depth <= DEEP
+    }
+
+    /// Past a `(…)` of a word.
+    fn brackets(&mut self) {
+        if self.byte(1) == Some(b'(') {
+            // Sums: `<<` and `#` mean something else in them.
+            let mut open = 0;
+            while let Some(c) = self.byte(0) {
+                open += (c == b'(') as i32 - (c == b')') as i32;
+                self.step(1);
+                if open == 0 {
+                    break;
                 }
             }
-            (None, b'|') => {
-                pipe.get_or_insert(i);
+            return;
+        }
+        self.step(1);
+        self.depth += 1;
+        while self.is_shallow() {
+            self.gap(true);
+            match self.byte(0) {
+                Some(b')') | None => break,
+                // To the end of the word: a `#` in it is no comment.
+                Some(b';' | b'&' | b'|') => self.step(1),
+                _ => {
+                    while !matches!(
+                        self.byte(0),
+                        None | Some(b' ' | b'\t' | b'\n' | b';' | b'&' | b'|' | b')')
+                    ) {
+                        self.skip();
+                    }
+                }
+            }
+        }
+        self.depth -= 1;
+        self.step(1);
+    }
+
+    fn heredoc(&mut self) {
+        self.step(2);
+        let is_indented = self.byte(0) == Some(b'-');
+        self.step(is_indented as usize);
+        while matches!(self.byte(0), Some(b' ' | b'\t')) {
+            self.step(1);
+        }
+        let quote = self.byte(0).filter(|c| matches!(c, b'"' | b'\'' | b'\\'));
+        self.step(quote.is_some() as usize);
+        let from = self.at;
+        while self.byte(0).is_some_and(|c| match quote {
+            Some(q @ (b'"' | b'\'')) => c != q && c != b'\n',
+            _ => !c.is_ascii_whitespace() && !b";&|()<>".contains(&c),
+        }) {
+            self.step(1);
+        }
+        let mark = &self.cmd[from..self.at];
+        self.step(matches!(quote, Some(b'"' | b'\'')) as usize);
+        if !mark.is_empty() || quote.is_some() {
+            self.heredocs.push(Heredoc { mark, is_indented });
+        }
+    }
+
+    /// Commands behind each other, up to a bracket that closes them.
+    fn list(&mut self) {
+        // Where the last one began, and that it is no `&&` or `||` chain.
+        let mut last: Option<(usize, bool)> = None;
+        loop {
+            self.gap(true);
+            match self.byte(0) {
+                None => return,
+                // One that nothing opened.
+                Some(b';' | b'&' | b'|' | b')') => {
+                    self.step(1);
+                    continue;
+                }
+                _ => {}
+            }
+            // The exit status is the last one's.
+            if let Some((from, is_single)) = last.take() {
+                if !(self.is_strict && is_single) {
+                    self.hide(from);
+                }
+            }
+            let from = self.acts.len();
+            let is_single = self.chain();
+            self.gap(false);
+            if self.byte(0) == Some(b'&') {
+                self.step(1);
+                self.hide(from);
+            } else {
+                last = Some((from, is_single));
+            }
+        }
+    }
+
+    /// The exit status being 0 says nothing of the commands from this one on.
+    fn hide(&mut self, from: usize) {
+        for a in &mut self.acts[from..] {
+            a.is_proven = false;
+        }
+    }
+
+    /// `a && b || c`; whether it is only one command.
+    fn chain(&mut self) -> bool {
+        let from = self.acts.len();
+        self.pipeline();
+        let (mut is_single, mut is_caught) = (true, false);
+        loop {
+            self.gap(false);
+            match (self.byte(0), self.byte(1)) {
+                (Some(b'&'), Some(b'&')) => {}
+                (Some(b'|'), Some(b'|')) => is_caught = true,
+                _ => break,
+            }
+            is_single = false;
+            self.step(2);
+            self.gap(true);
+            self.pipeline();
+        }
+        if is_caught {
+            self.hide(from);
+        }
+        is_single
+    }
+
+    /// `a | b`: the exit status is the last one's.
+    fn pipeline(&mut self) {
+        loop {
+            let from = self.acts.len();
+            self.command();
+            self.gap(false);
+            if self.byte(0) != Some(b'|') || self.byte(1) == Some(b'|') {
+                return;
+            }
+            self.step(1);
+            self.step((self.byte(0) == Some(b'&')) as usize);
+            self.gap(true);
+            if !self.is_pipefail {
+                self.hide(from);
+            }
+        }
+    }
+
+    fn command(&mut self) {
+        let text = self.words();
+        self.add(text);
+    }
+
+    /// The words of one simple command, up to an operator or a comment.
+    fn words(&mut self) -> &'a str {
+        let from = self.at;
+        if self.cmd[from..].starts_with("[[ ") {
+            let end = self.cmd[from..].find(" ]]");
+            self.at = end.map_or(self.cmd.len(), |n| from + n + 3);
+        }
+        while let Some(c) = self.byte(0) {
+            let before = self.cmd.as_bytes()[from..self.at].last().copied();
+            let is_redirect = matches!(before, Some(b'>' | b'<'));
+            match c {
+                // `2>&1`, `&>x`, `>|x`
+                b'&' | b'|' if is_redirect => self.step(1),
+                b'&' if self.byte(1) == Some(b'>') => self.step(2),
+                b'\n' | b';' | b'|' | b'&' | b')' => break,
+                b'#' if before.is_none_or(|b| b.is_ascii_whitespace()) => break,
+                _ => self.skip(),
+            }
+        }
+        self.cmd[from..self.at].trim()
+    }
+
+    fn add(&mut self, text: &str) {
+        let text = &text.replace("\\\n", " ");
+        let words = shell_words(text);
+        match words.first() {
+            None | Some(&"cd") => return,
+            Some(&"set") => {
+                for w in &words[1..] {
+                    let has = |sign| w.starts_with(sign) && !w.starts_with("--");
+                    if w.contains('e') && !w.contains("pipefail") && (has('-') || has('+')) {
+                        self.is_strict = has('-');
+                    }
+                    self.is_strict |= *w == "errexit";
+                    self.is_pipefail |= *w == "pipefail";
+                }
             }
             _ => {}
         }
-        if op.is_empty() {
-            i += 1;
-            continue;
-        }
-        out.push(part(from, pipe.take(), i, op));
-        i += op.len();
-        from = i;
+        let is_reading = only_reads(text);
+        self.acts.push(Act {
+            key: part_key(text),
+            shape: command_shape(text),
+            is_proven: true,
+            is_reading,
+            is_test: !is_reading && classify_bash(text) == BashClass::Test,
+        });
     }
-    out.push(part(from, pipe, b.len(), ""));
-    out.retain(|p| !p.text.is_empty());
-    out
 }
 
 /// What a Bash command does, without `cd`. Taken when the call is read, so
 /// that nothing has to keep the command.
 pub fn acts(cmd: &str) -> Vec<Act> {
-    let parts = split(cmd);
-    // The exit status is the last statement's, and of that one's `&&` chain,
-    // unless an `||` caught a failure; a pipe hides all but its last command.
-    let last = parts.len().saturating_sub(1);
-    let start = (0..last)
-        .rev()
-        .find(|i| matches!(parts[*i].op, ";" | "&"))
-        .map_or(0, |i| i + 1);
-    let is_caught = parts[start.min(parts.len())..last.max(start)]
-        .iter()
-        .any(|p| p.op == "||");
-    let is_piped_open = cmd.contains("pipefail");
-    parts
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.text != "cd" && !p.text.starts_with("cd "))
-        .map(|(i, p)| Act {
-            key: part_key(p.text),
-            shape: command_shape(p.text),
-            is_proven: i >= start
-                && p.op != "&"
-                && !is_caught
-                && (p.piped.is_none() || is_piped_open),
-            is_reading: only_reads(p.text)
-                && p.piped.is_none_or(|rest| rest.split('|').all(only_reads)),
-            is_test: classify_bash(p.text) == BashClass::Test,
-        })
-        .collect()
+    let mut line = Reader {
+        cmd,
+        at: 0,
+        acts: Vec::new(),
+        heredocs: Vec::new(),
+        depth: 0,
+        is_strict: false,
+        is_pipefail: false,
+    };
+    line.list();
+    line.acts
 }
 
 /// Words before a command that are none of it.
@@ -764,6 +983,50 @@ mod tests {
         assert_eq!(of("$X"), both("", ""));
     }
 
+    /// The words of a call that failed, as the page names it.
+    fn named(cmd: &str) -> String {
+        let mut s = Told::new();
+        s.turn(1, "go").fails(cmd);
+        let open = open(&s.0);
+        open.first().map_or("nothing".into(), |c| shape_of(c))
+    }
+
+    #[test]
+    fn a_comment_and_a_substitution_name_nothing() {
+        for (cmd, name) in [
+            ("ls src # look; please do not tell", "nothing"),
+            ("ls src # a && zebra | zebra & zebra", "nothing"),
+            ("ls src;# zebra; zebra", "nothing"),
+            ("ls src && # zebra; zebra\n git push", "git push"),
+            (r#"echo "$(echo "x; zebra now")""#, "nothing"),
+            (r#"echo "$(ls 'a)'; zebra $(zebra; zebra))" x"#, "nothing"),
+            ("echo `ls; zebra` ${x:-a; zebra}", "nothing"),
+            ("echo $(ls # it's ) zebra; zebra\n) y", "nothing"),
+            ("echo $'it\\'s; zebra'", "nothing"),
+            ("cat <<'A B'\nA\n  A B\nzebra\nA B\nls", "nothing"),
+            ("cat <<A <<B\nzebra\nA\nzebra\nB\ngit push", "git push"),
+            ("cat <<-A\nzebra\n\tA\ngit push", "git push"),
+            ("[[ a && zebra || b ]]", "nothing"),
+            ("echo a#b; git push", "git push"),
+        ] {
+            assert_eq!(named(cmd), name, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn an_apostrophe_in_a_comment_and_a_here_string_hide_nothing() {
+        for cmd in [
+            "ls src # what's there\ngit push",
+            "git status # check it's clean\ngit push origin main",
+            "cat <<< \"$x\"\ngit push",
+            "cat <<< word\ngit push",
+            "echo $((1<<2))\ngit push",
+            "git \\\n  push",
+        ] {
+            assert_eq!(named(cmd), "git push", "{cmd}");
+        }
+    }
+
     #[test]
     fn no_command_breaks_the_split() {
         for cmd in [
@@ -781,6 +1044,18 @@ mod tests {
             "#",
             "((1<<2))",
             "\n\n;;",
+            "a &&",
+            "a && && b || ; c",
+            "|| é",
+            ") ) }",
+            "\"$(",
+            "${",
+            "$'",
+            "<<''",
+            &"$(".repeat(9_000),
+            &"(".repeat(9_000),
+            &"${a:-".repeat(9_000),
+            &"\"$(".repeat(9_000),
         ] {
             acts(cmd);
         }
