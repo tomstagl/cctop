@@ -2756,6 +2756,15 @@ impl State {
         self.link_agent(&id);
     }
 
+    /// The turn that started a helper: from the call's result, else from the
+    /// call itself, which is there while Claude waits for it.
+    pub fn turn_of_agent(&self, a: &crate::agents::Agent) -> Option<usize> {
+        a.launched_turn.or_else(|| {
+            let call = self.tools.get(a.tool_use_id.as_deref()?)?;
+            (call.name == "Agent").then_some(call.turn)
+        })
+    }
+
     /// Apply one link to its agent, creating a placeholder for a launched
     /// agent whose transcript is not there (yet).
     fn link_agent(&mut self, id: &str) {
@@ -3736,6 +3745,39 @@ mod tests {
             crate::transcript::TaskStatus::Completed,
             "the waiting link attaches when the agent appears"
         );
+    }
+
+    /// Its turn comes with the call's result; until then the agent's meta file
+    /// names the call.
+    #[test]
+    fn a_helper_claude_waits_for_has_its_turn() {
+        use crate::files_page::tests_support::{at, session};
+        let mut s = session(3, |s, t| {
+            if t == 3 {
+                s.apply(&launch("0000000000000000a", "toolu_a", &at(t, 9))[0]);
+            }
+        });
+        let mut a = crate::advisor::rules::witness::costly_agent("0000000000000000a");
+        assert_eq!(s.turn_of_agent(&a), None);
+        a.tool_use_id = Some("toolu_a".into());
+        assert_eq!(s.turn_of_agent(&a), Some(3));
+        let before = crate::verdict::turn_costs(&s);
+        s.agents.insert(a.id.clone(), a.clone());
+        let check = |s: &State| {
+            let costs = crate::verdict::turn_costs(s);
+            assert_eq!(costs[..2], before[..2]);
+            assert!(costs[2].1 > before[2].1 + 1.0, "{costs:?}");
+            let page = serde_json::to_string(&crate::overview_page::page(s, 14)).unwrap();
+            assert!(page.contains("1 helper"), "{page}");
+        };
+        check(&s);
+        s.apply(&launch("0000000000000000a", "toolu_a", &at(3, 55))[1]);
+        assert_eq!(s.agents[&a.id].launched_turn, Some(3));
+        check(&s);
+        // Started by a workflow, not by an `Agent` call.
+        s.apply(&Line::parse(r#"{"type":"assistant","timestamp":"2026-01-01T10:03:56Z","message":{"id":"m-wf","model":"claude-opus-5","content":[{"type":"tool_use","id":"toolu_wf","name":"Workflow","input":{}}],"usage":{"output_tokens":10}}}"#).unwrap());
+        a.tool_use_id = Some("toolu_wf".into());
+        assert_eq!(s.turn_of_agent(&a), None);
     }
 
     #[test]

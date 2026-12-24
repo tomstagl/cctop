@@ -161,7 +161,7 @@ impl<'a> Turns<'a> {
         self.state
             .agents
             .values()
-            .filter(|a| a.launched_turn == Some(turn))
+            .filter(|a| self.state.turn_of_agent(a) == Some(turn))
             .count()
     }
 

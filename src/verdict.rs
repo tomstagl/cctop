@@ -1827,7 +1827,7 @@ pub fn agent_costs(state: &State) -> std::collections::BTreeMap<usize, f64> {
     let mut agents: std::collections::BTreeMap<usize, f64> = Default::default();
     for a in state.agents.values() {
         let (Some(turn), Some(usd)) = (
-            a.launched_turn,
+            state.turn_of_agent(a),
             state.cost.pricing().estimate_all(a.usages(), &a.model),
         ) else {
             continue;
