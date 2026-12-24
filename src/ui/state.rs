@@ -4748,6 +4748,24 @@ mod tests {
         assert!(pace(&s).0.is_some(), "a new sample brings it back");
     }
 
+    /// The first status line after a reset, behind half an hour of a fast rise.
+    #[test]
+    fn a_reset_ends_the_pace() {
+        let mut s = paced();
+        assert!(slow_down(&s));
+        let at = NEWEST + MINUTE;
+        let mut series: Vec<(i64, f64)> = (0..30)
+            .map(|i| (at - (30 - i) * MINUTE, 37.0 + 2.0 * i as f64))
+            .collect();
+        series.push((at, 1.0));
+        let mut line = status_line(at);
+        line.rate_limits.as_mut().unwrap().five_hour.used_percentage = 1.0;
+        s.set_clock(at + 1_000);
+        s.apply_status(&line, &series);
+        assert_eq!(pace(&s), (None, None));
+        assert!(!slow_down(&s));
+    }
+
     /// The samples outlive their session on disk.
     #[test]
     fn an_ended_session_has_no_pace() {

@@ -856,6 +856,18 @@ fn a_rising_five_hour_limit_gives_the_tip() {
     assert_ne!(runs_out(&moved).unwrap(), ex);
     assert_eq!(title(&moved), "Slow down before the 5-hour limit");
     assert_eq!(moved, live.fresh());
+
+    // Half an hour of a fast rise, then the limit was reset: what rose before
+    // says nothing about the 1 %.
+    series = (0..30)
+        .map(|i| (now - 200 - (30 - i) * 60_000 + 1_000, 37.0 + 2.0 * i as f64))
+        .collect();
+    series.push((now - 200, 1.0));
+    sampled(&series);
+    let reset = polled(&mut s);
+    assert_eq!(runs_out(&reset), None);
+    assert_eq!(title(&reset), "Nothing to do right now");
+    assert_eq!(reset, live.fresh());
 }
 
 // -- #77: the engine draws the overview's charts ---------------------------

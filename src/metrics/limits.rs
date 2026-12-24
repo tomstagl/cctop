@@ -4,11 +4,25 @@
 /// Window of samples the fit uses.
 pub const FIT_WINDOW_MS: i64 = 30 * 60 * 1000;
 pub const MIN_SAMPLES: usize = 3;
+/// Used percent only rises until the limit resets. A fall of more points than
+/// this is a reset; a smaller one can be answers of parallel requests in the
+/// wrong order.
+pub const RESET_FALL_PCT: f64 = 2.0;
+
+/// The samples since the last reset: a line through both sides of one says
+/// nothing about the limit in use, and can still rise.
+fn since_reset(series: &[(i64, f64)]) -> &[(i64, f64)] {
+    let reset = series
+        .windows(2)
+        .rposition(|w| w[0].1 - w[1].1 > RESET_FALL_PCT);
+    &series[reset.map_or(0, |i| i + 1)..]
+}
 
 /// Least-squares slope (percent per ms) over samples within the window
-/// ending at `now_ms`, and the fitted value at `now_ms`.
+/// ending at `now_ms` and since the last reset, and the fitted value at
+/// `now_ms`.
 pub fn fit(series: &[(i64, f64)], now_ms: i64) -> Option<(f64, f64)> {
-    let pts: Vec<(f64, f64)> = series
+    let pts: Vec<(f64, f64)> = since_reset(series)
         .iter()
         .filter(|(t, _)| *t >= now_ms - FIT_WINDOW_MS && *t <= now_ms)
         .map(|(t, p)| ((*t - now_ms) as f64, *p))
@@ -70,5 +84,42 @@ mod tests {
             (now, 61.0),
         ];
         assert_eq!(fit(&old, now), None);
+    }
+
+    /// A limit that rose fast and was reset: the line through both windows
+    /// would still rise, far above the percentage in use (#109).
+    #[test]
+    fn samples_before_a_reset_do_not_count() {
+        let t = 100_000_000;
+        let minute = 60_000;
+        for rise in [1.0, 2.0, 3.0] {
+            let mut series: Vec<(i64, f64)> = (0..30)
+                .map(|i| (t - (30 - i) * minute, 95.0 - (29 - i) as f64 * rise))
+                .collect();
+            assert!(exhaustion(&series, t - minute).is_some());
+            for (i, pct) in [1.0, 3.0].into_iter().enumerate() {
+                let now = t + i as i64 * minute;
+                series.push((now, pct));
+                assert_eq!(exhaustion(&series, now), None, "{pct} % after {rise}/min");
+            }
+            // Three samples of the new window make a pace of its own.
+            series.push((t + 2 * minute, 5.0));
+            let ex = exhaustion(&series, t + 2 * minute).unwrap();
+            let want = t + 2 * minute + 95 * minute / 2;
+            assert!((ex - want).abs() <= 1, "{ex}, not {want}");
+        }
+    }
+
+    /// Answers of parallel requests can arrive in the wrong order.
+    #[test]
+    fn a_small_dip_is_not_a_reset() {
+        let now = 10_000_000;
+        let series = [
+            (now - 180_000, 50.0),
+            (now - 120_000, 52.0),
+            (now - 60_000, 51.0),
+            (now, 54.0),
+        ];
+        assert!(exhaustion(&series, now).is_some());
     }
 }
