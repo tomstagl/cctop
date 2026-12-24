@@ -191,8 +191,12 @@ struct Reader<'a> {
     /// `set -e` and `set -o pipefail`, as far as it is read.
     is_strict: bool,
     is_pipefail: bool,
-    /// An `exit` was read since this was last cleared.
+    /// An `exit` was read since this was last cleared, and one that runs
+    /// whatever happens before it.
     is_exiting: bool,
+    is_ending: bool,
+    /// The variables that were given `$?`.
+    statuses: Vec<&'a str>,
 }
 
 struct Heredoc<'a> {
@@ -213,6 +217,22 @@ const MOVES: &[&str] = &["cd", "pushd", "popd"];
 const DEEP: usize = 60;
 
 impl<'a> Reader<'a> {
+    fn of(cmd: &'a str) -> Reader<'a> {
+        Reader {
+            cmd,
+            at: 0,
+            acts: Vec::new(),
+            heredocs: Vec::new(),
+            functions: Vec::new(),
+            depth: 0,
+            is_strict: false,
+            is_pipefail: false,
+            is_exiting: false,
+            is_ending: false,
+            statuses: Vec::new(),
+        }
+    }
+
     fn byte(&self, n: usize) -> Option<u8> {
         self.cmd.as_bytes().get(self.at + n).copied()
     }
@@ -334,8 +354,9 @@ impl<'a> Reader<'a> {
 
     /// Too deep: nothing behind it is read.
     fn is_shallow(&mut self) -> bool {
-        if self.depth > DEEP {
+        if self.depth > DEEP && self.at < self.cmd.len() {
             self.at = self.cmd.len();
+            self.unnamed(self.cmd);
         }
         self.depth <= DEEP
     }
@@ -408,7 +429,6 @@ impl<'a> Reader<'a> {
         // Where the last one began, that it is no `&&` or `||` chain, and
         // that the line may have ended in it.
         let mut last: Option<(usize, bool, bool)> = None;
-        let start = self.acts.len();
         loop {
             self.gap(true);
             match self.byte(0) {
@@ -440,14 +460,15 @@ impl<'a> Reader<'a> {
                 }
             }
             let from = self.acts.len();
-            let was_exiting = std::mem::take(&mut self.is_exiting);
+            let (was_exiting, begin) = (std::mem::take(&mut self.is_exiting), self.at);
+            self.is_ending = false;
             let is_single = self.chain();
             let is_exiting = self.is_exiting;
             self.is_exiting |= was_exiting;
-            if is_exiting && is_single && self.acts.len() == from {
+            self.is_ending &= is_single;
+            if self.is_ending || is_exiting && self.reads_status(&self.cmd[begin..self.at]) {
                 // `a; b; exit $x`: nothing says whose status that is.
-                self.hide(start);
-                for a in &mut self.acts[start..] {
+                for a in &mut self.acts[..from] {
                     a.can_fail = true;
                 }
             }
@@ -460,6 +481,21 @@ impl<'a> Reader<'a> {
                 last = Some((from, is_single, is_exiting));
             }
         }
+    }
+
+    /// Whether `text` looks at how a command before it ended.
+    fn reads_status(&self, text: &str) -> bool {
+        let is_sum = text.contains("((");
+        let has = |name: &&str| {
+            text.match_indices(*name).any(|(at, _)| {
+                let before = &text[..at];
+                let is_whole = !text[at + name.len()..]
+                    .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                let is_value = before.ends_with('$') || before.ends_with("${");
+                is_whole && (is_value || is_sum && before.ends_with(['(', ' ', '!']))
+            })
+        };
+        text.contains("$?") || text.contains("PIPESTATUS") || self.statuses.iter().any(has)
     }
 
     /// The exit status being 0 says nothing of the commands from this one on.
@@ -575,6 +611,8 @@ impl<'a> Reader<'a> {
                     self.step(1);
                     self.list(true);
                     self.step((self.byte(0) == Some(b')')) as usize);
+                    // An `exit` leaves the brackets, not the line.
+                    (self.is_exiting, self.is_ending) = (false, false);
                 }
             }
             "{" => {
@@ -596,19 +634,26 @@ impl<'a> Reader<'a> {
             "if" | "while" | "until" => {
                 self.step(word.len());
                 self.list(true);
-                // A condition that does not hold is no failure.
-                self.pass(from);
+                let mut conditions: Vec<usize> = (from..self.acts.len()).collect();
                 let is_if = word == "if";
                 while self.takes("then") || self.takes("do") || self.takes("else") {
                     self.list(true);
                     let elif = self.acts.len();
                     if self.takes("elif") {
                         self.list(true);
-                        self.pass(elif);
+                        conditions.extend(elif..self.acts.len());
                     }
                 }
                 self.takes(if is_if { "fi" } else { "done" });
                 self.hide(from); // it may not have run
+                self.is_ending = false;
+                // A condition that does not hold is no failure, unless the
+                // line ends there for it.
+                if !self.is_exiting {
+                    for a in conditions {
+                        self.acts[a].can_fail = false;
+                    }
+                }
             }
             "for" | "select" => {
                 self.words();
@@ -619,6 +664,7 @@ impl<'a> Reader<'a> {
                     self.takes("done");
                 }
                 self.hide(from); // only the last round's is known
+                self.is_ending = false;
             }
             "case" => self.case(),
             _ => return self.simple(word),
@@ -677,11 +723,11 @@ impl<'a> Reader<'a> {
         let body = brackets.and_then(|r| r.strip_prefix(')'));
         if !word.is_empty() && (body.is_some() || is_function) {
             // Nothing in it runs yet.
-            let (from, was_exiting) = (self.acts.len(), self.is_exiting);
+            let (from, was) = (self.acts.len(), (self.is_exiting, self.is_ending));
             self.at = self.cmd.len() - body.unwrap_or(rest).len();
             self.gap(true);
             self.command();
-            self.is_exiting = was_exiting;
+            (self.is_exiting, self.is_ending) = was;
             self.acts.truncate(from);
             self.functions.push(word);
             return;
@@ -715,17 +761,40 @@ impl<'a> Reader<'a> {
         self.cmd[from..self.at].trim()
     }
 
-    fn add(&mut self, text: &str) {
+    /// `x=$(a)`, `x="$(a)"`: what is run for it.
+    fn assigned(text: &'a str) -> Option<&'a str> {
+        let (_, value) = text.split_once('=').filter(|_| is_env_assignment(text))?;
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(value);
+        let inner = value.strip_prefix("$(")?.strip_suffix(')')?;
+        (!inner.starts_with('(') && shell_words(text).len() == 1).then_some(inner)
+    }
+
+    fn add(&mut self, text: &'a str) {
+        if let Some(inner) = Self::assigned(text) {
+            let mut line = Reader::of(inner);
+            line.depth = self.depth + 1;
+            if line.is_shallow() {
+                line.list(false);
+                return self.acts.append(&mut line.acts);
+            }
+            return self.unnamed(text);
+        }
+        if let Some((name, "$?")) = text.split_once('=') {
+            self.statuses.push(name);
+        }
         let text = &text.replace("\\\n", " ");
         let words = shell_words(text);
         match words.first() {
             None => return,
             Some(&("exit" | "return")) => {
-                self.is_exiting = true;
+                (self.is_exiting, self.is_ending) = (true, true);
                 return;
             }
             Some(w) if MOVES.contains(w) => return,
-            // `rc=$?` cannot fail.
+            // `x=1` cannot fail.
             Some(_) if words.iter().all(|w| is_env_assignment(w)) && !text.contains(['(', '`']) => {
                 return
             }
@@ -740,6 +809,9 @@ impl<'a> Reader<'a> {
                 }
             }
             _ => {}
+        }
+        if words.iter().all(|w| is_env_assignment(w)) {
+            return self.unnamed(text);
         }
         let is_reading = only_reads(text);
         let (key, is_inline) = part_key(text);
@@ -774,17 +846,7 @@ pub fn line_key(cmd: &str) -> String {
 /// What a Bash command does, without `cd`. Taken when the call is read, so
 /// that nothing has to keep the command.
 pub fn acts(cmd: &str) -> Vec<Act> {
-    let mut line = Reader {
-        cmd,
-        at: 0,
-        acts: Vec::new(),
-        heredocs: Vec::new(),
-        functions: Vec::new(),
-        depth: 0,
-        is_strict: false,
-        is_pipefail: false,
-        is_exiting: false,
-    };
+    let mut line = Reader::of(cmd);
     line.list(false);
     line.acts
 }
@@ -1120,11 +1182,9 @@ fn looks_up(c: &Call) -> bool {
     if c.name != "Bash" {
         return c.read_only || matches!(c.class, ToolClass::Explore | ToolClass::Wait);
     }
-    // A folder that is not there, or a bare `exit`: nothing else was on the line.
-    let line = c.input_summary.trim_start_matches(['(', ' ']);
-    let is_move = |w: &&str| MOVES.contains(w) || matches!(*w, "exit" | "return");
-    c.acts.is_empty() && shell_words(line).first().is_some_and(is_move)
-        || !c.acts.is_empty() && blamed(c).iter().all(|a| a.is_reading)
+    // Without a command there is only a folder that is not there, an `exit` or
+    // an `x=1`: nothing to do again.
+    !c.line_key.is_empty() && blamed(c).iter().all(|a| a.is_reading)
 }
 
 #[cfg(test)]
@@ -1582,6 +1642,36 @@ mod tests {
         }
     }
 
+    /// An argument is no name, whatever stands around it.
+    #[test]
+    fn no_argument_of_a_substitution_is_a_name() {
+        for cmd in [
+            "x=$(grep hunter2 notes.txt)",
+            "x=$(curl hunter2 host) make",
+            "x=$(vault read hunter2 pass)",
+            "x=`vault hunter2 prod`",
+            "x=\"$(vault \"a b\" hunter2 c)\" make",
+            "x=${y:-a hunter2 b} make",
+            "cd \"$(git x && hunter2 y)\" && make",
+            "cd $(a && hunter2 b); hunter=$(c; hunter2 d) make",
+        ] {
+            let mut s = Told::new();
+            s.turn(1, "go").fails(cmd);
+            let c = &s.0.tools.calls[0];
+            for name in [
+                shape_of(c).name,
+                output_of(c),
+                key_of(c),
+                call_shape(c),
+                command_shape(cmd),
+            ] {
+                assert!(!name.contains("hunter"), "{cmd}: {name}");
+            }
+        }
+        assert_eq!(command_shape("x=$(vault a b) make lint"), "make lint");
+        assert_eq!(command_shape("grep -E 'a && b|c' f"), "grep");
+    }
+
     /// `exit` says that something before it failed; it is no command itself.
     #[test]
     fn an_exit_is_no_command() {
@@ -1591,6 +1681,36 @@ mod tests {
             ("npm run build || { echo bad; exit 1; }", "npm run build"),
             ("npm run build; rc=$?; echo done; exit $rc", "npm run build"),
             ("if ! npm run build; then exit 1; fi", "npm run build"),
+            (
+                "if ! npm run build; then exit 1; fi; echo ok",
+                "npm run build",
+            ),
+            // The status is looked at before it is passed on.
+            (
+                "npm run build; if [ $? -ne 0 ]; then echo bad; exit 1; fi",
+                "npm run build",
+            ),
+            (
+                "npm run build; rc=$?; if [ $rc -ne 0 ]; then echo bad; exit $rc; fi",
+                "npm run build",
+            ),
+            ("npm run build; [ $? -eq 0 ] || exit 1", "npm run build"),
+            (
+                "npm run build > log 2>&1; rc=$?; tail log; [ ${rc} -eq 0 ] || exit $rc",
+                "npm run build",
+            ),
+            (
+                "npm run build; rc=$?; (( rc != 0 )) && exit $rc",
+                "npm run build",
+            ),
+            (
+                "npm run build; test $? = 0 && echo ok || { echo bad; exit 1; }",
+                "npm run build",
+            ),
+            ("npm run build; { echo bad; exit 1; }", "npm run build"),
+            // What a variable is given is what may have failed.
+            ("OUT=$(npm run build)", "npm run build"),
+            ("OUT=\"$(npm run build)\" || exit 1", "npm run build"),
         ] {
             assert_eq!(named(cmd), name, "{cmd}");
             let mut s = Told::new();
@@ -1601,13 +1721,24 @@ mod tests {
             "exit 1",
             "test -f x || { echo missing; exit 1; }",
             "cat missing.txt; exit 3",
+            "X=1; cd /nope",
+            "DIR=/x\ncd \"$DIR\"",
+            "# go\ncd /nope",
+            "rc=1; exit $rc",
+            "make a; test -f x || exit 1",
         ] {
             assert_eq!(named(cmd), "nothing", "{cmd}");
         }
         // One that a function would do has not happened.
         assert_eq!(named("f() { exit 1; }; make a; ls x"), "nothing");
-        // What `$( )` holds may be what failed.
-        assert_eq!(named("x=$(make a)"), "");
+        let mut s = Told::new();
+        s.turn(1, "go").fails("npm run build");
+        s.ok("set -e; npm run build; exit 0");
+        assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
+        // It leaves the brackets alone.
+        assert_eq!(named("(make a || exit 1); npm run build"), "npm run build");
+        // Not read any more is not the same as nothing there.
+        assert_eq!(named(&"{ ".repeat(100)), "");
     }
 
     /// Lines nobody wrote: whatever they hold, reading them ends.
