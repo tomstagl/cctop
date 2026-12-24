@@ -34,7 +34,7 @@ export type AgentsPage = {
   more: string | null;
   team: { words: string; total: Pair | null; cost: string | null; rows: Mate[]; more: { words: string; cost: string | null } | null } | null;
   runs: { run: string; words: string; failed: string | null; cost: string | null }[];
-  background: { name: string; time: string | null }[];
+  background: { name: string; time: Pair | null }[];
   backgroundMore: string | null;
   servers: { lines: { state: string; text: string }[]; button: { label: string; short: string; text: string } } | null;
   list: Pair | null;
@@ -80,7 +80,7 @@ export function agentsPageOf(answer: unknown): AgentsPage | null {
           more: stringAt(more, 'words') === null ? null : { words: text(more, 'words'), cost: stringAt(more, 'cost') },
         },
     runs: list(at(answer, 'runs')).map((r) => ({ run: text(r, 'run'), words: text(r, 'words'), failed: stringAt(r, 'failed'), cost: stringAt(r, 'cost') })),
-    background: list(at(answer, 'background')).map((t) => ({ name: text(t, 'name'), time: stringAt(t, 'time') })),
+    background: list(at(answer, 'background')).map((t) => ({ name: text(t, 'name'), time: Array.isArray(at(t, 'time')) ? pair(at(t, 'time')) : null })),
     backgroundMore: stringAt(answer, 'background_more'),
     servers: list(at(servers, 'lines')).length === 0
       ? null
@@ -240,6 +240,18 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
   const head = (title: string, words: string, end: Seg | null): Line[] =>
     wrapped(words, headRoom(title, end?.text ?? null)).map((x, i) => (i === 0 ? ending([bold(title), seg(' '.repeat(APART)), dim(x)], end ?? seg(''), l.words) : [seg(' '.repeat(width(title) + APART)), dim(x)]));
 
+  /** The commands and how long they run, all in the long form where every name has the room beside it, else in the short one; below its name where that has none either. */
+  const background = (all: AgentsPage['background']): Line[] => {
+    const title = 'Background';
+    const hasRoom = (t: { name: string }, time: string): boolean => width(t.name) <= headRoom(title, time);
+    const form = all.every((t) => t.time === null || hasRoom(t, t.time[0])) ? 0 : 1;
+    return all.flatMap((t, i) => {
+      const time = t.time?.[form] ?? null;
+      const isBeside = time !== null && hasRoom(t, time);
+      return [...head(i === 0 ? title : ' '.repeat(title.length), t.name, isBeside ? dim(time) : null), ...(time === null || isBeside ? [] : [ending([], dim(time), l.words)])];
+    });
+  };
+
   const mate = (m: Mate): Item[] => {
     const cost = bold(m.cost ?? '');
     if (l.n !== null) {
@@ -301,7 +313,7 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
     if (p.team !== null) out.push(blank(), ...team(p.team));
     if (p.runs.length > 0 || p.background.length > 0) out.push(blank());
     p.runs.forEach((r, i) => out.push(...run(r, i === 0 ? 'Workflow' : ' '.repeat(8))));
-    p.background.forEach((t, i) => out.push(...head(i === 0 ? 'Background' : ' '.repeat(10), t.name, t.time === null ? null : dim(t.time)).map((x) => row(x))));
+    out.push(...background(p.background).map((x) => row(x)));
     if (p.backgroundMore !== null) out.push(...head(' '.repeat(10), p.backgroundMore, null).map((x) => row(x)));
     let gap = blank();
     if (p.servers !== null) {

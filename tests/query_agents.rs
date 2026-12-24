@@ -77,7 +77,7 @@ fn the_scripts_session_is_the_drawings() {
     assert_eq!(p["runs"][0]["words"], "build ticket, step 2: Verify");
     assert_eq!(p["runs"][0]["cost"], "≈$1.20");
     assert_eq!(p["background"][0]["name"], "npm run dev");
-    assert_eq!(p["background"][0]["time"], "41 minutes");
+    assert_eq!(p["background"][0]["time"][0], "41 minutes");
     assert_eq!(p["servers"]["lines"][0]["text"], "playwright needs a login");
     // The helper Claude waited for is done.
     script(&["--reviewed", path]);

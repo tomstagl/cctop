@@ -1457,7 +1457,7 @@ def check_agents(tree, binary, body, cols, rows):
                 team, server = page["team"], page["servers"]
                 groups = [team["words"], team["total"][0], team["cost"], page["list"][body >= 100], server["button"]["label"]]
                 groups += [m[k] for m in team["rows"] for k in ("name", "model", "word", "context", "cost")]
-                groups += [r[k] for r in page["runs"] for k in ("words", "cost")] + [t[k] for t in page["background"] for k in ("name", "time")]
+                groups += [r[k] for r in page["runs"] for k in ("words", "cost")] + [x for t in page["background"] for x in (t["name"], t["time"][0])]
                 groups += [y["text"] for y in server["lines"]]
                 want += groups if body < 100 else [w for g in groups for w in TIMES.sub(" ", g).split()]
                 return page, [part.strip(" ,") for t in want for part in TIMES.split(t) if part.strip(" ,")]

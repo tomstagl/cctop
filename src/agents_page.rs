@@ -175,8 +175,9 @@ pub struct RunLine {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Task {
     pub name: String,
+    /// `11 hours 41 minutes`, and `11h 41m`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub time: Option<String>,
+    pub time: Option<[String; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -312,9 +313,10 @@ pub fn page(state: &State) -> AgentsPage {
             .into_iter()
             .map(|t| Task {
                 name: t.name,
-                time: t
-                    .started_at_ms
-                    .map(|at| state.ages().spoken(state.clock_ms() - at)),
+                time: t.started_at_ms.map(|at| {
+                    let ms = state.clock_ms() - at;
+                    [state.ages().spoken(ms), state.ages().lasted(ms)]
+                }),
             })
             .collect(),
         background_more: (more_tasks > 0).then(|| format!("and {more_tasks} more")),
@@ -1048,6 +1050,22 @@ pub(crate) mod tests_support {
         })
     }
 
+    /// Since 11 hours and 41 minutes, and a name nearly as wide as the column.
+    pub fn for_hours() -> State {
+        let mut s = session(9, |s, t| {
+            if (1..=3).contains(&t) {
+                let cmd = [
+                    "npm run dev",
+                    "docker compose up",
+                    "python3 scripts/preview.py",
+                ];
+                starts(s, &format!("b{t}"), &at(t, 14), cmd[t - 1]);
+            }
+        });
+        s.now_ms = ms(1, 14) + (11 * 60 + 41) * 60_000;
+        s
+    }
+
     pub fn servers() -> State {
         let mut s = none();
         let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<Vec<_>>();
@@ -1246,7 +1264,7 @@ mod tests {
         assert_eq!(p.runs[0].words, "build ticket, step 2: Verify");
         assert_eq!(p.runs[0].cost.as_deref(), Some("≈$1.20"));
         assert_eq!(p.background[0].name, "npm run dev");
-        assert_eq!(p.background[0].time.as_deref(), Some("41 minutes"));
+        assert_eq!(p.background[0].time.as_ref().unwrap()[0], "41 minutes");
         let servers = p.servers.as_ref().unwrap();
         assert_eq!(servers.lines[0].text, "playwright needs a login");
         assert_eq!(servers.button.label, "Put /mcp in the box");
@@ -1634,7 +1652,7 @@ mod tests {
         let shown: Vec<_> = p
             .background
             .iter()
-            .map(|t| (t.name.as_str(), t.time.as_deref()))
+            .map(|t| (t.name.as_str(), t.time.as_ref().map(|t| t[0].as_str())))
             .collect();
         assert_eq!(
             shown,
@@ -1648,8 +1666,8 @@ mod tests {
         let mut s = in_background();
         s.now_ms += 3_600_000;
         assert_eq!(
-            page(&s).background[0].time.as_deref(),
-            Some("1 hour 42 minutes")
+            page(&s).background[0].time.as_ref().unwrap(),
+            &["1 hour 42 minutes", "1h 42m"]
         );
     }
 

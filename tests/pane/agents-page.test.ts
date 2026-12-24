@@ -23,7 +23,7 @@ const repo = join(__dirname, '..', '..', '..');
 const presses = new Map<string, () => void>();
 const el = fakeElements(presses);
 const WIDTHS = [46, 50, 62, 80, 105, 190];
-const NAMES = ['drawing', 'none', 'one', 'twenty', 'failed', 'team', 'workflow', 'background', 'servers', 'long', 'start', 'names'];
+const NAMES = ['drawing', 'none', 'one', 'twenty', 'failed', 'team', 'workflow', 'background', 'servers', 'long', 'start', 'names', 'hours'];
 const RUN = 'wf_0aa065ff-0a0';
 
 const TUI = (): Record<string, unknown> => fixture('agents-rows');
@@ -181,6 +181,14 @@ test('a short pane gives up blank rows and no words', () => {
     assert.deepEqual(lines.filter((l) => l !== ''), words);
     assert.equal(lines.length, Math.max(height, words.length));
   }
+});
+
+test('a command as wide as the column has its time below, as in the TUI', () => {
+  const p = page('hours');
+  p.background[1]!.name = 'a command of 21 cells';
+  const { lines } = draw(p, 100);
+  const at = lines.findIndex((l) => l.endsWith('a command of 21 cells'));
+  assert.ok(at > 0 && lines[at + 1]!.trimEnd().endsWith('11h 36m'), lines.join('\n'));
 });
 
 test('the empty state: the chart in grey, one sentence, nothing to press', () => {

@@ -16,7 +16,9 @@ use super::files_page::{chars, wrapped};
 use super::fmt::clip;
 use super::overview_view::role_color;
 use super::timeline::{self, Note, Paint, Part, Scale};
-use crate::agents_page::{AgentsPage, Helper, Mate, MateState, RunLine, Spent, TeamPart, Work};
+use crate::agents_page::{
+    AgentsPage, Helper, Mate, MateState, RunLine, Spent, Task, TeamPart, Work,
+};
 use crate::theme::Theme;
 use crate::ui::overview_page::Form;
 
@@ -304,6 +306,26 @@ impl Draw<'_> {
         }
     }
 
+    /// The commands and how long they run, all in the long form where every
+    /// name has the room beside it, else in the short one; below its name where
+    /// that has none either.
+    fn background(&self, b: &mut Block, all: &[Task]) {
+        const TITLE: &str = "Background";
+        let has_room = |t: &Task, time: &str| chars(&t.name) <= self.head_room(TITLE, Some(time));
+        let is_long = |t: &Task| t.time.as_ref().is_none_or(|time| has_room(t, &time[0]));
+        let form = usize::from(!all.iter().all(is_long));
+        for (i, t) in all.iter().enumerate() {
+            let title = if i == 0 { TITLE } else { "          " };
+            let time = t.time.as_ref().map(|time| time[form].as_str());
+            let beside = time.filter(|time| has_room(t, time));
+            self.head(b, title, &t.name, beside, false);
+            if let Some(time) = time.filter(|_| beside.is_none()) {
+                let row = b.row();
+                self.put_end(b, row, self.l.words, time, self.t.dim());
+            }
+        }
+    }
+
     fn team(&self, b: &mut Block, t: &TeamPart) {
         let words = match t.total {
             Some(total) => total.map(|s| format!("{}, {s}", t.words)),
@@ -395,10 +417,7 @@ impl Draw<'_> {
         for (i, r) in p.runs.iter().enumerate() {
             self.run(b, if i == 0 { "Workflow" } else { "        " }, r);
         }
-        for (i, t) in p.background.iter().enumerate() {
-            let title = if i == 0 { "Background" } else { "          " };
-            self.head(b, title, &t.name, t.time.as_deref(), false);
-        }
+        self.background(b, &p.background);
         if let Some(more) = &p.background_more {
             self.head(b, "          ", more, None, false);
         }
@@ -479,7 +498,7 @@ mod tests {
         Theme::bundled("default-dark").unwrap().for_caps(caps)
     }
 
-    fn made_up() -> [(&'static str, State); 12] {
+    fn made_up() -> [(&'static str, State); 13] {
         [
             ("drawing", drawing()),
             ("none", none()),
@@ -493,6 +512,7 @@ mod tests {
             ("long", long()),
             ("start", start()),
             ("names", names()),
+            ("hours", for_hours()),
         ]
     }
 
@@ -573,6 +593,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// However long it runs: the time gives way, then has a row of its own.
+    #[test]
+    fn a_background_name_is_never_broken_for_its_time() {
+        const MINUTE: i64 = 60_000;
+        let mut s = for_hours();
+        let since = s.now_ms - (11 * 60 + 41) * MINUTE;
+        for minutes in [21, 59, 71, 600, 701, 1_439, 1_511, 50_000] {
+            s.now_ms = since + minutes * MINUTE;
+            let p = page(&s);
+            for w in 46..=200u16 {
+                let rows = rows(&p, w);
+                for t in &p.background {
+                    let is_whole = rows.iter().any(|r| r.contains(&t.name));
+                    assert!(is_whole, "{minutes} at {w}: {}\n{rows:#?}", t.name);
+                }
+            }
+        }
+        // One as wide as the column: its time stands below.
+        let mut p = page(&s);
+        p.background[1].name = "a command of 21 cells".into();
+        let rows = rows(&p, 100);
+        let at = rows
+            .iter()
+            .position(|r| r.contains("a command of 21 cells"));
+        let below = rows[at.unwrap() + 1].trim_end();
+        assert!(
+            below.ends_with(&p.background[1].time.as_ref().unwrap()[1]),
+            "{rows:#?}"
+        );
     }
 
     /// The drawing's figures are made up; the real sentences of every state
