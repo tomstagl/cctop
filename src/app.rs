@@ -148,7 +148,7 @@ pub struct App {
     pub help: bool,
     pub quit: bool,
     buffered: Vec<Line>,
-    /// Applies a transcript line to every collector.
+    /// Applies a transcript line to every collector, and counts it.
     sink: Sink,
     /// Run before every frame: liveness, git, process stats.
     pub tick_hooks: Vec<TickHook>,
@@ -516,7 +516,6 @@ impl App {
         self.advisor.mark_dirty();
     }
 
-    /// Feed one transcript line; buffered while paused.
     /// Apply what the sources have now; true when anything came. A source
     /// whose file was rewound (rewritten in place, or shorter) sends it
     /// again from its start: the session is then attached afresh, and its
@@ -543,13 +542,14 @@ impl App {
         any
     }
 
+    /// Feed one transcript line; buffered while paused. The sink counts it
+    /// (`State::apply`).
     pub fn feed(&mut self, line: Line) {
         if self.state.paused {
             self.buffered.push(line);
             self.state.paused_pending = self.buffered.len();
         } else {
             (self.sink)(&line, &mut self.state);
-            self.state.lines_seen += 1;
         }
     }
 
@@ -558,7 +558,6 @@ impl App {
         if !self.state.paused {
             for line in std::mem::take(&mut self.buffered) {
                 (self.sink)(&line, &mut self.state);
-                self.state.lines_seen += 1;
             }
             self.state.paused_pending = 0;
             self.state.note_end();
@@ -1743,7 +1742,13 @@ mod tests {
     fn pause_buffers_and_resume_applies() {
         let count = std::rc::Rc::new(std::cell::Cell::new(0));
         let c2 = count.clone();
-        let mut a = App::new(Vec::new(), Box::new(move |_l, _s| c2.set(c2.get() + 1)));
+        let mut a = App::new(
+            Vec::new(),
+            Box::new(move |l, s: &mut State| {
+                c2.set(c2.get() + 1);
+                s.apply(l);
+            }),
+        );
         let line = || Line::parse(r#"{"type":"queue-operation","operation":"enqueue"}"#).unwrap();
         a.feed(line());
         assert_eq!(count.get(), 1);
@@ -1759,6 +1764,25 @@ mod tests {
         a.handle_key(key('p'));
         assert_eq!(count.get(), 3);
         assert_eq!(a.state.lines_seen, 3);
+    }
+
+    /// #104: `State::apply` counts a line, the feed does not count it again,
+    /// so `cctop run` has the count the query and the pane have.
+    #[test]
+    fn a_fed_line_counts_once_as_in_a_load() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-b.jsonl");
+        let lines = crate::transcript::parse_file(&path).unwrap();
+        let n = lines.len();
+        let info = crate::ui::state::SessionInfo::from_fixture(&path);
+        let loaded = crate::load::state_from(&path, info).lines_seen;
+        assert_eq!(loaded, n);
+        let mut a = App::new(Vec::new(), Box::new(|l, s: &mut State| s.apply(l)));
+        for (i, line) in lines.into_iter().enumerate() {
+            a.feed(line);
+            assert_eq!(a.state.lines_seen, i + 1);
+        }
+        assert_eq!(a.state.lines_seen, loaded);
     }
 
     #[test]
