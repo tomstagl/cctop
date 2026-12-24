@@ -1,4 +1,6 @@
-//! Agents & MCP: subagents, MCP server processes, background tasks.
+//! Agents & MCP: the page of who works for you, on what and for how much
+//! (#90), and behind `e` the list of the subagents, the MCP servers'
+//! processes and the background tasks.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -53,13 +55,20 @@ impl Panel for Agents {
         if state.overlay == Some(self.id()) {
             return crate::ui::agents_view::handle_key(key, state);
         }
+        let ui = &mut state.agents_ui;
         match key.code {
-            KeyCode::Enter => {
-                crate::ui::agents_view::open(state);
-                Handled::Yes
+            KeyCode::Enter => crate::ui::agents_view::open(state),
+            KeyCode::Char('e') => ui.list = !ui.list,
+            KeyCode::Esc if ui.list => ui.list = false,
+            KeyCode::Char('j') | KeyCode::Down if !ui.list && ui.top_max.get() > 0 => {
+                ui.top = (ui.top + 1).min(ui.top_max.get())
             }
-            _ => Handled::No,
+            KeyCode::Char('k') | KeyCode::Up if !ui.list && ui.top_max.get() > 0 => {
+                ui.top = ui.top.min(ui.top_max.get()).saturating_sub(1)
+            }
+            _ => return Handled::No,
         }
+        Handled::Yes
     }
 
     fn has_overlay(&self) -> bool {
@@ -71,6 +80,20 @@ impl Panel for Agents {
     }
 
     fn render(&self, frame: &mut Frame, inner: Rect, state: &State) {
+        let ui = &state.agents_ui;
+        if !ui.list {
+            let page = crate::agents_page::page(state);
+            let (rows, max) = crate::ui::agents_page::page_rows_at(
+                &state.theme,
+                &page,
+                inner.width,
+                inner.height as usize,
+                ui.top,
+            );
+            ui.top_max.set(max);
+            frame.render_widget(Paragraph::new(rows), inner);
+            return;
+        }
         let dim = state.theme.dim();
         let accent = state.theme.accent();
         let now = state.clock_ms();
@@ -267,6 +290,7 @@ mod tests {
     use crate::procs::{McpServer, Snapshot};
     use crate::transcript::parse_file;
     use crate::ui::state::{SessionInfo, State};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
     fn fixture_app() -> App {
@@ -285,10 +309,17 @@ mod tests {
         app
     }
 
+    /// The panel with its list.
+    fn list(app: &mut App) {
+        app.state.open = Some(6);
+        app.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        assert!(app.state.agents_ui.list);
+    }
+
     #[test]
     fn agents_panel_on_fixture() {
         let mut app = fixture_app();
-        app.state.open = Some(6);
+        list(&mut app);
         let out = render_to_string(&app, 72, 70);
         assert!(out.contains("6 Agents & MCP ─ 0/1 agents"), "{out}");
         assert!(
@@ -314,7 +345,7 @@ mod tests {
             let mut app = fixture_app();
             app.state = settled_at(b, 738, line_ms(b, 738) + 120_000);
             assert!(app.state.ages().minutes);
-            app.state.open = Some(6);
+            list(&mut app);
             let started = app.state.clock_ms() - 125_000;
             app.state.procs = Snapshot {
                 mcp: vec![McpServer {
@@ -343,7 +374,7 @@ mod tests {
     #[test]
     fn mcp_rows_show_calls_idle_and_exit() {
         let mut app = fixture_app();
-        app.state.open = Some(6);
+        list(&mut app);
         let now = app.state.clock_ms();
         app.state.procs = Snapshot {
             mcp: vec![

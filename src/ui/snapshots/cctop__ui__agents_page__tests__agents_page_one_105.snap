@@ -1,0 +1,20 @@
+---
+source: src/ui/agents_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ One helper finished
+ What each turn cost. ██ a helper
+
+                 ███
+         ▃▃▃ ▁▁▁ ███
+ ▂▂▂ ▆▆▆ ███ ███ ███
+ ███ ███ ███ ███ ███
+ ███ ███ ▂▂▂ ███ ███
+ ███ ███ ███ ███ ███
+  1   2   3   4   5
+          │
+          ╰ ✓ Explore the parser
+              1m 10s, ≈$0.18
+
+ 1 helper

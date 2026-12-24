@@ -30,6 +30,12 @@ pub const WIDTH: usize = 60;
 
 #[derive(Debug, Clone, Default)]
 pub struct AgentsUi {
+    /// `e`: the panel's list, with the servers' processes; else the page (#90).
+    pub list: bool,
+    /// The page's first row on the screen, and how far it goes (what the last
+    /// frame found).
+    pub top: usize,
+    pub top_max: std::cell::Cell<usize>,
     pub sort: Sort,
     pub ascending: bool,
     pub selected: usize,
@@ -1116,6 +1122,7 @@ mod tests {
         let app = fixture_app("session-c");
         let mut app = app;
         app.state.open = Some(6);
+        app.handle_key(key('e'));
         let out = render_to_string(&app, 80, 30);
         assert!(out.contains("✓ fork"), "{out}");
         assert!(out.contains("↰62k"), "{out}");

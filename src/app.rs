@@ -797,13 +797,15 @@ impl App {
         }
     }
 
-    /// A panel full-screen; the Tools and the Files panel start on
+    /// A panel full-screen; the Tools, the Agents and the Files panel start on
     /// their page.
     fn open_panel(&mut self, id: PanelId) {
         self.state.open = Some(id);
         self.state.overlay = None;
         self.state.files_ui = Default::default();
         self.state.tools_ui.table = false;
+        self.state.agents_ui.list = false;
+        self.state.agents_ui.top = 0;
     }
 
     /// The coach view's keys (§6.5); global keys fall through. What only the
@@ -1069,6 +1071,7 @@ impl App {
                 } else {
                     let is_behind = match self.state.open {
                         Some(5) => self.state.tools_ui.table,
+                        Some(6) => self.state.agents_ui.list,
                         _ => self.state.files_ui.every,
                     };
                     let first = match (self.state.open, is_behind) {
@@ -1076,6 +1079,12 @@ impl App {
                             "e every tool  Esc back"
                         }
                         (Some(5), true) => "Esc tools  s sort  f filter",
+                        (Some(6), _) if self.state.overlay == Some(6) => "Esc back",
+                        (Some(6), false) if self.state.agents_ui.top_max.get() > 0 => {
+                            "Enter every helper  e servers  j/k scroll  Esc back"
+                        }
+                        (Some(6), false) => "Enter every helper  e servers  Esc back",
+                        (Some(6), true) => "Esc agents  Enter every helper",
                         (Some(7), false) if !self.state.files.files.is_empty() => {
                             "e every file  Esc back"
                         }
@@ -2332,6 +2341,63 @@ mod tests {
         let out = render_to_string(&a, 80, 40);
         assert!(out.contains("No tool calls yet."), "{out}");
         assert!(!out.contains("e every tool"), "{out}");
+    }
+
+    /// Panel 6 opens on its page; `e` has the servers' processes, `Enter` the
+    /// ledger, `Esc` comes back a step at a time (#90).
+    #[test]
+    fn panel_6_has_a_page_a_list_and_a_ledger() {
+        use crate::agents_page::tests_support::{drawing, failed};
+        let mut a = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        a.state = drawing();
+        a.state.open = Some(7);
+        let press = |a: &mut App, code| a.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        a.handle_key(key('6'));
+        let page = render_to_string(&a, 80, 40);
+        assert!(page.contains("Run the test suite failed ───"), "{page}");
+        assert!(page.contains("Enter every helper  e servers"), "{page}");
+        assert!(!page.contains("j/k scroll"), "{page}");
+        a.handle_key(key('e'));
+        let list = render_to_string(&a, 80, 40);
+        assert!(list.contains("pid 9001") && list.contains("↻2"), "{list}");
+        assert!(list.contains("Esc agents"), "{list}");
+        press(&mut a, KeyCode::Enter);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(render_to_string(&a, 80, 40), list);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        press(&mut a, KeyCode::Enter);
+        let ledger = render_to_string(&a, 80, 40);
+        assert!(
+            ledger.contains("waste") && ledger.contains("ret"),
+            "{ledger}"
+        );
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.state.open, None);
+
+        // A page longer than the panel scrolls, and starts at its top again.
+        a.state = failed();
+        a.state.open = Some(7);
+        a.handle_key(key('6'));
+        let top = render_to_string(&a, 80, 20);
+        assert!(top.contains("j/k scroll"), "{top}");
+        assert!(!top.contains("Check table 9"), "{top}");
+        for _ in 0..40 {
+            a.handle_key(key('j'));
+        }
+        let end = render_to_string(&a, 80, 20);
+        assert!(end.contains("Check table 9"), "{end}");
+        a.handle_key(key('k'));
+        assert_ne!(render_to_string(&a, 80, 20), end);
+        for k in ['e', '7', '6'] {
+            a.handle_key(key(k));
+        }
+        assert_eq!(render_to_string(&a, 80, 20), top);
     }
 
     /// The Files panel opens on its page; `e` lists every file, `Esc` comes

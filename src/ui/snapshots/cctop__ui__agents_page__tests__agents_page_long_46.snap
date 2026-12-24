@@ -1,0 +1,20 @@
+---
+source: src/ui/agents_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ One helper failed in turn 3
+ Cost a turn, ‹110 averaged. ██ a helper
+     ▃▃▃ ███
+     ███ ███
+ ▆▆▆ ███ ███                 ▄▄▄ ▂▂▂ ▅▅▅ ▆▆▆
+ ███ ███ ███ ▆▆▆ ▇▇▇ ███ ███ ███ ▂▂▂ ███ ███
+ ‹110    112 113 114 115 116 117 118 119 120
+
+ ✗ Read every rule of the validator failed
+   1m 05s, ≈$0.12, turn 3
+ ◐ Review the diff, still running
+   12m 04s, ≈$0.12 so far, turn 118
+ ✓ Explore the parser
+   1m 05s, ≈$0.12, turn 60
+
+ All 3 helpers
