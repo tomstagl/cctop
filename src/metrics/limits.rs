@@ -4,6 +4,8 @@
 /// Window of samples the fit uses.
 pub const FIT_WINDOW_MS: i64 = 30 * 60 * 1000;
 pub const MIN_SAMPLES: usize = 3;
+/// The first and the last sample are at least this far apart.
+pub const MIN_SPAN_MS: i64 = 3 * 60_000;
 /// Used percent only rises until the limit resets. A fall of more points than
 /// this is a reset; a smaller one can be answers of parallel requests in the
 /// wrong order.
@@ -19,6 +21,15 @@ fn since_reset(series: &[(i64, f64)]) -> &[(i64, f64)] {
         .windows(2)
         .rposition(|w| w[0].1 - w[1].1 > RESET_FALL_PCT);
     &series[reset.map_or(0, |i| i + 1)..]
+}
+
+/// Whether the samples [`fit`] reads span [`MIN_SPAN_MS`].
+fn is_long_enough(series: &[(i64, f64)], now_ms: i64) -> bool {
+    let mut read = since_reset(series)
+        .iter()
+        .filter(|(t, _)| *t >= now_ms - FIT_WINDOW_MS && *t <= now_ms);
+    let first = read.next();
+    first.is_some_and(|f| read.next_back().is_some_and(|l| l.0 - f.0 >= MIN_SPAN_MS))
 }
 
 /// Least-squares slope (percent per ms) over samples within the window
@@ -52,7 +63,7 @@ pub fn fit(series: &[(i64, f64)], now_ms: i64) -> Option<(f64, f64)> {
 pub fn exhaustion(series: &[(i64, f64)], now_ms: i64) -> Option<i64> {
     let (slope, at_now) = fit(series, now_ms)?;
     let &(_, newest) = series.iter().rfind(|(t, _)| *t <= now_ms)?;
-    if slope <= 0.0 || newest >= 100.0 {
+    if slope <= 0.0 || newest >= 100.0 || !is_long_enough(series, now_ms) {
         return None;
     }
     let from = if at_now < 100.0 { at_now } else { newest };
@@ -94,11 +105,25 @@ mod tests {
         assert_eq!(fit(&old, now), None);
     }
 
+    /// One jump, such as an idle session catching up with the account, is no
+    /// pace, however many samples it brings (#109).
+    #[test]
+    fn samples_close_together_are_no_pace() {
+        let now = 10_000_000;
+        let jump = [(now - 6_000, 20.0), (now - 3_000, 45.0), (now, 46.0)];
+        assert_eq!(exhaustion(&jump, now), None);
+        let tick = [(now - 62_000, 30.0), (now - 3_000, 30.0), (now, 31.0)];
+        assert_eq!(exhaustion(&tick, now), None);
+        let span = |ms: i64| [(now - ms, 30.0), (now - 60_000, 31.0), (now, 32.0)];
+        assert_eq!(exhaustion(&span(MIN_SPAN_MS - 1), now), None);
+        assert!(exhaustion(&span(MIN_SPAN_MS), now).is_some());
+    }
+
     /// At 100 % there is nothing left to slow down for (#109).
     #[test]
     fn a_reached_limit_has_no_projection() {
         let now = 10_000_000;
-        let to = |pct: f64| [(now - 120_000, 90.0), (now - 60_000, 95.0), (now, pct)];
+        let to = |pct: f64| [(now - 240_000, 90.0), (now - 120_000, 95.0), (now, pct)];
         assert!(exhaustion(&to(99.0), now).is_some());
         assert_eq!(exhaustion(&to(100.0), now), None);
         assert_eq!(exhaustion(&to(101.0), now), None);
@@ -126,7 +151,7 @@ mod tests {
     #[test]
     fn a_line_past_the_limit_counts_from_the_newest_sample() {
         let now = 10_000_000;
-        let series = [(now - 120_000, 70.0), (now - 60_000, 97.0), (now, 98.0)];
+        let series = [(now - 240_000, 70.0), (now - 120_000, 97.0), (now, 98.0)];
         let (slope, at_now) = fit(&series, now).unwrap();
         assert!(at_now > 100.0, "{at_now}");
         let want = now + (2.0 / slope) as i64;
@@ -150,10 +175,12 @@ mod tests {
                 series.push((now, pct));
                 assert_eq!(exhaustion(&series, now), None, "{pct} % after {rise}/min");
             }
-            // Three samples of the new window make a pace of its own.
+            // Three minutes of the new window make a pace of its own.
             series.push((t + 2 * minute, 5.0));
-            let ex = exhaustion(&series, t + 2 * minute).unwrap();
-            let want = t + 2 * minute + 95 * minute / 2;
+            assert_eq!(exhaustion(&series, t + 2 * minute), None);
+            series.push((t + 3 * minute, 7.0));
+            let ex = exhaustion(&series, t + 3 * minute).unwrap();
+            let want = t + 3 * minute + 93 * minute / 2;
             assert!((ex - want).abs() <= 1, "{ex}, not {want}");
         }
     }

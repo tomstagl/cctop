@@ -119,7 +119,7 @@ impl Panel for LimitsPanel {
                     None => {}
                 }
             }
-            None => l2.push(Span::styled("projection — (need 3 samples in 30 min)", dim)),
+            None => l2.push(Span::styled("projection — (needs 3 min of samples)", dim)),
         }
         let others = state.other_live_sessions;
         if others > 0 {

@@ -61,7 +61,7 @@ struct Moment {
 }
 
 impl Moment {
-    /// What the shim would have kept in `home`: a rise over the two minutes
+    /// What the shim would have kept in `home`: a rise over the four minutes
     /// up to `base` that would reach 100 % 10 minutes after the reset, too
     /// late for a tip: a tip that goes is an event, as in [`crossed_expiry`].
     fn write_limits(&self, home: &Path) {
@@ -70,7 +70,7 @@ impl Moment {
         };
         let pct = |at: i64| 100.0 - (resets + 600_000 - at) as f64 / 60_000.0;
         let series: Vec<(i64, f64)> = (0..3)
-            .map(|i| self.base - (2 - i) * 60_000)
+            .map(|i| self.base - (2 - i) * 120_000)
             .map(|at| (at, pct(at)))
             .collect();
         // A session given by its path has no id.

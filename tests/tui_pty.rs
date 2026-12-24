@@ -697,8 +697,10 @@ fn a_rising_five_hour_limit_gives_run_serve_and_query_one_tip() {
             .join(format!("{ID}.jsonl")),
         turns.concat(),
     );
-    // A tenth of a point at a time, or the projected moment, after which the
-    // tip goes, passes while the test still looks.
+    // A sample from before the test, as the shim keeps it: seconds alone are
+    // no pace.
+    let kept = home.join(format!(".cctop/status/{ID}.5h.json"));
+    write(kept, format!("[[{},28.0]]", now - 240_000));
     let shim = |pct: f64| {
         let payload = serde_json::json!({"session_id": ID, "rate_limits": {
             "five_hour": {"used_percentage": pct, "resets_at": now / 1000 + 4 * 3600},

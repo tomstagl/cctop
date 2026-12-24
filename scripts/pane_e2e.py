@@ -1208,7 +1208,10 @@ def check_pace(tree, binary, feed):
             pane.click("Coach")
             if not pane.wait(lambda _: "Nothing to do right now" in words(), 30):
                 return "", [f"the Coach page does not start without a tip, so this proves nothing: {words()[:200]!r}"]
-            # Eight minutes to go: once the projected moment passes, the tip goes.
+            # One sample from four minutes ago, as the shim keeps it: seconds alone are no pace.
+            kept = pane.dir / "cctop/status" / f"{pane.id}.5h.json"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(json.dumps([[int(time.time() * 1000) - 240_000, 58.0]]))
             for i, pct in enumerate((59.8, 59.9, 60)):
                 time.sleep(1.2 if i else 0)
                 pane.status(pct)
