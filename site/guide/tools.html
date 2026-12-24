@@ -273,10 +273,10 @@ tr:target td{background:var(--spot-soft)}
 </header>
 <p class="crumbs"><a href="../">cctop</a> / <a href="./">Panel guide</a> / Tools</p>
 <section class="sec first">
-  <div class="mg"><span class="no"><small>§</small>5</span><span class="lbl">Tools</span><span class="note"><b>Note</b><kbd>s</kbd> sorts the table, <kbd>f</kbd> filters it.</span></div>
+  <div class="mg"><span class="no"><small>§</small>5</span><span class="lbl">Tools</span><span class="note"><b>Note</b><kbd>e</kbd> shows every tool with calls, errors and times; there <kbd>s</kbd> sorts and <kbd>f</kbd> filters.</span></div>
   <div class="body">
     <h1 style="font-size:clamp(30px,3.6vw,44px);line-height:1.02;margin-bottom:14px">Tools</h1>
-    <p>Call counts, error rates, latency, and exactly how many tokens each tool pushed into context.</p>
+    <p>Which turn filled the context and with what, what to ask for next time, and what is still broken.</p>
   </div>
 </section>
 <article class="entry" id="tool_calls">
@@ -336,6 +336,13 @@ tr:target td{background:var(--spot-soft)}
 <dt class="act">What to do</dt><dd>The biggest single contributor here is almost always the right fix target: narrow the command, delegate to a subagent, or stop re-reading it.</dd>
 <dt>Advisor</dt><dd class="meta"><a href="advisor.html#A03">A03 Runaway tool results</a> · <a href="advisor.html#A04">A04 Re-reads</a> · <a href="advisor.html#A25">A25 Exploring in the main context</a></dd>
 <dt>Measured</dt><dd class="meta">tokens · from the transcript · OpenTelemetry · ≈ unless OpenTelemetry is on · <a href="../metrics.html#tokens_to_ctx">how</a></dd>
+</dl></article>
+<article class="entry" id="open_failures">
+<div class="mg">
+<h3>Open failures</h3>
+</div><dl>
+<dt>What it means</dt><dd>Calls that failed (<code>is_error</code>, a denial, or a test run whose output says so) and that nothing made good later. Solved: for every command of the failed call, joined by <code>&amp;&amp;</code> or <code>;</code>, the same kind of command (its name, its subcommand, or an interpreter's script) succeeded later; for another tool, the same tool on the same file (Edit, Write and NotebookEdit count as one); a denied call as soon as it was let through. Never open: a look-up (reads, searches, <code>git status</code>), a call you refused yourself, a denied call once you started a new task (a prompt that opens with an implementation verb, says <code>done</code>, <code>ok</code>, <code>next</code>, or names the next task). The same failure counts once</dd>
+<dt>Measured</dt><dd class="meta">count · from the transcript · exact · <a href="../metrics.html#open_failures">how</a></dd>
 </dl></article>
 <article class="entry" id="input_tokens">
 <div class="mg">

@@ -285,7 +285,7 @@ tr:target td{background:var(--spot-soft)}
 <span class="reads">reads as<br><code>134k / 200k</code></span>
 </div><dl>
 <dt>What it means</dt><dd>How much of the model's attention window is occupied right now. It drives both cost (a bigger context costs more even when cached) and answer quality, which degrades as a session crowds toward the limit.</dd>
-<dt class="act">What to do</dt><dd>If it's growing fast, check the Tools panel's <em>tokens → ctx</em> column for which single tool call pushed the most in before reaching for anything else.</dd>
+<dt class="act">What to do</dt><dd>If it's growing fast, open the Tools panel: it names the largest results and the turn each came in, before reaching for anything else.</dd>
 <dt>Measured</dt><dd class="meta">tokens · from the transcript · the status line (after cctop install) · ≈ when read from the transcript alone · <a href="../metrics.html#context_size">how</a></dd>
 </dl></article>
 <article class="entry" id="context_window">
