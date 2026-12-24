@@ -229,11 +229,27 @@ fn size(c: &Call) -> [String; 2] {
     [format!("{n} {how}"), n]
 }
 
+/// Files without lines to choose from.
+const IMAGES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "heic", "ico",
+];
+
+fn has_ending(path: &str, any: &[&str]) -> bool {
+    let end = path
+        .rsplit_once('.')
+        .map(|(_, end)| end.to_ascii_lowercase());
+    end.is_some_and(|end| any.contains(&end.as_str()))
+}
+
 /// What to do next time, by the tool and the kind of command alone.
 fn advice(c: &Call) -> &'static str {
     match (c.name.as_str(), file_of(c)) {
         ("Read" | "NotebookRead" | "Bash", Some(path)) if is_doc_path(path) => {
             "search first, then read only that part"
+        }
+        (_, Some(path)) if has_ending(path, IMAGES) => "scale it down or crop it first",
+        (_, Some(path)) if has_ending(path, &["pdf"]) => {
+            "read the pages you need, not the whole file"
         }
         ("Read" | "NotebookRead" | "Bash", Some(_)) => {
             "read the lines you need, not the whole file"
@@ -704,6 +720,25 @@ mod tests {
         }
         let mcp = page(&one("mcp__github__get_issue", "{}", 6_000));
         assert_eq!(mcp.large[0].names, ["github get_issue", "github"]);
+    }
+
+    /// A picture has no lines to choose from, a PDF has pages.
+    #[test]
+    fn a_picture_is_not_read_by_lines() {
+        for (path, advice) in [
+            ("shot.png", "scale it down or crop it first"),
+            ("a.b/Photo.JPEG", "scale it down or crop it first"),
+            ("paper.pdf", "read the pages you need, not the whole file"),
+            ("logo.svg", "read the lines you need, not the whole file"),
+            ("png", "read the lines you need, not the whole file"),
+        ] {
+            let read = format!(r#"{{"file_path":"/p/{path}"}}"#);
+            let s = one("Read", &read, 6_000);
+            assert_eq!(page(&s).large[0].advice, advice, "{path}");
+            assert!(prompt_of(&s).ends_with(&format!("{path}, {advice}.")));
+        }
+        let t = page(&fixture("t"));
+        assert_eq!(t.large[0].advice, "scale it down or crop it first");
     }
 
     #[test]
