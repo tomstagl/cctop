@@ -46,6 +46,7 @@ import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from '.
 import { pageJobs, pageOf, pageTurns } from './views/overview-page';
 import { coachJobs, coachPageOf } from './views/coach-page';
 import type { FilesActions } from './views/files-page';
+import type { ToolsActions } from './views/tools-page';
 
 // Re-exported so the checked-in `$` contract's own version (US-009) has one
 // source (`model.ts`, already imported by both this file and the views) and
@@ -727,6 +728,15 @@ function filesActions($: EngineInterface): FilesActions {
     fill: (text) => fillPrompt($, text),
     every: () => apply($, { type: 'files.body', body: 'every' }),
     page: () => apply($, { type: 'files.body', body: 'page' }),
+  };
+}
+
+// The Tools page's: both its prompts go to the box the same way.
+function toolsActions($: EngineInterface): ToolsActions {
+  return {
+    fill: (text) => fillPrompt($, text),
+    table: () => apply($, { type: 'tools.body', body: 'table' }),
+    page: () => apply($, { type: 'tools.body', body: 'page' }),
   };
 }
 
@@ -1695,10 +1705,11 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     ...model,
     open: true,
     view: view ?? model.view,
-    // Opened, or asked for by name, the Overview, the Coach and the Files are their page, never what is behind it.
+    // Opened, or asked for by name, the Overview, the Coach, the Files and the Tools are their page, never what is behind it.
     ...(!opened || view === 'overview' ? { body: 'overview' } : {}),
     ...(!opened || view === 'coach' ? { coachBody: 'page' as const } : {}),
     ...(!opened || view === 'files' ? { filesBody: 'page' as const } : {}),
+    ...(!opened || view === 'tools' ? { toolsBody: 'page' as const } : {}),
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
   };
@@ -1758,10 +1769,10 @@ async function closePane($: EngineInterface): Promise<void> {
 }
 
 // A view-bar press: the view changes, the choice is remembered, the pane
-// redraws. The Overview, the Coach and the Files open on their page, also from what is behind it.
+// redraws. The Overview, the Coach, the Files and the Tools open on their page, also from what is behind it.
 function selectView($: EngineInterface, view: View): void {
   const before = model;
-  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}) };
+  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}), ...(view === 'tools' ? { toolsBody: 'page' as const } : {}) };
   chartsChanged($, before);
   if (view === 'agents') void readAgents($);
   persistPane($);
@@ -1794,7 +1805,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   return (
     <Box flexDirection="column">
       {bar.el}
-      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
+      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), tools: toolsActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
       {model.binary === 'missing' && <Text wrap="truncate">{INSTALL_HINT}</Text>}
       {model.stale && <Text wrap="truncate">cctop query stale</Text>}
       {failedVerbs(model).map(({ verb, error }) => (

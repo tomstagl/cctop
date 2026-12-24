@@ -32,9 +32,9 @@ export const TESTED_WITH = '2.1.353';
 export const MIN_DOCK_COLUMNS = 110;
 
 /** The `cctop query` verbs the pane polls, in the order one tick runs them. */
-export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files-page', 'files', 'agents', 'advice', 'events'] as const;
+export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents', 'advice', 'events'] as const;
 /** Verbs an older `cctop` lacks with nothing lost but a page: the view draws what it drew before, and says nothing. */
-export const OPTIONAL_VERBS: readonly QueryVerb[] = ['files-page'];
+export const OPTIONAL_VERBS: readonly QueryVerb[] = ['tools-page', 'files-page'];
 /** Verbs a tick skips while a turn runs: they change at turn boundaries, the ticks between turns read them. */
 export const IDLE_ONLY_VERBS: readonly QueryVerb[] = ['advice'];
 /** The one round a hidden pane runs when a main turn ends (#73): the coach's toasts and notifications and the placed transcript rows come from these. */
@@ -199,6 +199,8 @@ export type Model = {
   coachBody: 'page' | 'why';
   /** What the Files view shows: its page (#91), or every file behind it. */
   filesBody: 'page' | 'every';
+  /** What the Tools view shows: its page (#89), or the table of every tool behind it. */
+  toolsBody: 'page' | 'table';
   /** The text the coach last put in the prompt box (`$.prompt.fill` said it took): the card's "nothing has been sent" line. Cleared by the next turn. */
   coachFilled: string | null;
   /** `id:fired_at_ms` of the nudge last toasted, and the turn it was toasted in (one toast per turn). */
@@ -284,6 +286,7 @@ export type Action =
   | { type: 'coach.filled'; text: string | null }
   | { type: 'coach.body'; body: 'page' | 'why' }
   | { type: 'files.body'; body: 'page' | 'every' }
+  | { type: 'tools.body'; body: 'page' | 'table' }
   | { type: 'coach.toasted'; key: string; turn: number }
   | { type: 'act.open'; id: string | null }
   | { type: 'act.close' }
@@ -378,6 +381,7 @@ export function initialModel(): Model {
     coachNext: null,
     coachBody: 'page',
     filesBody: 'page',
+    toolsBody: 'page',
     coachFilled: null,
     coachToasted: null,
     coachToastTurn: null,
@@ -527,6 +531,7 @@ export function reduce(model: Model, action: Action): Model {
         coachNext: null,
         coachBody: 'page',
         filesBody: 'page',
+        toolsBody: 'page',
         coachFilled: null,
         actSel: null,
         actNote: null,
@@ -583,6 +588,8 @@ export function reduce(model: Model, action: Action): Model {
       return model.coachBody === action.body ? model : { ...model, coachBody: action.body };
     case 'files.body':
       return model.filesBody === action.body ? model : { ...model, filesBody: action.body };
+    case 'tools.body':
+      return model.toolsBody === action.body ? model : { ...model, toolsBody: action.body };
     case 'coach.filled':
       return model.coachFilled === action.text ? model : { ...model, coachFilled: action.text };
     case 'act.open':
@@ -664,6 +671,7 @@ export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
   coachNext: 'drawn',
   coachBody: 'drawn',
   filesBody: 'drawn',
+  toolsBody: 'drawn',
   coachFilled: 'drawn',
   coachToasted: 'books',
   coachToastTurn: 'books',

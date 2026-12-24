@@ -327,8 +327,12 @@ test('the key\'s palettes are the charts\' own (crates/cctop-charts Theme::DARK 
   const sides = { dark: theme.slice(at('DARK'), at('LIGHT')), light: theme.slice(at('LIGHT'), theme.indexOf('pub fn of')) };
   for (const [side, src] of Object.entries(sides)) {
     const palette = PALETTES[side as 'dark' | 'light'];
-    assert.deepEqual(Object.keys(palette).sort(), ['accent', 'crit', 'dim', 'fg', 'ok', 's0', 's1', 's2', 'track', 'warn'], side);
-    for (const [role, hex] of Object.entries(palette)) {
+    assert.deepEqual(Object.keys(palette).sort(), ['accent', 'crit', 'dim', 'fg', 'ok', 's0', 's1', 's2', 'sand', 'strong', 'track', 'warn'], side);
+    // The Tools page's two (timeline.rs, `color`): sand and orange, on a light background `warn` for the stronger.
+    const ramp = (name: string) => new RegExp(`${name}: \\[([^\\]]*)\\]`).exec(src)![1]!.match(/\((0x[0-9A-F]{2}(, )?){3}\)/g)!.map((c) => `#${c.replace(/0x|[(), ]/g, '')}`);
+    const { sand, strong, ...roles } = palette;
+    assert.deepEqual([sand, strong], [ramp('warm_ramp')[1], side === 'dark' ? ramp('calm_ramp')[3] : palette.warn], side);
+    for (const [role, hex] of Object.entries(roles)) {
       const m = new RegExp(`\\b${role}: \\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\\)`).exec(src);
       assert.ok(m !== null, `${side} ${role}`);
       assert.equal(hex.toUpperCase(), `#${m[1]}${m[2]}${m[3]}`, `${side} ${role}`);

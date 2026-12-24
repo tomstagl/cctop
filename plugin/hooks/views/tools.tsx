@@ -1,12 +1,16 @@
-// The Tools view: the TUI's process table. One row per tool from `cctop
-// query tools` (calls, errors, p50, p95, tokens → context), the running tool
+// The Tools view: the page of tools-page.tsx (#89), and behind a press of its
+// last line, or from a `cctop` that sends no page, the TUI's process table.
+// One row per tool from `cctop query tools` (calls, errors, p50, p95, tokens → context), the running tool
 // marked `▶` with its elapsed from the engine's own timing (and drawn from
 // the engine's stats when the query does not list it yet), then the five
 // calls that put the most into the context (`top_ctx`).
 import type { RenderElement } from 'claude-code';
-import { failedBeforeAnswer, formatTokens, percentile, type Model } from '../model';
+import { failedBeforeAnswer, formatTokens, isSupported, percentile, type Model } from '../model';
+import { backRow } from './band';
+import type { CoachElements } from './coach';
 import { DASH, ageLong, agesOf, at, formatShortMs, mark, measured, stringAt, tokensOf, type Measured } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
+import { renderToolsPage, toolsPageOf, type ToolsActions } from './tools-page';
 import { MAX_ROWS, bodyWidth, line, panel, row, type Cell, type FrameRow } from './table';
 
 const TOP_CTX = 5;
@@ -136,21 +140,43 @@ function callsSummary(model: Model): string | undefined {
   return `${listed.reduce((n: number, t) => n + (measured(t, 'calls')?.value ?? 0), 0)} calls`;
 }
 
-export function renderTools(model: Model, el: ViewElements, columns: number, now: number): RenderElement {
+/** What the pane hands the view: the elements with a Button, what a press does, and the rows it has where it knows. */
+export type ToolsRoom = { el: CoachElements; actions: ToolsActions; height?: number };
+
+export function renderTools(model: Model, el: ViewElements, columns: number, now: number, room?: ToolsRoom): RenderElement {
   const p = { hotkey: '5', title: 'Tools', summary: callsSummary(model) };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY, { key: 'tool_calls' })], columns, el);
+  // A failed `tools` says so in the table. The answer of a `cctop` that has since been replaced by an older one is no page of it.
+  const failed = failedBeforeAnswer(model, 'tools');
+  const page = failed === null && isSupported(model, 'tools-page') ? toolsPageOf(model.query['tools-page']) : null;
+  if (page !== null && model.toolsBody === 'page') {
+    return renderToolsPage(page, columns, {
+      el: room?.el ?? el,
+      palette: model.palette,
+      filled: model.coachFilled,
+      isMono: model.charts?.env.noColor === true,
+      ...(room === undefined ? {} : { actions: room.actions, ...(room.height === undefined ? {} : { height: room.height }) }),
+    });
+  }
   const inner = bodyWidth(columns);
   // The header, the `top ctx` title and its rows come out of the cap first.
   const tools = toolRows(model, now).slice(0, MAX_ROWS - 2 - TOP_CTX);
   const top = topCtx(model);
   const rows: FrameRow[] = [row(HEADER, inner)];
   // The running tool is the engine's, not the query's: a failed query still says so.
-  const failed = failedBeforeAnswer(model, 'tools');
   if (failed !== null) rows.push(line(failed));
   else if (tools.length === 0) rows.push(line('no tool calls yet'));
   for (const r of tools) rows.push(row(toolCells(r), inner, 'tool_calls'));
   for (const s of skillShellRows(model)) rows.push(line(s));
   if (top.length > 0) rows.push(line('top ctx'));
   for (const c of top) rows.push(row(topCells(c), inner, 'top_ctx'));
-  return panel(p, rows, columns, el);
+  const table = panel(p, rows, columns, el);
+  if (page === null || room === undefined) return table;
+  const { Box } = el;
+  return (
+    <Box flexDirection="column">
+      {backRow('every tool', 'tools', columns, el, 'rule_tools', { Button: room.el.Button, id: 'tools-back', onPress: room.actions.page })}
+      {table}
+    </Box>
+  );
 }

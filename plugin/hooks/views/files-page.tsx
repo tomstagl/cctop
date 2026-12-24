@@ -121,7 +121,7 @@ export function fileName(all: string[], w: number): string {
 /** The filled cells of a row's bar. */
 const filledCells = (r: FileRow, b: number): number => (r.share > 0 ? Math.min(Math.max(1, b), Math.max(1, Math.round(r.share * b))) : 0);
 
-const wrapped = (text: string, w: number): string[] => wrap([{ text, bold: false }], Math.max(1, w)).map((r) => r.map((x) => x.text).join(''));
+export const wrapped = (text: string, w: number): string[] => wrap([{ text, bold: false }], Math.max(1, w)).map((r) => r.map((x) => x.text).join(''));
 
 // -------------------------------------------------------------------- the rows
 
@@ -146,7 +146,7 @@ export type FilesPageInput = {
   actions?: Pick<FilesActions, 'fill' | 'every'>;
 };
 
-type Item = { el: RenderElement; isBlank?: boolean };
+export type Item = { el: RenderElement; isBlank?: boolean };
 
 /** The whole page at `columns`; the pane's body scrolls. */
 export function renderFilesPage(p: FilesPage, columns: number, input: FilesPageInput): RenderElement {
@@ -251,7 +251,7 @@ export function renderFilesPage(p: FilesPage, columns: number, input: FilesPageI
 }
 
 /** `items` for `height` rows: the blank ones go, from the top (the TUI's `page_rows_in`). */
-function spared(items: Item[], height: number | undefined): Item[] {
+export function spared(items: Item[], height: number | undefined): Item[] {
   let over = height === undefined ? 0 : items.length - height;
   return items.filter((x) => {
     if (over <= 0 || x.isBlank !== true) return true;

@@ -1,0 +1,31 @@
+{
+  "caption": {
+    "all": [
+      "Tokens the tools added in each turn.",
+      "Tokens in each turn."
+    ],
+    "folded": [
+      "Tokens in each turn, turns 1 to {n} averaged.",
+      "Tokens a turn, ‹{n} averaged."
+    ]
+  },
+  "headline": "The tools added about 168k tokens, no large result among them",
+  "large": [],
+  "table": "All 10 tools and their 257 calls",
+  "turns": [
+    1725,
+    11191,
+    1550,
+    0,
+    0,
+    607,
+    0,
+    0,
+    0,
+    0,
+    242,
+    47965,
+    20441,
+    84318
+  ]
+}

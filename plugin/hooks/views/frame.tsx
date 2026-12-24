@@ -21,7 +21,7 @@ export const CRIT = 'error';
 export const THEME: Record<Color, string> = { green: OK, yellow: WARN, red: CRIT, cyan: ACCENT };
 
 /** One styled run of text inside a row; `key` names the metric it shows (docs/metrics.md). */
-export type Seg = { text: string; color?: string; dim?: boolean; bold?: boolean; inverse?: boolean; key?: string };
+export type Seg = { text: string; color?: string; dim?: boolean; bold?: boolean; inverse?: boolean; key?: string; bg?: string };
 export type Line = Seg[];
 
 export const GAUGE_FILL = '▇';
@@ -112,7 +112,7 @@ export function fit(line: Line, cells: number): Line {
 
 function sameStyle(a: Seg, b: Seg): boolean {
   return (
-    a.color === b.color && !!a.dim === !!b.dim && !!a.bold === !!b.bold && !!a.inverse === !!b.inverse && a.key === b.key
+    a.color === b.color && !!a.dim === !!b.dim && !!a.bold === !!b.bold && !!a.inverse === !!b.inverse && a.key === b.key && a.bg === b.bg
   );
 }
 
@@ -134,7 +134,7 @@ export function textRow(line: Line, el: ViewElements, key?: string): RenderEleme
     <Box {...keyed}>
       <Text wrap="truncate">
         {line.map((s) => (
-          <Text {...(s.key === undefined ? {} : { key: s.key })} color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse}>
+          <Text {...(s.key === undefined ? {} : { key: s.key })} color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse} {...(s.bg === undefined ? {} : { backgroundColor: s.bg })}>
             {s.text}
           </Text>
         ))}

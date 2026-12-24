@@ -1,0 +1,36 @@
+{
+  "broken": {
+    "button": {
+      "kind": "fill",
+      "label": "Ask for the fix",
+      "short": "Ask for the fix",
+      "text": "Run `lorem_ipsum_dolor_sit_a…` again and fix what it reports."
+    },
+    "said": ", in turn 7, 1 more open",
+    "turn": 7,
+    "what": "lorem_ipsum_dolor_sit_a… failed"
+  },
+  "caption": {
+    "all": [
+      "Tokens the tools added in each turn.",
+      "Tokens in each turn."
+    ],
+    "folded": [
+      "Tokens in each turn, turns 1 to {n} averaged.",
+      "Tokens a turn, ‹{n} averaged."
+    ]
+  },
+  "headline": "The tools added about 22k tokens, no large result among them",
+  "large": [],
+  "table": "All 11 tools and their 97 calls",
+  "turns": [
+    627,
+    24,
+    3836,
+    1142,
+    102,
+    124,
+    16039,
+    181
+  ]
+}

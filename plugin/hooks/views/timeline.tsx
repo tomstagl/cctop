@@ -1,0 +1,222 @@
+// Bars over turns, and lines from a turn down to what happened in it: the part
+// the Tools page (#89) shares with the pages of the agents and the events. It
+// knows none of them. A turn has a slot of four cells, a bar of three and a
+// gap; in a session longer than the slots the first one is the grey average of
+// all older turns. The twin of src/ui/timeline.rs, row for row.
+import type { Palette } from '../charts';
+import { fileName } from './files-page';
+import { clip, width, type Line, type Seg } from './frame';
+import { PALETTES } from './overview-charts';
+
+/** The cells of a turn, and of its bar. */
+const SLOT = 4;
+const BAR = 3;
+/** Between a note's own mark and its name. */
+const MARK = 2;
+/** The most notes a chart has lines for. */
+const NOTES = 3;
+
+/** `rest`: what is there without being worth a word; `strong`: what the notes are about; `older`: the average of the older turns. */
+export type Paint = 'rest' | 'strong' | 'older';
+/** A part of a bar, from the bottom up. */
+export type Part = { value: number; paint: Paint };
+/** `isMono`: no colours (`NO_COLOR`). */
+export type Look = { palette: Palette; isMono: boolean };
+
+export const paintColor = (p: Paint, palette: Palette): string => PALETTES[palette][p === 'rest' ? 'sand' : p === 'strong' ? 'strong' : 'dim'];
+
+/** The character a part is drawn with where a cell is all of one: without colours it tells the strong one apart. */
+export const fill = (p: Paint, isMono: boolean): string => (isMono && p !== 'strong' ? '▒' : '█');
+
+/** `older`: how many of the oldest turns share the first slot. */
+export type Scale = { slots: number; older: number };
+
+export function scale(turns: number, w: number): Scale {
+  const most = Math.max(1, Math.floor((w + 1) / SLOT));
+  return turns <= most ? { slots: turns, older: 0 } : { slots: most, older: turns - (most - 1) };
+}
+
+/** The slot of turn `n`, counted from 1. */
+const slotOf = (s: Scale, n: number): number => (s.older === 0 ? Math.max(1, n) - 1 : Math.max(0, n - s.older));
+/** Under the middle of turn `n`'s bar. */
+const lineAt = (s: Scale, n: number): number => slotOf(s, n) * SLOT + Math.floor(BAR / 2);
+/** What stands under slot `i`: its turn, `‹47` for 47 older ones. */
+const labelOf = (s: Scale, i: number): string => (s.older === 0 ? String(i + 1) : i === 0 ? `‹${s.older}` : String(s.older + i));
+
+// ------------------------------------------------------------------- the cells
+
+type Style = Omit<Seg, 'text'>;
+type Cell = { ch: string; style: Style };
+const PLAIN: Style = {};
+
+/** Rows written cell by cell (the TUI's `Block`); what does not fit is cut. */
+class Cells {
+  readonly rows: Cell[][] = [];
+  constructor(readonly w: number) {}
+  row(): number {
+    this.rows.push(Array.from({ length: this.w }, () => ({ ch: ' ', style: PLAIN })));
+    return this.rows.length - 1;
+  }
+  put(row: number, x: number, text: string, style: Style): void {
+    [...text].forEach((ch, i) => {
+      if (x + i >= 0 && x + i < this.w) this.rows[row]![x + i] = { ch, style };
+    });
+  }
+  /** Runs of one style as one text; the blank cells at a row's end are nothing to write. */
+  lines(): Line[] {
+    return this.rows.map((row) => {
+      const out: Line = [];
+      let last: Style | null = null;
+      for (const c of row) {
+        const at = out.at(-1);
+        const isSame = last !== null && (['color', 'bg', 'dim', 'bold'] as const).every((k) => last?.[k] === c.style[k]);
+        if (at !== undefined && isSame) at.text += c.ch;
+        else out.push({ ...c.style, text: c.ch });
+        last = c.style;
+      }
+      const end = out.at(-1);
+      if (end !== undefined && last === PLAIN && end.text.trim() === '') out.pop();
+      return out.length === 0 ? [{ text: ' ' }] : out;
+    });
+  }
+}
+
+// -------------------------------------------------------------------- the bars
+
+const sum = (parts: Part[]): number => parts.reduce((n, p) => n + p.value, 0);
+
+/** The parts of every slot: the average has one, over all the older turns. */
+function stacked(turns: Part[][], s: Scale): Part[][] {
+  const old = turns.slice(0, s.older);
+  const mean: Part[][] = old.length === 0 ? [] : [[{ value: old.reduce((n, p) => n + sum(p), 0) / old.length, paint: 'older' }]];
+  return [...mean, ...turns.slice(s.older)];
+}
+
+/** The height of `value` in eighths of a row; what is there is seen. */
+const eighths = (value: number, largest: number, rows: number): number => (value > 0 && largest > 0 ? Math.min(rows * 8, Math.max(1, Math.round((value / largest) * rows * 8))) : 0);
+
+/** `n` eighths of a cell from below. */
+const eighth = (n: number): string => [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][Math.min(8, n)]!;
+
+/** One cell of a bar whose parts end at `tops` (in eighths, from below). */
+function cellOf(tops: { top: number; paint: Paint }[], row: number, look: Look): Cell | null {
+  const from = row * 8;
+  // Whole rows where there are no colours.
+  const up = (e: number): number => (look.isMono ? Math.ceil(e / 8) * 8 : e);
+  const here: { n: number; paint: Paint }[] = [];
+  let below = 0;
+  for (const { top, paint } of tops) {
+    const n = Math.min(up(top), from + 8) - Math.max(up(below), from);
+    if (n > 0) here.push({ n, paint });
+    below = top;
+  }
+  const [low, high] = here;
+  if (low === undefined) return null;
+  const color = (p: Paint): Style => (look.isMono ? PLAIN : { color: paintColor(p, look.palette) });
+  const filled = here.reduce((n, h) => n + h.n, 0);
+  if (filled === 8 && high === undefined) return { ch: fill(low.paint, look.isMono), style: color(low.paint) };
+  if (filled === 8 && high !== undefined && here.length === 2) return { ch: eighth(low.n), style: { ...color(low.paint), bg: paintColor(high.paint, look.palette) } };
+  // One cell has two colours at most: the largest part has it.
+  const most = here.reduce((a, b) => (b.n > a.n ? b : a));
+  return { ch: eighth(filled), style: color(most.paint) };
+}
+
+/** `rows` rows of bars and the one of their turns; those in `bold` stand out (the TUI's `bars`). */
+export function barRows(turns: Part[][], bold: number[], w: number, rows: number, look: Look): Line[] {
+  const c = new Cells(w);
+  const s = scale(turns.length, w);
+  const stacks = stacked(turns, s);
+  const largest = Math.max(0, ...stacks.map(sum));
+  for (let i = 0; i <= rows; i++) c.row();
+  stacks.forEach((parts, i) => {
+    const total = eighths(sum(parts), largest, rows);
+    let below = 0;
+    const tops = parts.map((p, n) => {
+      below += p.value;
+      return { top: n === parts.length - 1 ? total : Math.min(total, eighths(below, largest, rows)), paint: p.paint };
+    });
+    for (let row = 0; row < rows; row++) {
+      const cell = cellOf(tops, row, look);
+      if (cell !== null) c.put(rows - 1 - row, i * SLOT, cell.ch.repeat(BAR), cell.style);
+    }
+  });
+  const isBold = (i: number): boolean => bold.some((n) => slotOf(s, n) === i);
+  // The newest turn has its number, then the average and the bold ones, then from the left whatever keeps a blank on both sides.
+  const rank = (i: number): number => (i === s.slots - 1 ? 0 : s.older > 0 && i === 0 ? 1 : isBold(i) ? 2 : 3);
+  const order = Array.from({ length: s.slots }, (_, i) => i).sort((a, b) => rank(a) - rank(b) || a - b);
+  const placed: [number, number][] = [];
+  for (const i of order) {
+    const label = labelOf(s, i);
+    const n = width(label);
+    const at = i * SLOT + (n < 2 ? 1 : 0);
+    if (at + n > w || placed.some(([a, end]) => at <= end && a <= at + n)) continue;
+    placed.push([at, at + n]);
+    c.put(rows, at, label, isBold(i) ? { bold: true } : { dim: true });
+  }
+  return c.lines();
+}
+
+// ------------------------------------------------------------------- the notes
+
+/** What happened in a turn: its name, longest first; what stands under it, longest first (a leading `≈` hangs in the cell before); its mark. */
+export type Note = { turn: number; names: string[]; said: string[]; mark: { glyph: string; style: Style } };
+
+/** Where a note's text goes, and the cells free there for its name and for what stands under it. */
+type Place = { note: number; at: number; isLeft: boolean; name: number; said: number };
+
+/** The four places a note can have next: the leftmost beside its line on the left or on the right, the rightmost on the right or on the left. */
+function places(lines: number[], w: number): Place[] {
+  const place = (note: number, isLeft: boolean): Place => {
+    const x = lines[note]!;
+    const before = Math.max(-Infinity, ...lines.filter((l) => l < x));
+    const after = Math.min(Infinity, ...lines.filter((l) => l > x));
+    const goesOn = lines.filter((l) => l === x).length > 1;
+    const at = isLeft ? (before === -Infinity ? 0 : before + 2) : x + 2;
+    const from = at + MARK;
+    const right = after === Infinity ? w : after - 1;
+    // Left of the line: a blank and one `─` before the corner.
+    const name = isLeft ? x - 2 - from : right - from;
+    return { note, at, isLeft, name: Math.max(0, name), said: Math.max(0, (isLeft && goesOn ? x - 1 : right) - from) };
+  };
+  const last = lines.length - 1;
+  return [place(0, true), place(0, false), place(last, false), place(last, true)];
+}
+
+const hangs = (said: string): number => (said.startsWith('≈') ? 1 : 0);
+
+/** Lines from the notes' turns down to the notes: one row of lines, then two rows a note (the TUI's `notes`). */
+export function noteRows(notes: Note[], s: Scale, w: number): Line[] {
+  const c = new Cells(w);
+  const left = notes.slice(0, NOTES).sort((a, b) => slotOf(s, a.turn) - slotOf(s, b.turn));
+  if (left.length === 0) return [];
+  const DIM: Style = { dim: true };
+  const lines = left.map((n) => lineAt(s, n.turn));
+  const draw = (row: number): void => lines.forEach((x) => c.put(row, x, '│', DIM));
+  draw(c.row());
+  while (left.length > 0) {
+    const all = places(lines, w);
+    const fits = (p: Place, name: string, said: string): boolean => width(name) <= p.name && width(said) - hangs(said) <= p.said;
+    const p =
+      all.find((q) => fits(q, left[q.note]!.names[0] ?? '', left[q.note]!.said[0] ?? '')) ??
+      all.find((q) => left[q.note]!.names.some((name) => fits(q, name, left[q.note]!.said[0] ?? ''))) ??
+      all.reduce((a, b) => (Math.min(b.name, b.said) > Math.min(a.name, a.said) ? b : a));
+    const note = left.splice(p.note, 1)[0]!;
+    const x = lines.splice(p.note, 1)[0]!;
+    const [row, under] = [c.row(), c.row()];
+    draw(row);
+    draw(under);
+    const goesOn = lines.includes(x);
+    const name = fileName(note.names, p.name);
+    c.put(row, p.at, note.mark.glyph, note.mark.style);
+    c.put(row, p.at + MARK, name, { bold: true });
+    if (p.isLeft) {
+      const from = p.at + MARK + width(name) + 1;
+      c.put(row, Math.min(from, x), `${'─'.repeat(Math.max(0, x - from))}${goesOn ? '┤' : '╯'}`, DIM);
+    } else c.put(row, x, goesOn ? '├' : '╰', DIM);
+    const whole = note.said.find((t) => width(t) - hangs(t) <= p.said) ?? note.said.at(-1);
+    if (whole === undefined) continue;
+    const said = clip(whole, p.said + hangs(whole));
+    c.put(under, p.at + MARK - hangs(said), said, DIM);
+  }
+  return c.lines();
+}
