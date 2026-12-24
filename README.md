@@ -128,6 +128,11 @@ offers one button (made-up session):
  Tests ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ failed ✗  ✓ 4m ago, 3 edits since  ›
 ```
 
+The Tools view, and panel `5` in the terminal view, open on a page: which turns
+filled the context, the three largest results with their turn and size, what to
+ask for next time, and the newest failure that is still open. The table of every
+tool is a press on the last line away, or `e` in the terminal view.
+
 The Files view, and panel `7` in the terminal view, open on a page too: the file
 Claude reads over and over with a prompt against it, what was read most often,
 what changed most since the session started, and the edits no test has seen. A

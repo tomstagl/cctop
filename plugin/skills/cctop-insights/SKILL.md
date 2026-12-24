@@ -15,6 +15,7 @@ All commands accept `--session <id|name|pid>` (default: the session you are in, 
 |---|---|
 | Overall state right now | `cctop query summary` |
 | Which turns cost what | `cctop query ledger --last 20` |
+| Which results filled the context, what is still broken | `cctop query tools-page` |
 | Tool usage, slow/noisy tools, context pushed by results | `cctop query tools` |
 | Files touched, re-reads, lines changed | `cctop query files-page` (what stands out), `cctop query files` (every file) |
 | Subagents (cost, what came back, wasted spend and why), MCP servers, background tasks | `cctop query agents` |

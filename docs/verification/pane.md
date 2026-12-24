@@ -1543,6 +1543,84 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+91. **The Tools page in iTerm2** (#89).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-24 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py tools` at
+    62, 80 and 105 pane columns: every text of `cctop query tools-page` on
+    screen; both buttons filled the box and nothing was sent; the table and
+    back; an appended push that worked took the broken line away. Not read: how
+    any of these terminals draws it.
+
+92. **The Tools page in Ghostty** (#89).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+93. **The Tools page in kitty** (#89).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+94. **The Tools page in WezTerm** (#89).
+    Setup: WezTerm.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+95. **The Tools page in Terminal.app** (#89).
+    Setup: Terminal.app.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+96. **The Tools page in the VS Code panel** (#89).
+    Setup: the VS Code panel.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
