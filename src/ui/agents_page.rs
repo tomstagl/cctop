@@ -312,7 +312,11 @@ impl Draw<'_> {
     fn background(&self, b: &mut Block, all: &[Task]) {
         const TITLE: &str = "Background";
         let has_room = |t: &Task, time: &str| chars(&t.name) <= self.head_room(TITLE, Some(time));
-        let is_long = |t: &Task| t.time.as_ref().is_none_or(|time| has_room(t, &time[0]));
+        let is_long = |t: &Task| {
+            // Two blanks: with one, a name and `42 minutes` read as one text.
+            let apart = |time: &String| has_room(t, &format!(" {time}"));
+            t.time.as_ref().is_none_or(|time| apart(&time[0]))
+        };
         let form = usize::from(!all.iter().all(is_long));
         for (i, t) in all.iter().enumerate() {
             let title = if i == 0 { TITLE } else { "          " };
@@ -348,10 +352,15 @@ impl Draw<'_> {
             self.mate(b, m);
         }
         if let Some(more) = &t.more {
-            let row = b.row();
-            self.put(b, row, MARK, &more.words, self.t.dim());
-            let cost = more.cost.as_deref().unwrap_or("");
-            self.put_end(b, row, self.l.words, cost, self.t.dim());
+            let (w, dim) = (self.l.words, self.t.dim());
+            self.words(b, MARK, w.saturating_sub(MARK), &more.words, dim);
+            if let Some(cost) = &more.cost {
+                // Below the words where they leave it no room.
+                let last = b.rows.len() - 1;
+                let is_beside = MARK + chars(&more.words) + APART + chars(cost) + PRESS <= w;
+                let row = if is_beside { last } else { b.row() };
+                self.put_end(b, row, w, cost, dim);
+            }
         }
     }
 
@@ -416,6 +425,9 @@ impl Draw<'_> {
         }
         for (i, r) in p.runs.iter().enumerate() {
             self.run(b, if i == 0 { "Workflow" } else { "        " }, r);
+        }
+        if let Some(more) = &p.runs_more {
+            self.head(b, "        ", more, None, false);
         }
         self.background(b, &p.background);
         if let Some(more) = &p.background_more {
@@ -498,7 +510,7 @@ mod tests {
         Theme::bundled("default-dark").unwrap().for_caps(caps)
     }
 
-    fn made_up() -> [(&'static str, State); 13] {
+    fn made_up() -> [(&'static str, State); 14] {
         [
             ("drawing", drawing()),
             ("none", none()),
@@ -513,6 +525,7 @@ mod tests {
             ("start", start()),
             ("names", names()),
             ("hours", for_hours()),
+            ("crowd", crowd()),
         ]
     }
 
@@ -591,6 +604,13 @@ mod tests {
                     let want = format!("{} {}", mate_mark(m.state).0, m.name);
                     assert!(right.contains(&want), "{name} at {w}: {want}\n{rows:#?}");
                 }
+                // Nor what is said of those without a row, or their cost.
+                if let Some(more) = p.team.as_ref().and_then(|t| t.more.as_ref()) {
+                    for want in [Some(&more.words), more.cost.as_ref()] {
+                        let want = want.map_or("", |s| s);
+                        assert!(right.contains(want), "{name} at {w}: {want}\n{rows:#?}");
+                    }
+                }
             }
         }
     }
@@ -624,6 +644,21 @@ mod tests {
             below.ends_with(&p.background[1].time.as_ref().unwrap()[1]),
             "{rows:#?}"
         );
+    }
+
+    /// A command and its time are two texts.
+    #[test]
+    fn a_time_stands_apart_from_its_command() {
+        for s in [in_background(), for_hours()] {
+            let p = page(&s);
+            for w in 46..=200u16 {
+                for t in &p.background {
+                    let near = format!("{} {}", t.name, t.time.as_ref().unwrap()[0]);
+                    let is_near = rows(&p, w).iter().any(|r| r.contains(&near));
+                    assert!(!is_near, "{near} at {w}");
+                }
+            }
+        }
     }
 
     /// The drawing's figures are made up; the real sentences of every state

@@ -3,9 +3,9 @@ source: src/ui/agents_page.rs
 expression: "lines.join(\"\\n\")"
 ---
 
- What each turn cost.                                               Background  npm run dev 42 minutes
-                                                                                cargo watch 37 minutes
-                         ▁▁▁ ▅▅▅ ███                                            make serve  32 minutes
+ What each turn cost.                                               Background  npm run dev    42m 00s
+                                                                                cargo watch    37m 00s
+                         ▁▁▁ ▅▅▅ ███                                            make serve     32m 00s
                  ▅▅▅     ███ ███ ███                                            and 2 more
          ▃▃▃ ▁▁▁ ███ ▇▇▇ ███ ███ ███
  ▄▄▄ ▇▇▇ ███ ███ ███ ███ ███ ███ ███

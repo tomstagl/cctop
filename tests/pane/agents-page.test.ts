@@ -23,7 +23,7 @@ const repo = join(__dirname, '..', '..', '..');
 const presses = new Map<string, () => void>();
 const el = fakeElements(presses);
 const WIDTHS = [46, 50, 62, 80, 105, 190];
-const NAMES = ['drawing', 'none', 'one', 'twenty', 'failed', 'team', 'workflow', 'background', 'servers', 'long', 'start', 'names', 'hours'];
+const NAMES = ['drawing', 'none', 'one', 'twenty', 'failed', 'team', 'workflow', 'background', 'servers', 'long', 'start', 'names', 'hours', 'crowd'];
 const RUN = 'wf_0aa065ff-0a0';
 
 const TUI = (): Record<string, unknown> => fixture('agents-rows');
@@ -143,6 +143,19 @@ test('the list is one press away', () => {
   const servers = { ...(agents as object), mcp: [{ name: 'github', pid: 1, restarts: 2, rss: { value: 41 << 20, unit: 'bytes', metric_id: 'mcp_rss', approx: false }, calls: { value: 3, unit: 'count', metric_id: 'mcp_calls', approx: false } }] };
   const all80 = view(modelOf(TUI().drawing, servers, [{ type: 'agents.body', body: 'list' }]), 80).lines.join('\n');
   assert.ok(all80.includes('↻2') && all80.includes('0.00'), all80);
+});
+
+test('the list has a row for every server the page counts', () => {
+  const agents = { ...(fixture('agents') as object), mcp_needs_auth: ['github', 'jira'], mcp_failed: ['linear', 'jira'], mcp_stopped: ['playwright'] };
+  const model = modelOf(TUI().drawing, agents, [{ type: 'agents.body', body: 'list' }]);
+  for (const columns of [30, ...WIDTHS]) {
+    const lines = view(model, columns).lines.map((l) => l.replace(/[│ ]+/g, ' ').trim());
+    assert.deepEqual(
+      lines.filter((l) => /^mcp /.test(l)),
+      ['mcp github needs a login', 'mcp jira needs a login', 'mcp linear failed to start', 'mcp playwright stopped'],
+      `${columns}`,
+    );
+  }
 });
 
 test('a run opens its detail from the page and from the list, and back returns to each', () => {

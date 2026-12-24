@@ -51,6 +51,9 @@ pub struct AgentsPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub team: Option<TeamPart>,
     pub runs: Vec<RunLine>,
+    /// Those without a row, and how many of them still run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs_more: Option<String>,
     pub background: Vec<Task>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_more: Option<String>,
@@ -153,6 +156,7 @@ pub struct Mate {
 #[serde(rename_all = "snake_case")]
 pub enum MateState {
     Working,
+    /// Waits, or went silent.
     Idle,
     Finished,
     Failed,
@@ -288,6 +292,7 @@ pub fn page(state: &State) -> AgentsPage {
         })
         .collect();
     let groups = agent_ledger::workflow_groups(state, &rows);
+    let (runs, runs_more) = run_lines(state, &groups);
     let mates = agent_ledger::teammate_rows(state, Sort::Spend, false);
     let mut tasks = background::running(state);
     let more_tasks = tasks.len().saturating_sub(TASKS);
@@ -308,7 +313,8 @@ pub fn page(state: &State) -> AgentsPage {
             format!("and {} more finished{cost}", counted.len())
         }),
         team: team_part(state, &mates),
-        runs: run_lines(state, &groups),
+        runs,
+        runs_more,
         background: tasks
             .into_iter()
             .map(|t| Task {
@@ -504,7 +510,9 @@ fn mate_of(r: &TeammateRow) -> Mate {
             format!("idle {}", idle(r, w.idle_ms.unwrap_or(0))),
         ),
         (None, Liveness::Active | Liveness::Recent) => (MateState::Working, "working".into()),
-        (None, _) => (MateState::Finished, "finished".into()),
+        // Silent, and nothing says that it ended.
+        (None, Liveness::Gone) => (MateState::Idle, "gone".into()),
+        (None, Liveness::Ended) => (MateState::Finished, "finished".into()),
     };
     let is_known = state != MateState::Missing;
     Mate {
@@ -566,7 +574,9 @@ fn team_part(state: &State, rows: &[TeammateRow]) -> Option<TeamPart> {
     })
 }
 
-fn run_lines(state: &State, groups: &[WorkflowGroup]) -> Vec<RunLine> {
+/// The runs that go on, then those that failed, the newest first in each; and
+/// the ones without a row, counted.
+fn run_lines(state: &State, groups: &[WorkflowGroup]) -> (Vec<RunLine>, Option<String>) {
     let now = state.clock_ms();
     let has_failed =
         |g: &WorkflowGroup| g.verdict.failed > 0 || g.verdict.state == RunState::Failed;
@@ -574,9 +584,17 @@ fn run_lines(state: &State, groups: &[WorkflowGroup]) -> Vec<RunLine> {
         .iter()
         .filter(|g| on_strip(g, now) || has_failed(g))
         .collect();
-    shown.sort_by_key(|g| Reverse(g.verdict.last_activity_ms));
-    shown.truncate(RUNS);
-    shown.into_iter().map(|g| run_line(state, g)).collect()
+    shown.sort_by_key(|g| (!on_strip(g, now), Reverse(g.verdict.last_activity_ms)));
+    let rest = shown.split_off(shown.len().min(RUNS));
+    let more = (!rest.is_empty()).then(|| {
+        let running = match rest.iter().filter(|g| on_strip(g, now)).count() {
+            0 => String::new(),
+            n => format!(", {n} running"),
+        };
+        format!("and {} more{running}", rest.len())
+    });
+    let lines = shown.into_iter().map(|g| run_line(state, g)).collect();
+    (lines, more)
 }
 
 fn run_line(state: &State, g: &WorkflowGroup) -> RunLine {
@@ -858,7 +876,11 @@ pub(crate) mod tests_support {
         m.model = model.into();
         if how != "missing" {
             m.path = Some("/t.jsonl".into());
-            let last = ts(if how == "idle" { 12 * 60_000 } else { 90_000 });
+            let last = ts(match how {
+                "idle" => 12 * 60_000,
+                "silent" => 6 * 60_000,
+                _ => 90_000,
+            });
             m.push(&prompt(&ts(20 * 60_000)));
             m.push(&worth("x", &last, model, context, usd, true));
             if how == "failed" {
@@ -869,7 +891,7 @@ pub(crate) mod tests_support {
                 ));
             }
         }
-        m.is_active = Some(how != "finished");
+        m.is_active = (how != "silent").then_some(how != "finished");
         let team = s.team.get_or_insert_with(|| Team {
             name: "session-0".into(),
             source: Source::Config,
@@ -1001,13 +1023,22 @@ pub(crate) mod tests_support {
     }
 
     pub fn team() -> State {
-        let mut s = none();
-        for (i, how) in [
+        team_of([
             "working", "working", "idle", "failed", "finished", "finished", "working", "missing",
-        ]
-        .iter()
-        .enumerate()
-        {
+        ])
+    }
+
+    /// Its three without a row still work or failed.
+    pub fn crowd() -> State {
+        team_of([
+            "working", "working", "finished", "finished", "finished", "working", "failed",
+            "working",
+        ])
+    }
+
+    fn team_of(all: [&str; 8]) -> State {
+        let mut s = none();
+        for (i, how) in all.iter().enumerate() {
             let usd = 1.6 - 0.2 * i as f64;
             mate(
                 &mut s,
@@ -1584,6 +1615,15 @@ mod tests {
         assert_eq!(more.words, "and 4 more, 1 working, 1 failed");
     }
 
+    /// Silence is no end: the list and `query agents` call it gone.
+    #[test]
+    fn a_teammate_that_went_silent_has_not_finished() {
+        let mut s = none();
+        mate(&mut s, "a", "claude-sonnet-5-5", 50_000, 0.3, "silent");
+        let m = &page(&s).team.unwrap().rows[0];
+        assert_eq!((m.word.as_str(), m.state), ("gone", MateState::Idle));
+    }
+
     /// The Overview's figure always counts the team; what the Tokens panel
     /// shows with `a` changes neither it nor the sentence.
     #[test]
@@ -1646,6 +1686,42 @@ mod tests {
         assert!(p.list.unwrap()[0].contains("1 workflow run"));
     }
 
+    /// Those that still run come first, and the rest is counted.
+    #[test]
+    fn no_run_is_dropped_in_silence() {
+        use crate::workflow_runs::test_support::journal;
+        let of = |live: &[usize]| {
+            let mut s = session(9, |_, _| {});
+            for i in 0..5 {
+                let run = format!("wf_{i}");
+                let id = format!("a{i}");
+                let how = if live.contains(&i) { "open" } else { "failed" };
+                // The later its number, the longer it is quiet.
+                let ts = at(9, 100 - 10 * i);
+                s.workflow_journals
+                    .push(journal(&run, &[("Build", &[(&id, how)])], &ts));
+                if !live.contains(&i) {
+                    let mut r = crate::workflow_runs::test_support::record(&run, "failed");
+                    r.start_ms = parse_ts_ms(&at(9, 0));
+                    r.duration_ms = Some(100_000 - 10_000 * i as u64);
+                    s.workflow_records.push(r);
+                }
+            }
+            page(&s)
+        };
+        let p = of(&[4]);
+        let runs: Vec<&str> = p.runs.iter().map(|r| r.run.as_str()).collect();
+        assert_eq!(runs, ["wf_4", "wf_0", "wf_1"]);
+        assert!(
+            json(&p).contains(r#""runs_more":"and 2 more""#),
+            "{}",
+            json(&p)
+        );
+        let p = of(&[0, 1, 2, 3, 4]);
+        assert!(json(&p).contains(r#""runs_more":"and 2 more, 2 running""#));
+        assert!(!json(&page(&live_run())).contains("runs_more"));
+    }
+
     #[test]
     fn a_background_task() {
         let p = page(&in_background());
@@ -1686,6 +1762,10 @@ mod tests {
         );
         assert_eq!((s.button.text.as_str(), s.button.short), ("/mcp", "/mcp"));
         assert_eq!(p.list.unwrap()[0], "All 8 servers");
+        // The list behind it is drawn from the answer: it names them too.
+        let all = crate::query::agents(&servers());
+        assert_eq!(all["mcp_stopped"], serde_json::json!(["playwright"]));
+        assert!(crate::query::agents(&none()).get("mcp_stopped").is_none());
         let mut healthy = none();
         healthy.procs.mcp = vec![server("github"), server("linear")];
         let p = page(&healthy);

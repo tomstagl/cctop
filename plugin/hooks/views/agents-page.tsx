@@ -34,6 +34,7 @@ export type AgentsPage = {
   more: string | null;
   team: { words: string; total: Pair | null; cost: string | null; rows: Mate[]; more: { words: string; cost: string | null } | null } | null;
   runs: { run: string; words: string; failed: string | null; cost: string | null }[];
+  runsMore: string | null;
   background: { name: string; time: Pair | null }[];
   backgroundMore: string | null;
   servers: { lines: { state: string; text: string }[]; button: { label: string; short: string; text: string } } | null;
@@ -80,6 +81,7 @@ export function agentsPageOf(answer: unknown): AgentsPage | null {
           more: stringAt(more, 'words') === null ? null : { words: text(more, 'words'), cost: stringAt(more, 'cost') },
         },
     runs: list(at(answer, 'runs')).map((r) => ({ run: text(r, 'run'), words: text(r, 'words'), failed: stringAt(r, 'failed'), cost: stringAt(r, 'cost') })),
+    runsMore: stringAt(answer, 'runs_more'),
     background: list(at(answer, 'background')).map((t) => ({ name: text(t, 'name'), time: Array.isArray(at(t, 'time')) ? pair(at(t, 'time')) : null })),
     backgroundMore: stringAt(answer, 'background_more'),
     servers: list(at(servers, 'lines')).length === 0
@@ -244,7 +246,8 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
   const background = (all: AgentsPage['background']): Line[] => {
     const title = 'Background';
     const hasRoom = (t: { name: string }, time: string): boolean => width(t.name) <= headRoom(title, time);
-    const form = all.every((t) => t.time === null || hasRoom(t, t.time[0])) ? 0 : 1;
+    // Two blanks: with one, a name and `42 minutes` read as one text.
+    const form = all.every((t) => t.time === null || hasRoom(t, ` ${t.time[0]}`)) ? 0 : 1;
     return all.flatMap((t, i) => {
       const time = t.time?.[form] ?? null;
       const isBeside = time !== null && hasRoom(t, time);
@@ -269,13 +272,22 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
     return [...first, ...wrapped(under, Math.max(0, l.words - MARK)).map((x) => row([none, dim(x)]))];
   };
 
+  /** The teammates without a row; what they cost stands below the words where they leave it no room. */
+  const counted = (more: { words: string; cost: string | null }): Line[] => {
+    const cost = dim(more.cost ?? '');
+    const isBeside = MARK + width(more.words) + APART + width(cost.text) + PRESS <= l.words;
+    if (isBeside) return [ending([none, dim(more.words)], cost, l.words)];
+    const words = wrapped(more.words, Math.max(0, l.words - MARK)).map((x): Line => [none, dim(x)]);
+    return cost.text === '' ? words : [...words, ending([], cost, l.words)];
+  };
+
   const team = (t: NonNullable<AgentsPage['team']>): Item[] => {
     const words = t.total === null ? [t.words] : t.total.map((x) => `${t.words}, ${x}`);
     const cost = t.cost === null ? null : bold(t.cost);
     const fits = words.find((x) => width(x) <= headRoom('Team', t.cost));
     const w = Math.max(0, l.words - MARK);
     const first = fits !== undefined ? head('Team', fits, cost) : [ending([bold('Team')], cost ?? seg(''), l.words), ...wrapped(words.find((x) => width(x) <= w) ?? words[0]!, w).map((x): Line => [none, dim(x)])];
-    return [...first.map((x) => row(x, 'team_cost')), ...t.rows.flatMap(mate), ...(t.more === null ? [] : [row(ending([none, dim(t.more.words)], dim(t.more.cost ?? ''), l.words), 'team_cost')])];
+    return [...first.map((x) => row(x, 'team_cost')), ...t.rows.flatMap(mate), ...(t.more === null ? [] : counted(t.more).map((x) => row(x, 'team_cost')))];
   };
 
   /** The failed ones of a run in colour too, where the words have not been broken. */
@@ -313,6 +325,7 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
     if (p.team !== null) out.push(blank(), ...team(p.team));
     if (p.runs.length > 0 || p.background.length > 0) out.push(blank());
     p.runs.forEach((r, i) => out.push(...run(r, i === 0 ? 'Workflow' : ' '.repeat(8))));
+    if (p.runsMore !== null) out.push(...head(' '.repeat(8), p.runsMore, null).map((x) => row(x, 'workflow_failed')));
     out.push(...background(p.background).map((x) => row(x)));
     if (p.backgroundMore !== null) out.push(...head(' '.repeat(10), p.backgroundMore, null).map((x) => row(x)));
     let gap = blank();

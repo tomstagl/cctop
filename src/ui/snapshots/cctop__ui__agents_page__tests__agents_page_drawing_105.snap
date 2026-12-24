@@ -15,7 +15,7 @@ expression: "lines.join(\"\\n\")"
   1   2   3   4   5   6   7   8   9  10  11  12  13  14
                   │                       │           │             Workflow  build ticket,     ≈$1.20
                   ╰ ✓ Explore the parser  │           │                       step 2: Verify
-                      1m 10s, ≈$0.18      │           │             Background  npm run dev 41 minutes
+                      1m 10s, ≈$0.18      │           │             Background  npm run dev    41m 00s
  ✗ Run the test suite failed ─────────────╯           │
    3m 22s, ≈$0.36                                     │             ◆ playwright needs a login
  ◐ Review the diff, still running ────────────────────╯
