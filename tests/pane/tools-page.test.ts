@@ -244,6 +244,11 @@ test('the timeline knows no page: bars in proportion, the older turns in one gre
   const plain = (value: number): Part[] => [{ value, paint: 'rest' }];
   assert.deepEqual(barRows([1_000_000, 500_000, 1, 0].map(plain), [], 60, 6, look).map(line), ['███', '███', '███', '███ ███', '███ ███', '███ ███ ▁▁▁', ' 1   2   3   4']);
   assert.deepEqual([0, 1, 15, 16, 5000].map((n) => scale(n, 60)), [{ slots: 0, older: 0 }, { slots: 1, older: 0 }, { slots: 15, older: 0 }, { slots: 15, older: 2 }, { slots: 15, older: 4986 }]);
+  // `‹286` leaves no blank before the next number: a bold one moves a cell (the TUI's test has the same).
+  const many = Array.from({ length: 300 }, () => plain(1));
+  const axis = (bold: number[]): string => line(barRows(many, bold, 60, 6, look).at(-1)!);
+  assert.ok(axis([]).startsWith('‹286    288 '), axis([]));
+  assert.ok(axis([287]).startsWith('‹286 287 '), axis([287]));
   const older = barRows([2, 4, 9, 3].map(plain), [], 12, 3, look);
   assert.deepEqual(older.map(line), ['    ███', '    ███', '███ ███ ███', '‹2   3   4']);
   assert.equal(older[2]![0]!.color, PALETTES.dark.dim);

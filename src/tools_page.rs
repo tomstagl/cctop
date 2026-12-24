@@ -304,14 +304,18 @@ fn broken(state: &State, files: &HashMap<&str, Vec<String>>) -> Option<Broken> {
         .then(|| file_of(c))
         .flatten()
         .map(|_| names(state, files, c))
-        .and_then(|n| n.last().cloned())
-        .map(|n| shortened(&[n], BROKEN_NAME));
+        .filter(|n| !n.is_empty());
+    // The shortest for the line; the prompt has room to say which file it is.
+    let short = file
+        .as_ref()
+        .map(|n| shortened(&n[n.len() - 1..], BROKEN_NAME));
+    let full = file.as_ref().map(|n| shortened(n, PROMPT_NAME));
     let mut shape = failures::shape_of(c);
     if file.is_none() && c.name.starts_with("mcp:") {
         shape.name = names(state, files, c).swap_remove(0);
     }
     let name = &shape.name;
-    let what = match (&file, name.as_str()) {
+    let what = match (&short, name.as_str()) {
         (Some(file), _) => format!("{name} of {file}"),
         (None, "") => "A command".into(),
         // `python3` works, what it ran does not.
@@ -331,7 +335,7 @@ fn broken(state: &State, files: &HashMap<&str, Vec<String>>) -> Option<Broken> {
         what: format!("{what} {how}"),
         said: format!(", in turn {}{more}", c.turn),
         turn: c.turn,
-        button: fix(c, &shape, file.as_deref()),
+        button: fix(c, &shape, full.as_deref()),
     })
 }
 
@@ -945,7 +949,33 @@ mod tests {
         });
         let b = page(&s).broken.unwrap();
         assert_eq!(b.what, "Edit of …/state.rs failed");
-        assert_eq!(b.button.text, "`Edit` failed on `…/state.rs`: the text to replace has changed. Re-read the file before the next edit.");
+        // The line is short, the prompt says which file it is.
+        let long = session(1, |s, t| {
+            for dir in ["a", "b"] {
+                let input =
+                    format!(r#"{{"file_path":"/p/src/{dir}/very_long_directory/deeper/mod.rs"}}"#);
+                let extra = if dir == "b" {
+                    r#","is_error":true"#
+                } else {
+                    ""
+                };
+                call(
+                    s,
+                    dir,
+                    &at(t, 9),
+                    "Edit",
+                    &input,
+                    "String to replace not found",
+                    extra,
+                );
+            }
+        });
+        let text = page(&long).broken.unwrap().button.text;
+        assert!(
+            text.contains("b/very_long_directory/deeper/mod.rs`"),
+            "{text}"
+        );
+        assert_eq!(b.button.text, "`Edit` failed on `src/state.rs`: the text to replace has changed. Re-read the file before the next edit.");
     }
 
     #[test]

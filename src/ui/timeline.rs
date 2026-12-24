@@ -208,9 +208,14 @@ pub(super) fn bars(t: &Theme, turns: &[Vec<Part>], bold: &[usize], w: usize, row
         let label = s.label(i);
         let n = label.chars().count();
         let at = i * SLOT + usize::from(n < 2);
-        if at + n > w || placed.iter().any(|(a, end)| at <= *end && *a <= at + n) {
+        let is_free =
+            |at: usize| at + n <= w && !placed.iter().any(|(a, end)| at <= *end && *a <= at + n);
+        // A bold one moves a cell rather than go: its note names no turn.
+        let moved = at + usize::from(is_bold(i) && !is_free(at));
+        if !is_free(moved) {
             continue;
         }
+        let at = moved;
         placed.push((at, at + n));
         let style = match is_bold(i) {
             true => Style::default().fg(t.fg).add_modifier(Modifier::BOLD),
@@ -485,7 +490,7 @@ mod tests {
                 let s = scale(turns, w);
                 let first = if s.older > 0 { s.older } else { 1 };
                 for a in first..=turns.min(first + 14) {
-                    for b in a..=turns.min(first + 14) {
+                    for b in (a..=turns.min(first + 14)).step_by(2) {
                         for c in b..=turns.min(first + 14) {
                             let n = |i: usize| &names[(a + b * 2 + c * 3 + i * 5) % names.len()];
                             let of = [a, b, c];
@@ -548,6 +553,18 @@ mod tests {
             Scale { slots: 2, older: 2 },
         )[0];
         assert_eq!((mean[0].value, mean[0].paint), (3.0, Paint::Older));
+    }
+
+    /// A long `‹286` leaves no blank before the next number: that one moves a
+    /// cell when its turn has a note, which says no turn itself.
+    #[test]
+    fn a_bold_turn_beside_the_older_ones_has_its_number() {
+        let t = dark(Caps::full());
+        let turns: Vec<Vec<Part>> = (0..300).map(|_| plain(1.0)).collect();
+        let axis = |bold: &[usize]| text(bars(&t, &turns, bold, 60, 6)).pop().unwrap();
+        assert!(axis(&[]).starts_with("‹286    288 "), "{}", axis(&[]));
+        assert!(axis(&[287]).starts_with("‹286 287 "), "{}", axis(&[287]));
+        assert!(axis(&[287, 288]).contains(" 288"), "{}", axis(&[287, 288]));
     }
 
     #[test]

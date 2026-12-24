@@ -148,8 +148,11 @@ export function barRows(turns: Part[][], bold: number[], w: number, rows: number
   for (const i of order) {
     const label = labelOf(s, i);
     const n = width(label);
-    const at = i * SLOT + (n < 2 ? 1 : 0);
-    if (at + n > w || placed.some(([a, end]) => at <= end && a <= at + n)) continue;
+    const isFree = (x: number): boolean => x + n <= w && !placed.some(([a, end]) => x <= end && a <= x + n);
+    const middle = i * SLOT + (n < 2 ? 1 : 0);
+    // A bold one moves a cell rather than go: its note names no turn.
+    const at = middle + (isBold(i) && !isFree(middle) ? 1 : 0);
+    if (!isFree(at)) continue;
     placed.push([at, at + n]);
     c.put(rows, at, label, isBold(i) ? { bold: true } : { dim: true });
   }
