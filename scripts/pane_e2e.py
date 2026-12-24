@@ -1156,7 +1156,6 @@ def check_theme(tree, binary, theme, tmux):
     return "; ".join(said), problems
 
 
-# `coach`: the pane's body columns, and the terminal's columns and rows that give them.
 SLOW_DOWN = "Slow down before the 5-hour limit"
 
 
@@ -1187,7 +1186,8 @@ def check_pace(tree, binary, feed):
             pane.click("Coach")
             if not pane.wait(lambda _: "Nothing to do right now" in words(), 30):
                 return "", [f"the Coach page does not start without a tip, so this proves nothing: {words()[:200]!r}"]
-            for i, pct in enumerate((50, 55, 60)):
+            # Eight minutes to go: once the projected moment passes, the tip goes.
+            for i, pct in enumerate((59.8, 59.9, 60)):
                 time.sleep(1.2 if i else 0)
                 pane.status(pct)
             start = time.time()
@@ -1208,6 +1208,11 @@ def check_pace(tree, binary, feed):
             said += f"; {len(calls)} cctop calls in the next 30 s"
             if len(calls) > (0 if feed == "engine" else 30 // IDLE_POLL_S + 1):
                 problems.append(f"{len(calls)} cctop calls in 30 s: {calls[:5]}")
+            if SLOW_DOWN not in words():
+                problems.append(f"the tip went away without a reason: {words()[:200]!r}")
+            pane.status(100)
+            if not pane.wait(lambda _: "Nothing to do right now" in words(), 30):
+                problems.append(f"at 100 % the Coach page still says {words()[:200]!r}")
             if pane.broken():
                 problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
             if pane.said():
@@ -1215,6 +1220,7 @@ def check_pace(tree, binary, feed):
     return said, problems
 
 
+# `coach`: the pane's body columns, and the terminal's columns and rows that give them.
 COACH_LAYOUTS = [(62, 150, 30), (80, 185, 50), (105, 245, 50)]
 HANDOFF = "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
 
