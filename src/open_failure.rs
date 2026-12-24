@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use crate::advisor::rules::outcome::{
-    error_words, sentence, test_name, DENIED_PROMPT, RUN_TESTS_PROMPT,
+    error_words, sentence, test_name, ErrorWords, DENIED_PROMPT, RUN_TESTS_PROMPT,
 };
 use crate::coach_page::{Press, TipButton};
 use crate::failures::{self, Shape};
@@ -22,7 +22,8 @@ pub(crate) const PROMPT_NAME: usize = 60;
 const LINE_NAME: usize = 24;
 
 pub struct Named {
-    /// `git push`, `Edit of state.rs`, `A python3 script`, `A command`.
+    /// `git push`, `Edit of state.rs`, `A python3 script`, `A command`,
+    /// `A helper`.
     pub what: String,
     /// `denied` or `failed`.
     pub how: &'static str,
@@ -84,6 +85,10 @@ fn shape_of(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> Shap
     shape
 }
 
+fn is_helper(c: &Call) -> bool {
+    c.name == "Agent"
+}
+
 pub fn named(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> Named {
     // The shortest for the line; the prompt has room to say which file it is.
     let file = file_names_of(state, files, c);
@@ -92,6 +97,7 @@ pub fn named(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> Nam
     let name = &shape.name;
     let what = match (&file, name.as_str()) {
         (Some(file), _) => format!("{name} of {file}"),
+        _ if is_helper(c) => "A helper".into(),
         (None, "") => "A command".into(),
         // `python3` works, what it ran does not.
         (None, _) if shape.is_script => format!("A {name} script"),
@@ -134,6 +140,10 @@ pub fn fix(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> TipBu
         _ if c.name == "Bash" => format!("Run `{shape}` again"),
         _ => format!("Use `{shape}` again"),
     };
+    let again = match is_helper(c) {
+        true => format!("Start the helper from turn {} again", c.turn),
+        false => again,
+    };
     let ask = |text| button("Ask for the fix", "Ask for the fix", text);
     match c.denial {
         Some(DenialKind::PermissionRule) => {
@@ -155,15 +165,20 @@ pub fn fix(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> TipBu
                 format!("{again}; I will allow it this time."),
             );
         }
+        None if is_helper(c) => {
+            return ask(format!(
+                "The helper from turn {} failed. Do its work again.",
+                c.turn
+            ));
+        }
         None => {}
     }
     if let Some(test) = test_name(c).filter(|_| named.is_test) {
         return ask(RUN_TESTS_PROMPT.replace("{test}", &test));
     }
-    let words = error_words(c);
-    if shape.is_empty() || matches!(words.id, "command_failed" | "other") {
+    let Some(words) = precise(c).filter(|_| !shape.is_empty()) else {
         return ask(format!("{again} and fix what it reports."));
-    }
+    };
     let on = file.map_or(String::new(), |f| format!(" on `{f}`"));
     let what = match named.is_whole {
         true => format!("`{shape}`"),
@@ -174,4 +189,261 @@ pub fn fix(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> TipBu
         words.label,
         sentence(words.fix)
     ))
+}
+
+/// The advisor's words for an error that says what is wrong.
+fn precise(c: &Call) -> Option<ErrorWords> {
+    Some(error_words(c)).filter(|w| !matches!(w.id, "command_failed" | "other"))
+}
+
+/// Why it is open.
+pub fn why(c: &Call) -> &'static str {
+    match c.denial {
+        Some(DenialKind::PermissionRule) => "denied by your settings",
+        Some(_) => "needs your approval",
+        None => precise(c).map_or("still open", |w| w.label),
+    }
+}
+
+/// What [`fix`] asks for, in one sentence for the person.
+pub fn next(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> String {
+    let shape = shape_of(state, files, c);
+    let what = named(state, files, c).what;
+    // `git push`, `Edit on state.rs`, `the python3 script`.
+    let (it, again) = match shape.name.as_str() {
+        _ if is_helper(c) => ("a helper".into(), "start the helper again".to_string()),
+        "" => {
+            let it = format!("the command from turn {}", c.turn);
+            (it.clone(), format!("run {it} again"))
+        }
+        name if shape.is_script => {
+            let it = format!("the {name} script");
+            (it.clone(), format!("run {it} again"))
+        }
+        "git push" => (what, "push again".into()),
+        _ if c.name == "Bash" => (what.clone(), format!("run {what} again")),
+        _ => {
+            let on = what.replacen(" of ", " on ", 1);
+            (what, format!("use {on} again"))
+        }
+    };
+    match c.denial {
+        Some(DenialKind::PermissionRule) => {
+            return format!("ask Claude for another way than {it}.");
+        }
+        Some(_) => return format!("ask Claude to {again}, and allow it this time."),
+        None if is_helper(c) => return "ask Claude to do the helper's work again.".into(),
+        None => {}
+    }
+    if let Some(test) = test_name(c).filter(|_| shape.is_test) {
+        return format!("ask Claude to run {test} and fix any failures.");
+    }
+    match precise(c).filter(|_| !shape.name.is_empty()) {
+        Some(words) => format!("ask Claude about {it}: {}.", words.label),
+        None if shape.name == "git push" => {
+            "ask Claude to push again and fix what it reports.".into()
+        }
+        None => format!("ask Claude to {again} and fix what it reports."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::advisor::rules::outcome::ERROR_WORDS;
+    use crate::advisor::rules::witness::call;
+    use crate::files_page::tests_support::{at, session};
+
+    /// A session whose third turn has one call that ended with an error.
+    fn failed(name: &str, input: &str, out: &str, denial: &str) -> State {
+        session(3, |s, t| {
+            let denial = match denial {
+                "" => String::new(),
+                d => format!(r#","toolDenialKind":"{d}""#),
+            };
+            let extra = format!(r#","is_error":true{denial}"#);
+            if t == 3 {
+                call(s, "c", &at(t, 10), name, input, out, &extra);
+            }
+        })
+    }
+
+    fn sh(cmd: &str, out: &str, denial: &str) -> State {
+        let input = serde_json::json!({ "command": cmd }).to_string();
+        failed("Bash", &input, out, denial)
+    }
+
+    /// What it is called, the sentence and the prompt.
+    fn said(s: &State) -> [String; 3] {
+        let (files, c) = (file_names(s), &s.tools.calls[0]);
+        let n = named(s, &files, c);
+        let what = format!("{} {}", n.what, n.how);
+        [what, next(s, &files, c), fix(s, &files, c).text]
+    }
+
+    const BLOCKED: &str = "automode-blocked";
+
+    #[test]
+    fn the_next_step_and_the_prompt_agree() {
+        let edit = r#"{"file_path":"/p/src/state.rs"}"#;
+        let rejected = "Exit code 1 ! [rejected] main (fetch first)";
+        for (s, what, next, prompt) in [
+            (
+                sh("git push", "no", BLOCKED),
+                "git push denied",
+                "push again, and allow it this time.",
+                "Run `git push` again; I will allow it this time.",
+            ),
+            (
+                sh("npm install", "no", BLOCKED),
+                "npm install denied",
+                "run npm install again, and allow it this time.",
+                "Run `npm install` again;",
+            ),
+            (
+                sh("python3 a.py", "no", BLOCKED),
+                "A python3 script denied",
+                "run the python3 script again, and allow it this time.",
+                "Run the `python3` command from turn 3 again;",
+            ),
+            (
+                failed("WebFetch", "{}", "no", BLOCKED),
+                "WebFetch denied",
+                "use WebFetch again, and allow it this time.",
+                "Use `WebFetch` again;",
+            ),
+            (
+                failed("Agent", "{}", "no", BLOCKED),
+                "A helper denied",
+                "start the helper again, and allow it this time.",
+                "Start the helper from turn 3 again; I will allow it this time.",
+            ),
+            (
+                sh("git reset --hard", "no", "permission-rule"),
+                "git reset denied",
+                "",
+                "You can't run `git reset` here",
+            ),
+            (
+                sh("cargo test", "Exit code 101", ""),
+                "cargo test failed",
+                "run cargo test and fix any failures.",
+                "Run cargo test and fix any failures",
+            ),
+            (
+                sh("git push", rejected, ""),
+                "git push failed",
+                "",
+                "`git push` failed: the remote has commits you don't.",
+            ),
+            (
+                failed("Edit", edit, "String to replace not found", ""),
+                "Edit of …/state.rs failed",
+                "",
+                "`Edit` failed on `src/state.rs`: the text to replace",
+            ),
+            (
+                failed("Edit", edit, "odd", ""),
+                "Edit of …/state.rs failed",
+                "use Edit on …/state.rs again and fix what it reports.",
+                "Use `Edit` on `src/state.rs` again and fix",
+            ),
+            (
+                sh("make site", "Exit code 2", ""),
+                "make site failed",
+                "run make site again and fix what it reports.",
+                "Run `make site` again and fix",
+            ),
+            (
+                failed("Agent", "{}", "odd", ""),
+                "A helper failed",
+                "do the helper's work again.",
+                "The helper from turn 3 failed. Do its work again.",
+            ),
+        ] {
+            let [is, sentence, text] = said(&s);
+            assert_eq!(is, what);
+            if !next.is_empty() {
+                assert_eq!(sentence, format!("ask Claude to {next}"));
+            }
+            assert!(text.starts_with(prompt), "{text}");
+            assert!(sentence.starts_with("ask Claude"), "{sentence}");
+            assert!(sentence.ends_with('.') && !sentence.contains('`'));
+        }
+        let [_, rule, _] = said(&sh("git reset --hard", "no", "permission-rule"));
+        assert_eq!(rule, "ask Claude for another way than git reset.");
+        let [_, push, _] = said(&sh("git push", rejected, ""));
+        assert_eq!(
+            push,
+            "ask Claude about git push: the remote has commits you don't."
+        );
+    }
+
+    #[test]
+    fn a_command_without_a_name() {
+        let [what, next, text] = said(&sh("$(cat zebra)", "Exit code 2 zebra", ""));
+        assert_eq!(what, "A command failed");
+        assert_eq!(
+            next,
+            "ask Claude to run the command from turn 3 again and fix what it reports."
+        );
+        assert!(!text.contains("zebra"));
+    }
+
+    #[test]
+    fn every_precise_error_reads_as_a_sentence() {
+        use crate::tools::{ErrorClass, Failure};
+        let mut s = sh("git pull", "Exit code 1", "");
+        let failures = [
+            Failure::NoPr,
+            Failure::RejectedNonFf,
+            Failure::NoUpstream,
+            Failure::MergeConflict,
+            Failure::NotLoggedIn,
+            Failure::CommandNotFound,
+            Failure::NotARepo,
+            Failure::PublicKeyRefused,
+        ];
+        let classes = [
+            ErrorClass::FileNotFound,
+            ErrorClass::ContentNotFound,
+            ErrorClass::EditFailed,
+            ErrorClass::FileChanged,
+            ErrorClass::FileTooLarge,
+            ErrorClass::Timeout,
+            ErrorClass::ToolNotFound,
+            ErrorClass::UserRejected,
+            ErrorClass::Denied,
+            ErrorClass::CommandFailed,
+            ErrorClass::Other,
+        ];
+        let failures = failures.map(|f| (Some(f), ErrorClass::CommandFailed));
+        let classes = classes.map(|c| (None, c));
+        let mut seen = 0;
+        for (failure, class) in failures.into_iter().chain(classes) {
+            s.tools.calls[0].failure = failure;
+            s.tools.calls[0].error_class = Some(class);
+            let id = error_words(&s.tools.calls[0]).id;
+            let label = ERROR_WORDS.iter().find(|w| w.id == id).unwrap().label;
+            let (why, next) = (why(&s.tools.calls[0]), &said(&s)[1]);
+            seen += 1;
+            if matches!(id, "command_failed" | "other") {
+                assert_eq!(why, "still open");
+                assert_eq!(
+                    next,
+                    "ask Claude to run git pull again and fix what it reports."
+                );
+            } else {
+                assert_eq!(why, label);
+                assert_eq!(*next, format!("ask Claude about git pull: {label}."));
+            }
+        }
+        assert_eq!(seen, ERROR_WORDS.len());
+        assert_eq!(
+            why(&sh("x", "no", BLOCKED).tools.calls[0]),
+            "needs your approval"
+        );
+        let rule = sh("x", "no", "permission-rule");
+        assert_eq!(why(&rule.tools.calls[0]), "denied by your settings");
+    }
 }
