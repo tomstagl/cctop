@@ -12,7 +12,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
 use super::coach_page::{line_of, spared, Block};
-use super::files_page::{chars, name, wrapped};
+use super::files_page::{chars, wrapped};
 use super::fmt::clip;
 use super::overview_view::role_color;
 use super::timeline::{self, Note, Paint, Part, Scale};
@@ -28,8 +28,6 @@ const PRESS: usize = 2;
 const GAP: usize = 3;
 /// Between a name and what stands at the row's end.
 const APART: usize = 2;
-/// The fewest cells of a name beside something else.
-const SHORTEST: usize = 12;
 /// A teammate's model, word and context, and its cost: the row without its name.
 const MODEL: usize = 11;
 const WORD: usize = 10;
@@ -37,7 +35,7 @@ const CONTEXT: usize = 5;
 const COST: usize = 8;
 /// The name's column is no narrower than this where there is room.
 const NAMES: usize = 10;
-/// From here on a teammate has one row.
+/// From here on a teammate has one row, where every name has the room.
 const ONE_ROW: usize = 58;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,8 +47,8 @@ pub struct Layout {
     pub words: usize,
     /// The rows of the bars.
     pub rows: usize,
-    /// The cells of a teammate's name.
-    pub n: usize,
+    /// The cells of a teammate's name, where all of them have one row.
+    pub n: Option<usize>,
 }
 
 pub fn layout(p: &AgentsPage, columns: u16) -> Layout {
@@ -75,7 +73,8 @@ pub fn layout(p: &AgentsPage, columns: u16) -> Layout {
         t,
         words,
         rows: if form == Form::Narrow { 4 } else { 6 },
-        n: longest.max(NAMES).min(words.saturating_sub(others)),
+        n: (words >= ONE_ROW && longest + others <= words)
+            .then(|| longest.max(NAMES).min(words - others)),
     }
 }
 
@@ -207,26 +206,21 @@ impl Draw<'_> {
         if is_narrow && !p.helpers.is_empty() {
             b.row();
         }
-        let with_line = |h: &&Helper| h.has_line && !is_narrow;
-        let notes: Vec<Note> = p
-            .helpers
-            .iter()
-            .filter(with_line)
-            .filter_map(|h| {
-                let turn = h.turn?;
-                let said = h.said.iter();
-                let older = Some(turn).filter(|t| *t <= self.s.older);
-                Some(Note {
-                    turn,
-                    names: &h.names,
-                    said: said.map(|s| with_turn(s, older)).collect(),
-                    mark: mark(h.state),
-                })
-            })
-            .collect();
+        let (mut lined, mut others): (Vec<&Helper>, Vec<&Helper>) =
+            p.helpers.iter().partition(|h| h.has_line && !is_narrow);
+        // A name that no place beside a line has the room for has a row of its
+        // own, and says its turn itself.
+        while let Some(i) = timeline::first_cut(&self.notes(&lined), self.s, l.t) {
+            others.push(lined.remove(i));
+        }
+        // The lines' first row stands between them and the chart, else a blank.
+        if lined.is_empty() && !others.is_empty() && !is_narrow {
+            b.row();
+        }
         b.rows
-            .extend(timeline::notes(self.t, &notes, self.s, l.t).rows);
-        for h in p.helpers.iter().filter(|h| !with_line(h)) {
+            .extend(timeline::notes(self.t, &self.notes(&lined), self.s, l.t).rows);
+        others.sort_by_key(|h| p.helpers.iter().position(|x| std::ptr::eq(x, *h)));
+        for h in others {
             self.helper(b, h);
         }
         if let Some(more) = &p.more {
@@ -234,7 +228,22 @@ impl Draw<'_> {
         }
     }
 
-    /// A helper without a line: in one row where its name has the room.
+    fn notes<'h>(&self, helpers: &[&'h Helper]) -> Vec<Note<'h>> {
+        let of = |h: &&'h Helper| {
+            let turn = h.turn?;
+            let older = Some(turn).filter(|t| *t <= self.s.older);
+            Some(Note {
+                turn,
+                names: &h.names,
+                said: h.said.iter().map(|s| with_turn(s, older)).collect(),
+                mark: mark(h.state),
+            })
+        };
+        helpers.iter().filter_map(of).collect()
+    }
+
+    /// A helper without a line: in one row where its name has the room, else
+    /// what is said stands below the name.
     fn helper(&self, b: &mut Block, h: &Helper) {
         let (w, dim) = (self.l.t, self.t.dim());
         let said = h.said.each_ref().map(|s| with_turn(s, h.turn));
@@ -246,18 +255,26 @@ impl Draw<'_> {
             .names
             .iter()
             .flat_map(|n| said.iter().map(move |s| (n, s)));
-        let fits = both.find(|(n, s)| chars(n) <= room(s)).map(|(_, s)| s);
-        let one = fits.or(Some(&said[1]).filter(|s| room(s) >= SHORTEST));
-        match one.filter(|_| self.l.form != Form::Narrow) {
-            Some(said) => {
-                self.put(b, row, MARK, &name(&h.names, room(said)), self.bold());
+        let fits = both.find(|(n, s)| chars(n) <= room(s));
+        match fits.filter(|_| self.l.form != Form::Narrow) {
+            Some((name, said)) => {
+                self.put(b, row, MARK, name, self.bold());
                 self.put_end(b, row, w, said, dim);
             }
             None => {
                 let w = w.saturating_sub(MARK);
-                self.put(b, row, MARK, &name(&h.names, w), self.bold());
+                let whole = h.names.iter().find(|n| chars(n) <= w);
+                self.words_from(b, row, whole.unwrap_or(&h.names[0]), w, self.bold());
                 self.words(b, MARK, w, &said[0], dim);
             }
+        }
+    }
+
+    /// `text` right of the mark, from a row that is there already.
+    fn words_from(&self, b: &mut Block, row: usize, text: &str, w: usize, style: Style) {
+        for (i, text) in wrapped(text, w).iter().enumerate() {
+            let row = if i == 0 { row } else { b.row() };
+            self.put(b, row, MARK, text, style);
         }
     }
 
@@ -317,15 +334,14 @@ impl Draw<'_> {
     }
 
     fn mate(&self, b: &mut Block, m: &Mate) {
-        let (w, n) = (self.l.words, self.l.n);
+        let w = self.l.words;
         let (dim, fg) = (self.t.dim(), Style::default().fg(self.t.fg));
         let cost = m.cost.as_deref().unwrap_or("");
         let row = b.row();
         self.mark(b, row, mate_mark(m.state));
         self.put_end(b, row, w, cost, self.bold());
-        let names = [m.name.clone()];
-        if w >= ONE_ROW {
-            self.put(b, row, MARK, &name(&names, n), self.bold());
+        if let Some(n) = self.l.n {
+            self.put(b, row, MARK, &m.name, self.bold());
             let mut x = MARK + n + 1;
             self.put(b, row, x, &clip(&m.model, MODEL - 1), dim);
             x += MODEL;
@@ -337,13 +353,17 @@ impl Draw<'_> {
             }
             return;
         }
-        let taken = MARK + APART + chars(&m.word) + 1 + chars(cost) + PRESS;
-        let name = name(&names, w.saturating_sub(taken));
-        self.put(b, row, MARK, &name, self.bold());
-        self.put(b, row, MARK + chars(&name) + APART, &m.word, fg);
         let context = m.context.as_ref().map(|c| format!("{c}{IN_CONTEXT}"));
         let model = Some(m.model.clone()).filter(|m| !m.is_empty());
-        let under: Vec<String> = model.into_iter().chain(context).collect();
+        let mut under: Vec<String> = model.into_iter().chain(context).collect();
+        let room = w.saturating_sub(MARK + 1 + chars(cost) + PRESS);
+        if chars(&m.name) + APART + chars(&m.word) <= room {
+            self.put(b, row, MARK, &m.name, self.bold());
+            self.put(b, row, MARK + chars(&m.name) + APART, &m.word, fg);
+        } else {
+            self.words_from(b, row, &m.name, room, self.bold());
+            under.insert(0, m.word.clone());
+        }
         self.words(b, MARK, w.saturating_sub(MARK), &under.join(", "), dim);
     }
 
@@ -459,7 +479,7 @@ mod tests {
         Theme::bundled("default-dark").unwrap().for_caps(caps)
     }
 
-    fn made_up() -> [(&'static str, State); 11] {
+    fn made_up() -> [(&'static str, State); 12] {
         [
             ("drawing", drawing()),
             ("none", none()),
@@ -472,6 +492,7 @@ mod tests {
             ("servers", servers()),
             ("long", long()),
             ("start", start()),
+            ("names", names()),
         ]
     }
 
@@ -499,13 +520,14 @@ mod tests {
                     Form::Beside => assert_eq!(l.words + GAP + l.t, inner, "{w}: {l:?}"),
                     _ => assert_eq!((l.t, l.words), (inner, inner), "{w}: {l:?}"),
                 }
-                if l.words >= ONE_ROW {
-                    assert!(l.n >= 8 && l.n + 50 <= l.words, "{w}: {l:?}");
+                assert_eq!(l.n.is_some(), l.words >= ONE_ROW, "{w}: {l:?}");
+                if let Some(n) = l.n {
+                    assert!(n >= 8 && n + 50 <= l.words, "{w}: {l:?}");
                 }
             }
         }
         let at = |w| layout(&with, w);
-        assert_eq!((at(62).t, at(62).n, at(62).rows), (60, 10, 6));
+        assert_eq!((at(62).t, at(62).n, at(62).rows), (60, Some(10), 6));
         assert_eq!((at(100).words, at(100).t), (35, 60));
         assert_eq!((at(200).words, at(200).t), (60, 135));
         assert_eq!(
@@ -513,6 +535,44 @@ mod tests {
             [Form::Narrow, Form::Stacked, Form::Stacked, Form::Beside]
         );
         assert_eq!(layout(&without, 100).form, Form::Stacked);
+    }
+
+    /// No name is cut at any width: it goes on below, right of its mark.
+    #[test]
+    fn every_name_is_whole() {
+        let mut all: Vec<(&str, State)> = made_up().into();
+        for name in ["a", "d", "r"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("fixtures/session-{name}.jsonl"));
+            let info = crate::ui::state::SessionInfo::from_fixture(&path);
+            all.push((name, crate::load::state_from(&path, info)));
+        }
+        for (name, s) in all {
+            let p = page(&s);
+            for w in 46..=200u16 {
+                let l = layout(&p, w);
+                let rows = rows(&p, w);
+                let part = |from: usize, n: usize| -> String {
+                    let cells = rows.iter().map(|r| r.chars().skip(from).take(n));
+                    let rows: Vec<String> = cells.map(|c| c.collect()).collect();
+                    let text = rows.join(" ");
+                    text.split_whitespace().collect::<Vec<_>>().join(" ")
+                };
+                let left = part(1, l.t);
+                for h in &p.helpers {
+                    let is_there = h.names.iter().any(|n| left.contains(n.as_str()));
+                    assert!(is_there, "{name} at {w}: {}\n{rows:#?}", h.names[0]);
+                }
+                let right = match l.form {
+                    Form::Beside => part(1 + l.t + GAP, l.words),
+                    _ => left,
+                };
+                for m in p.team.iter().flat_map(|t| &t.rows) {
+                    let want = format!("{} {}", mate_mark(m.state).0, m.name);
+                    assert!(right.contains(&want), "{name} at {w}: {want}\n{rows:#?}");
+                }
+            }
+        }
     }
 
     /// The drawing's figures are made up; the real sentences of every state

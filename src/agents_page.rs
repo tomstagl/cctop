@@ -26,7 +26,7 @@ use crate::workflow_runs::{on_strip, RunState};
 const TEAM: usize = 5;
 const RUNS: usize = 3;
 const TASKS: usize = 3;
-/// The most characters of a name; the surfaces cut it to what fits.
+/// The most characters of a name; the surfaces break it over rows.
 const NAME: usize = 80;
 const DAY_MS: i64 = 86_400_000;
 
@@ -212,10 +212,18 @@ fn joined(all: &[String]) -> String {
     }
 }
 
-/// Without line breaks, and no longer than anyone reads.
+/// Without line breaks, and no longer than anyone reads: cut after a word.
 fn named(s: &str) -> String {
     let words: Vec<&str> = s.split_whitespace().collect();
-    fmt::clip(&words.join(" "), NAME)
+    let all = words.join(" ");
+    if all.chars().count() <= NAME {
+        return all;
+    }
+    let most: String = all.chars().take(NAME).collect();
+    match most.rsplit_once(' ') {
+        Some((head, _)) => format!("{head}…"),
+        None => fmt::clip(&all, NAME),
+    }
 }
 
 fn plural(n: usize, one: &str) -> String {
@@ -1052,6 +1060,34 @@ pub(crate) mod tests_support {
         })
     }
 
+    /// Names of helpers and teammates longer than their columns.
+    pub fn names() -> State {
+        let mut s = session(14, |s, t| {
+            match t {
+            2 => helper(
+                s,
+                0,
+                "Check whether a setup step needs the user personally",
+                "done",
+                70,
+                0.13,
+            ),
+            9 => helper(s, t, "Look through all the places that mention the settings and list each one that still reads the old configuration file", "failed", 202, 0.36),
+            10 => helper(s, t, "Compare the release notes of the last two versions with the code", "stopped", 40, 0.21),
+            13 => helper(s, t, "Review every change of the validator since the last release", "running", 124, 0.41),
+            _ => {}
+        }
+        });
+        for (name, usd, how) in [
+            ("release-manager", 1.60, "working"),
+            ("documentation-writer", 0.90, "finished"),
+            ("qa", 0.0, "missing"),
+        ] {
+            mate(&mut s, name, "claude-sonnet-5-5", 50_000, usd, how);
+        }
+        s
+    }
+
     /// Before the first turn, one server needs a login.
     pub fn start() -> State {
         let mut s = session(0, |_, _| {});
@@ -1300,6 +1336,24 @@ mod tests {
         assert_eq!(first.helpers[0].said[0], "1m 15s, ≈$0.18");
         s.now_ms += 600_000;
         assert_eq!(page(&s).helpers, first.helpers);
+    }
+
+    /// At a blank, with `…`; a word that is no name's end stays whole.
+    #[test]
+    fn a_name_too_long_for_anyone_ends_with_a_word() {
+        let p = page(&super::tests_support::names());
+        let failed = &p.helpers[0].names[1];
+        assert_eq!(
+            failed,
+            "Look through all the places that mention the settings and list each one that…"
+        );
+        assert_eq!(named(&"a".repeat(90)).chars().count(), NAME);
+        let exact = format!("{} b", "a".repeat(NAME - 2));
+        assert_eq!(named(&exact), exact);
+        assert_eq!(
+            named(&format!("{exact}c")),
+            format!("{}…", "a".repeat(NAME - 2))
+        );
     }
 
     #[test]

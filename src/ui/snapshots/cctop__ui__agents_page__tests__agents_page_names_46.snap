@@ -1,0 +1,35 @@
+---
+source: src/ui/agents_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ One helper failed in turn 9
+ What each turn cost, turns 1 to 4 averaged.
+ ██ a helper ██ a helper that failed
+                                     ▃▃▃ ███
+                             ▃▃▃ ▅▅▅ ███ ███
+     ▄▄▄ ▂▂▂ ▅▅▅ ▆▆▆ ▇▇▇ ▄▄▄ ███ ███ ███ ███
+ ▇▇▇ ███ ███ ███ ███ ▅▅▅ ▃▃▃ ███ ███ ▆▆▆ ███
+ ‹4   5   6   7   8   9  10  11  12  13  14
+
+ ✗ Look through all the places that mention
+   the settings and list each one that…
+   failed
+   3m 22s, ≈$0.36, turn 9
+ ■ Compare the release notes of the last two
+   versions with the code stopped
+   40s, ≈$0.21, turn 10
+ ◐ Review every change of the validator since
+   the last release, still running
+   7m 04s, ≈$0.41 so far, turn 13
+   and 1 more finished, ≈$0.13
+
+ Team                                ≈$2.50
+   3 teammates, 1 working, in the total
+ ● release-manager  working          ≈$1.60
+   Sonnet 5.5, 50k in context
+ ✓ documentation-writer  finished    ≈$0.90
+   Sonnet 5.5, 50k in context
+ — qa  no transcript
+   Sonnet 5.5
+
+ All 4 helpers and 3 teammates

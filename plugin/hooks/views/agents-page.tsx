@@ -10,12 +10,12 @@ import type { Palette } from '../charts';
 import { buttonRows, pressRow } from './band';
 import type { CoachElements } from './coach';
 import { FILLED } from './coach-page';
-import { fileName, spared, wrapped, type Item } from './files-page';
+import { spared, wrapped, type Item } from './files-page';
 import { at, stringAt } from './format';
 import { OK, clip, dim, lineWidth, seg, textRow, width, type Line, type Seg } from './frame';
 import type { ViewElements } from './overview';
 import { PALETTES } from './overview-charts';
-import { barRows, captionRows, noteRows, scale, type CaptionKey, type Look, type Part } from './timeline';
+import { barRows, captionRows, firstCut, noteRows, scale, type CaptionKey, type Look, type Note, type Part } from './timeline';
 
 // ------------------------------------------------------------------ the object
 
@@ -99,8 +99,6 @@ const PRESS = 2;
 const GAP = 3;
 /** Between a name and what stands at the row's end. */
 const APART = 2;
-/** The fewest cells of a name beside something else. */
-const SHORTEST = 12;
 /** A teammate's model, word and context, and its cost: the row without its name. */
 const MODEL = 11;
 const WORD = 10;
@@ -109,13 +107,13 @@ const COST = 8;
 const IN_CONTEXT = ' in context';
 /** The name's column is no narrower than this where there is room. */
 const NAMES = 10;
-/** From here on a teammate has one row. */
+/** From here on a teammate has one row, where every name has the room. */
 const ONE_ROW = 58;
 /** Between a server's line and the button. */
 const BUTTON = 3;
 
-/** `t`: the cells of the chart, its notes and the helpers; `words`: the groups'; `rows`: of the bars; `n`: a teammate's name. */
-export type AgentsLayout = { form: 'narrow' | 'stacked' | 'beside'; t: number; words: number; rows: number; n: number };
+/** `t`: the cells of the chart, its notes and the helpers; `words`: the groups'; `rows`: of the bars; `n`: a teammate's name, where all of them have one row, else null. */
+export type AgentsLayout = { form: 'narrow' | 'stacked' | 'beside'; t: number; words: number; rows: number; n: number | null };
 
 /** The TUI's `layout`. */
 export function agentsLayout(p: AgentsPage, columns: number): AgentsLayout {
@@ -127,7 +125,7 @@ export function agentsLayout(p: AgentsPage, columns: number): AgentsLayout {
   const [t, words] = form === 'beside' ? [inner - beside - GAP, beside] : [inner, inner];
   const longest = Math.max(0, ...(p.team?.rows ?? []).map((m) => width(m.name)));
   const others = MARK + 1 + MODEL + WORD + CONTEXT + IN_CONTEXT.length + COST + PRESS;
-  return { form, t, words, rows: form === 'narrow' ? 4 : 6, n: Math.min(Math.max(longest, NAMES), Math.max(0, words - others)) };
+  return { form, t, words, rows: form === 'narrow' ? 4 : 6, n: words >= ONE_ROW && longest + others <= words ? Math.min(Math.max(longest, NAMES), words - others) : null };
 }
 
 /** A turn's bar: its helpers at the bottom, a failed one lowest, what Claude did itself above them. */
@@ -196,35 +194,42 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
     return captionRows(said, c.keys.filter((k) => shown.some((parts) => parts.some((x) => x.paint === k.paint))), l.t, look);
   };
 
-  /** A helper without a line: in one row where its name has the room. */
+  /** A name in rows of `w` cells right of its mark, the first ending in `end`. */
+  const nameRows = (mark: Seg, name: string, w: number, key: string, end: (first: Line) => Line = (x) => x): Item[] =>
+    wrapped(name, w).map((x, i) => (i === 0 ? row(end([mark, bold(x)]), key) : row([none, bold(x)])));
+
+  /** A helper without a line: in one row where its name has the room, else what is said stands below the name. */
   const helper = (x: Helper): Item[] => {
     const said = x.said.map((t) => withTurn(t, x.turn));
     const room = (t: string): number => Math.max(0, l.t - MARK - APART - width(t) - PRESS);
     // The name whole before all that is said, and with its state's words.
-    const fits = x.names.flatMap((n) => said.map((t) => [n, t] as const)).find(([n, t]) => width(n) <= room(t))?.[1];
-    const one = fits ?? (room(said[1]!) >= SHORTEST ? said[1]! : undefined);
-    if (one !== undefined && l.form !== 'narrow') return [row(ending([markOf(x.state), bold(fileName(x.names, room(one)))], dim(one), l.t), 'agent_state')];
+    const fits = x.names.flatMap((n) => said.map((t) => [n, t] as const)).find(([n, t]) => width(n) <= room(t));
+    if (fits !== undefined && l.form !== 'narrow') return [row(ending([markOf(x.state), bold(fits[0])], dim(fits[1]), l.t), 'agent_state')];
     const w = Math.max(0, l.t - MARK);
-    return [row([markOf(x.state), bold(fileName(x.names, w))], 'agent_state'), ...wrapped(said[0]!, w).map((t) => row([none, dim(t)]))];
+    return [...nameRows(markOf(x.state), x.names.find((n) => width(n) <= w) ?? x.names[0] ?? '', w, 'agent_state'), ...wrapped(said[0]!, w).map((t) => row([none, dim(t)]))];
+  };
+
+  const noteOf = (x: Helper): Note => {
+    const { text: glyph, ...style } = markOf(x.state);
+    return { turn: x.turn!, names: x.names, said: x.said.map((t) => withTurn(t, x.turn! > s.older ? null : x.turn)), mark: { glyph: glyph.trim(), style } };
   };
 
   const chart = (): Item[] => {
     const isNarrow = l.form === 'narrow';
-    const lined = p.helpers.filter((x) => x.hasLine && x.turn !== null);
-    const turns = lined.map((x) => x.turn!);
-    const notes = isNarrow ? [] : lined.map((x) => {
-      const mark = markOf(x.state);
-      const { text: glyph, ...style } = mark;
-      return { turn: x.turn!, names: x.names, said: x.said.map((t) => withTurn(t, x.turn! > s.older ? null : x.turn)), mark: { glyph: glyph.trim(), style } };
-    });
-    const others = isNarrow ? p.helpers : p.helpers.filter((x) => !lined.includes(x));
+    const lines = p.helpers.filter((x) => x.hasLine && x.turn !== null);
+    const turns = lines.map((x) => x.turn!);
+    // A name that no place beside a line has the room for has a row of its own, and says its turn itself.
+    const lined = isNarrow ? [] : [...lines];
+    for (let i = firstCut(lined.map(noteOf), s, l.t); i >= 0; i = firstCut(lined.map(noteOf), s, l.t)) lined.splice(i, 1);
+    const others = p.helpers.filter((x) => !lined.includes(x));
     return [
       ...(p.headline === null ? [] : wrapped(p.headline, l.t).map((x) => row([bold(x)], 'agent_state'))),
       ...caption().map((x) => row(x, 'cost_per_turn')),
       ...(p.turns.length === 0 ? [] : [...(isNarrow ? [] : [blank()]), ...barRows(partsOf(p.turns), turns, l.t, l.rows, look).map((x) => row(x, 'cost_per_turn'))]),
       ...(p.none === null ? [] : [...(p.caption !== null && !isNarrow ? [blank()] : []), ...wrapped(p.none, l.t).map((x) => row([dim(x)]))]),
-      ...(isNarrow && p.helpers.length > 0 ? [blank()] : []),
-      ...noteRows(notes, s, l.t).map((x) => row(x, 'agent_state')),
+      // The lines' first row stands between them and the chart, else a blank.
+      ...(lined.length === 0 && others.length > 0 ? [blank()] : []),
+      ...noteRows(lined.map(noteOf), s, l.t).map((x) => row(x, 'agent_state')),
       ...others.flatMap(helper),
       ...(p.more === null ? [] : wrapped(p.more, Math.max(0, l.t - MARK)).map((x) => row([none, dim(x)]))),
     ];
@@ -237,16 +242,19 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
 
   const mate = (m: Mate): Item[] => {
     const cost = bold(m.cost ?? '');
-    if (l.words >= ONE_ROW) {
-      const name = fileName([m.name], l.n);
+    if (l.n !== null) {
       const model = clip(m.model, MODEL - 1);
       const context = m.context === null ? [] : [seg(m.context.padStart(CONTEXT)), dim(IN_CONTEXT)];
-      const cells = [mateMark[m.state], bold(name), seg(' '.repeat(l.n + 1 - width(name))), dim(model), seg(' '.repeat(MODEL - width(model))), seg(m.word.padEnd(WORD)), ...context];
+      const cells = [mateMark[m.state], bold(m.name), seg(' '.repeat(l.n + 1 - width(m.name))), dim(model), seg(' '.repeat(MODEL - width(model))), seg(m.word.padEnd(WORD)), ...context];
       return [row(ending(cells, cost, l.words), 'teammate_state')];
     }
-    const name = fileName([m.name], Math.max(0, l.words - (MARK + APART + width(m.word) + 1 + width(cost.text) + PRESS)));
-    const under = [...(m.model === '' ? [] : [m.model]), ...(m.context === null ? [] : [`${m.context}${IN_CONTEXT}`])].join(', ');
-    return [row(ending([mateMark[m.state], bold(name), seg(' '.repeat(APART)), seg(m.word)], cost, l.words), 'teammate_state'), ...wrapped(under, Math.max(0, l.words - MARK)).map((x) => row([none, dim(x)]))];
+    const room = Math.max(0, l.words - (MARK + 1 + width(cost.text) + PRESS));
+    const isBeside = width(m.name) + APART + width(m.word) <= room;
+    const under = [...(isBeside ? [] : [m.word]), ...(m.model === '' ? [] : [m.model]), ...(m.context === null ? [] : [`${m.context}${IN_CONTEXT}`])].join(', ');
+    const first = isBeside
+      ? [row(ending([mateMark[m.state], bold(m.name), seg(' '.repeat(APART)), seg(m.word)], cost, l.words), 'teammate_state')]
+      : nameRows(mateMark[m.state], m.name, room, 'teammate_state', (x) => ending(x, cost, l.words));
+    return [...first, ...wrapped(under, Math.max(0, l.words - MARK)).map((x) => row([none, dim(x)]))];
   };
 
   const team = (t: NonNullable<AgentsPage['team']>): Item[] => {

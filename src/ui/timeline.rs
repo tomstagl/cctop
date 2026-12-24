@@ -356,14 +356,55 @@ fn hanging(said: &str) -> usize {
     said.chars().count() - usize::from(said.starts_with('≈'))
 }
 
+fn fits(p: &Place, name: &str, said: &str) -> bool {
+    name.chars().count() <= p.name && hanging(said) <= p.said
+}
+
+/// Which note comes next and where, by its index in `notes`: the first place
+/// its longest name and words fit, then any name of it, then the widest.
+fn placed(notes: &[Note], s: Scale, w: usize) -> Vec<(usize, Place)> {
+    let mut left: Vec<usize> = (0..notes.len().min(NOTES)).collect();
+    left.sort_by_key(|i| s.slot(notes[*i].turn));
+    let mut lines: Vec<usize> = left.iter().map(|i| s.line(notes[*i].turn)).collect();
+    let mut out = Vec::new();
+    while !left.is_empty() {
+        let all = places(&lines, w);
+        let first = |p: &&Place| {
+            let n = &notes[left[p.note]];
+            fits(p, &n.names[0], &n.said[0])
+        };
+        let any = |p: &&Place| {
+            let n = &notes[left[p.note]];
+            n.names.iter().any(|name| fits(p, name, &n.said[0]))
+        };
+        let widest = || all.iter().rev().max_by_key(|p| p.name.min(p.said));
+        let p = all.iter().find(first).or_else(|| all.iter().find(any));
+        let Some(p) = p.or_else(widest).copied() else {
+            break;
+        };
+        out.push((left.remove(p.note), p));
+        lines.remove(p.note);
+    }
+    out
+}
+
+/// The first note, by its index, that [`notes`] would have to cut.
+pub(super) fn first_cut(notes: &[Note], s: Scale, w: usize) -> Option<usize> {
+    let is_cut = |(i, p): &(usize, Place)| {
+        let n = &notes[*i];
+        let fits = |name: &String| n.said.iter().any(|said| fits(p, name, said));
+        !n.names.iter().any(fits)
+    };
+    placed(notes, s, w).into_iter().find(is_cut).map(|(i, _)| i)
+}
+
 /// Lines from the notes' turns down to the notes: one row of lines, then two
 /// rows a note, its name and what is said about it. What is left of the lines
 /// runs on until its turn comes.
 pub(super) fn notes(t: &Theme, notes: &[Note], s: Scale, w: usize) -> Block {
     let mut b = Block::new(w);
-    let mut left: Vec<&Note> = notes.iter().take(NOTES).collect();
-    left.sort_by_key(|n| s.slot(n.turn));
-    if left.is_empty() {
+    let order = placed(notes, s, w);
+    if order.is_empty() {
         return b;
     }
     let dim = t.dim();
@@ -373,28 +414,12 @@ pub(super) fn notes(t: &Theme, notes: &[Note], s: Scale, w: usize) -> Block {
             b.put(row, *x, &t.coach_text("│"), dim);
         }
     };
-    let mut lines: Vec<usize> = left.iter().map(|n| s.line(n.turn)).collect();
+    let mut lines: Vec<usize> = order.iter().map(|(i, _)| s.line(notes[*i].turn)).collect();
+    lines.sort_unstable();
     let row = b.row();
     draw(&mut b, row, &lines);
-    while !left.is_empty() {
-        let all = places(&lines, w);
-        let fits = |p: &Place, name: &String, said: &String| {
-            name.chars().count() <= p.name && hanging(said) <= p.said
-        };
-        let first = |p: &&Place| {
-            let n = left[p.note];
-            fits(p, &n.names[0], &n.said[0])
-        };
-        let any = |p: &&Place| {
-            let n = left[p.note];
-            n.names.iter().any(|name| fits(p, name, &n.said[0]))
-        };
-        let widest = || all.iter().rev().max_by_key(|p| p.name.min(p.said));
-        let p = all.iter().find(first).or_else(|| all.iter().find(any));
-        let Some(p) = p.or_else(widest).copied() else {
-            break;
-        };
-        let note = left.remove(p.note);
+    for (i, p) in order {
+        let note = &notes[i];
         let x = lines.remove(p.note);
         let (row, under) = (b.row(), b.row());
         draw(&mut b, row, &lines);

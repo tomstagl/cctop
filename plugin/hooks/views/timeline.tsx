@@ -213,23 +213,43 @@ function places(lines: number[], w: number): Place[] {
 
 const hangs = (said: string): number => (said.startsWith('≈') ? 1 : 0);
 
+const fits = (p: Place, name: string, said: string): boolean => width(name) <= p.name && width(said) - hangs(said) <= p.said;
+
+/** Which note comes next and where, by its index: the first place its longest name and words fit, then any name of it, then the widest (the TUI's `placed`). */
+function placed(notes: Note[], s: Scale, w: number): { i: number; p: Place }[] {
+  const left = notes.slice(0, NOTES).map((n, i) => ({ n, i })).sort((a, b) => slotOf(s, a.n.turn) - slotOf(s, b.n.turn));
+  const lines = left.map((x) => lineAt(s, x.n.turn));
+  const out: { i: number; p: Place }[] = [];
+  while (left.length > 0) {
+    const all = places(lines, w);
+    const said = (q: Place): string => left[q.note]!.n.said[0] ?? '';
+    const p =
+      all.find((q) => fits(q, left[q.note]!.n.names[0] ?? '', said(q))) ??
+      all.find((q) => left[q.note]!.n.names.some((name) => fits(q, name, said(q)))) ??
+      all.reduce((a, b) => (Math.min(b.name, b.said) > Math.min(a.name, a.said) ? b : a));
+    out.push({ i: left.splice(p.note, 1)[0]!.i, p });
+    lines.splice(p.note, 1);
+  }
+  return out;
+}
+
+/** The first note, by its index, that `noteRows` would have to cut; -1 for none (the TUI's `first_cut`). */
+export function firstCut(notes: Note[], s: Scale, w: number): number {
+  const cut = placed(notes, s, w).find(({ i, p }) => !notes[i]!.names.some((name) => notes[i]!.said.some((said) => fits(p, name, said))));
+  return cut?.i ?? -1;
+}
+
 /** Lines from the notes' turns down to the notes: one row of lines, then two rows a note (the TUI's `notes`). */
 export function noteRows(notes: Note[], s: Scale, w: number): Line[] {
   const c = new Cells(w);
-  const left = notes.slice(0, NOTES).sort((a, b) => slotOf(s, a.turn) - slotOf(s, b.turn));
-  if (left.length === 0) return [];
+  const order = placed(notes, s, w);
+  if (order.length === 0) return [];
   const DIM: Style = { dim: true };
-  const lines = left.map((n) => lineAt(s, n.turn));
+  const lines = order.map(({ i }) => lineAt(s, notes[i]!.turn)).sort((a, b) => a - b);
   const draw = (row: number): void => lines.forEach((x) => c.put(row, x, '│', DIM));
   draw(c.row());
-  while (left.length > 0) {
-    const all = places(lines, w);
-    const fits = (p: Place, name: string, said: string): boolean => width(name) <= p.name && width(said) - hangs(said) <= p.said;
-    const p =
-      all.find((q) => fits(q, left[q.note]!.names[0] ?? '', left[q.note]!.said[0] ?? '')) ??
-      all.find((q) => left[q.note]!.names.some((name) => fits(q, name, left[q.note]!.said[0] ?? ''))) ??
-      all.reduce((a, b) => (Math.min(b.name, b.said) > Math.min(a.name, a.said) ? b : a));
-    const note = left.splice(p.note, 1)[0]!;
+  for (const { i, p } of order) {
+    const note = notes[i]!;
     const x = lines.splice(p.note, 1)[0]!;
     const [row, under] = [c.row(), c.row()];
     draw(row);
