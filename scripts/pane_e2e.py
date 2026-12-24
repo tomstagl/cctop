@@ -807,7 +807,7 @@ def cells_as_queried(pane, binary, detail=None, tries=5):
         return []
     if not body or not turns:
         return ["no body width or no turns asked for: the pane's cells cannot be compared"]
-    env = {**os.environ, "HOME": str(pane.dir / "home"), "CLAUDE_CONFIG_DIR": str(pane.dir / "config"), "CCTOP_HOME": str(pane.dir / "cctop")}
+    env = {**os.environ, "HOME": str(pane.dir / "home"), "CLAUDE_CONFIG_DIR": str(pane.dir / "config"), "CCTOP_HOME": str(pane.dir / "cctop"), **({"CCTOP_FIXTURE_LIVE": "1"} if pane.live else {})}
     argv = [str(binary), "query", "overview", "--session", str(pane.session), "--max-turns", turns[-1], "--columns", str(body)]
     argv += ["--body", detail] if detail else []
     missing = []
@@ -841,14 +841,15 @@ def cells_as_queried(pane, binary, detail=None, tries=5):
     return wrong
 
 
-def check_append(tree, binary, feed, steps=8, idle=130):
+def check_append(tree, binary, feed, steps=8, idle=145):
     """Charts and words of one answer (#108). Fixture B grows by 24 lines
     `steps` times in a pane on `feed`; as an ended session its clock stands,
     so no step redraws a chart that stayed behind. After each append, once the
     round that reads it is due, the charts and their figures are the ones
     `cctop query` answers, at the first look. Then a live, idle session with
     the charts behind the cost open, one of which ends on the minute: in
-    `idle` seconds they are drawn when it steps, and at most once a minute (#72)."""
+    `idle` seconds they are drawn when it steps, and at most once a minute (#72), and the
+    screen then shows what the query draws."""
     problems, said = [], []
     env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({"CCTOP_PANE_ENGINE": "off"} if feed == "poll" else {})}
     source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
@@ -892,7 +893,8 @@ def check_append(tree, binary, feed, steps=8, idle=130):
         if passed > idle // 60 + 1:
             problems.append(f"{passed} passes drew a chart in {idle} s of an idle session: at most one a minute")
         if passed < idle // 60:
-            problems.append(f"only {passed} passes drew a chart in {idle} s: the spend chart ends on the minute and stayed behind")
+            problems.append(f"only {passed} passes drew a chart in {idle} s: the spend chart ends on the minute")
+        problems += [f"after {idle} s idle: {x}" for x in cells_as_queried(pane, binary, "cost")]
         broken += pane.broken()
     if broken:
         problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
@@ -1324,7 +1326,7 @@ def check_pictures(tree, binary, preset):
     trace on. What reaches the terminal (T) against what the plugin sent (P):
     1. at mount, payloads sent twice in the 5 s after Overview opens;
     2. after one turn appended (lines 700 to 766), payloads T has more often
-       than P (Claude Code's re-sends, reported, not failed) and payloads P
+       than P (reported, not failed: an older tree of the pane's, as before #108, or Claude Code's re-sends) and payloads P
        sends twice (the plugin's, failed);
     3. a resize in three steps 100 ms apart: the passes of sends after it;
     4. no broken line in the debug log."""
@@ -1378,12 +1380,12 @@ def check_pictures(tree, binary, preset):
             t_count = {}
             for item in t:
                 t_count[item[2]] = t_count.get(item[2], 0) + 1
-            # A payload on the wire more often than the plugin sent it in this window is Claude Code's.
+            # On the wire more often than the plugin sent it in this window: an older tree's, or a re-send.
             resent = {h: n - p_count.get(h, 0) for h, n in t_count.items() if n > p_count.get(h, 0)}
             doubled = {h: n for h, n in p_count.items() if n > 1}
             said.append(
                 f"one turn: the plugin sent {len(p)} ({len(set(p_count))} payloads), the terminal got {len(t)};"
-                f" Claude Code re-sent {sum(resent.values())} ({len(resent)} payloads, {sum(1 for h in resent if h in p_count)} of them also sent by the plugin)"
+                f" {sum(resent.values())} more than sent ({len(resent)} payloads, {sum(1 for h in resent if h in p_count)} of them also sent by the plugin)"
             )
             if doubled:
                 which = [f"{x[1]} {x[4]} {x[2]} at +{x[0] - appended} ms" for x in p if x[2] in doubled]
