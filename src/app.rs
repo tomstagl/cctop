@@ -797,11 +797,13 @@ impl App {
         }
     }
 
-    /// A panel full-screen; the Files panel starts on its page.
+    /// A panel full-screen; the Tools and the Files panel start on
+    /// their page.
     fn open_panel(&mut self, id: PanelId) {
         self.state.open = Some(id);
         self.state.overlay = None;
         self.state.files_ui = Default::default();
+        self.state.tools_ui.table = false;
     }
 
     /// The coach view's keys (§6.5); global keys fall through. What only the
@@ -1065,7 +1067,15 @@ impl App {
                         .trim_start()
                         .to_string()
                 } else {
-                    let first = match (self.state.open, self.state.files_ui.every) {
+                    let is_behind = match self.state.open {
+                        Some(5) => self.state.tools_ui.table,
+                        _ => self.state.files_ui.every,
+                    };
+                    let first = match (self.state.open, is_behind) {
+                        (Some(5), false) if !self.state.tools.calls.is_empty() => {
+                            "e every tool  Esc back"
+                        }
+                        (Some(5), true) => "Esc tools  s sort  f filter",
                         (Some(7), false) if !self.state.files.files.is_empty() => {
                             "e every file  Esc back"
                         }
@@ -2254,6 +2264,74 @@ mod tests {
         let out = render_to_string(&a, 80, 40);
         assert!(out.contains("Claude has not opened a file yet."), "{out}");
         assert!(!out.contains("e every file"), "{out}");
+    }
+
+    /// The Tools panel opens on its page; `e` shows every tool, `Esc` comes
+    /// back a step at a time (#89).
+    #[test]
+    fn e_opens_the_table_and_esc_comes_back() {
+        use crate::tools_page::tests_support::{drawing, empty};
+        let mut a = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        a.state = drawing();
+        a.state.open = Some(7);
+        let press = |a: &mut App, code| a.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        a.handle_key(key('5'));
+        let page = render_to_string(&a, 80, 40);
+        assert!(page.contains("What to do next time"), "{page}");
+        assert!(
+            page.contains("e every tool") && !page.contains("p95"),
+            "{page}"
+        );
+        // The table's keys do nothing on the page.
+        for k in ['s', 'f'] {
+            a.handle_key(key(k));
+        }
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        // The panel's question is the page's prompt.
+        a.handle_key(key('a'));
+        let (_, asked) = a.state.ask.take().unwrap();
+        assert!(
+            asked.contains("for src/state.rs, read the lines"),
+            "{asked}"
+        );
+        a.handle_key(key('e'));
+        let table = render_to_string(&a, 80, 40);
+        assert!(
+            table.contains("p95") && table.contains("Esc tools"),
+            "{table}"
+        );
+        a.handle_key(key('f'));
+        for c in "bash".chars() {
+            a.handle_key(key(c));
+        }
+        press(&mut a, KeyCode::Enter);
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.state.overlay, Some(5));
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.state.overlay, None);
+        assert!(a.state.tools_ui.filter.is_some());
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.state.tools_ui.filter, None);
+        assert_eq!(render_to_string(&a, 80, 40), table);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        // Another panel and back: the page again.
+        for k in ['e', '7', '5'] {
+            a.handle_key(key(k));
+        }
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.state.open, None);
+
+        a.state = empty();
+        a.state.open = Some(5);
+        a.handle_key(key('e'));
+        let out = render_to_string(&a, 80, 40);
+        assert!(out.contains("No tool calls yet."), "{out}");
+        assert!(!out.contains("e every tool"), "{out}");
     }
 
     /// The Files panel opens on its page; `e` lists every file, `Esc` comes

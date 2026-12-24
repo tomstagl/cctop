@@ -1,0 +1,22 @@
+---
+source: src/ui/tools_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ Three results brought in about 54k of the 899k tokens                                                                              What to do next time
+ Tokens in each turn, turns 1 to 89 averaged. ██ one large result                                                                   …/server/internal/platform/observability/docs/metrics.md
+                                                                                                                                      search first, then read only that part
+                                                                                                                     ███            …/server/internal/platform/observability/src/state.rs
+                                                                                                                     ▂▂▂              read the lines you need, not the whole file
+                                                                                                                     ███            cargo test
+         ▃▃▃                 ▃▃▃     ▃▃▃                 ▃▃▃     ▃▃▃                 ▃▃▃     ▃▃▃                 ▃▃▃ ███ ▃▃▃          show only the tests that failed
+ ▆▆▆ ▆▆▆ ███ ▆▆▆ ▅▅▅ ▁▁▁ ▄▄▄ ███ ▆▆▆ ███     ▁▁▁ ▆▆▆     ███ ▆▆▆ ███ ▆▆▆ ▅▅▅ ▁▁▁ ▄▄▄ ███ ▆▆▆ ███     ▁▁▁ ▆▆▆     ███ ███ ███ ▆▆▆
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ▅▅▅ ███ ███ ▆▆▆ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ▅▅▅ ███ ███ ▆▆▆ ███ ███ ███ ███    ✗ git push denied, in turn 119
+ ‹89 90  91  92  93  94  95  96  97  98  99  100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120
+  │                                                                                                                   │             Both tools and their 354 calls
+  ├ ● packages/server/internal/platform/observability/docs/metrics.md                                                 │
+  │  ≈14k in one read, turn 3                                                                                         │
+  ╰ ● packages/server/internal/platform/observability/src/state.rs                                                    │
+     ≈22k in one read, turn 4                                                                                         │
+ ● cargo test ────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ≈18k of output

@@ -1,0 +1,22 @@
+---
+source: src/ui/tools_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ Three results brought in about 54k of the 153k tokens              What to do next time
+ Tokens the tools added in each turn. ██ one large result           docs/metrics.md
+                                                                      search first, then read only that
+                                 ███     ▁▁▁                          part
+                                 ▄▄▄     ███                        src/state.rs
+             ▄▄▄                 ███     ▆▆▆                          read the lines you need, not the
+             ▇▇▇ ▁▁▁     ▁▁▁     ███     ███ ▁▁▁     ▁▁▁              whole file
+         ▄▄▄ ███ ███ ▄▄▄ ███ ▄▄▄ ███     ███ ███ ▄▄▄ ███            cargo test
+ ▄▄▄ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███              show only the tests that failed
+  1   2   3   4   5   6   7   8   9  10  11  12  13  14
+              │                   │       │                         ✗ git push denied, in turn 13
+              ╰ ● docs/metrics.md │       │
+                 ≈14k in one read │       │                         Both tools and their 45 calls
+ ● src/state.rs ──────────────────╯       │
+  ≈22k in one read                        │
+ ● cargo test ────────────────────────────╯
+  ≈18k of output

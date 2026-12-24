@@ -683,6 +683,20 @@ pub fn page_rows<'a>(t: &Theme, p: &CoachPage, columns: u16) -> Vec<Line<'a>> {
 }
 
 /// A block's row after a margin of one cell.
+/// A page's rows for `height` of them: with too few the blank ones go, from
+/// the top (the pane's `spared` does the same, but for the two columns: its
+/// body scrolls).
+pub(super) fn spared(mut rows: Vec<Line>, height: usize) -> Vec<Line> {
+    let mut over = rows.len().saturating_sub(height);
+    rows.retain(|l| {
+        let is_blank = l.spans.iter().all(|s| s.content.trim().is_empty());
+        let goes = over > 0 && is_blank;
+        over -= goes as usize;
+        !goes
+    });
+    rows
+}
+
 pub(super) fn line_of<'a>(row: Vec<(char, Style)>) -> Line<'a> {
     let mut spans: Vec<Span> = vec![Span::raw(" ")];
     let mut run = String::new();

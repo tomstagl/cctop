@@ -56,7 +56,7 @@ pub(super) fn ascii(ch: char) -> char {
 }
 
 /// The charts' colours on this theme's background.
-fn charts(t: &Theme) -> &'static cctop_charts::Theme {
+pub(super) fn charts(t: &Theme) -> &'static cctop_charts::Theme {
     cctop_charts::Theme::of(t.palette())
 }
 

@@ -1,0 +1,16 @@
+---
+source: src/ui/tools_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ The tools added about 31k tokens, no large
+ result among them
+ Tokens the tools added in each turn.
+     ███     ▆▆▆
+ ▁▁▁ ███     ███
+ ███ ███     ███
+ ███ ███ ▁▁▁ ███ ▂▂▂ ▁▁▁
+  1   2   3   4   5   6
+
+ ✗ git lorem denied, in turn 5, 6 more open
+
+ All 6 tools and their 140 calls

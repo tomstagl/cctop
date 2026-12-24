@@ -1,0 +1,5 @@
+---
+source: src/ui/tools_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ No tool calls yet.

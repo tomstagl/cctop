@@ -59,6 +59,10 @@ pub fn compose(state: &State, panel: u8) -> Option<String> {
                 state.tools.running().map(|c| format!(", currently in {} `{}`", c.name, c.input_summary)).unwrap_or_default()
             )
         }
+        // The large results have a prompt of their own: the page's.
+        5 if state.tools.top_ctx(1).iter().any(|c| c.result_tokens_est >= crate::files_page::BIG_READ) => {
+            crate::tools_page::page(state).advice?.button.text
+        }
         5 => {
             let by = state.tools.by_name();
             let mut rows: Vec<_> = by.values().collect();

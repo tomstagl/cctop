@@ -1,0 +1,642 @@
+//! Bars over turns, and lines from a turn down to what happened in it: the
+//! part the Tools page (#89) shares with the pages of the agents and the
+//! events. It knows none of them. A turn has a slot of four cells, a bar of
+//! three and a gap; in a session longer than the slots the first one is the
+//! grey average of all older turns, as on the Overview and the Coach page.
+//! `plugin/hooks/views/timeline.tsx` is the twin of this file, row for row.
+
+use cctop_charts::{Palette, Role};
+use ratatui::style::{Color, Modifier, Style};
+
+use super::coach_page::Block;
+use super::files_page::name;
+use super::fmt::clip;
+use super::overview_view::{charts, role_color, role_style};
+use crate::theme::Theme;
+
+/// The cells of a turn, and of its bar.
+const SLOT: usize = 4;
+const BAR: usize = 3;
+/// Between a note's own mark and its name.
+const MARK: usize = 2;
+/// The most notes a chart has lines for.
+pub const NOTES: usize = 3;
+
+/// A part of a bar, from the bottom up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Part {
+    pub value: f64,
+    pub paint: Paint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    /// What is there without being worth a word.
+    Rest,
+    /// What the notes are about.
+    Strong,
+    /// The average of the older turns.
+    Older,
+}
+
+/// The colour of a part: sand, and the ramp's orange, which on a dark
+/// background is the one that stays apart from the sand at 256 colours too. On
+/// a light one the ramps' steps are too close together.
+pub(super) fn color(t: &Theme, p: Paint) -> Color {
+    let c = charts(t);
+    t.cell_color(Some(match (p, t.palette()) {
+        (Paint::Rest, _) => c.warm_ramp[1],
+        (Paint::Strong, Palette::Dark) => c.calm_ramp[3],
+        (Paint::Strong, Palette::Light) => c.warn,
+        (Paint::Older, _) => c.dim,
+    }))
+}
+
+/// The character a part is drawn with where a cell is all of one: without
+/// colours it is what tells the strong one apart.
+pub(super) fn fill(t: &Theme, p: Paint) -> char {
+    match (p, t.ascii, t.is_mono()) {
+        (Paint::Strong, true, _) => '#',
+        (_, true, _) => ':',
+        (Paint::Rest | Paint::Older, _, true) => '▒',
+        _ => '█',
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scale {
+    pub slots: usize,
+    /// How many of the oldest turns share the first slot.
+    pub older: usize,
+}
+
+/// `turns` turns in `w` cells.
+pub fn scale(turns: usize, w: usize) -> Scale {
+    let most = ((w + 1) / SLOT).max(1);
+    match turns <= most {
+        true => Scale {
+            slots: turns,
+            older: 0,
+        },
+        false => Scale {
+            slots: most,
+            older: turns - (most - 1),
+        },
+    }
+}
+
+impl Scale {
+    /// The slot of turn `n`, counted from 1.
+    pub fn slot(&self, n: usize) -> usize {
+        match self.older {
+            0 => n.max(1) - 1,
+            older => n.saturating_sub(older),
+        }
+    }
+
+    /// Under the middle of turn `n`'s bar.
+    fn line(&self, n: usize) -> usize {
+        self.slot(n) * SLOT + BAR / 2
+    }
+
+    /// What stands under slot `i`: its turn, `‹47` for 47 older ones.
+    fn label(&self, i: usize) -> String {
+        match (self.older, i) {
+            (0, i) => (i + 1).to_string(),
+            (older, 0) => format!("‹{older}"),
+            (older, i) => (older + i).to_string(),
+        }
+    }
+}
+
+/// The parts of every slot: the average has one, over all the older turns.
+fn stacked(turns: &[Vec<Part>], s: Scale) -> Vec<Vec<Part>> {
+    let (old, shown) = turns.split_at(s.older.min(turns.len()));
+    let mut out = Vec::new();
+    if !old.is_empty() {
+        let sum: f64 = old.iter().flatten().map(|p| p.value).sum();
+        out.push(vec![Part {
+            value: sum / old.len() as f64,
+            paint: Paint::Older,
+        }]);
+    }
+    out.extend(shown.iter().cloned());
+    out
+}
+
+/// The height of `value` in eighths of a row; what is there is seen.
+fn eighths(value: f64, largest: f64, rows: usize) -> usize {
+    match value > 0.0 && largest > 0.0 {
+        true => ((value / largest * (rows * 8) as f64).round() as usize).clamp(1, rows * 8),
+        false => 0,
+    }
+}
+
+/// `n` eighths of a cell from below.
+fn eighth(n: usize) -> char {
+    [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][n.min(8)]
+}
+
+/// One cell of a bar whose parts end at `tops` (in eighths, from below).
+fn cell(t: &Theme, tops: &[(usize, Paint)], row: usize) -> Option<(char, Style)> {
+    let (from, to) = (row * 8, row * 8 + 8);
+    // Whole rows where there are no colours or no eighths.
+    let is_whole = t.is_mono() || t.ascii;
+    let up = |e: usize| if is_whole { e.div_ceil(8) * 8 } else { e };
+    let mut here: Vec<(usize, Paint)> = Vec::new();
+    let mut below = 0;
+    for (top, paint) in tops {
+        let (a, b) = (up(below).max(from), up(*top).min(to));
+        if b > a {
+            here.push((b - a, *paint));
+        }
+        below = *top;
+    }
+    let filled: usize = here.iter().map(|h| h.0).sum();
+    let style = |p| Style::default().fg(color(t, p));
+    match here[..] {
+        [] => None,
+        [(_, p)] if filled == 8 => Some((fill(t, p), style(p))),
+        [(n, low), (_, high)] if filled == 8 => Some((eighth(n), style(low).bg(color(t, high)))),
+        // One cell has two colours at most: where the bar ends in it, or a
+        // third part begins, the largest part has it.
+        _ => {
+            let (_, p) = here.iter().rev().max_by_key(|h| h.0).copied()?;
+            Some((eighth(filled), style(p)))
+        }
+    }
+}
+
+/// `rows` rows of bars and the one of their turns; those in `bold` stand out.
+/// The newest turn has its number, then the older ones' average and the bold
+/// ones, then from the left whatever keeps a blank on both sides.
+pub(super) fn bars(t: &Theme, turns: &[Vec<Part>], bold: &[usize], w: usize, rows: usize) -> Block {
+    let mut b = Block::new(w);
+    let s = scale(turns.len(), w);
+    let stacks = stacked(turns, s);
+    let sum = |p: &Vec<Part>| p.iter().map(|p| p.value).sum::<f64>();
+    let largest = stacks.iter().map(sum).fold(0.0, f64::max);
+    for _ in 0..=rows {
+        b.row();
+    }
+    for (i, parts) in stacks.iter().enumerate() {
+        let total = eighths(sum(parts), largest, rows);
+        let mut below = 0.0;
+        let last = parts.len().saturating_sub(1);
+        let mut tops: Vec<(usize, Paint)> = Vec::new();
+        for (n, p) in parts.iter().enumerate() {
+            below += p.value;
+            let top = if n == last {
+                total
+            } else {
+                eighths(below, largest, rows).min(total)
+            };
+            tops.push((top, p.paint));
+        }
+        for row in 0..rows {
+            if let Some((c, style)) = cell(t, &tops, row) {
+                b.put(rows - 1 - row, i * SLOT, &c.to_string().repeat(BAR), style);
+            }
+        }
+    }
+    let is_bold = |i: usize| bold.iter().any(|n| s.slot(*n) == i);
+    let last = s.slots.saturating_sub(1);
+    let mut order: Vec<usize> = (0..s.slots).collect();
+    order.sort_by_key(|i| (*i != last, s.older == 0 || *i > 0, !is_bold(*i), *i));
+    let mut placed: Vec<(usize, usize)> = Vec::new();
+    for i in order {
+        let label = s.label(i);
+        let n = label.chars().count();
+        let at = i * SLOT + usize::from(n < 2);
+        if at + n > w || placed.iter().any(|(a, end)| at <= *end && *a <= at + n) {
+            continue;
+        }
+        placed.push((at, at + n));
+        let style = match is_bold(i) {
+            true => Style::default().fg(t.fg).add_modifier(Modifier::BOLD),
+            false => t.dim(),
+        };
+        b.put(rows, at, &t.coach_text(&label), style);
+    }
+    b
+}
+
+/// What happened in a turn.
+pub struct Note<'a> {
+    pub turn: usize,
+    /// Its name, longest first.
+    pub names: &'a [String],
+    /// Under it, longest first. A leading `≈` hangs in the cell before.
+    pub said: Vec<String>,
+    pub mark: (char, Role),
+}
+
+/// Where a note's text goes, and what is free for it there.
+#[derive(Clone, Copy)]
+struct Place {
+    /// Of the notes left.
+    note: usize,
+    /// The mark's cell, left or right of the line.
+    at: usize,
+    is_left: bool,
+    /// The cells free for the name, and for what stands under it.
+    name: usize,
+    said: usize,
+}
+
+/// The four places a note can have next: the leftmost beside its line on the
+/// left or on the right, the rightmost on the right or on the left.
+fn places(lines: &[usize], w: usize) -> [Place; 4] {
+    let last = lines.len() - 1;
+    let place = |note: usize, is_left: bool| {
+        let x = lines[note];
+        // The next line on each side, and whether this one goes on below.
+        let before = lines.iter().filter(|l| **l < x).max();
+        let after = lines.iter().filter(|l| **l > x).min();
+        let goes_on = lines.iter().filter(|l| **l == x).count() > 1;
+        let at = match is_left {
+            true => before.map_or(0, |b| b + 2),
+            false => x + 2,
+        };
+        let from = at + MARK;
+        let right = after.map_or(w, |a| a - 1);
+        let (name, right) = match is_left {
+            // A blank and one `─` before the corner.
+            true => (
+                x.saturating_sub(2 + from),
+                if goes_on { x - 1 } else { right },
+            ),
+            false => (right.saturating_sub(from), right),
+        };
+        Place {
+            note,
+            at,
+            is_left,
+            name,
+            said: right.saturating_sub(from),
+        }
+    };
+    [
+        place(0, true),
+        place(0, false),
+        place(last, false),
+        place(last, true),
+    ]
+}
+
+/// How many cells `said` takes from the name's first on.
+fn hanging(said: &str) -> usize {
+    said.chars().count() - usize::from(said.starts_with('≈'))
+}
+
+/// Lines from the notes' turns down to the notes: one row of lines, then two
+/// rows a note, its name and what is said about it. What is left of the lines
+/// runs on until its turn comes.
+pub(super) fn notes(t: &Theme, notes: &[Note], s: Scale, w: usize) -> Block {
+    let mut b = Block::new(w);
+    let mut left: Vec<&Note> = notes.iter().take(NOTES).collect();
+    left.sort_by_key(|n| s.slot(n.turn));
+    if left.is_empty() {
+        return b;
+    }
+    let dim = t.dim();
+    let bold = Style::default().fg(t.fg).add_modifier(Modifier::BOLD);
+    let draw = |b: &mut Block, row: usize, lines: &[usize]| {
+        for x in lines {
+            b.put(row, *x, &t.coach_text("│"), dim);
+        }
+    };
+    let mut lines: Vec<usize> = left.iter().map(|n| s.line(n.turn)).collect();
+    let row = b.row();
+    draw(&mut b, row, &lines);
+    while !left.is_empty() {
+        let all = places(&lines, w);
+        let fits = |p: &Place, name: &String, said: &String| {
+            name.chars().count() <= p.name && hanging(said) <= p.said
+        };
+        let first = |p: &&Place| {
+            let n = left[p.note];
+            fits(p, &n.names[0], &n.said[0])
+        };
+        let any = |p: &&Place| {
+            let n = left[p.note];
+            n.names.iter().any(|name| fits(p, name, &n.said[0]))
+        };
+        let widest = || all.iter().rev().max_by_key(|p| p.name.min(p.said));
+        let p = all.iter().find(first).or_else(|| all.iter().find(any));
+        let Some(p) = p.or_else(widest).copied() else {
+            break;
+        };
+        let note = left.remove(p.note);
+        let x = lines.remove(p.note);
+        let (row, under) = (b.row(), b.row());
+        draw(&mut b, row, &lines);
+        draw(&mut b, under, &lines);
+        let goes_on = lines.contains(&x);
+        let name = name(note.names, p.name);
+        b.put(
+            row,
+            p.at,
+            &t.coach_text(&note.mark.0.to_string()),
+            role_mark(t, note.mark.1),
+        );
+        b.put(row, p.at + MARK, &t.coach_text(&name), bold);
+        if p.is_left {
+            let from = p.at + MARK + name.chars().count() + 1;
+            let corner = if goes_on { "┤" } else { "╯" };
+            let line = format!("{}{corner}", "─".repeat(x.saturating_sub(from)));
+            b.put(row, from.min(x), &t.coach_text(&line), dim);
+        } else {
+            let corner = if goes_on { "├" } else { "╰" };
+            b.put(row, x, &t.coach_text(corner), dim);
+        }
+        let said = note.said.iter().find(|s| hanging(s) <= p.said);
+        let said = match said.or(note.said.last()) {
+            Some(s) => clip(s, p.said + usize::from(s.starts_with('≈'))),
+            None => continue,
+        };
+        let at = p.at + MARK - usize::from(said.starts_with('≈'));
+        b.put(under, at, &t.coach_text(&said), dim);
+    }
+    b
+}
+
+fn role_mark(t: &Theme, role: Role) -> Style {
+    match role {
+        Role::Dim => role_style(t, role),
+        _ => Style::default()
+            .fg(role_color(t, role))
+            .add_modifier(Modifier::BOLD),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Caps;
+    use crate::ui::coach_page::line_of;
+
+    fn dark(caps: Caps) -> Theme {
+        Theme::bundled("default-dark").unwrap().for_caps(caps)
+    }
+
+    /// The rows without the page's margin.
+    fn text(b: Block) -> Vec<String> {
+        let row = |r: Vec<(char, Style)>| -> String {
+            let l = line_of(r);
+            l.spans.iter().skip(1).map(|s| s.content.as_ref()).collect()
+        };
+        b.rows
+            .into_iter()
+            .map(|r| row(r).trim_end().to_string())
+            .collect()
+    }
+
+    fn drawn(of: &[(usize, &[String], &str)], turns: usize, w: usize) -> Vec<String> {
+        let all: Vec<Note> = of
+            .iter()
+            .map(|(turn, names, said)| Note {
+                turn: *turn,
+                names,
+                said: vec![said.to_string(), "≈22k".into()],
+                mark: ('●', Role::Dim),
+            })
+            .collect();
+        text(notes(&dark(Caps::full()), &all, scale(turns, w), w))
+    }
+
+    fn plain(value: f64) -> Vec<Part> {
+        vec![Part {
+            value,
+            paint: Paint::Rest,
+        }]
+    }
+
+    #[test]
+    fn the_lines_are_the_drawings() {
+        let names = ["docs/metrics.md", "src/state.rs", "cargo test"].map(|n| vec![n.to_string()]);
+        let got = drawn(
+            &[
+                (4, &names[0], "≈14k in one read"),
+                (9, &names[1], "≈22k in one read"),
+                (11, &names[2], "≈18k of output"),
+            ],
+            14,
+            60,
+        );
+        let want = "
+             │                   │       │
+             ╰ ● docs/metrics.md │       │
+                ≈14k in one read │       │
+● src/state.rs ──────────────────╯       │
+ ≈22k in one read                        │
+● cargo test ────────────────────────────╯
+ ≈18k of output";
+        assert_eq!(got.join("\n"), want.trim_start_matches('\n'));
+    }
+
+    /// Follows one line up from the end of its note's row.
+    fn check(rows: &[String], turns: &[usize], s: Scale, w: usize, what: &str) {
+        let cells: Vec<Vec<char>> = rows
+            .iter()
+            .map(|r| {
+                assert!(r.chars().count() <= w, "{what}: {r}");
+                let mut c: Vec<char> = r.chars().collect();
+                c.resize(w, ' ');
+                c
+            })
+            .collect();
+        assert_eq!(rows.len(), 1 + 2 * turns.len(), "{what}");
+        let mut ends: Vec<usize> = Vec::new();
+        for (y, row) in cells.iter().enumerate().skip(1).step_by(2) {
+            let mark = row.iter().position(|c| *c == '●').unwrap();
+            assert_eq!(row.iter().filter(|c| **c == '●').count(), 1, "{what}");
+            let corner = row.iter().position(|c| "╰╯├┤".contains(*c)).expect(what);
+            ends.push(corner);
+            // Its line comes down to it without a break.
+            for above in &cells[..y] {
+                assert!("│├┤".contains(above[corner]), "{what}: {rows:#?}");
+            }
+            let name: String = row[mark + 2..].iter().take_while(|c| **c != ' ').collect();
+            let n = name.chars().count();
+            assert!(!name.contains('…') || n >= 6, "{what}: {rows:#?}");
+            if corner > mark {
+                let between = &row[mark + 2 + name.chars().count()..corner];
+                assert!(between.len() >= 2 && between[0] == ' ', "{what}: {rows:#?}");
+                assert!(between[1..].iter().all(|c| *c == '─'), "{what}: {rows:#?}");
+            } else {
+                assert_eq!(corner + 2, mark, "{what}");
+            }
+            assert!(cells[y + 1][mark + 1] == '≈', "{what}: {rows:#?}");
+        }
+        ends.sort_unstable();
+        let mut want: Vec<usize> = turns.iter().map(|t| s.line(*t)).collect();
+        want.sort_unstable();
+        assert_eq!(ends, want, "{what}: {rows:#?}");
+    }
+
+    #[test]
+    fn every_note_has_a_place() {
+        let names: Vec<Vec<String>> = [4, 9, 15, 24, 40, 60]
+            .map(|n| vec![format!("{:a<n$}", "a")])
+            .to_vec();
+        for w in [40, 58, 60, 62, 77, 97, 128] {
+            for turns in [15, 100] {
+                let s = scale(turns, w);
+                let first = if s.older > 0 { s.older } else { 1 };
+                for a in first..=turns.min(first + 14) {
+                    for b in a..=turns.min(first + 14) {
+                        for c in b..=turns.min(first + 14) {
+                            let n = |i: usize| &names[(a + b * 2 + c * 3 + i * 5) % names.len()];
+                            let of = [a, b, c];
+                            let all: Vec<(usize, &[String], &str)> = of
+                                .iter()
+                                .enumerate()
+                                .map(|(i, t)| (*t, n(i).as_slice(), "≈22k in one read"))
+                                .collect();
+                            check(&drawn(&all, turns, w), &of, s, w, &format!("{w}: {of:?}"));
+                            check(&drawn(&all[..1], turns, w), &of[..1], s, w, "one");
+                            check(&drawn(&all[1..], turns, w), &of[1..], s, w, "two");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A name is cut only where it would not fit anywhere, and then keeps
+    /// what tells it apart.
+    #[test]
+    fn a_cut_name_keeps_its_end() {
+        let long = [vec![
+            "packages/server/src/observability/handler.rs".to_string()
+        ]];
+        let got = drawn(
+            &[
+                (6, &long[0], "≈14k in one read"),
+                (7, &long[0], "≈22k in one read"),
+                (8, &long[0], "≈18k of output"),
+            ],
+            14,
+            60,
+        );
+        assert_eq!(got.join("\n").matches("handler.rs").count(), 3, "{got:#?}");
+    }
+
+    #[test]
+    fn older_turns_share_the_first_slot() {
+        let t = dark(Caps::full());
+        for n in [0, 1, 14, 15, 16, 100, 1_000, 5_000] {
+            let s = scale(n, 60);
+            assert_eq!(s.slots, n.min(15), "{n}");
+            assert_eq!(s.older, if n > 15 { n - 14 } else { 0 }, "{n}");
+            let turns: Vec<Vec<Part>> = (0..n).map(|i| plain(i as f64)).collect();
+            let rows = text(bars(&t, &turns, &[n / 2], 60, 6));
+            assert_eq!(rows.len(), 7);
+            let numbers: Vec<&str> = rows[6].split_whitespace().collect();
+            let newest = n.to_string();
+            assert_eq!(numbers.last().copied(), (n > 0).then_some(newest.as_str()));
+            if s.older > 0 {
+                assert_eq!(numbers[0], format!("‹{}", s.older));
+                assert_eq!(s.slot(1), 0);
+                assert_eq!(s.slot(s.older + 1), 1);
+            }
+            assert_eq!(n.clamp(1, 15) - 1, s.slot(n.max(1)));
+        }
+        let mean = &stacked(
+            &[plain(2.0), plain(4.0), plain(9.0)],
+            Scale { slots: 2, older: 2 },
+        )[0];
+        assert_eq!((mean[0].value, mean[0].paint), (3.0, Paint::Older));
+    }
+
+    #[test]
+    fn bars_are_in_proportion() {
+        let t = dark(Caps::full());
+        let turns: Vec<Vec<Part>> = [1_000_000.0, 500_000.0, 1.0, 0.0].map(plain).to_vec();
+        let rows = text(bars(&t, &turns, &[], 60, 6));
+        assert_eq!(
+            rows,
+            [
+                "███",
+                "███",
+                "███",
+                "███ ███",
+                "███ ███",
+                "███ ███ ▁▁▁",
+                " 1   2   3   4"
+            ]
+        );
+    }
+
+    fn two(strong: f64, rest: f64) -> Vec<Part> {
+        vec![
+            Part {
+                value: strong,
+                paint: Paint::Strong,
+            },
+            Part {
+                value: rest,
+                paint: Paint::Rest,
+            },
+        ]
+    }
+
+    #[test]
+    fn a_bar_with_two_tops_in_one_cell_keeps_its_height() {
+        let t = dark(Caps::full());
+        let turns = [two(4.0, 1.0), two(20.0, 28.0)];
+        // Of 48 eighths: 5 in all, 4 of them strong; 20 and 48.
+        let b = bars(&t, &turns, &[], 8, 6);
+        let (strong, rest) = (color(&t, Paint::Strong), color(&t, Paint::Rest));
+        let (c, style) = b.rows[5][0];
+        assert_eq!((c, style.fg, style.bg), ('▅', Some(strong), None));
+        let (c, style) = b.rows[3][4];
+        assert_eq!((c, style.fg, style.bg), ('▄', Some(strong), Some(rest)));
+        assert_eq!(b.rows[4][4].1.fg, Some(strong));
+        assert_eq!(b.rows[0][4].1.fg, Some(rest));
+    }
+
+    /// Without colours the strong part has another shape, in whole rows.
+    #[test]
+    fn the_parts_differ_without_colour() {
+        let caps = Caps::full();
+        let turns = [two(1.0, 9.0), plain(10.0), two(10.0, 0.0)];
+        let mono = dark(Caps { mono: true, ..caps });
+        assert_eq!(
+            text(bars(&mono, &turns, &[], 12, 3)),
+            ["▒▒▒ ▒▒▒ ███", "▒▒▒ ▒▒▒ ███", "███ ▒▒▒ ███", " 1   2   3"]
+        );
+        let ascii = dark(Caps {
+            ascii: true,
+            ..caps
+        });
+        assert_eq!(
+            text(bars(&ascii, &turns, &[], 12, 3)),
+            ["::: ::: ###", "::: ::: ###", "### ::: ###", " 1   2   3"]
+        );
+    }
+
+    /// Seen on the background, and the two far enough apart: as `cctop run` and
+    /// as Claude Code show them, in truecolor and at 256 colours.
+    #[test]
+    fn the_two_colours_are_apart() {
+        use cctop_charts::colour::{contrast, text256, xterm256};
+        for name in ["default-dark", "default-light"] {
+            let t = Theme::bundled(name).unwrap().for_caps(Caps::full());
+            let rgb = |p| match color(&t, p) {
+                Color::Rgb(r, g, b) => (r, g, b),
+                c => panic!("{c:?}"),
+            };
+            let (rest, strong) = (rgb(Paint::Rest), rgb(Paint::Strong));
+            for shown in [|c| c, |c| xterm256(c).1, |c| text256(c).1] {
+                let (rest, strong, bg) = (shown(rest), shown(strong), charts(&t).bg);
+                // The palette's sand is 2.93:1 on a light background where
+                // Claude Code shows it at 256 colours.
+                assert!(contrast(rest, bg) >= 2.9, "{name}");
+                assert!(contrast(strong, bg) >= 3.0, "{name}");
+                assert!(contrast(rest, strong) >= 1.5, "{name}: {rest:?} {strong:?}");
+            }
+        }
+    }
+}

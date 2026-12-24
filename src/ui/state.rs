@@ -862,8 +862,11 @@ impl ToolSort {
     }
 }
 
+/// The Tools panel: its page (#89), or the table of every tool behind it.
 #[derive(Debug, Clone, Default)]
 pub struct ToolsUi {
+    /// `e`: the table.
+    pub table: bool,
     pub sort: ToolSort,
     pub ascending: bool,
     /// Substring filter on the tool name; `Some` while active.

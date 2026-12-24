@@ -19,4 +19,6 @@ pub mod picker;
 pub mod prefix_view;
 pub mod quiet;
 pub mod sources_view;
+pub mod timeline;
+pub mod tools_page;
 pub mod widgets;

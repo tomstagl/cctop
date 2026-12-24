@@ -9,7 +9,7 @@ use cctop_charts::Role;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
-use super::coach_page::{line_of, wrap, Block};
+use super::coach_page::{line_of, spared, wrap, Block};
 use super::fmt::clip;
 use super::overview_view::{role_color, role_style, track_style};
 use crate::advisor::Run;
@@ -88,7 +88,7 @@ pub fn layout(p: &FilesPage, columns: u16) -> Layout {
     }
 }
 
-fn chars(s: &str) -> usize {
+pub(super) fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
@@ -123,7 +123,7 @@ fn filled(r: &Row, b: usize) -> usize {
 }
 
 /// `text` in rows of at most `w` cells.
-fn wrapped(text: &str, w: usize) -> Vec<String> {
+pub(super) fn wrapped(text: &str, w: usize) -> Vec<String> {
     let runs = [Run {
         text: text.into(),
         bold: false,
@@ -327,19 +327,9 @@ impl Draw<'_> {
     }
 }
 
-/// [`page_rows`] for `height` rows: with too few of them the blank ones go,
-/// from the top (the pane's `spared` does the same, but for the two columns:
-/// its body scrolls).
+/// [`page_rows`] for `height` rows.
 pub fn page_rows_in<'a>(t: &Theme, p: &FilesPage, columns: u16, height: usize) -> Vec<Line<'a>> {
-    let mut rows = page_rows(t, p, columns);
-    let mut over = rows.len().saturating_sub(height);
-    rows.retain(|l| {
-        let is_blank = l.spans.iter().all(|s| s.content.trim().is_empty());
-        let goes = over > 0 && is_blank;
-        over -= goes as usize;
-        !goes
-    });
-    rows
+    spared(page_rows(t, p, columns), height)
 }
 
 /// The page's rows: no height limit, the caller cuts.
