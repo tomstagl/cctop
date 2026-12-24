@@ -67,10 +67,12 @@ pub fn if_due(home: &Path, now: SystemTime) -> bool {
 
 /// Delete what is older than [`PRUNE_AFTER_MS`], clean the spools of ended
 /// sessions, leave those in `live` alone. Also prunes the pane's context
-/// spools and the samples of the 5-hour limit.
+/// spools, the samples of the 5-hour limit and the servers last seen.
 pub fn sweep(home: &Path, now_ms: i64, live: &HashSet<String>) -> Swept {
     let mut swept = Swept {
-        pruned: crate::context_spool::prune(home, now_ms) + prune_limit_samples(home, now_ms),
+        pruned: crate::context_spool::prune(home, now_ms)
+            + prune_limit_samples(home, now_ms)
+            + prune_servers(home, now_ms),
         cleaned: 0,
     };
     let entries = std::fs::read_dir(spool_dir(home)).into_iter().flatten();
@@ -115,6 +117,18 @@ fn prune_limit_samples(home: &Path, now_ms: i64) -> usize {
                 .is_ok_and(|m| age_ms(&m, now_ms) > PRUNE_AFTER_MS)
         })
         .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
+}
+
+/// Deletes the `servers/*` of sessions no one looked at for
+/// [`PRUNE_AFTER_MS`]; how many.
+fn prune_servers(home: &Path, now_ms: i64) -> usize {
+    let entries = std::fs::read_dir(crate::servers::dir(home));
+    let old = entries.into_iter().flatten().flatten().filter(|e| {
+        e.metadata()
+            .is_ok_and(|m| age_ms(&m, now_ms) > PRUNE_AFTER_MS)
+    });
+    old.filter(|e| std::fs::remove_file(e.path()).is_ok())
         .count()
 }
 
@@ -256,6 +270,20 @@ mod tests {
         assert_eq!((swept.pruned, swept.cleaned), (2, 0));
         assert!(!old.exists() && !torn.exists());
         assert!(recent.exists() && payload.exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_servers_of_old_sessions_are_pruned() {
+        let home = tmp("servers");
+        let dir = crate::servers::dir(&home);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, days) in [("s1.json", 8), ("s2.json", 6)] {
+            std::fs::write(dir.join(name), "{}").unwrap();
+            age(&dir.join(name), DAY * days);
+        }
+        assert_eq!(sweep(&home, now(), &live(&[])).pruned, 1);
+        assert!(!dir.join("s1.json").exists() && dir.join("s2.json").exists());
         let _ = std::fs::remove_dir_all(&home);
     }
 

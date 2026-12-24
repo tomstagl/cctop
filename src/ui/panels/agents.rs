@@ -211,7 +211,7 @@ impl Panel for Agents {
             ]));
         }
         for name in &state.procs.mcp_missing {
-            if state.mcp_exited.contains(name) {
+            if state.mcp_exited.contains(name) || state.procs.mcp_stopped.contains(name) {
                 lines.push(Line::from(Span::styled(
                     format!(" mcp {:<12} exited", fmt::clip(name, 12)),
                     state.theme.crit(),

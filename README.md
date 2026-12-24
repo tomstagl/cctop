@@ -206,7 +206,7 @@ Read-only. No changes to Claude Code. Data comes from what Claude Code already w
   the shim also keeps the 5-hour percentages of the last 30 minutes, times and
   numbers only, for the pace, and they are deleted after 7 days
 - hooks (optional) — exact tool timings, permission prompts, compactions; kept as facts, without prompts or tool results, in `~/.cctop/events`, deleted 7 days after the session's last event. The only tool text in there is what the dashboard shows: 60 characters of an error and the first two words of a command that asks for permission (never an assignment before it); no denial reason, suggested rule, or text of a skill's or background task's command
-- the process tree — running commands, MCP servers, memory
+- the process tree — running commands, MCP servers, memory; the names, process ids and memory of the servers last seen are kept in `~/.cctop/servers`, so that every view can say which one stopped, and deleted after 7 days
 
 `/clear` starts a new transcript under a new session id in the same Claude
 Code process; the dashboard notices within 2 s and re-attaches to the new
@@ -362,7 +362,7 @@ Everything on screen is defined once in a metrics registry (`src/metrics/registr
 | **Workflow overhead** <a id="workflow_overhead"></a> `workflow_overhead` | ratio | The run's priced cost ÷ the main thread's priced responses between the run's start and its end (or now) | D2 D2a D9 | A ratio, not a counterfactual: the main thread would not necessarily have done the work cheaper; `—` under $0.01 of main spend | ≈ always |
 | **Workflow cold starts** <a id="workflow_cold_start_pct"></a> `workflow_cold_start_pct` | % | Cache-write $ of the first call of the run's cold-started agents ÷ the run's priced cost | D2a D9 | A cost of the design, not waste | ≈ always |
 | **Agent tokens** <a id="agent_tokens"></a> `agent_tokens` | tokens | Deduplicated usage of the agent's own transcript: the last line of each `message.id` (subagent transcripts stream `output_tokens`), without a fork's replayed first message (the parent's launching response, billed in the parent) | D2a | — | never |
-| **MCP memory** <a id="mcp_rss"></a> `mcp_rss` | bytes | RSS of the MCP server process | D5 | — | never |
+| **MCP memory** <a id="mcp_rss"></a> `mcp_rss` | bytes | RSS of the MCP server process | D5 | `cctop run` reads it every second; `cctop query` and the pane at most every 30 s, and keep the last figure while it moved by less than an eighth | never |
 | **MCP calls** <a id="mcp_calls"></a> `mcp_calls` | count | Calls of tools named `mcp__<server>__*` | D2 | — | never |
 | **Workflow runs** <a id="agent_workflows"></a> `agent_workflows` | count | `subagents/workflows/<run>/journal.jsonl`: agents launched, finished (`result`) and `failed` per run; the run's agents are scanned like the top-level ones | D2a | — | never |
 | **Spawn depth** <a id="agent_depth"></a> `agent_depth` | count | Deepest `spawnDepth` among the agents (Claude Code caps it at 3) | D2a | — | never |

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::Command;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proc {
@@ -134,7 +134,7 @@ fn match_score(cmdline: &str, cfg: &McpConfig) -> usize {
     score
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServer {
     pub name: String,
     pub pid: u32,
@@ -162,6 +162,9 @@ pub struct Snapshot {
     pub mcp: Vec<McpServer>,
     /// Servers configured but with no process this sample.
     pub mcp_missing: Vec<String>,
+    /// Those of them that had one earlier under the session's process
+    /// ([`crate::servers`]).
+    pub mcp_stopped: Vec<String>,
     pub running_command: Option<RunningCommand>,
     /// Every descendant, for the curious.
     pub descendants: Vec<Proc>,
@@ -191,18 +194,31 @@ impl Sampler {
             .filter(|p| p.ppid == session_pid)
             .collect();
 
-        // Match each configured server to the best-scoring direct child.
-        let mut mcp = Vec::new();
+        // Match each configured server to the best-scoring direct child, the
+        // surest pair first: one that is gone must not take the process of
+        // another with the same command (two `node` servers).
+        let mut pairs: Vec<(usize, &String, &Proc)> = configs
+            .iter()
+            .flat_map(|(name, cfg)| {
+                let scored = children
+                    .iter()
+                    .map(move |p| (match_score(&p.cmdline, cfg), *p));
+                scored.map(move |(s, p)| (s, name, p))
+            })
+            .filter(|(s, ..)| *s > 0)
+            .collect();
+        pairs.sort_by_key(|(s, ..)| std::cmp::Reverse(*s));
+        let mut of: BTreeMap<&String, &Proc> = BTreeMap::new();
         let mut used: Vec<u32> = Vec::new();
-        for (name, cfg) in configs {
-            let best = children
-                .iter()
-                .filter(|p| !used.contains(&p.pid))
-                .map(|p| (match_score(&p.cmdline, cfg), *p))
-                .filter(|(s, _)| *s > 0)
-                .max_by_key(|(s, _)| *s);
-            if let Some((_, p)) = best {
+        for (_, name, p) in pairs {
+            if !of.contains_key(name) && !used.contains(&p.pid) {
                 used.push(p.pid);
+                of.insert(name, p);
+            }
+        }
+        let mut mcp = Vec::new();
+        for name in configs.keys() {
+            if let Some(p) = of.get(name) {
                 let restarts = match self.last_pid.get(name) {
                     Some(&prev) if prev != p.pid => {
                         *self.restarts.entry(name.clone()).or_insert(0) += 1;
@@ -252,6 +268,7 @@ impl Sampler {
             main,
             mcp,
             mcp_missing,
+            mcp_stopped: Vec::new(),
             running_command,
             descendants,
         }
@@ -389,6 +406,33 @@ mod tests {
         let snap = s.snapshot(&Fake(t2), 100, &configs());
         assert!(s.exited.is_empty());
         assert!(snap.mcp_missing.contains(&"github".to_string()));
+    }
+
+    /// Two servers with one command: the one that is gone is the one named.
+    #[test]
+    fn a_gone_server_does_not_take_anothers_process() {
+        let node = |file: &str| McpConfig {
+            command: "/usr/bin/node".into(),
+            args: vec![file.into()],
+        };
+        let configs = BTreeMap::from([
+            ("docs".to_string(), node("docs.js")),
+            ("web".to_string(), node("web.js")),
+        ]);
+        let mut t = vec![
+            p(100, 1, 1, 9, "claude"),
+            p(101, 100, 1, 9, "node docs.js"),
+            p(102, 100, 1, 9, "node web.js"),
+        ];
+        let mut s = Sampler::default();
+        assert_eq!(s.snapshot(&Fake(t.clone()), 100, &configs).mcp.len(), 2);
+        t.remove(1);
+        let snap = s.snapshot(&Fake(t), 100, &configs);
+        assert_eq!(
+            (snap.mcp[0].name.as_str(), snap.mcp[0].restarts),
+            ("web", 0)
+        );
+        assert_eq!(snap.mcp_missing, ["docs"]);
     }
 
     #[test]

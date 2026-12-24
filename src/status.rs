@@ -338,7 +338,7 @@ pub fn store_at(home: &Path, payload: &[u8], at_ms: i64) -> std::io::Result<Opti
 }
 
 /// Write `bytes` to a file beside `path`, then rename it over `path`.
-fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     std::fs::write(&tmp, bytes)
         .and_then(|()| std::fs::rename(&tmp, path))

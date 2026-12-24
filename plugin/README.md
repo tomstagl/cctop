@@ -126,9 +126,10 @@ view is that table.
 
 **The Agents page.** A bar a turn: what it cost, the part of its helpers in
 another colour, a failed one in red at the bottom. Lines lead from the bars to
-at most three helpers, failed ones first, with their time and cost. Every other
+at most three helpers, failed ones first, with their time and cost; a name too
+long to stand beside a line has a row of its own. Every other
 one that failed, was stopped or still runs has a row of its own; only finished
-ones are counted. Below: the team, and whether its cost is in the session total;
+ones are counted. Below: the team, whose cost is part of the session total;
 workflow runs that go on or had failures (press one for its detail); commands
 that still run in the background; servers that need a login, failed to start or
 stopped, with a button that puts `/mcp` into an empty prompt box and never sends

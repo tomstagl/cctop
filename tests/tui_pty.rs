@@ -616,12 +616,18 @@ impl Engine {
 
     /// The `coach` answer of a fresh poll.
     fn coach(&mut self) -> serde_json::Value {
-        self.send(r#"{"poll": {"verbs": ["coach"], "fresh": true}}"#);
+        self.answer("coach")
+    }
+
+    /// The answer of a fresh poll of `verb`.
+    fn answer(&mut self, verb: &str) -> serde_json::Value {
+        let poll = serde_json::json!({"poll": {"verbs": [verb], "fresh": true}});
+        self.send(&poll.to_string());
         loop {
             let line = self.lines.recv_timeout(Duration::from_secs(60));
             let line: serde_json::Value = serde_json::from_str(&line.expect("a round")).unwrap();
-            if line["kind"] == "round" && line["answers"]["coach"].is_object() {
-                return line["answers"]["coach"].clone();
+            if line["kind"] == "round" && line["answers"][verb].is_object() {
+                return line["answers"][verb].clone();
             }
         }
     }
@@ -641,6 +647,120 @@ impl Drop for Engine {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Ends what a test started.
+struct Servers(Vec<Child>);
+
+impl Drop for Servers {
+    fn drop(&mut self) {
+        for c in &mut self.0 {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// #90: `run`, `serve` and `query` count the same servers and background
+/// tasks, and a server that stops while they look is named by all of them
+/// for as long as it is gone, not for the second after.
+#[test]
+fn a_stopped_server_stays_on_the_agents_page_of_run_serve_and_query() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    const SIZE: (u16, u16) = (64, 40);
+    const ID: &str = "a6e27091-0000-4000-8000-000000000000";
+    const LIST: &str = "Both servers";
+    let home = TempHome(temp_home());
+    let home = &home.0;
+    let write = |path: PathBuf, text: String| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let (pid, work) = (std::process::id(), home.join("work"));
+    std::fs::create_dir_all(&work).unwrap();
+    let entry = serde_json::json!({"pid": pid, "sessionId": ID, "cwd": work, "startedAt": 1,
+        "status": "idle", "updatedAt": 1});
+    write(
+        home.join(format!(".claude/sessions/{pid}.json")),
+        entry.to_string(),
+    );
+    let medians = serde_json::json!({"computed_at_ms": now, "days": 7, "sessions": 3,
+        "cost_per_turn": null, "tokens_per_turn": null, "cache_hit_ratio": null,
+        "tool_error_rate": null, "model_mix": {}});
+    write(home.join(".cctop/baseline.json"), medians.to_string());
+    let ts = cctop::metrics::cost::format_ts_ms;
+    write(
+        home.join(".claude/projects")
+            .join(cctop::slug(&work))
+            .join(format!("{ID}.jsonl")),
+        format!(
+            r#"{{"type":"user","timestamp":"{}","promptSource":"typed","message":{{"role":"user","content":"go"}}}}
+"#,
+            ts(now - 60_000)
+        ),
+    );
+    let arg = |n: u32| format!("9{n}{pid}");
+    let config = serde_json::json!({"mcpServers": {
+        "github": {"command": "/bin/sleep", "args": [arg(1)]},
+        "linear": {"command": "/bin/sleep", "args": [arg(2)]}}});
+    write(home.join(".claude/mcp.json"), config.to_string());
+    let start = |n| Command::new("/bin/sleep").arg(arg(n)).spawn().unwrap();
+    let mut servers = Servers(vec![start(1), start(2)]);
+
+    let began = Instant::now();
+    let mut pty = Pty::spawn_with(
+        home.to_path_buf(),
+        &["run", "--session", ID],
+        SIZE.0,
+        SIZE.1,
+        &[("LANG", "en_US.UTF-8")],
+    );
+    let shown = || screen(&pty.bytes_since(began), SIZE.0.into(), SIZE.1.into()).join("\n");
+    let wait_for = |text: &str| {
+        let asked = Instant::now();
+        while !shown().contains(text) {
+            let is_late = asked.elapsed() > Duration::from_secs(15);
+            assert!(!is_late, "no {text}: {}", shown());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    pty.settle(Duration::from_secs(1), Duration::from_secs(20));
+    for key in [&b"6"[..], b"\r", b"6"] {
+        pty.send(key);
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    wait_for(LIST);
+    let page = || query(home, "agents-page", Path::new(ID));
+    assert_eq!(page()["list"][0], LIST);
+
+    servers.0[0].kill().unwrap();
+    servers.0[0].wait().unwrap();
+    wait_for("github stopped");
+    // Longer than one look of the dashboard, and than one of its redraws.
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(shown().contains("github stopped"), "{}", shown());
+    let p = page();
+    assert_eq!(p["servers"]["lines"][0]["text"], "github stopped", "{p}");
+    let mut engine = Engine::spawn(home, ID);
+    let p = engine.answer("agents-page");
+    assert_eq!(p["servers"]["lines"][0]["text"], "github stopped", "{p}");
+
+    // A `Stop` hook lists a task: counted by all of them.
+    let stop = serde_json::json!({"at": now, "event": "Stop", "session_id": ID,
+        "payload": {"background_tasks": [{"id": "m1", "type": "monitor", "status": "running"}]}});
+    write(
+        home.join(format!(".cctop/events/{ID}.jsonl")),
+        format!("{stop}\n"),
+    );
+    const BOTH: &str = "All 2 servers and 1 background task";
+    wait_for(BOTH);
+    assert_eq!(page()["list"][0], BOTH);
+    assert_eq!(engine.answer("agents-page")["list"][0], BOTH);
+    assert!(pty.quit().is_some_and(|s| s.success()));
 }
 
 /// #109: a 5-hour limit rising over the status lines Claude Code pipes to

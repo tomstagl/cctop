@@ -172,6 +172,7 @@ pub fn state_from_prefix(transcript: &Path, info: SessionInfo, n: usize) -> Stat
 pub(crate) fn state_without_git(transcript: &Path, info: SessionInfo) -> State {
     let mut session = Session::open(transcript, info, usize::MAX);
     session.git = None;
+    session.servers = None;
     session.into_state()
 }
 
@@ -199,6 +200,8 @@ pub struct Session {
     workflow_records: Vec<crate::workflow_runs::WorkflowRecord>,
     /// None: never asked.
     git: Option<GitLines>,
+    /// None for a session without a process or servers, and in the past.
+    servers: Option<crate::servers::Servers>,
 }
 
 /// Git is asked again this long after the last time when the transcript grew,
@@ -277,6 +280,9 @@ impl Session {
             insights: Default::default(),
             workflow_records: Vec::new(),
             git: (n == usize::MAX).then(GitLines::default),
+            servers: (n == usize::MAX)
+                .then(|| crate::servers::Servers::of(&crate::status::cctop_dir(), &info))
+                .flatten(),
             info,
         };
         let _ = session.read_lines();
@@ -407,6 +413,9 @@ impl Session {
         for ev in &self.hook_events {
             state.apply_hook(ev);
         }
+        if self.n == usize::MAX {
+            servers_and_tasks(&mut state, self.servers.as_mut());
+        }
         // The person's slash commands and paste sizes for a live session.
         if let Some((rows, history)) = &mut self.history {
             let (id, cwd) = (&state.session.session_id, &state.session.cwd);
@@ -477,6 +486,18 @@ pub(crate) fn spawn_detached(command: &str) -> Option<u32> {
         .spawn()
         .ok()
         .map(|child| child.id())
+}
+
+/// What `cctop run` samples while it shows a session: the servers that have a
+/// process or had one, and the background tasks.
+pub(crate) fn servers_and_tasks(state: &mut State, servers: Option<&mut crate::servers::Servers>) {
+    if let Some(servers) = servers.filter(|_| state.session.alive) {
+        state.procs = servers.look(&crate::procs::Ps, state.now_ms);
+    }
+    if !state.session.session_id.is_empty() {
+        let dir = crate::tasks::dir_for(&state.session.session_id);
+        state.refresh_tasks(dir.map_or(Vec::new(), |d| crate::tasks::load(&d)));
+    }
 }
 
 /// The lead as the team collector sees it: its id from the registry, or

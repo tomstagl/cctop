@@ -1964,7 +1964,9 @@ impl State {
             self.tasks = dir_tasks;
             return;
         }
-        let now = self.clock_ms();
+        // The hook gives no start; the clock would move with every answer.
+        let listed_at = self.session.tasks_listed_at;
+        let since = listed_at.unwrap_or_else(|| self.clock_ms());
         self.tasks = self
             .session
             .background_tasks
@@ -1973,7 +1975,7 @@ impl State {
                 id: t.id.clone(),
                 kind: t.kind.clone(),
                 description: t.description.clone(),
-                started_at_ms: now,
+                started_at_ms: since,
                 status: Some(t.status.clone()),
             })
             .chain(dir_tasks)

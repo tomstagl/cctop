@@ -150,6 +150,8 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     if let Some(pid) = app.state.session.pid {
         let configs = crate::procs::mcp_configs(&app.state.session.cwd);
         let mut sampler = crate::procs::Sampler::default();
+        let mut servers =
+            crate::servers::Servers::of(&crate::status::cctop_dir(), &app.state.session);
         let mut last = Instant::now() - Duration::from_secs(5);
         app.tick_hooks.push(Box::new(move |state: &mut State| {
             if last.elapsed() < Duration::from_secs(1) {
@@ -160,6 +162,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             // A server's age is drawn from its start, at the shown clock.
             for m in snap.mcp.iter_mut() {
                 m.started_ms = Some(state.now_ms - m.elapsed_s as i64 * 1000);
+            }
+            if let Some(servers) = &mut servers {
+                servers.note(&mut snap, state.now_ms);
             }
             if let Some(m) = &snap.main {
                 state.session.cpu_pct = Some(m.cpu_pct);
@@ -464,6 +469,11 @@ pub fn attach_headless_prefix(app: &mut App, transcript: &Path, info: SessionInf
         );
     }
     app.state.sync_teammate_idle();
+    if n == usize::MAX {
+        let home = crate::status::cctop_dir();
+        let mut servers = crate::servers::Servers::of(&home, &app.state.session);
+        crate::load::servers_and_tasks(&mut app.state, servers.as_mut());
+    }
     app.tick();
 }
 

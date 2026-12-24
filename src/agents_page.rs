@@ -625,7 +625,11 @@ fn servers_part(state: &State) -> Option<Servers> {
     let failed = &state.mcp_failed;
     let failed: Vec<&String> = failed.iter().filter(|n| !login.contains(n)).collect();
     let known = |n: &String| login.contains(n) || failed.contains(&n);
-    let stopped = state.mcp_exited.iter().filter(|n| !here(n) && !known(n));
+    let stopped = state
+        .procs
+        .mcp_stopped
+        .iter()
+        .filter(|n| !here(n) && !known(n));
     let stopped: Vec<&String> = stopped.collect();
     let line = |state, names: Vec<&String>, verb: [&str; 2]| {
         let verb = verb[usize::from(names.len() > 1)];
@@ -660,7 +664,11 @@ fn servers_part(state: &State) -> Option<Servers> {
 
 fn list(state: &State, helpers: usize, runs: usize) -> Option<[String; 2]> {
     let mut servers: BTreeSet<&str> = state.procs.mcp.iter().map(|m| m.name.as_str()).collect();
-    for names in [&state.mcp_needs_auth, &state.mcp_failed, &state.mcp_exited] {
+    for names in [
+        &state.mcp_needs_auth,
+        &state.mcp_failed,
+        &state.procs.mcp_stopped,
+    ] {
         servers.extend(names.iter().map(String::as_str));
     }
     let counts = [
@@ -1045,7 +1053,7 @@ pub(crate) mod tests_support {
         let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         s.mcp_needs_auth = names(&["github", "gitlab", "jira", "confluence"]);
         s.mcp_failed = names(&["linear", "figma"]);
-        s.mcp_exited = names(&["playwright"]);
+        s.procs.mcp_stopped = names(&["playwright"]);
         s.procs.mcp = vec![server("sentry")];
         s
     }

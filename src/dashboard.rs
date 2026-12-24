@@ -1939,7 +1939,8 @@ fn body_tools(state: &State) -> Body {
         }
         rows.push(l);
     }
-    let bg = state.session.background_tasks.len() + state.tasks.len();
+    // The hook's tasks are in `tasks` too, once refreshed.
+    let bg = state.tasks.len().max(state.session.background_tasks.len());
     if bg > 0 {
         rows.push(vec![dim(format!(
             "  {bg} background task{}",
