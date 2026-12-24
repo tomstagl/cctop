@@ -289,6 +289,9 @@ impl TestMarker {
                         && !l.contains(" 0 failed")
                         && (l.contains("passed") || l.starts_with("Tests:"))
                     || l.starts_with("FAIL ");
+                // Nothing ran, so nothing passed.
+                let is_empty =
+                    l.contains(" 0 passed") || l == "# pass 0" || l.contains("[no tests to run]");
                 let passed = l.starts_with("test result: ok")
                     || l.starts_with("# pass ")
                     || l.starts_with("PASS ")
@@ -297,7 +300,7 @@ impl TestMarker {
                 if failed {
                     return TestMarker::Failed;
                 }
-                if passed {
+                if passed && !is_empty {
                     marker = TestMarker::Passed;
                 }
             }
@@ -508,6 +511,20 @@ mod tests {
             TestMarker::from_output("Tests:       3 failed, 40 passed, 43 total", ""),
             TestMarker::Failed
         );
+        // A filter that matched nothing: no test ran, so none passed.
+        let none = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 9 filtered out";
+        let some = "test result: ok. 10 passed; 0 failed; 0 ignored";
+        for (out, want) in [
+            (none.to_string(), TestMarker::None),
+            (format!("{some}\n{none}"), TestMarker::Passed),
+            ("# tests 0\n# pass 0\n# fail 0".into(), TestMarker::None),
+            (
+                "ok  \tpkg/a\t0.1s [no tests to run]".into(),
+                TestMarker::None,
+            ),
+        ] {
+            assert_eq!(TestMarker::from_output(&out, ""), want, "{out}");
+        }
         assert_eq!(
             TestMarker::from_output("just some output", "warning: unused"),
             TestMarker::None
