@@ -1538,7 +1538,7 @@ impl Rule for DenialStreak {
         // else the prefix; never bare `Bash`, never a rule already allowed.
         let key = crate::ui::state::permission_key(
             &last.name,
-            (last.name == "Bash").then(|| command_core(&last.input_summary)),
+            (last.name == "Bash").then_some(p.as_str()),
         );
         let suggested = state
             .session
@@ -2805,6 +2805,33 @@ mod tests {
         edit(&mut other, "e1", "2026-01-01T10:01:00Z", "/p/src/x.rs");
         other.apply(&Line::parse(r#"{"type":"attachment","timestamp":"2026-01-01T10:01:30Z","attachment":{"type":"edited_text_file","filename":"/p/src/y.rs","snippet":""}}"#).unwrap());
         assert!(StaleCollision.evaluate(&other).is_none());
+    }
+
+    /// The rule allows the command the headline names, and holds no piece of
+    /// an argument (#89).
+    #[test]
+    fn a45_the_rule_is_for_the_named_command() {
+        for (cmd, shape) in [
+            ("cd /p\ngit commit -m 'feat && hunter2 x'", "git commit"),
+            ("cd /p\nmake deploy && git push", "make deploy"),
+            ("cd /p\ngit push", "git push"),
+            ("cd /p; git push", "git push"),
+            ("# Deploy\ngit push origin", "git push"),
+            ("cd /p && git push", "git push"),
+        ] {
+            let mut s = fresh();
+            for (id, at) in [("a", "10"), ("b", "20")] {
+                crate::advisor::rules::witness::automode_blocked(
+                    &mut s,
+                    id,
+                    &format!("2026-01-01T10:00:{at}Z"),
+                    &cmd.replace('\n', "\\n"),
+                );
+            }
+            let a = DenialStreak.evaluate(&s).expect(cmd);
+            assert!(a.headline.contains(shape), "{cmd}: {}", a.headline);
+            assert_eq!(a.action_text, format!("Bash({shape}:*)"), "{cmd}");
+        }
     }
 
     #[test]

@@ -552,7 +552,7 @@ impl Stats {
                             Some(ErrorClass::classify(&text, u.tool_denial_kind.is_some()));
                         c.is_stopped = is_stopped(&text);
                         c.failure = (c.name == "Bash")
-                            .then(|| Failure::classify(&text, &command_shape(&c.input_summary)))
+                            .then(|| Failure::classify(&text, &c.shape_name))
                             .flatten();
                     }
                     if text.contains("<persisted-output>") || text.contains("Output too large") {
