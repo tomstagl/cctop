@@ -39,6 +39,7 @@ fn is_doc(path: &str) -> bool {
     crate::phase::is_doc_path(path)
 }
 
+use crate::failures::key_of;
 use crate::tools::{call_shape, command_core, command_shape};
 
 /// How many of a failure's causes the Coach page names.
@@ -96,30 +97,6 @@ fn turn_calls(state: &State) -> Vec<&Call> {
         .iter()
         .filter(|c| c.turn == turn)
         .collect()
-}
-
-/// The key retries and blocks are counted by (`gh pr view` and `gh pr
-/// create` are different commands): the tool name, or argv0 and up to two
-/// word-like subcommands. Internal only: every word the coach shows names
-/// a command by [`call_shape`].
-fn retry_key(c: &Call) -> String {
-    if c.name != "Bash" {
-        return fmt::clip(&c.name, 40);
-    }
-    let mut words = crate::tools::shell_words(command_core(&c.input_summary))
-        .into_iter()
-        .skip_while(|w| crate::tools::is_env_assignment(w));
-    let Some(name) = words.next().filter(|w| !w.contains(['"', '\''])) else {
-        return String::new();
-    };
-    let mut out: Vec<String> = vec![crate::tools::argv0_name(name)];
-    out.extend(
-        words
-            .take(2)
-            .take_while(|w| crate::tools::is_subcommand(w))
-            .map(str::to_string),
-    );
-    out.join(" ")
 }
 
 /// The fixed words for one error class (mod-pane spec §5.6): its key, the
@@ -850,7 +827,7 @@ impl Rule for FailureCascade {
         }
         let mut by_key: std::collections::BTreeMap<String, usize> = Default::default();
         for c in &run {
-            *by_key.entry(retry_key(c)).or_default() += 1;
+            *by_key.entry(key_of(c)).or_default() += 1;
         }
         if !by_key.values().any(|n| *n >= 2) {
             return None;
@@ -924,14 +901,14 @@ impl Rule for FailureCascade {
         let failing: Vec<String> = turn_calls(state)
             .iter()
             .filter(|c| c.is_error)
-            .map(|c| retry_key(c))
+            .map(|c| key_of(c))
             .collect();
         state
             .tools
             .calls
             .iter()
             .skip(fired.mark as usize)
-            .any(|c| c.finished_at.is_some() && !c.is_error && failing.contains(&retry_key(c)))
+            .any(|c| c.finished_at.is_some() && !c.is_error && failing.contains(&key_of(c)))
     }
 }
 
@@ -1542,13 +1519,13 @@ impl Rule for DenialStreak {
             .collect();
         let mut by_key: std::collections::BTreeMap<String, usize> = Default::default();
         for c in &blocked {
-            *by_key.entry(retry_key(c)).or_default() += 1;
+            *by_key.entry(key_of(c)).or_default() += 1;
         }
         let (k, n) = by_key
             .into_iter()
             .filter(|(_, n)| *n >= 2)
             .max_by_key(|(_, n)| *n)?;
-        let last = blocked.iter().rev().find(|c| retry_key(c) == k)?;
+        let last = blocked.iter().rev().find(|c| key_of(c) == k)?;
         let p = call_shape(last);
         // The rule: Claude Code's own suggestion when the spool carried it,
         // else the prefix; never bare `Bash`, never a rule already allowed.
@@ -1606,7 +1583,7 @@ impl Rule for DenialStreak {
                     && c.denial.is_none()
                     && (if c.name == "Bash" {
                         call_shape(c) == shape
-                            || retry_key(c) == shape
+                            || key_of(c) == shape
                             || command_core(&c.input_summary).starts_with(&shape)
                     } else {
                         c.name == shape

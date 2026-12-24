@@ -21,6 +21,7 @@ pub mod copy_docs;
 pub mod dashboard;
 pub mod discover;
 pub mod events;
+pub mod failures;
 pub mod files;
 pub mod files_page;
 pub mod git;

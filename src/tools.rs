@@ -27,6 +27,8 @@ pub struct Call {
     pub class: ToolClass,
     /// The Bash class, for Bash calls.
     pub bash_class: Option<BashClass>,
+    /// What a Bash command does, one entry a simple command ([`crate::failures`]).
+    pub acts: Vec<crate::failures::Act>,
     /// `subagent_type` of an `Agent` call (the launch result names none).
     pub agent_type: Option<String>,
     /// A Bash command on the read-only allowlist (exploration runs).
@@ -662,6 +664,10 @@ impl Stats {
                             class,
                             bash_class: (name == "Bash")
                                 .then(|| phase::classify_bash(command.unwrap_or(""))),
+                            acts: command
+                                .filter(|_| name == "Bash")
+                                .map(crate::failures::acts)
+                                .unwrap_or_default(),
                             agent_type: (name == "Agent")
                                 .then(|| input.get("subagent_type").and_then(Value::as_str))
                                 .flatten()
