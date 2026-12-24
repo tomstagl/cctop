@@ -510,7 +510,8 @@ pub struct State {
     pub budget_usd: Option<(f64, f64, f64)>,
     /// Rate limits, when the status-line shim is installed.
     pub limits: Option<Limits>,
-    /// `(epoch ms, 5 h used %)` samples for the exhaustion projection.
+    /// `(epoch ms, 5 h used %)` samples for the exhaustion projection
+    /// (`State::settle_pace`).
     pub limits_series_5h: Vec<(i64, f64)>,
     /// Other busy sessions in the registry (they share the rate limit).
     pub other_live_sessions: usize,
@@ -1910,21 +1911,34 @@ impl State {
                 exhaustion_in_active_hours: None,
             });
             self.limits_series_5h = series_5h.to_vec();
-            let ex = crate::metrics::limits::exhaustion(
-                &self.limits_series_5h,
-                s.at_ms.max(self.clock_ms()),
-            );
-            // The projection extends the last half hour's slope; whether you
-            // usually work at that hour says whether it will happen.
-            let active = ex.and_then(|ex| {
-                let hours = &self.baseline.as_ref()?.active_hours;
-                let peak = *hours.iter().max()?;
-                (peak > 0).then(|| hours[crate::ui::fmt::local_hour(ex) % 24] * 4 >= peak)
-            });
-            if let Some(l) = self.limits.as_mut() {
-                l.exhaustion_ms = ex;
-                l.exhaustion_in_active_hours = active;
-            }
+            self.settle_pace();
+        }
+    }
+
+    /// When the 5-hour limit runs out at the pace of the samples: the line is
+    /// fitted at the newest one, not at the clock, so the moment moves only
+    /// with a new sample and every surface names the same (#109). None for a
+    /// session that ended, or once that sample is as old as the fit's window.
+    /// Limits without samples keep what they have.
+    fn settle_pace(&mut self) {
+        use crate::metrics::limits::{exhaustion, FIT_WINDOW_MS};
+        let Some(&(newest, _)) = self.limits_series_5h.last() else {
+            return;
+        };
+        let fresh = self.clock_moves() && self.minute_ms() - newest < FIT_WINDOW_MS;
+        let ex = fresh
+            .then(|| exhaustion(&self.limits_series_5h, newest))
+            .flatten();
+        // The projection extends the last half hour's slope; whether you
+        // usually work at that hour says whether it will happen.
+        let active = ex.and_then(|ex| {
+            let hours = &self.baseline.as_ref()?.active_hours;
+            let peak = *hours.iter().max()?;
+            (peak > 0).then(|| hours[crate::ui::fmt::local_hour(ex) % 24] * 4 >= peak)
+        });
+        if let Some(l) = self.limits.as_mut() {
+            l.exhaustion_ms = ex;
+            l.exhaustion_in_active_hours = active;
         }
     }
 
@@ -2161,7 +2175,8 @@ impl State {
     /// Set the wall clock and settle the clock the surfaces show on the
     /// step grid of `crate::clock::step_ms`, counted from the latest change
     /// ([`State::clock_from_ms`]). Production sets the clock only through
-    /// this.
+    /// this. Settles the pace of the 5-hour limit too: it grows old with the
+    /// clock, and the baseline it reads may have come after the status line.
     pub fn set_clock(&mut self, now_ms: i64) {
         // What was shown before, while the wall clock and the lines read
         // only moved forward: a line read late restarts the grid before
@@ -2187,6 +2202,7 @@ impl State {
                 shown: before.map_or(shown, |b| shown.max(b.min(exact))),
             }
         });
+        self.settle_pace();
     }
 
     /// The moment the shown clock counts its steps from: the latest of the
@@ -4659,5 +4675,116 @@ mod tests {
             .evaluate(&state_with_waits(3))
             .expect("3 waits");
         assert!(plain.evidence_rows.is_empty());
+    }
+
+    const NEWEST: i64 = 1_790_000_000_000;
+    const MINUTE: i64 = 60_000;
+
+    /// 51 % to 60 % of the 5-hour limit, a minute apart, the last at
+    /// `newest`: it runs out 40 minutes after it.
+    fn rising(newest: i64) -> Vec<(i64, f64)> {
+        (0..10)
+            .map(|i| (newest - (9 - i) * MINUTE, 51.0 + i as f64))
+            .collect()
+    }
+
+    /// The status line of `rising`'s last sample, its reset 4 hours away.
+    fn status_line(newest: i64) -> crate::status::Sample {
+        let text = serde_json::json!({"rate_limits": {
+            "five_hour": {"used_percentage": 60, "resets_at": newest / 1000 + 4 * 3600},
+            "seven_day": {"used_percentage": 20, "resets_at": newest / 1000 + 4 * 86_400}}});
+        let mut s = crate::status::Sample::parse(&text.to_string()).unwrap();
+        s.at_ms = newest;
+        s
+    }
+
+    /// A moving clock 1 s after the newest sample, and that sample applied.
+    fn paced() -> State {
+        let mut s = State::new(Pricing::bundled());
+        s.clock_override = true;
+        s.set_clock(NEWEST + 1_000);
+        s.apply_status(&status_line(NEWEST), &rising(NEWEST));
+        s
+    }
+
+    fn pace(s: &State) -> (Option<i64>, Option<bool>) {
+        let l = s.limits.as_ref().unwrap();
+        (l.exhaustion_ms, l.exhaustion_in_active_hours)
+    }
+
+    fn slow_down(s: &State) -> bool {
+        use crate::advisor::Rule;
+        crate::advisor::rules::events::RateLimitPacing
+            .evaluate(s)
+            .is_some()
+    }
+
+    /// #109, #72: whoever looks, and whenever, reads the same moment.
+    #[test]
+    fn the_pace_moves_only_with_a_sample() {
+        let mut s = paced();
+        let ex = pace(&s).0.unwrap();
+        assert!((ex - (NEWEST + 40 * MINUTE)).abs() <= 1, "{}", ex - NEWEST);
+        for after in [10_000, 61_000, 10 * MINUTE, 29 * MINUTE] {
+            s.set_clock(NEWEST + after);
+            assert_eq!(pace(&s).0, Some(ex), "+{after} ms");
+            // The same for a surface that loads only now.
+            s.apply_status(&status_line(NEWEST), &rising(NEWEST));
+            assert_eq!(pace(&s).0, Some(ex), "loaded at +{after} ms");
+        }
+        assert!(slow_down(&s));
+    }
+
+    #[test]
+    fn an_old_pace_goes_at_a_minute() {
+        let mut s = paced();
+        assert!(slow_down(&s));
+        s.set_clock(NEWEST + 31 * MINUTE);
+        assert_eq!(pace(&s), (None, None));
+        assert_eq!(s.limits.as_ref().unwrap().five_hour_pct, 60.0);
+        assert!(!slow_down(&s));
+        let newest = NEWEST + 31 * MINUTE;
+        s.apply_status(&status_line(newest), &rising(newest));
+        assert!(pace(&s).0.is_some(), "a new sample brings it back");
+    }
+
+    /// The samples outlive their session on disk.
+    #[test]
+    fn an_ended_session_has_no_pace() {
+        let mut s = State::new(Pricing::bundled());
+        s.session.alive = false;
+        s.session.ended_at_ms = Some(NEWEST + 1_000);
+        s.apply_status(&status_line(NEWEST), &rising(NEWEST));
+        assert_eq!(pace(&s), (None, None));
+        s.set_clock(NEWEST + 2_000);
+        assert_eq!(pace(&s), (None, None));
+    }
+
+    /// `load::Session::complete` reads the baseline after the status line.
+    #[test]
+    fn the_usual_hours_count_whenever_the_baseline_was_read() {
+        let mut s = paced();
+        let (ex, active) = pace(&s);
+        assert_eq!(active, None);
+        let mut active_hours = vec![0; 24];
+        active_hours[(crate::ui::fmt::local_hour(ex.unwrap()) + 12) % 24] = 9;
+        s.baseline = Some(crate::baseline::Baseline {
+            active_hours,
+            ..Default::default()
+        });
+        s.set_clock(NEWEST + 2_000);
+        assert_eq!(pace(&s), (ex, Some(false)));
+    }
+
+    #[test]
+    fn a_projection_set_by_hand_stays() {
+        let mut s = State::new(Pricing::bundled());
+        s.clock_override = true;
+        s.limits = Some(Limits {
+            exhaustion_ms: Some(5),
+            ..Default::default()
+        });
+        s.set_clock(NEWEST);
+        assert_eq!(pace(&s).0, Some(5));
     }
 }
