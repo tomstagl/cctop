@@ -863,7 +863,7 @@ test('words do not wait for a drawing that has not come', async () => {
   assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
 });
 
-test('a pane closed before its charts are drawn still redraws the act dialog', async () => {
+for (const held of ['its charts are drawn', 'a redraw held back by the last one']) test(`a pane closed before ${held} still redraws the act dialog`, async () => {
   const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
   await b.open();
   b.hello(['cells', 'png']);
@@ -883,10 +883,22 @@ test('a pane closed before its charts are drawn still redraws the act dialog', a
   await b.dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: 'person' });
   for (let i = 0; i < 3; i++) await b.advance(300);
   const next = await grown();
+  if (held !== 'its charts are drawn') {
+    // A redraw just now: the answer's own waits out the gap between two.
+    b.round({ overview: next.bare }, { pictures: { 'page-cost': next.cost }, drawnFor });
+    for (let i = 0; i < 8; i++) await settle();
+    await b.advance(1);
+  }
   const asked = b.$.ui.invalidates['ui.render'] ?? 0;
-  b.round({ overview: next.bare }, { pictures: { 'page-cost': next.cost }, drawnFor });
-  for (let i = 0; i < 8; i++) await settle();
-  assert.equal(b.$.ui.invalidates['ui.render'] ?? 0, asked, 'the redraw waits for the charts');
+  if (held === 'its charts are drawn') {
+    b.round({ overview: next.bare }, { pictures: { 'page-cost': next.cost }, drawnFor });
+    for (let i = 0; i < 8; i++) await settle();
+  } else {
+    b.round({ overview: bare }, { pictures: Object.fromEntries(drawn), drawnFor });
+    for (let i = 0; i < 8; i++) await settle();
+    await b.advance(1);
+  }
+  assert.equal(b.$.ui.invalidates['ui.render'] ?? 0, asked, 'the redraw waits');
   await b.dispatch('ui.close', { id: 'cctop' }, () => ({}));
   await b.advance(300);
   assert.equal((b.$.ui.invalidates['ui.render'] ?? 0) - asked, 1, 'the dialog is drawn with the answer');

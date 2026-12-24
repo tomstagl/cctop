@@ -1738,13 +1738,14 @@ function paneClosed($: EngineInterface): void {
   poller?.stop();
   stopHeartbeat();
   stopClockTimer();
+  const isRenderDue = renderOwed || renderTimer !== null;
+  renderOwed = false;
   stopRenderTimer();
   stopHiddenTimer();
   stopChartTimers();
-  // The refresh that owed a redraw is cancelled: the act dialog, still open, gets it now.
-  if (renderOwed) {
-    renderOwed = false;
-    if (model.actOpen) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  // The redraw that waited for its charts or its turn is cancelled: the act dialog, still open, asks again.
+  if (isRenderDue && model.actOpen) {
+    requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
   }
   unpinStatus($);
   persistPane($);
