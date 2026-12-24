@@ -57,10 +57,11 @@ pub const FIELDS: &[Field] = &[
     // summary: rates over the last 15 minutes, read at the minute.
     Field { verb: "summary", path: "burn_rate.value", step: Step::Minute },
     Field { verb: "summary", path: "input_rate.value", step: Step::Minute },
-    // summary: the 5-hour projection goes at the minute its newest sample
-    // is half an hour old. Until then it moves only with a sample.
-    Field { verb: "summary", path: "limits.exhaustion_ms.**", step: Step::Minute },
-    Field { verb: "summary", path: "limits.exhaustion_in_active_hours", step: Step::Minute },
+    // summary: the 5-hour projection goes once the shown clock is at its
+    // moment or at the reset, or its newest sample is half an hour old. Until
+    // then it moves only with a sample.
+    Field { verb: "summary", path: "limits.exhaustion_ms.**", step: Step::Clock },
+    Field { verb: "summary", path: "limits.exhaustion_in_active_hours", step: Step::Clock },
     // ledger: the open turn's duration counts to the clock.
     Field { verb: "ledger", path: "*.duration.value", step: Step::Clock },
     // dashboard: the header's times, the cells, act line and bodies that
@@ -140,9 +141,9 @@ pub const FIELDS: &[Field] = &[
     // overview: a rate is over the last 15 minutes, as in the spend chart.
     Field { verb: "overview", path: "page.charts.cost.brief.**", step: Step::Minute },
     // overview: the limits line warns while the projection stands.
-    Field { verb: "overview", path: "page.limits", step: Step::Minute },
-    Field { verb: "overview", path: "page.limits_short", step: Step::Minute },
-    Field { verb: "overview", path: "page.limits_level", step: Step::Minute },
+    Field { verb: "overview", path: "page.limits", step: Step::Clock },
+    Field { verb: "overview", path: "page.limits_short", step: Step::Clock },
+    Field { verb: "overview", path: "page.limits_level", step: Step::Clock },
     // overview: the cache bar moves in sixtieths of its TTL.
     Field { verb: "overview", path: "charts.cache.bar.**", step: Step::Countdown },
     Field { verb: "overview", path: "charts.cache.bar_fallback_cells.**", step: Step::Countdown },

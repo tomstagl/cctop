@@ -1918,7 +1918,9 @@ impl State {
     /// When the 5-hour limit runs out at the pace of the samples: the line is
     /// fitted at the newest one, not at the clock, so the moment moves only
     /// with a new sample and every surface names the same (#109). None for a
-    /// session that ended, or once that sample is as old as the fit's window.
+    /// session that ended, once that sample is as old as the fit's window, and
+    /// once the shown clock is at the moment itself or at the reset: nobody
+    /// kept the pace, or the limit it was about is over.
     /// Limits without samples keep what they have.
     fn settle_pace(&mut self) {
         use crate::metrics::limits::{exhaustion, FIT_WINDOW_MS};
@@ -1926,9 +1928,12 @@ impl State {
             return;
         };
         let fresh = self.clock_moves() && self.minute_ms() - newest < FIT_WINDOW_MS;
-        let ex = fresh
+        let now = self.clock_ms();
+        let reset = self.limits.as_ref().and_then(|l| l.five_hour_resets_at_ms);
+        let ex = (fresh && reset.is_none_or(|r| now < r))
             .then(|| exhaustion(&self.limits_series_5h, newest))
-            .flatten();
+            .flatten()
+            .filter(|ex| now < *ex);
         // The projection extends the last half hour's slope; whether you
         // usually work at that hour says whether it will happen.
         let active = ex.and_then(|ex| {
@@ -4764,6 +4769,44 @@ mod tests {
         s.apply_status(&line, &series);
         assert_eq!(pace(&s), (None, None));
         assert!(!slow_down(&s));
+    }
+
+    /// No sample came, so nobody kept the pace: the moment passes and the
+    /// limit is not reached. It never reads "in 0 seconds" (#109).
+    #[test]
+    fn a_passed_moment_ends_the_pace() {
+        let fast: Vec<(i64, f64)> = (0..10)
+            .map(|i| (NEWEST - (9 - i) * MINUTE, 33.0 + 3.0 * i as f64))
+            .collect();
+        let mut s = State::new(Pricing::bundled());
+        s.clock_override = true;
+        s.set_clock(NEWEST + 1_000);
+        s.apply_status(&status_line(NEWEST), &fast);
+        let ex = pace(&s).0.unwrap();
+        assert!(ex < NEWEST + 14 * MINUTE, "{}", ex - NEWEST);
+        s.set_clock(ex - 1);
+        assert!(slow_down(&s));
+        // At the first step of the shown clock after it.
+        s.set_clock(ex + MINUTE);
+        assert_eq!(pace(&s), (None, None));
+        assert!(!slow_down(&s));
+    }
+
+    /// The reset the tip counts to has passed, and no status line came since.
+    #[test]
+    fn a_passed_reset_ends_the_pace() {
+        let mut line = status_line(NEWEST);
+        let reset = NEWEST + 5 * MINUTE;
+        line.rate_limits.as_mut().unwrap().five_hour.resets_at = Some(reset as f64 / 1000.0);
+        let mut s = paced();
+        s.apply_status(&line, &rising(NEWEST));
+        s.set_clock(reset - 1);
+        assert!(pace(&s).0.is_some());
+        s.set_clock(reset + MINUTE);
+        assert_eq!(pace(&s), (None, None));
+        // The same for a surface that loads only now.
+        s.apply_status(&line, &rising(NEWEST));
+        assert_eq!(pace(&s), (None, None));
     }
 
     /// The samples outlive their session on disk.

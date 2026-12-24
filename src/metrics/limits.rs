@@ -43,13 +43,17 @@ pub fn fit(series: &[(i64, f64)], now_ms: i64) -> Option<(f64, f64)> {
     Some((slope, at_now))
 }
 
-/// Epoch ms when the fitted line reaches 100 %, if it is rising.
+/// Epoch ms when the fitted line reaches 100 %, if it is rising and the
+/// limit is not reached yet. After a rise that slowed down the line can be
+/// past 100 % already: then its slope counts from the newest sample.
 pub fn exhaustion(series: &[(i64, f64)], now_ms: i64) -> Option<i64> {
     let (slope, at_now) = fit(series, now_ms)?;
-    if slope <= 0.0 || at_now >= 100.0 {
-        return (at_now >= 100.0).then_some(now_ms);
+    let &(_, newest) = series.iter().rfind(|(t, _)| *t <= now_ms)?;
+    if slope <= 0.0 || newest >= 100.0 {
+        return None;
     }
-    Some(now_ms + ((100.0 - at_now) / slope) as i64)
+    let from = if at_now < 100.0 { at_now } else { newest };
+    Some(now_ms + ((100.0 - from) / slope) as i64)
 }
 
 #[cfg(test)]
@@ -84,6 +88,29 @@ mod tests {
             (now, 61.0),
         ];
         assert_eq!(fit(&old, now), None);
+    }
+
+    /// At 100 % there is nothing left to slow down for (#109).
+    #[test]
+    fn a_reached_limit_has_no_projection() {
+        let now = 10_000_000;
+        let to = |pct: f64| [(now - 120_000, 90.0), (now - 60_000, 95.0), (now, pct)];
+        assert!(exhaustion(&to(99.0), now).is_some());
+        assert_eq!(exhaustion(&to(100.0), now), None);
+        assert_eq!(exhaustion(&to(101.0), now), None);
+    }
+
+    /// A rise that slowed down: the line is already past 100 %, the limit is
+    /// not. The pace then counts from the percentage in use.
+    #[test]
+    fn a_line_past_the_limit_counts_from_the_newest_sample() {
+        let now = 10_000_000;
+        let series = [(now - 120_000, 70.0), (now - 60_000, 97.0), (now, 98.0)];
+        let (slope, at_now) = fit(&series, now).unwrap();
+        assert!(at_now > 100.0, "{at_now}");
+        let want = now + (2.0 / slope) as i64;
+        assert_eq!(exhaustion(&series, now), Some(want));
+        assert!(want > now);
     }
 
     /// A limit that rose fast and was reset: the line through both windows

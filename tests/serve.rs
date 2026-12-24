@@ -857,6 +857,14 @@ fn a_rising_five_hour_limit_gives_the_tip() {
     assert_eq!(title(&moved), "Slow down before the 5-hour limit");
     assert_eq!(moved, live.fresh());
 
+    // The limit is reached: too late to slow down.
+    series.push((now - 400, 100.0));
+    sampled(&series);
+    let reached = polled(&mut s);
+    assert_eq!(runs_out(&reached), None);
+    assert_eq!(title(&reached), "Nothing to do right now");
+    assert_eq!(reached, live.fresh());
+
     // Half an hour of a fast rise, then the limit was reset: what rose before
     // says nothing about the 1 %.
     series = (0..30)

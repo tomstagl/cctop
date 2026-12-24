@@ -697,7 +697,9 @@ fn a_rising_five_hour_limit_gives_run_serve_and_query_one_tip() {
             .join(format!("{ID}.jsonl")),
         turns.concat(),
     );
-    let shim = |pct: u32| {
+    // A tenth of a point at a time, or the projected moment, after which the
+    // tip goes, passes while the test still looks.
+    let shim = |pct: f64| {
         let payload = serde_json::json!({"session_id": ID, "rate_limits": {
             "five_hour": {"used_percentage": pct, "resets_at": now / 1000 + 4 * 3600},
             "seven_day": {"used_percentage": 20, "resets_at": now / 1000 + 4 * 86_400}}});
@@ -730,7 +732,7 @@ fn a_rising_five_hour_limit_gives_run_serve_and_query_one_tip() {
 
     let mut engine = Engine::spawn(home, ID);
     assert_eq!(tip(&engine.coach()).0, "Nothing to do right now");
-    for pct in [30, 35, 40] {
+    for pct in [30.0, 30.1, 30.2] {
         shim(pct);
     }
     check("serve before run", tip(&engine.coach()));
@@ -745,7 +747,7 @@ fn a_rising_five_hour_limit_gives_run_serve_and_query_one_tip() {
         &[("LANG", "en_US.UTF-8")],
     );
     pty.settle(Duration::from_secs(1), Duration::from_secs(20));
-    for pct in [45, 50, 55, 60] {
+    for pct in [30.3, 30.4, 30.5, 30.6] {
         shim(pct);
     }
     pty.send(b"c");
