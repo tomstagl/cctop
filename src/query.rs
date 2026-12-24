@@ -642,6 +642,10 @@ pub fn agents(state: &State) -> Value {
         "tool_search_loads": state.tools.tool_search_loads,
         "tasks": tasks,
     });
+    // Only where there is one: older readers know no such key.
+    if !state.procs.mcp_stopped.is_empty() {
+        out["mcp_stopped"] = json!(state.procs.mcp_stopped);
+    }
     if let Some(t) = team_totals {
         let waste_by_reason: serde_json::Map<String, Value> = crate::team::WasteReason::ALL
             .iter()

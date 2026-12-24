@@ -94,6 +94,24 @@ function agentCells(a: unknown, inner: number): Cell[] {
   return cells;
 }
 
+/** A row per server that needs you, as the page counts them: one that needs a login has not failed too, one that runs has not stopped. */
+function serverCells(data: unknown): Cell[][] {
+  const live = new Set(listAt(data, 'mcp').map((m) => stringAt(m, 'name')));
+  const told = new Set<string>();
+  const kinds: [string, string, Color][] = [
+    ['mcp_needs_auth', 'needs a login', 'yellow'],
+    ['mcp_failed', 'failed to start', 'red'],
+    ['mcp_stopped', 'stopped', 'yellow'],
+  ];
+  return kinds.flatMap(([key, words, color]) =>
+    listAt(data, key).flatMap((name) => {
+      if (typeof name !== 'string' || told.has(name) || (key === 'mcp_stopped' && live.has(name))) return [];
+      told.add(name);
+      return [[{ text: 'mcp', width: W.prefix, dim: true }, { text: name }, { text: words, width: words.length, color }]];
+    }),
+  );
+}
+
 function mcpCells(m: unknown): Cell[] {
   const rss = measured(m, 'rss');
   const calls = measured(m, 'calls');
@@ -313,6 +331,7 @@ export function renderAgents(model: Model, el: ViewElements, columns: number, no
   }
   if (isMissing(data, 'mcp')) rows.push(line(`mcp: ${stringAt(data, 'mcp', 'hint') ?? DASH}`, { key: 'mcp_rss' }));
   for (const m of listAt(data, 'mcp')) rows.push(row(mcpCells(m), inner, 'mcp_rss'));
+  for (const cells of serverCells(data)) rows.push(row(cells, inner, 'mcp_calls'));
   // The pane's own age: by the answer's clock while idle (whole minutes, #72).
   for (const t of listAt(data, 'tasks')) rows.push(row(taskCells(t, shownClock(model, now), agesOf(model)), inner));
   if (rows.length === 0) rows.push(line('no subagents, MCP servers or background tasks'));
