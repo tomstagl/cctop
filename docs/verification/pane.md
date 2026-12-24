@@ -1533,6 +1533,16 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+90. **The tip to slow down in the pane** (#109).
+    Setup: an account with a 5-hour limit, `cctop install` done.
+    Open `/cctop-pane coach` beside a session that works hard, and `cctop run`
+    for the same session in another terminal.
+    Expected: when `cctop run` says "Slow down before the 5-hour limit", the
+    pane's Coach page says it within 10 seconds. A pane opened only then says it
+    at once.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window
