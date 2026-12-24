@@ -2,7 +2,7 @@
 //! hello before any load, answers only what changed, follows a growing
 //! transcript, stays quiet while hidden, never writes the advisor file, and
 //! exits when its input closes, its output breaks, its parent dies or its
-//! lease runs out.
+//! lease runs out. A rising 5-hour limit gives it the tip to slow down (#109).
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -598,9 +598,10 @@ struct Live {
 const LIVE: &str = "afd065d3-054a-5984-b05e-c46a3fa0a9ca";
 
 impl Live {
-    fn new(now: i64) -> Live {
+    /// `tag` keeps the homes of tests that run at the same time apart.
+    fn new(tag: &str, now: i64) -> Live {
         let live = Live {
-            home: Home::new("live"),
+            home: Home::new(tag),
             now: now.to_string(),
         };
         let pid = std::process::id();
@@ -687,7 +688,7 @@ fn hook(at: i64, event: &str, payload: Value) -> String {
 fn a_growing_live_session_answers_what_a_fresh_query_prints() {
     const STEPS: usize = 4;
     let now = 1_789_300_000_000;
-    let live = Live::new(now);
+    let live = Live::new("live", now);
     let transcript = live.project().join(format!("{LIVE}.jsonl"));
     let agents = transcript.with_extension("").join("subagents");
     let spool = live.home.0.join(format!(".cctop/events/{LIVE}.jsonl"));
@@ -764,6 +765,97 @@ fn a_growing_live_session_answers_what_a_fresh_query_prints() {
         std::fs::write(&context, capture.to_string()).unwrap();
         same(&mut s, &format!("context spool at step {step}"));
     }
+}
+
+/// Three finished turns on a small context, the last one ending 5 s before
+/// `now`: nothing in them asks for a tip.
+fn quiet_turns(now: i64) -> String {
+    let ts = cctop::metrics::cost::format_ts_ms;
+    let mut out = String::new();
+    for i in 0..3 {
+        let at = now - 125_000 + i * 50_000;
+        let usage = json!({"input_tokens": 20, "output_tokens": 50, "cache_read_input_tokens": 9_000,
+            "cache_creation_input_tokens": 200});
+        for line in [
+            json!({"type": "user", "timestamp": ts(at), "message": {"role": "user", "content": "go"}}),
+            json!({"type": "assistant", "timestamp": ts(at + 19_000), "message": {"id": format!("m{i}"),
+                "model": "claude-opus-5", "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn", "usage": usage}}),
+            json!({"type": "system", "subtype": "turn_duration", "durationMs": 20_000,
+                "timestamp": ts(at + 20_000)}),
+        ] {
+            out += &format!("{line}\n");
+        }
+    }
+    out
+}
+
+/// #109: the pace of the 5-hour limit needs several status lines, and each
+/// load sees only the newest one. The samples kept beside it give the engine
+/// and a query the tip to slow down, with the same numbers.
+#[test]
+fn a_rising_five_hour_limit_gives_the_tip() {
+    let now = 1_789_300_000_000;
+    let live = Live::new("pace", now);
+    let transcript = live.project().join(format!("{LIVE}.jsonl"));
+    live.append(&transcript, &quiet_turns(now));
+    let status = live.home.0.join(format!(".cctop/status/{LIVE}.json"));
+    std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+    // The series, then the payload it belongs to: the shim's order.
+    let sampled = |series: &[(i64, f64)]| {
+        let &(at, pct) = series.last().unwrap();
+        let samples = serde_json::to_string(series).unwrap();
+        std::fs::write(status.with_extension("5h.json"), samples).unwrap();
+        let payload = json!({"session_id": LIVE, "rate_limits": {
+            "five_hour": {"used_percentage": pct, "resets_at": now / 1000 + 4 * 3600},
+            "seven_day": {"used_percentage": 20, "resets_at": now / 1000 + 4 * 86_400}}});
+        std::fs::write(&status, payload.to_string()).unwrap();
+        let written = std::time::UNIX_EPOCH + Duration::from_millis(at as u64 + 10);
+        let f = std::fs::File::options().write(true).open(&status).unwrap();
+        f.set_modified(written).unwrap();
+    };
+    let mut c = live.cctop();
+    c.args(["serve", "--session", LIVE, "--surface", "pane"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut s = Serve::spawn(c);
+    s.hello();
+    s.want(&VERBS, None, false, false);
+    let mut held = serde_json::Map::new();
+    let mut polled = |s: &mut Serve| {
+        s.poll(None, false);
+        let r = s.round(60.0);
+        assert_eq!(r["errors"], json!({}));
+        for (verb, answer) in r["answers"].as_object().unwrap() {
+            held.insert(verb.clone(), answer.clone());
+        }
+        Value::Object(held.clone())
+    };
+    let title = |a: &Value| a["coach"]["page"]["tip"]["title"].clone();
+    let runs_out = |a: &Value| a["summary"]["limits"]["exhaustion_ms"]["value"].as_i64();
+    assert_eq!(title(&polled(&mut s)), "Nothing to do right now");
+
+    // 1 % a minute, 60 % at the newest: 40 minutes to go.
+    let mut series: Vec<(i64, f64)> = (0..10)
+        .map(|i| (now - 1_000 - (9 - i) * 60_000, 51.0 + i as f64))
+        .collect();
+    sampled(&series);
+    let rising = polled(&mut s);
+    assert_eq!(title(&rising), "Slow down before the 5-hour limit");
+    assert_eq!(rising["coach"]["nudge"]["id"], "A13");
+    let ex = runs_out(&rising).unwrap();
+    let want = now - 1_000 + 40 * 60_000;
+    assert!((ex - want).abs() <= 2, "{ex}, not {want}");
+    assert_eq!(rising, live.fresh(), "polling says the same");
+
+    // A new sample moves the moment, on both.
+    series.push((now - 500, 61.0));
+    sampled(&series);
+    let moved = polled(&mut s);
+    assert_ne!(runs_out(&moved).unwrap(), ex);
+    assert_eq!(title(&moved), "Slow down before the 5-hour limit");
+    assert_eq!(moved, live.fresh());
 }
 
 // -- #77: the engine draws the overview's charts ---------------------------

@@ -9,6 +9,8 @@
 //!   for the interval's end, at 100 ms it does not.
 //! - An ended session read in several steps shows the end, the cache time
 //!   and the forecast `cctop query` answers (#107).
+//! - A 5-hour limit that rises over several status lines gives `run`,
+//!   `serve` and `query` the same tip (#109).
 //!
 //! Every run gets its own HOME, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR in a
 //! fresh temporary folder, removed afterwards; the person's own files are
@@ -16,7 +18,7 @@
 
 #![cfg(unix)]
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -552,4 +554,210 @@ fn an_ended_session_shows_the_querys_cache_time_and_forecast() {
         }
     }
     assert!(pty.quit().is_some_and(|s| s.success()));
+}
+
+/// One run's HOME, removed on drop, whichever step failed.
+struct TempHome(PathBuf);
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `cctop <args>` with that HOME and nothing else of the person's.
+fn cctop_in(home: &Path, args: &[&str]) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_cctop"));
+    c.args(args)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("CLAUDE_CONFIG_DIR", home);
+    c
+}
+
+/// A `cctop serve` child; its input closes and it is waited for on drop.
+struct Engine {
+    child: Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Engine {
+    // The child is waited for in `Drop`.
+    #[allow(clippy::zombie_processes)]
+    fn spawn(home: &Path, session: &str) -> Engine {
+        let mut child = cctop_in(home, &["serve", "--session", session, "--surface", "pane"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut engine = Engine { child, lines };
+        // Hidden: it answers the polls alone.
+        engine.send(
+            r#"{"want": {"verbs": ["coach"], "maxTurns": null, "busy": false, "shown": false}}"#,
+        );
+        engine
+    }
+
+    fn send(&mut self, line: &str) {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+
+    /// The `coach` answer of a fresh poll.
+    fn coach(&mut self) -> serde_json::Value {
+        self.send(r#"{"poll": {"verbs": ["coach"], "fresh": true}}"#);
+        loop {
+            let line = self.lines.recv_timeout(Duration::from_secs(60));
+            let line: serde_json::Value = serde_json::from_str(&line.expect("a round")).unwrap();
+            if line["kind"] == "round" && line["answers"]["coach"].is_object() {
+                return line["answers"]["coach"].clone();
+            }
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Our own child, and only after it ignored the closed input for 5 s.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// #109: a 5-hour limit rising over the status lines Claude Code pipes to
+/// the real shim gives every surface the same tip: an engine that was open
+/// all along, a query that starts from nothing, and a dashboard started in
+/// the middle. None needs another one to run.
+#[test]
+fn a_rising_five_hour_limit_gives_run_serve_and_query_one_tip() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    const SIZE: (u16, u16) = (160, 60);
+    const ID: &str = "afd065d3-054a-5984-b05e-c46a3fa0a9cb";
+    const TIP: &str = "Slow down before the 5-hour limit";
+    let home = TempHome(temp_home());
+    let home = &home.0;
+    let write = |path: PathBuf, text: String| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let (pid, work) = (std::process::id(), home.join("work"));
+    std::fs::create_dir_all(&work).unwrap();
+    let entry = serde_json::json!({"pid": pid, "sessionId": ID, "cwd": work, "startedAt": 0,
+        "status": "idle", "updatedAt": 0});
+    write(
+        home.join(format!(".claude/sessions/{pid}.json")),
+        entry.to_string(),
+    );
+    // Fresh, so nothing is recomputed in the background.
+    let medians = serde_json::json!({"computed_at_ms": now, "days": 7, "sessions": 3,
+        "cost_per_turn": null, "tokens_per_turn": null, "cache_hit_ratio": null,
+        "tool_error_rate": null, "model_mix": {}});
+    write(home.join(".cctop/baseline.json"), medians.to_string());
+    let ts = cctop::metrics::cost::format_ts_ms;
+    let turns: Vec<String> = (0..3)
+        .map(|i| {
+            let at = now - 125_000 + i * 50_000;
+            format!(
+                r#"{{"type":"user","timestamp":"{}","message":{{"role":"user","content":"go"}}}}
+{{"type":"assistant","timestamp":"{}","message":{{"id":"m{i}","model":"claude-opus-5","content":[{{"type":"text","text":"ok"}}],"stop_reason":"end_turn","usage":{{"input_tokens":20,"output_tokens":50,"cache_read_input_tokens":9000,"cache_creation_input_tokens":200}}}}}}
+{{"type":"system","subtype":"turn_duration","durationMs":20000,"timestamp":"{}"}}
+"#,
+                ts(at),
+                ts(at + 19_000),
+                ts(at + 20_000)
+            )
+        })
+        .collect();
+    write(
+        home.join(".claude/projects")
+            .join(cctop::slug(&work))
+            .join(format!("{ID}.jsonl")),
+        turns.concat(),
+    );
+    let shim = |pct: u32| {
+        let payload = serde_json::json!({"session_id": ID, "rate_limits": {
+            "five_hour": {"used_percentage": pct, "resets_at": now / 1000 + 4 * 3600},
+            "seven_day": {"used_percentage": 20, "resets_at": now / 1000 + 4 * 86_400}}});
+        let mut c = cctop_in(home, &["statusline-shim"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = c.stdin.take().unwrap();
+        stdin.write_all(payload.to_string().as_bytes()).unwrap();
+        drop(stdin);
+        assert!(c.wait().unwrap().success());
+        std::thread::sleep(Duration::from_millis(1_200));
+    };
+    let tip = |coach: &serde_json::Value| {
+        let text = |v: &serde_json::Value| v.as_str().unwrap_or("none").to_string();
+        (
+            text(&coach["page"]["tip"]["title"]),
+            text(&coach["nudge"]["id"]),
+        )
+    };
+    let slow_down = (TIP.to_string(), "A13".to_string());
+    let queried = || tip(&query(home, "coach", Path::new(ID)));
+    let mut wrong: Vec<String> = Vec::new();
+    let mut check = |who: &str, got: (String, String)| {
+        eprintln!("{who}: {got:?}");
+        if got != slow_down {
+            wrong.push(format!("{who}: {got:?}"));
+        }
+    };
+
+    let mut engine = Engine::spawn(home, ID);
+    assert_eq!(tip(&engine.coach()).0, "Nothing to do right now");
+    for pct in [30, 35, 40] {
+        shim(pct);
+    }
+    check("serve before run", tip(&engine.coach()));
+    check("query before run", queried());
+
+    let start = Instant::now();
+    let mut pty = Pty::spawn_with(
+        home.to_path_buf(),
+        &["run", "--session", ID],
+        SIZE.0,
+        SIZE.1,
+        &[("LANG", "en_US.UTF-8")],
+    );
+    pty.settle(Duration::from_secs(1), Duration::from_secs(20));
+    for pct in [45, 50, 55, 60] {
+        shim(pct);
+    }
+    pty.send(b"c");
+    let shown = || screen(&pty.bytes_since(start), SIZE.0.into(), SIZE.1.into()).join("\n");
+    let asked = Instant::now();
+    while !shown().contains(TIP) && asked.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(shown().contains(TIP), "run shows no tip:\n{}", shown());
+    check("serve beside run", tip(&engine.coach()));
+    check("query beside run", queried());
+    assert!(pty.quit().is_some_and(|s| s.success()));
+    check("query after run", queried());
+    assert!(wrong.is_empty(), "run shows {TIP:?}, but {wrong:#?}");
 }
