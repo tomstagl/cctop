@@ -103,12 +103,13 @@ pub fn sweep(home: &Path, now_ms: i64, live: &HashSet<String>) -> Swept {
     swept
 }
 
-/// Deletes the `status/*.5h.json` older than [`PRUNE_AFTER_MS`]; how many.
+/// Deletes the `status/*.5h.json` older than [`PRUNE_AFTER_MS`], and the
+/// `*.5h.tmp<pid>` of a shim stopped before its rename; how many.
 fn prune_limit_samples(home: &Path, now_ms: i64) -> usize {
     let entries = std::fs::read_dir(home.join("status")).into_iter().flatten();
     entries
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".5h.json"))
+        .filter(|e| e.file_name().to_string_lossy().contains(".5h."))
         .filter(|e| {
             e.metadata()
                 .is_ok_and(|m| age_ms(&m, now_ms) > PRUNE_AFTER_MS)
@@ -249,9 +250,11 @@ mod tests {
         let old = file("s1.5h.json", 8);
         let recent = file("s2.5h.json", 6);
         let payload = file("s1.json", 8);
+        // What a shim left that was stopped before its rename.
+        let torn = file("s1.5h.tmp4711", 8);
         let swept = sweep(&home, now(), &live(&[]));
-        assert_eq!((swept.pruned, swept.cleaned), (1, 0));
-        assert!(!old.exists());
+        assert_eq!((swept.pruned, swept.cleaned), (2, 0));
+        assert!(!old.exists() && !torn.exists());
         assert!(recent.exists() && payload.exists());
         let _ = std::fs::remove_dir_all(&home);
     }
