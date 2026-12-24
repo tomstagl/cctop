@@ -16,6 +16,7 @@
     scripts/pane_e2e.py coach                       # the Coach page at 62 (in 30 rows), 80 and 105 columns: its charts, its presses
     scripts/pane_e2e.py files                       # the Files page at 62, 80 and 105 columns: git's own counts, its presses, a live change
     scripts/pane_e2e.py append                      # a growing session: charts and figures are the answer's after each append, engine and polling; idle, no chart more than once a minute
+    scripts/pane_e2e.py pace                        # a 5-hour limit rising over real status lines: the Coach page says to slow down, engine and polling
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
     scripts/pane_e2e.py memory                      # `cctop serve` alone on fixture W (50+ subagents): RSS, peak, CPU; no Claude Code
@@ -63,8 +64,9 @@ import tempfile
 import termios
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 VIEWS = ["Coach", "Overview", "Tools", "Agents", "Files", "Events", "Advisor"]
@@ -194,7 +196,7 @@ class Pane:
     """One Claude Code with the pane docked. Use as a context manager."""
 
     def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True, live=False, git=False, bytes=False,
-                 passthrough=False, outer=None, count_open=False, theme="dark", tmux=True):  # fmt: skip
+                 passthrough=False, outer=None, count_open=False, theme="dark", tmux=True, registered=False):  # fmt: skip
         """`settings` is merged into Claude Code's settings.json, `args` go on its
         command line; with `pane=False` it stops once the plugin is loaded:
         no `/cctop-pane`, no queries. With `live=True` the fixture reads as a
@@ -211,7 +213,9 @@ class Pane:
         a known outer terminal. `theme` is Claude Code's own. With
         `tmux=False` it does not learn that it runs inside tmux (no `TMUX`),
         so it takes `TERM_PROGRAM` at its word: truecolor for iTerm.app, where
-        inside tmux it writes 256 colours."""
+        inside tmux it writes 256 colours. With `registered=True` the session
+        copy has a session id that the registry in the private HOME names as
+        running (with this script's own pid), so `status()` reaches it."""
         self.tree, self.cols, self.rows, self.pane, self.live, self.bytes = Path(tree), cols, rows, pane, live, bytes
         self.passthrough, self.outer, self.count_open = passthrough, outer, count_open
         self.theme, self.tmux = theme, tmux
@@ -220,12 +224,23 @@ class Pane:
         self.socket = self.dir.name
         self.log = self.dir / "debug.log"
         # A copy, so a check can append to it while the pane is open.
-        self.session = self.dir / "session.jsonl"
+        self.id = str(uuid.uuid4()) if registered else None
+        self.session = self.dir / f"{self.id or 'session'}.jsonl"
         source = Path(session or self.tree / "fixtures/session-b.jsonl")
         shutil.copy(source, self.session)
         if source.with_suffix("").is_dir():
             shutil.copytree(source.with_suffix(""), self.session.with_suffix(""))
-        self._write(Path(binary).resolve(), env or {}, dock, settings or {}, args)
+        self.binary = Path(binary).resolve()
+        self._write(self.binary, env or {}, dock, settings or {}, args)
+        if registered:
+            now, pid = int(time.time() * 1000), os.getpid()
+            entry = {"pid": pid, "sessionId": self.id, "cwd": str(self.dir.resolve() / "work"), "startedAt": now, "status": "idle", "updatedAt": now}
+            (self.dir / "home/.claude/sessions").mkdir(parents=True)
+            (self.dir / f"home/.claude/sessions/{pid}.json").write_text(json.dumps(entry))
+            # Fresh medians, so no query starts a refresh behind the pane.
+            medians = {"computed_at_ms": now, "days": 7, "sessions": 3, "cost_per_turn": None, "tokens_per_turn": None,
+                       "cache_hit_ratio": None, "tool_error_rate": None, "model_mix": {}}  # fmt: skip
+            (self.dir / "cctop/baseline.json").write_text(json.dumps(medians))
         if git:
             work = self.dir / "work"
             g = ["git", "-C", str(work), "-c", "user.name=pane-e2e", "-c", "user.email=pane-e2e@example.invalid"]
@@ -446,6 +461,17 @@ class Pane:
         self._tmux("send-keys", "-l", text)
         time.sleep(1.5)
         self._tmux("send-keys", "Enter")
+
+    def cctop(self, *args, given=None):
+        """The real binary with this run's private HOME; its output."""
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.dir / "home"), "CCTOP_HOME": str(self.dir / "cctop")}
+        return subprocess.run([str(self.binary), *args], input=given, env=env, capture_output=True, text=True, timeout=60, check=True).stdout
+
+    def status(self, pct, resets_in_s=4 * 3600):
+        """One status line of a `registered` session, through the real shim: `pct` of the 5-hour limit."""
+        now = int(time.time())
+        limits = {"five_hour": {"used_percentage": pct, "resets_at": now + resets_in_s}, "seven_day": {"used_percentage": 20, "resets_at": now + 4 * 86400}}
+        self.cctop("statusline-shim", given=json.dumps({"session_id": self.id, "rate_limits": limits}))
 
     def chunks(self):
         """What reached the terminal since the counter started: `(epoch ms, the chunk's bytes)`."""
@@ -1131,6 +1157,64 @@ def check_theme(tree, binary, theme, tmux):
 
 
 # `coach`: the pane's body columns, and the terminal's columns and rows that give them.
+SLOW_DOWN = "Slow down before the 5-hour limit"
+
+
+def quiet_session(now):
+    """Three finished turns on a small context, the last ending 5 s before `now` (epoch s): no tip."""
+    at = lambda s: datetime.fromtimestamp(s, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    for i in range(3):
+        start = now - 125 + i * 50
+        usage = {"input_tokens": 20, "output_tokens": 50, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 200}
+        message = {"id": f"m{i}", "model": "claude-opus-5", "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "usage": usage}
+        yield {"type": "user", "timestamp": at(start), "message": {"role": "user", "content": "go"}}
+        yield {"type": "assistant", "timestamp": at(start + 19), "message": message}
+        yield {"type": "system", "subtype": "turn_duration", "durationMs": 20_000, "timestamp": at(start + 20)}
+
+
+def check_pace(tree, binary, feed):
+    """The 5-hour limit rises over three status lines through the real shim
+    (#109): the Coach page of a pane on `feed`, which had nothing to say, says
+    to slow down, in the words `cctop query coach` answers, and asks for data
+    no more often than that feed does anyway."""
+    problems = []
+    env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({"CCTOP_PANE_ENGINE": "off"} if feed == "poll" else {})}
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
+        first.writelines(json.dumps(line) + "\n" for line in quiet_session(int(time.time())))
+        first.flush()
+        with Pane(tree, binary, 180, 50, first.name, env, registered=True) as pane:
+            words = lambda: " ".join(pane.body().split())
+            pane.click("Coach")
+            if not pane.wait(lambda _: "Nothing to do right now" in words(), 30):
+                return "", [f"the Coach page does not start without a tip, so this proves nothing: {words()[:200]!r}"]
+            for i, pct in enumerate((50, 55, 60)):
+                time.sleep(1.2 if i else 0)
+                pane.status(pct)
+            start = time.time()
+            if pane.wait(lambda _: SLOW_DOWN in words() and "60 % of the 5-hour limit is used." in words(), 30):
+                said = f"the tip came after {time.time() - start:.0f} s"
+            else:
+                said = "no tip"
+                problems.append(f"{SLOW_DOWN!r} is not on the Coach page within 30 s: {words()[:200]!r}")
+            title = json.loads(pane.cctop("query", "coach", "--session", str(pane.session)))["page"]["tip"]["title"]
+            if title != SLOW_DOWN or title not in words():
+                problems.append(f"`cctop query coach` says {title!r}")
+            got = ((pane.marker() or {}).get("feed") or {}).get("kind")
+            if got != feed:
+                problems.append(f"the marker's feed is {got}, expected {feed}")
+            before = len(pane.calls().splitlines())
+            time.sleep(30)
+            calls = pane.calls().splitlines()[before:]
+            said += f"; {len(calls)} cctop calls in the next 30 s"
+            if len(calls) > (0 if feed == "engine" else 30 // IDLE_POLL_S + 1):
+                problems.append(f"{len(calls)} cctop calls in 30 s: {calls[:5]}")
+            if pane.broken():
+                problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
+            if pane.said():
+                problems.append(f"written to the transcript: {pane.said()[0][25:260]}")
+    return said, problems
+
+
 COACH_LAYOUTS = [(62, 150, 30), (80, 185, 50), (105, 245, 50)]
 HANDOFF = "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
 
@@ -1874,7 +1958,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "append", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "append", "pace", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -1917,13 +2001,14 @@ def main():
         for line in across:
             print(f"       across a minute {line}")
         sys.exit(1 if problems else 0)
-    if a.what == "append":
+    if a.what in ("append", "pace"):
+        check = check_append if a.what == "append" else check_pace
         # One pane at a time.
         failed = False
         for feed in [a.feed] if a.feed else ["engine", "poll"]:
-            said, problems = check_append(a.tree, binary, feed)
+            said, problems = check(a.tree, binary, feed)
             failed |= bool(problems)
-            print(f"{'FAIL' if problems else 'ok  '} append, {feed}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
+            print(f"{'FAIL' if problems else 'ok  '} {a.what}, {feed}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
     if a.what == "redraw":
         said, problems = check_redraw(a.tree, binary, a.charts, a.feed, a.n)
