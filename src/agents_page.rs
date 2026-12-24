@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 
 use crate::agent_ledger::{self, AgentRow, Sort, TeammateRow, WorkflowGroup};
-use crate::agents::State as AgentState;
+use crate::agents::{Agent, State as AgentState};
 use crate::background;
 use crate::coach_page::{Press, TipButton};
 use crate::metrics::cost::{parse_ts_ms, Cost, Source};
@@ -110,7 +110,7 @@ pub enum Work {
     /// You or Claude stopped it.
     Stopped,
     Running,
-    /// The session ended under it.
+    /// The session, or its process, ended under it.
     Unfinished,
     Done,
 }
@@ -230,6 +230,13 @@ struct Found<'a> {
     last_line_at: Option<i64>,
 }
 
+/// Whether an agent that has not ended can still go on: under a process that
+/// runs, and has run since the agent's last line.
+fn is_running(state: &State, a: &Agent) -> bool {
+    let is_of_it = |started| a.last_line_at.is_none_or(|at| at >= started);
+    state.session.alive && state.session.started_at_ms.is_none_or(is_of_it)
+}
+
 fn work(r: &AgentRow, alive: bool) -> Work {
     match (&r.status, r.state) {
         (Some(TaskStatus::Killed), _) => Work::Stopped,
@@ -251,7 +258,7 @@ pub fn page(state: &State) -> AgentsPage {
             Found {
                 row,
                 turn: state.turn_of_agent(a).filter(|t| *t > 0),
-                work: work(row, state.session.alive),
+                work: work(row, is_running(state, a)),
                 last_line_at: a.last_line_at,
             }
         })
@@ -1268,6 +1275,17 @@ mod tests {
             assert!(p.helpers[0].has_line);
             assert_eq!(p.list.unwrap()[0], "1 helper");
         }
+    }
+
+    /// A session that was resumed: what ran under the process before it does
+    /// not run any more, unless it has written a line since.
+    #[test]
+    fn a_helper_of_an_earlier_process_does_not_run() {
+        let mut s = one("running");
+        s.session.started_at_ms = parse_ts_ms(&at(4, 0));
+        assert_eq!(head(&s), "One helper never finished");
+        s.session.started_at_ms = parse_ts_ms(&at(3, 0));
+        assert_eq!(head(&s), "One helper is still working");
     }
 
     /// The time of one that is over does not move with the clock.
