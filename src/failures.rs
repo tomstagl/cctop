@@ -470,12 +470,12 @@ impl<'a> Reader<'a> {
             let (was_exiting, begin) = (std::mem::take(&mut self.is_exiting), self.at);
             self.is_ending = false;
             let before = self.before.clone();
-            let is_single = self.chain();
+            let (is_single, first) = self.chain();
             let is_exiting = self.is_exiting;
             self.is_exiting |= was_exiting;
             self.is_ending &= is_single;
             if is_exiting {
-                let of = self.statuses_in(&self.cmd[begin..self.at], before);
+                let of = self.statuses_in(&self.cmd[begin..self.at], first - begin, before);
                 if of.is_empty() && self.is_ending {
                     // `a; b; exit 1`: nothing says why.
                     self.blame(start..from);
@@ -503,10 +503,11 @@ impl<'a> Reader<'a> {
     }
 
     /// The commands whose exit status `text` looks at; `before`: those that
-    /// `$?` is of there.
+    /// `$?` is of up to `first`, where an `&&` or `||` has commands of its own.
     fn statuses_in(
         &self,
         text: &str,
+        first: usize,
         before: std::ops::Range<usize>,
     ) -> Vec<std::ops::Range<usize>> {
         let is_sum = text.contains("((");
@@ -521,7 +522,7 @@ impl<'a> Reader<'a> {
         };
         let named = self.statuses.iter().filter(|(name, _)| has(name));
         let mut out: Vec<_> = named.map(|(_, of)| of.clone()).collect();
-        if is_status(text) {
+        if is_status(&text[..first]) {
             out.push(before);
         }
         out.retain(|of| !of.is_empty());
@@ -550,10 +551,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// `a && b || c`; whether it is only one command.
-    fn chain(&mut self) -> bool {
+    /// `a && b || c`; whether it is only one command, and where the first ends.
+    fn chain(&mut self) -> (bool, usize) {
         let from = self.acts.len();
         self.pipeline();
+        let first = self.at;
         let (mut is_single, mut is_caught) = (true, false);
         loop {
             self.gap(false);
@@ -563,6 +565,10 @@ impl<'a> Reader<'a> {
                 _ => break,
             }
             is_single = false;
+            // `a || rc=$?`
+            if self.acts.len() > from {
+                self.before = from..self.acts.len();
+            }
             self.step(2);
             self.gap(true);
             self.pipeline();
@@ -570,7 +576,7 @@ impl<'a> Reader<'a> {
         if is_caught {
             self.hide(from);
         }
-        is_single
+        (is_single, first)
     }
 
     /// `a | b`: the exit status is the last one's. When that one only cuts the
@@ -1130,7 +1136,9 @@ fn tool_key(c: &Call) -> String {
 /// shown names a command by `tools::call_shape`.
 pub fn key_of(c: &Call) -> String {
     match c.name.as_str() {
-        "Bash" => part_key(command_core(&c.input_summary)).0,
+        "Bash" if c.line_key.is_empty() => part_key(command_core(&c.input_summary)).0,
+        // Its summary has lost the ends of its lines.
+        "Bash" => c.acts.first().map_or(String::new(), |a| a.key.clone()),
         name => clip(name, 40),
     }
 }
@@ -1859,6 +1867,28 @@ mod tests {
                 "mkdir o; npm run build; if [ $? -ne 0 ]; then echo bad; exit 1; fi",
                 "npm run build",
             ),
+            // Kept behind `||`, as under `set -e`.
+            (
+                "rc=0\nnpm run build > l 2>&1 || rc=$?\ntail l\nif [ $rc -ne 0 ]; then\n  exit $rc\nfi",
+                "npm run build",
+            ),
+            (
+                "mkdir o; npm run build || rc=$?; [ $rc -eq 0 ] || exit $rc",
+                "npm run build",
+            ),
+            (
+                "mkdir o; OUT=$(npm run build 2>&1) || rc=$?; exit $rc",
+                "npm run build",
+            ),
+            (
+                "mkdir o; npm run build || { rc=$?; echo bad; exit $rc; }",
+                "npm run build",
+            ),
+            (
+                "mkdir o; npm run build || { echo bad; exit $?; }",
+                "npm run build",
+            ),
+            ("mkdir o; npm run build || exit $?", "npm run build"),
             // What a variable is given is what may have failed.
             ("OUT=$(npm run build)", "npm run build"),
             ("OUT=\"$(npm run build)\" || exit 1", "npm run build"),
