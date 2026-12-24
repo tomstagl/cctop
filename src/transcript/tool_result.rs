@@ -290,8 +290,10 @@ impl TestMarker {
                         && (l.contains("passed") || l.starts_with("Tests:"))
                     || l.starts_with("FAIL ");
                 // Nothing ran, so nothing passed.
-                let is_empty =
-                    l.contains(" 0 passed") || l == "# pass 0" || l.contains("[no tests to run]");
+                let is_empty = l.starts_with("0 passed")
+                    || l.contains(" 0 passed")
+                    || l == "# pass 0"
+                    || l.contains("[no tests to run]");
                 let passed = l.starts_with("test result: ok")
                     || l.starts_with("# pass ")
                     || l.starts_with("PASS ")
@@ -517,6 +519,7 @@ mod tests {
         for (out, want) in [
             (none.to_string(), TestMarker::None),
             (format!("{some}\n{none}"), TestMarker::Passed),
+            ("0 passed, 0 failed".into(), TestMarker::None),
             ("# tests 0\n# pass 0\n# fail 0".into(), TestMarker::None),
             (
                 "ok  \tpkg/a\t0.1s [no tests to run]".into(),

@@ -335,8 +335,12 @@ impl Agent {
                     self.pending_tool_uses = self.pending_tool_uses.saturating_sub(results.len());
                     self.last_was_error_result = results.last().is_some_and(|r| r.is_error);
                     self.last_assistant_ended_with_text = false;
-                } else if at.is_some() {
+                } else if at.is_some() && !u.is_interrupt() {
                     self.last_prompt_at = at;
+                    // How the round before ended says nothing of this one.
+                    self.last_assistant_ended_with_text = false;
+                    self.last_stop_reason = None;
+                    self.last_was_error_result = false;
                 }
             }
             _ => {}
@@ -438,16 +442,25 @@ impl Agent {
     /// The notification that still holds: an agent Claude wrote to after it
     /// goes on, and says itself how it stands until the next one.
     pub fn last_word(&self) -> Option<&TaskNotification> {
-        let has_gone_on = self
-            .last_prompt_at
-            .zip(self.notified_at)
-            .is_some_and(|(prompt, at)| prompt > at);
-        self.notified.as_ref().filter(|_| !has_gone_on)
+        self.notified.as_ref().filter(|_| !self.has_gone_on())
+    }
+
+    fn has_gone_on(&self) -> bool {
+        let both = self.last_prompt_at.zip(self.notified_at);
+        both.is_some_and(|(prompt, at)| prompt > at)
+    }
+
+    /// Its first line, or the prompt it goes on from.
+    pub fn round_started_at(&self) -> Option<i64> {
+        match self.has_gone_on() {
+            true => self.last_prompt_at,
+            false => self.started_at,
+        }
     }
 
     pub fn elapsed_ms(&self, now_ms: i64) -> Option<i64> {
         let end = self.finished_at.unwrap_or(now_ms);
-        self.started_at.map(|s| (end - s).max(0))
+        self.round_started_at().map(|s| (end - s).max(0))
     }
 }
 

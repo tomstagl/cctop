@@ -240,6 +240,7 @@ struct Found<'a> {
     row: &'a AgentRow,
     turn: Option<usize>,
     work: Work,
+    since: Option<i64>,
     last_line_at: Option<i64>,
 }
 
@@ -276,6 +277,7 @@ pub fn page(state: &State) -> AgentsPage {
                 row,
                 turn: state.turn_of_agent(a).filter(|t| *t > 0),
                 work: work(row, is_running(state, a)),
+                since: a.round_started_at(),
                 last_line_at: a.last_line_at,
             }
         })
@@ -415,7 +417,7 @@ fn helper_of(state: &State, f: &Found, has_line: bool) -> Helper {
         // What Claude Code measured, else from its first line to its last.
         _ => {
             let said = r.status.as_ref().and(r.elapsed_ms);
-            let span = r.started_at.zip(f.last_line_at).map(|(s, l)| l - s);
+            let span = f.since.zip(f.last_line_at).map(|(s, l)| l - s);
             said.or(span).map(fmt::lasted_ms)
         }
     };
@@ -1501,7 +1503,6 @@ mod tests {
         }
     }
 
-    /// The call ended with an error and nobody stopped it.
     /// Claude can write to a helper that has finished: it works again, and its
     /// transcript says so before the next notification does.
     #[test]
@@ -1519,9 +1520,24 @@ mod tests {
             let before = page(&s).helpers[0].state;
             assert_ne!(before, Work::Running, "{how}");
             let a = s.agents.get_mut(&id).unwrap();
+            // An interrupt is nothing to do, whichever file is written first.
+            let ts = at(13, 201);
+            a.push(&Line::parse(&format!(r#"{{"type":"user","timestamp":"{ts}","message":{{"role":"user","content":[{{"type":"text","text":"[Request interrupted by user]"}}]}}}}"#)).unwrap());
+            assert_eq!(page(&s).helpers[0].state, before, "{how}");
+            let a = s.agents.get_mut(&id).unwrap();
             // Soon after, and nothing since.
             let ts = at(13, 220);
             a.push(&Line::parse(&format!(r#"{{"type":"user","timestamp":"{ts}","message":{{"role":"user","content":"zebra"}}}}"#)).unwrap());
+            // It works before it has said anything, and only this round counts.
+            s.now_ms = parse_ts_ms(&at(14, 40)).unwrap();
+            let p = page(&s);
+            assert_eq!(p.helpers[0].state, Work::Running, "{how}");
+            assert!(
+                p.helpers[0].said[0].starts_with("2m 00s"),
+                "{:?}",
+                p.helpers
+            );
+            let a = s.agents.get_mut(&id).unwrap();
             a.push(&Line::parse(&format!(r#"{{"type":"assistant","timestamp":"{ts}","message":{{"id":"again","model":"claude-opus-5-5","content":[{{"type":"tool_use","id":"t9","name":"Bash","input":{{}}}}],"stop_reason":"tool_use","usage":{{"output_tokens":5}}}}}}"#)).unwrap());
             // The same word delivered a second time is not a new one.
             told(&mut s, 14, 90, how, "one");
@@ -1533,6 +1549,7 @@ mod tests {
         }
     }
 
+    /// The call ended with an error and nobody stopped it.
     #[test]
     fn a_helper_whose_call_failed_does_not_run() {
         let s = ended_call("", None, false);
@@ -1788,6 +1805,18 @@ mod tests {
         let p = page(&s);
         assert!(p.runs.is_empty());
         assert!(p.list.unwrap()[0].contains("1 workflow run"));
+    }
+
+    /// Its notification does not say how many agents it had.
+    #[test]
+    fn a_stopped_run_does_not_go_on() {
+        let mut s = drawing();
+        assert_eq!(page(&s).runs.len(), 1);
+        let text = "<task-notification><task-id>t1</task-id><tool-use-id>wf</tool-use-id><status>killed</status><summary>s</summary></task-notification>";
+        let ts = at(14, 130);
+        s.apply(&Line::parse(&format!(r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"{ts}","content":"{text}"}}"#)).unwrap());
+        assert!(page(&s).runs.is_empty(), "{:?}", page(&s).runs);
+        assert_eq!(page(&s).helpers, page(&drawing()).helpers);
     }
 
     /// Those that still run come first, and the rest is counted.

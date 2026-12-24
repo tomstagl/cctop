@@ -308,6 +308,8 @@ mod tests {
         // The list of an earlier process is not of this one.
         s.session.started_at_ms = parse_ts_ms(&at(2, 30));
         assert!(names(&s).is_empty());
+        s.refresh_tasks(Vec::new());
+        assert!(s.tasks.is_empty(), "nor on the list: {:?}", s.tasks);
     }
 
     #[test]

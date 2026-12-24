@@ -1961,12 +1961,14 @@ impl State {
     /// (exact, when hooks are installed), else what the task directory
     /// holds (older Claude Code versions).
     pub fn refresh_tasks(&mut self, dir_tasks: Vec<crate::tasks::Task>) {
-        if self.session.background_tasks.is_empty() {
+        let listed_at = self.session.tasks_listed_at;
+        // A list of an earlier process: what it says ran ended with it.
+        let is_old = listed_at < self.session.started_at_ms.filter(|_| listed_at.is_some());
+        if self.session.background_tasks.is_empty() || is_old {
             self.tasks = dir_tasks;
             return;
         }
         // The hook gives no start; the clock would move with every answer.
-        let listed_at = self.session.tasks_listed_at;
         let since = listed_at.unwrap_or_else(|| self.clock_ms());
         self.tasks = self
             .session
@@ -2727,17 +2729,15 @@ impl State {
             self.ended_tasks.insert(n.task_id.clone());
             self.ended_tasks.extend(n.tool_use_id.clone());
         }
-        if n.workflow.is_some() {
-            let run = self
-                .tools
-                .workflow_launches
-                .iter()
-                .find(|l| {
-                    n.tool_use_id.as_deref() == Some(l.tool_use_id.as_str())
-                        || l.task_id.as_deref() == Some(n.task_id.as_str())
-                })
-                .and_then(|l| l.run_id.clone())
-                .unwrap_or_else(|| n.task_id.clone());
+        // A stopped run's does not say what makes it a workflow's.
+        let mut launches = self.tools.workflow_launches.iter();
+        let launch = launches.find(|l| {
+            n.tool_use_id.as_deref() == Some(l.tool_use_id.as_str())
+                || l.task_id.as_deref() == Some(n.task_id.as_str())
+        });
+        if n.workflow.is_some() || launch.is_some() {
+            let run = launch.and_then(|l| l.run_id.clone());
+            let run = run.unwrap_or_else(|| n.task_id.clone());
             if let Some(at) = at {
                 let t = self.workflow_notified_at.entry(run.clone()).or_insert(at);
                 *t = (*t).max(at);
