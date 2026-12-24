@@ -830,13 +830,15 @@ def cells_as_queried(pane, binary, detail=None, tries=5):
         screen = pane.body().split("\n")
         missing = [row for row in rows if row.strip() and not any(row in line for line in screen)]
         # The words of the same answer: each chart's figure stands in its title row.
-        words = [] if detail else [c["figure"] for c in (overview.get("page") or {}).get("charts", [])]
-        absent = [f for f in words if not any(f in line for line in screen)]
+        # Beside the charts the words are the shorter `figure_side`.
+        words = [] if detail else [(c["figure"], c.get("figure_side") or c["figure"]) for c in (overview.get("page") or {}).get("charts", [])]
+        absent = [f[0] for f in words if not any(x in line for x in f for line in screen)]
         if not missing and not absent:
             return []
-    if absent:
-        return [f"the figure {absent[0]!r} is not on screen"]
-    return [f"{len(missing)} of {len(rows)} rows of the charts are not what `cctop query --columns {body}` draws, first: {missing[0]!r}"]
+    wrong = [f"the figure {absent[0]!r} is not on screen"] if absent else []
+    if missing:
+        wrong.append(f"{len(missing)} of {len(rows)} rows of the charts are not what `cctop query --columns {body}` draws, first: {missing[0]!r}")
+    return wrong
 
 
 def check_append(tree, binary, feed, steps=8, idle=130):
@@ -844,8 +846,9 @@ def check_append(tree, binary, feed, steps=8, idle=130):
     `steps` times in a pane on `feed`; as an ended session its clock stands,
     so no step redraws a chart that stayed behind. After each append, once the
     round that reads it is due, the charts and their figures are the ones
-    `cctop query` answers, at the first look. Then a live, idle session: in
-    `idle` seconds the charts are drawn at most once a minute (#72)."""
+    `cctop query` answers, at the first look. Then a live, idle session with
+    the charts behind the cost open, one of which ends on the minute: in
+    `idle` seconds they are drawn when it steps, and at most once a minute (#72)."""
     problems, said = [], []
     env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({"CCTOP_PANE_ENGINE": "off"} if feed == "poll" else {})}
     source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
@@ -876,6 +879,10 @@ def check_append(tree, binary, feed, steps=8, idle=130):
         pane.click("Overview")
         pane.wait(lambda _: "1: Context" in pane.body(), 30)
         pane._settle()
+        # Claude Code 2.1.332 drops a click that comes right after another.
+        time.sleep(2)
+        if not pane.click("4: Cost") or not pane.wait(lambda _: "─ cost ─" in pane.body(), 30):
+            problems.append("a click on 4: Cost does not open its charts")
         time.sleep(5)
         drawn = lambda: len([p for p in charts_passes(pane._log()) if sum(p[:3]) > 0])
         before = drawn()
@@ -884,6 +891,8 @@ def check_append(tree, binary, feed, steps=8, idle=130):
         said.append(f"idle and live for {idle} s: {passed} passes drew a chart")
         if passed > idle // 60 + 1:
             problems.append(f"{passed} passes drew a chart in {idle} s of an idle session: at most one a minute")
+        if passed < idle // 60:
+            problems.append(f"only {passed} passes drew a chart in {idle} s: the spend chart ends on the minute and stayed behind")
         broken += pane.broken()
     if broken:
         problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
@@ -995,6 +1004,11 @@ def check_quiet(tree, binary, session, seconds):
         opened = pane.renders(0)
         queries = len(pane.calls().splitlines()) - asked
         steps = sorted({json.loads(b)["answers"]["summary"]["clock"]["now_ms"] for _, b in answers_of(pane.dir / "answers") if b.strip()})
+        if not steps:
+            # The engine's answers are not kept: the idle clock's steps count from its last change.
+            out = subprocess.run([str(pane.dir / "bin/cctop"), "query", "summary", "--session", "x"], capture_output=True, text=True, timeout=60).stdout
+            clock = json.loads(out)["clock"]
+            steps = [t for t in range(clock["from_ms"], ended + 1, clock["step_ms"]) if t >= began - 60_000]
         broken = pane.broken()
     steps = [t for t in steps if began - (IDLE_POLL_S + 5) * 1000 <= t <= ended]
     windows = [(t, t + (IDLE_POLL_S + 5) * 1000) for t in steps]
