@@ -116,6 +116,8 @@ pub struct Act {
     shape: String,
     /// The line's exit status being 0 says that this one worked.
     is_proven: bool,
+    /// The line's exit status not being 0 may come from this one.
+    can_fail: bool,
     /// It only reads.
     is_reading: bool,
     is_test: bool,
@@ -344,6 +346,9 @@ impl<'a> Reader<'a> {
                 if !(self.is_strict && is_single) {
                     self.hide(from);
                 }
+                if !self.is_strict {
+                    self.pass(from);
+                }
             }
             let from = self.acts.len();
             let is_single = self.chain();
@@ -351,6 +356,7 @@ impl<'a> Reader<'a> {
             if self.byte(0) == Some(b'&') {
                 self.step(1);
                 self.hide(from);
+                self.pass(from);
             } else {
                 last = Some((from, is_single));
             }
@@ -361,6 +367,13 @@ impl<'a> Reader<'a> {
     fn hide(&mut self, from: usize) {
         for a in &mut self.acts[from..] {
             a.is_proven = false;
+        }
+    }
+
+    /// Nor does another one say that any of these failed.
+    fn pass(&mut self, from: usize) {
+        for a in &mut self.acts[from..] {
+            a.can_fail = false;
         }
     }
 
@@ -387,13 +400,21 @@ impl<'a> Reader<'a> {
         is_single
     }
 
-    /// `a | b`: the exit status is the last one's.
+    /// `a | b`: the exit status is the last one's. When that one only cuts the
+    /// output, the ones before it are what may have failed.
     fn pipeline(&mut self) {
+        let first = self.acts.len();
+        let does = |a: &Act| !a.is_reading && a.key.split(' ').next() != Some("tee");
         loop {
             let from = self.acts.len();
             self.command();
             self.gap(false);
             if self.byte(0) != Some(b'|') || self.byte(1) == Some(b'|') {
+                let is_last = !self.is_pipefail && self.acts[from..].iter().any(does);
+                let is_any = self.acts[first..].iter().any(does);
+                for (i, a) in self.acts.iter_mut().enumerate().skip(first) {
+                    a.can_fail &= !(is_last && i < from) && (!is_any || does(a));
+                }
                 return;
             }
             self.step(1);
@@ -454,6 +475,7 @@ impl<'a> Reader<'a> {
             key: part_key(text),
             shape: command_shape(text),
             is_proven: true,
+            can_fail: true,
             is_reading,
             is_test: !is_reading && classify_bash(text) == BashClass::Test,
         });
@@ -577,36 +599,61 @@ pub fn key_of(c: &Call) -> String {
     }
 }
 
-/// What a failed call is called: the first of its commands that does more than
-/// look something up, whatever `cd` stands before it. May be empty.
+/// The commands a failed call may have failed by: its tests when their output
+/// says so, else those its exit status may come from. All of them when neither
+/// tells, and for a denied call.
+fn blamed(c: &Call) -> Vec<&Act> {
+    let is_told = c.test_marker == TestMarker::Failed && c.acts.iter().any(|a| a.is_test);
+    // The failed tests are why the line ended with an error.
+    let is_explained = is_told && (!c.is_error || c.acts.iter().any(|a| a.is_test && a.is_proven));
+    let is_blamed =
+        |a: &&Act| (is_told && a.is_test) || (!is_explained && (a.can_fail || c.is_stopped));
+    let found: Vec<&Act> = c.acts.iter().filter(is_blamed).collect();
+    if found.is_empty() || c.denial.is_some() {
+        return c.acts.iter().collect();
+    }
+    found
+}
+
+/// What a failed call is called: the first command it may have failed by that
+/// does more than look something up. May be empty.
 pub fn shape_of(c: &Call) -> String {
-    shape(c, |a| !a.is_reading)
+    if c.name != "Bash" {
+        return call_shape(c);
+    }
+    let acts = blamed(c);
+    let first = |is_it: fn(&Act) -> bool| {
+        let mut found = acts.iter().filter(|a| is_it(a)).peekable();
+        let any = found.peek().map(|a| a.shape.clone());
+        found
+            .map(|a| a.shape.clone())
+            .find(|s| !s.is_empty())
+            .or(any)
+    };
+    let does = first(|a| !a.is_reading);
+    does.or_else(|| first(|_| true)).unwrap_or_default()
 }
 
 /// What a call with a large result is called: its test run, else its first
 /// command. May be empty.
 pub fn output_of(c: &Call) -> String {
-    shape(c, |a| a.is_test)
-}
-
-/// The first command of a call that `is_it`, else its first.
-fn shape(c: &Call, is_it: impl Fn(&Act) -> bool) -> String {
     if c.name != "Bash" {
         return call_shape(c);
     }
     let named = || c.acts.iter().filter(|a| !a.shape.is_empty());
-    let found = named().find(|a| is_it(a)).or_else(|| named().next());
+    let found = named().find(|a| a.is_test).or_else(|| named().next());
     found.map(|a| a.shape.clone()).unwrap_or_default()
 }
 
-/// Every action of a failed call. The look-ups between them have no key,
+/// Every action a failed call may have failed by. The look-ups between them have no key,
 /// unless there is nothing else.
 fn keys(c: &Call) -> Vec<String> {
     if c.name != "Bash" {
         return vec![tool_key(c)];
     }
-    let has_more = c.acts.iter().any(|a| !a.is_reading);
-    let acts = c.acts.iter().filter(|a| !has_more || !a.is_reading);
+    let acts = blamed(c);
+    let has_more = acts.iter().any(|a| !a.is_reading);
+    let acts = acts.iter().filter(|a| !has_more || !a.is_reading);
     let mut keys: Vec<String> = acts.map(|a| a.key.clone()).collect();
     // A command nobody can name is never known to have worked.
     if keys.is_empty() || keys.iter().any(String::is_empty) {
@@ -672,7 +719,7 @@ fn looks_up(c: &Call) -> bool {
     if c.name != "Bash" {
         return c.read_only || matches!(c.class, ToolClass::Explore | ToolClass::Wait);
     }
-    !c.acts.is_empty() && c.acts.iter().all(|a| a.is_reading)
+    !c.acts.is_empty() && blamed(c).iter().all(|a| a.is_reading)
 }
 
 #[cfg(test)]
@@ -883,6 +930,113 @@ mod tests {
         let mut s = Told::new();
         s.turn(1, "go").fails("cargo test").ok("cargo test -q");
         assert_eq!(s.now(), [Now::Solved { turn: 1 }], "its exit code");
+    }
+
+    /// The tests are what failed when their output says so, the last command
+    /// when the exit status does.
+    #[test]
+    fn a_line_is_broken_where_it_failed() {
+        let failed = "test result: FAILED. 1 passed; 3 failed";
+        let passed = "test result: ok. 3 passed; 0 failed";
+        let line = "cargo fmt --check 2>&1 | head -3; cargo clippy 2>&1 | tail -5; cargo test 2>&1 | tail -5";
+        // How it failed, its name, and what solves it.
+        for (cmd, out, exit, name, retry, said) in [
+            (line, failed, 0, "cargo test", line, passed),
+            (
+                "cargo fmt && cargo test",
+                failed,
+                1,
+                "cargo test",
+                "cargo test",
+                passed,
+            ),
+            (
+                "cargo fmt && cargo test",
+                failed,
+                101,
+                "cargo test",
+                "cargo test",
+                "fine",
+            ),
+            (
+                "make lint; make build",
+                "Exit code 2",
+                2,
+                "make build",
+                "make lint; make build",
+                "fine",
+            ),
+            (
+                "make lint | tail -3; make build",
+                "Exit code 2",
+                2,
+                "make build",
+                "make build",
+                "fine",
+            ),
+            (
+                "make a &\nmake b",
+                "Exit code 2",
+                2,
+                "make b",
+                "make b",
+                "fine",
+            ),
+            (
+                "cat x | python3 a.py",
+                "Exit code 1",
+                1,
+                "python3",
+                "python3 a.py",
+                "fine",
+            ),
+            (
+                "make a | tee log",
+                "Exit code 1",
+                1,
+                "make a",
+                "make a",
+                "fine",
+            ),
+        ] {
+            let mut s = Told::new();
+            s.turn(1, "go").sh(cmd, out, exit);
+            let open: Vec<String> = open(&s.0).iter().map(|c| shape_of(c)).collect();
+            assert_eq!(open, [name], "{cmd}");
+            s.turn(3, "go").sh(retry, said, 0);
+            assert_eq!(s.now(), [Now::Solved { turn: 3 }], "{cmd}, {retry}");
+        }
+        // The push did not run, or failed as well.
+        for (cmd, solved) in [
+            ("cargo test && git push", true),
+            ("cargo test 2>&1 | tail; git push", false),
+            ("cargo test || git push", false),
+        ] {
+            let mut s = Told::new();
+            s.turn(1, "go").sh(cmd, failed, 1).ok("cargo test");
+            assert_eq!(s.now() == [Now::Solved { turn: 1 }], solved, "{cmd}");
+        }
+        // Any of them may be it.
+        for (cmd, out) in [
+            ("make lint && make build", "Exit code 2"),
+            ("make lint || make build", "Exit code 2"),
+            ("set -e\nmake lint\nmake build", "Exit code 2"),
+            (
+                "make lint; make build",
+                "Exit code 143 Command timed out after 2m",
+            ),
+        ] {
+            let mut s = Told::new();
+            s.turn(1, "go").sh(cmd, out, 2).ok("make build");
+            assert_eq!(s.now(), [Now::Open], "{cmd}");
+            s.ok("make lint");
+            assert_eq!(s.now(), [Now::Solved { turn: 1 }], "{cmd}");
+        }
+        // `grep` found nothing; what the pipe hid did not fail as far as known.
+        let mut s = Told::new();
+        s.turn(1, "go")
+            .fails("make build 2>&1 | tail -3; grep x log");
+        assert_eq!(s.now(), [Now::Over]);
     }
 
     #[test]

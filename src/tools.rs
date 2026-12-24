@@ -53,6 +53,8 @@ pub struct Call {
     /// replace them and clear this flag.
     pub approx_duration: bool,
     pub is_error: bool,
+    /// It ran out of time or was stopped: its exit status is no command's.
+    pub is_stopped: bool,
     /// `len(result text) / 4`, plus `w·h/750` per image (1 500 when the
     /// size is unknown) — the context this result occupies.
     pub result_tokens_est: u64,
@@ -263,6 +265,17 @@ impl Failure {
             },
         )
     }
+}
+
+/// A failed shell call's text without an exit status, or with the one of a
+/// line that a timeout or a signal ended (124, or 128 and SIGINT, SIGKILL,
+/// SIGTERM): any of its commands may have been the one running.
+fn is_stopped(text: &str) -> bool {
+    let code = text.split_once("Exit code ").map(|(_, rest)| {
+        let end = rest.find(|c: char| !c.is_ascii_digit());
+        &rest[..end.unwrap_or(rest.len())]
+    });
+    matches!(code, None | Some("" | "124" | "130" | "137" | "143"))
 }
 
 /// The command a shell line is about: the first `&&` segment that is not
@@ -550,6 +563,7 @@ impl Stats {
                     if r.is_error {
                         c.error_class =
                             Some(ErrorClass::classify(&text, u.tool_denial_kind.is_some()));
+                        c.is_stopped = is_stopped(&text);
                         c.failure = (c.name == "Bash")
                             .then(|| Failure::classify(&text, &command_shape(&c.input_summary)))
                             .flatten();
@@ -697,6 +711,7 @@ impl Stats {
                             duration_ms: None,
                             approx_duration: true,
                             is_error: false,
+                            is_stopped: false,
                             result_tokens_est: 0,
                             persisted_output_size: None,
                             cleared: false,
