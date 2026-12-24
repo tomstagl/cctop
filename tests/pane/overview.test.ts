@@ -477,7 +477,7 @@ test('an older cctop without a page: the Overview is the charts as before, a bla
     assert.ok(lines[1]?.startsWith(' Context window'), lines[1]);
     assert.ok(!lines.some((l) => l.startsWith('─── ') || l.includes('0: home')), 'no Console rule line');
     // The nudge: its urgency, its short copy, the way to the Coach view.
-    const nudge = lines.findIndex((l) => l.startsWith('  LATER  A shell command blocked the turn for 9:09'));
+    const nudge = lines.findIndex((l) => l.startsWith('  LATER  `git lorem` blocked the turn for 9:09'));
     assert.ok(nudge > 1 && nudge < lines.length - 1, JSON.stringify(lines.slice(-4)));
     assert.ok(lines[nudge]!.includes('open in Coach'), lines[nudge]);
     assert.equal(lines.at(-1), ' spent so far $18.75 at API prices');

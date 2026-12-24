@@ -1532,7 +1532,7 @@ mod tests {
         assert_eq!(c.line(30), "○○○○");
         assert_eq!(c.queued, 0);
         let n = c.nudge.as_ref().unwrap();
-        assert_eq!(n.line1, "▸ A shell command blocked the turn for 9:09");
+        assert_eq!(n.line1, "▸ `git lorem` blocked the turn for 9:09");
         assert_eq!(n.line3, "  LATER · since turn 6 · +0 queued");
         assert_eq!(
             c.lights[0].lines[1],
