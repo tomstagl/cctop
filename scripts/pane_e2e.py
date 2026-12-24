@@ -15,6 +15,7 @@
     scripts/pane_e2e.py theme                       # the charts' colours in a dark and a light theme, and after `/theme`
     scripts/pane_e2e.py coach                       # the Coach page at 62 (in 30 rows), 80 and 105 columns: its charts, its presses
     scripts/pane_e2e.py files                       # the Files page at 62, 80 and 105 columns: git's own counts, its presses, a live change
+    scripts/pane_e2e.py append                      # a growing session: charts and figures are the answer's after each append, engine and polling; idle, no chart more than once a minute
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
     scripts/pane_e2e.py memory                      # `cctop serve` alone on fixture W (50+ subagents): RSS, peak, CPU; no Claude Code
@@ -794,10 +795,11 @@ def has_page(binary):
     return "--body" in out
 
 
-def cells_as_queried(pane, binary, detail=None):
+def cells_as_queried(pane, binary, detail=None, tries=5):
     """The page's four charts on screen (with `detail`, the charts behind that
     body) against what `cctop query overview` draws for the pane's width: the
-    same characters, row for row. Before #79 the context chart and its bar."""
+    same characters, row for row. Before #79 the context chart and its bar.
+    Looked at up to `tries` times, 2 s apart: once where late is wrong."""
     body = (pane.marker() or {}).get("bodyColumns")
     # What the engine was asked, or each query while polling.
     turns = re.findall(r'"maxTurns":(\d+)', pane.serve_in()) or re.findall(r"--max-turns (\d+)", pane.calls())
@@ -809,7 +811,9 @@ def cells_as_queried(pane, binary, detail=None):
     argv = [str(binary), "query", "overview", "--session", str(pane.session), "--max-turns", turns[-1], "--columns", str(body)]
     argv += ["--body", detail] if detail else []
     missing = []
-    for _ in range(5):
+    for look in range(tries):
+        if look:
+            time.sleep(2)
         overview = json.loads(subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env).stdout)
         context = overview["charts"][0]
         if detail:
@@ -825,10 +829,65 @@ def cells_as_queried(pane, binary, detail=None):
             return [f"`cctop query` draws no chart for the body {detail}: nothing to compare"]
         screen = pane.body().split("\n")
         missing = [row for row in rows if row.strip() and not any(row in line for line in screen)]
-        if not missing:
+        # The words of the same answer: each chart's figure stands in its title row.
+        words = [] if detail else [c["figure"] for c in (overview.get("page") or {}).get("charts", [])]
+        absent = [f for f in words if not any(f in line for line in screen)]
+        if not missing and not absent:
             return []
-        time.sleep(2)
+    if absent:
+        return [f"the figure {absent[0]!r} is not on screen"]
     return [f"{len(missing)} of {len(rows)} rows of the charts are not what `cctop query --columns {body}` draws, first: {missing[0]!r}"]
+
+
+def check_append(tree, binary, feed, steps=8, idle=130):
+    """Charts and words of one answer (#108). Fixture B grows by 24 lines
+    `steps` times in a pane on `feed`; as an ended session its clock stands,
+    so no step redraws a chart that stayed behind. After each append, once the
+    round that reads it is due, the charts and their figures are the ones
+    `cctop query` answers, at the first look. Then a live, idle session: in
+    `idle` seconds the charts are drawn at most once a minute (#72)."""
+    problems, said = [], []
+    env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({"CCTOP_PANE_ENGINE": "off"} if feed == "poll" else {})}
+    source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
+    kind = lambda pane: ((pane.marker() or {}).get("feed") or {}).get("kind")
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
+        first.writelines(source[:300])
+        first.flush()
+        with Pane(tree, binary, 180, 50, first.name, env) as pane:
+            pane.click("Overview")
+            pane.wait(lambda _: "1: Context" in pane.body(), 30)
+            pane._settle()
+            if kind(pane) != feed:
+                problems.append(f"the marker's feed is {kind(pane)}, expected {feed}")
+            behind = []
+            for step in range(steps):
+                with pane.session.open("a") as f:
+                    f.writelines(source[300 + step * 24:324 + step * 24])
+                time.sleep(4 if feed == "engine" else IDLE_POLL_S + 3)
+                wrong = cells_as_queried(pane, binary, tries=1)
+                behind += [f"append {step + 1}: {x}" for x in wrong]
+            drew = len([p for p in charts_passes(pane._log()) if sum(p[:3]) > 0])
+            if drew <= steps // 2:
+                problems.append(f"only {drew} passes drew a chart: the check proves nothing")
+            said.append(f"{len(behind)} of {steps} appends left the screen behind the answer")
+            problems += behind[:3]
+            broken = pane.broken()
+    with Pane(tree, binary, 180, 50, Path(tree) / "fixtures/session-a.jsonl", env, live=True) as pane:
+        pane.click("Overview")
+        pane.wait(lambda _: "1: Context" in pane.body(), 30)
+        pane._settle()
+        time.sleep(5)
+        drawn = lambda: len([p for p in charts_passes(pane._log()) if sum(p[:3]) > 0])
+        before = drawn()
+        time.sleep(idle)
+        passed = drawn() - before
+        said.append(f"idle and live for {idle} s: {passed} passes drew a chart")
+        if passed > idle // 60 + 1:
+            problems.append(f"{passed} passes drew a chart in {idle} s of an idle session: at most one a minute")
+        broken += pane.broken()
+    if broken:
+        problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    return "; ".join(said), problems
 
 
 def charts_drawn_by(binary, charts, feed, mode, passes):
@@ -1799,7 +1858,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "append", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -1842,6 +1901,14 @@ def main():
         for line in across:
             print(f"       across a minute {line}")
         sys.exit(1 if problems else 0)
+    if a.what == "append":
+        # One pane at a time.
+        failed = False
+        for feed in [a.feed] if a.feed else ["engine", "poll"]:
+            said, problems = check_append(a.tree, binary, feed)
+            failed |= bool(problems)
+            print(f"{'FAIL' if problems else 'ok  '} append, {feed}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
+        sys.exit(1 if failed else 0)
     if a.what == "redraw":
         said, problems = check_redraw(a.tree, binary, a.charts, a.feed, a.n)
         print(f"{'FAIL' if problems else 'ok  '} {said}" + "".join(f"\n       {x}" for x in problems))
