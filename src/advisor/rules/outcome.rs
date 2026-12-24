@@ -40,7 +40,7 @@ fn is_doc(path: &str) -> bool {
 }
 
 use crate::failures::key_of;
-use crate::tools::{call_shape, command_core, command_shape};
+use crate::tools::{call_shape, command_core};
 
 /// How many of a failure's causes the Coach page names.
 const CAUSES_SHORT: usize = 2;
@@ -76,7 +76,7 @@ pub(crate) fn known_test(state: &State) -> Option<String> {
 /// reached by a path, cut to its basename, is "the tests": the fix prompts go
 /// to Claude, who ran the command.
 pub(crate) fn test_name(c: &Call) -> Option<String> {
-    let shape = command_shape(&c.input_summary);
+    let shape = call_shape(c);
     if shape.is_empty() {
         return None;
     }
@@ -2054,7 +2054,7 @@ mod tests {
             ("yarn run jest", "the tests"),
             ("bun run vitest", "the tests"),
             ("deno task jest", "the tests"),
-            ("timeout 60 pytest", "the tests"),
+            ("timeout 60 pytest", "pytest"),
             ("cargo build && cargo test", "the tests"),
             ("yarn jest --ci", "yarn jest"),
             ("bun test", "bun test"),

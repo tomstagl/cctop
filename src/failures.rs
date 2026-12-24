@@ -9,8 +9,8 @@ use std::hash::{Hash, Hasher};
 
 use crate::phase::{classify_bash, BashClass, ToolClass};
 use crate::tools::{
-    argv0_name, call_shape, command_core, command_shape, is_env_assignment, is_subcommand,
-    shell_words, Call, ErrorClass,
+    argv0_name, call_shape, command_core, is_env_assignment, is_subcommand, name_of, shell_words,
+    Call, ErrorClass,
 };
 use crate::transcript::{DenialKind, TestMarker};
 use crate::ui::fmt::clip;
@@ -196,7 +196,11 @@ struct Reader<'a> {
     is_exiting: bool,
     is_ending: bool,
     /// The variables that were given `$?`.
-    statuses: Vec<&'a str>,
+    statuses: Vec<(&'a str, std::ops::Range<usize>)>,
+    /// The commands `$?` speaks of.
+    before: std::ops::Range<usize>,
+    /// The first command that is more than a `cd`.
+    first: Option<&'a str>,
 }
 
 struct Heredoc<'a> {
@@ -230,6 +234,8 @@ impl<'a> Reader<'a> {
             is_exiting: false,
             is_ending: false,
             statuses: Vec::new(),
+            before: 0..0,
+            first: None,
         }
     }
 
@@ -429,6 +435,7 @@ impl<'a> Reader<'a> {
         // Where the last one began, that it is no `&&` or `||` chain, and
         // that the line may have ended in it.
         let mut last: Option<(usize, bool, bool)> = None;
+        let start = self.acts.len();
         loop {
             self.gap(true);
             match self.byte(0) {
@@ -462,15 +469,27 @@ impl<'a> Reader<'a> {
             let from = self.acts.len();
             let (was_exiting, begin) = (std::mem::take(&mut self.is_exiting), self.at);
             self.is_ending = false;
+            let before = self.before.clone();
             let is_single = self.chain();
             let is_exiting = self.is_exiting;
             self.is_exiting |= was_exiting;
             self.is_ending &= is_single;
-            if self.is_ending || is_exiting && self.reads_status(&self.cmd[begin..self.at]) {
-                // `a; b; exit $x`: nothing says whose status that is.
-                for a in &mut self.acts[..from] {
-                    a.can_fail = true;
+            if is_exiting {
+                let of = self.statuses_in(&self.cmd[begin..self.at], before);
+                if of.is_empty() && self.is_ending {
+                    // `a; b; exit 1`: nothing says why.
+                    self.blame(start..from);
                 }
+                for acts in of {
+                    self.blame(acts.clone());
+                    // No pipe hides it any more.
+                    for a in &mut self.acts[acts] {
+                        a.is_piped = false;
+                    }
+                }
+            }
+            if self.acts.len() > from {
+                self.before = from..self.acts.len();
             }
             self.gap(false);
             if self.byte(0) == Some(b'&') {
@@ -483,11 +502,16 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Whether `text` looks at how a command before it ended.
-    fn reads_status(&self, text: &str) -> bool {
+    /// The commands whose exit status `text` looks at; `before`: those that
+    /// `$?` is of there.
+    fn statuses_in(
+        &self,
+        text: &str,
+        before: std::ops::Range<usize>,
+    ) -> Vec<std::ops::Range<usize>> {
         let is_sum = text.contains("((");
-        let has = |name: &&str| {
-            text.match_indices(*name).any(|(at, _)| {
+        let has = |name: &str| {
+            text.match_indices(name).any(|(at, _)| {
                 let before = &text[..at];
                 let is_whole = !text[at + name.len()..]
                     .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
@@ -495,7 +519,21 @@ impl<'a> Reader<'a> {
                 is_whole && (is_value || is_sum && before.ends_with(['(', ' ', '!']))
             })
         };
-        text.contains("$?") || text.contains("PIPESTATUS") || self.statuses.iter().any(has)
+        let named = self.statuses.iter().filter(|(name, _)| has(name));
+        let mut out: Vec<_> = named.map(|(_, of)| of.clone()).collect();
+        if is_status(text) {
+            out.push(before);
+        }
+        out.retain(|of| !of.is_empty());
+        out
+    }
+
+    /// Any of these may be why the line ended with an error.
+    fn blame(&mut self, of: std::ops::Range<usize>) {
+        let is_any = self.acts[of.clone()].iter().any(does);
+        for a in &mut self.acts[of] {
+            a.can_fail |= !is_any || does(a);
+        }
     }
 
     /// The exit status being 0 says nothing of the commands from this one on.
@@ -539,7 +577,6 @@ impl<'a> Reader<'a> {
     /// output, the ones before it are what may have failed.
     fn pipeline(&mut self) {
         let (first, start) = (self.acts.len(), self.at);
-        let does = |a: &Act| !a.is_reading && a.key.split(' ').next() != Some("tee");
         loop {
             let from = self.acts.len();
             self.command();
@@ -723,11 +760,14 @@ impl<'a> Reader<'a> {
         let body = brackets.and_then(|r| r.strip_prefix(')'));
         if !word.is_empty() && (body.is_some() || is_function) {
             // Nothing in it runs yet.
-            let (from, was) = (self.acts.len(), (self.is_exiting, self.is_ending));
+            let (from, was) = (
+                self.acts.len(),
+                (self.is_exiting, self.is_ending, self.first),
+            );
             self.at = self.cmd.len() - body.unwrap_or(rest).len();
             self.gap(true);
             self.command();
-            (self.is_exiting, self.is_ending) = was;
+            (self.is_exiting, self.is_ending, self.first) = was;
             self.acts.truncate(from);
             self.functions.push(word);
             return;
@@ -778,13 +818,21 @@ impl<'a> Reader<'a> {
             line.depth = self.depth + 1;
             if line.is_shallow() {
                 line.list(false);
+                self.first = self.first.or(line.first);
                 return self.acts.append(&mut line.acts);
             }
             return self.unnamed(text);
         }
-        if let Some((name, "$?")) = text.split_once('=') {
-            self.statuses.push(name);
+        for w in words_of(text) {
+            // `rc=$?`, also behind `local` or `export`
+            if let Some((name, value)) = w.split_once('=').filter(|_| is_env_assignment(w)) {
+                if is_status(value) {
+                    self.statuses.retain(|(n, _)| *n != name);
+                    self.statuses.push((name, self.before.clone()));
+                }
+            }
         }
+        let whole = text;
         let text = &text.replace("\\\n", " ");
         let words = shell_words(text);
         match words.first() {
@@ -813,6 +861,7 @@ impl<'a> Reader<'a> {
         if words.iter().all(|w| is_env_assignment(w)) {
             return self.unnamed(text);
         }
+        self.first = self.first.or(Some(whole));
         let is_reading = only_reads(text);
         let (key, is_inline) = part_key(text);
         self.acts.push(Act {
@@ -851,6 +900,41 @@ pub fn acts(cmd: &str) -> Vec<Act> {
     line.acts
 }
 
+/// The words of `s` as a shell sees them: see [`crate::tools::shell_words`].
+pub fn words_of(s: &str) -> Vec<&str> {
+    let mut line = Reader::of(s);
+    let mut out = Vec::new();
+    while line.at < s.len() {
+        let from = line.at;
+        while line.byte(0).is_some_and(|c| !c.is_ascii_whitespace()) {
+            line.skip();
+        }
+        if line.at > from {
+            out.push(&s[from..line.at]);
+        } else {
+            line.step(1);
+        }
+    }
+    out
+}
+
+/// The first simple command of a line that is more than a `cd`, an `exit` or
+/// an assignment.
+pub fn first_of(cmd: &str) -> Option<&str> {
+    let mut line = Reader::of(cmd);
+    line.list(false);
+    line.first
+}
+
+fn is_status(value: &str) -> bool {
+    value.contains("$?") || value.contains("PIPESTATUS") || value.contains("pipestatus")
+}
+
+/// Does more than read or pass on what it is given.
+fn does(a: &Act) -> bool {
+    !a.is_reading && a.key.split(' ').next() != Some("tee")
+}
+
 /// Words before a command that are none of it.
 const WRAPPERS: &[&str] = &["sudo", "time", "nohup", "exec"];
 
@@ -870,18 +954,33 @@ fn has_second(name: &str, first: &str) -> bool {
     }
 }
 
+/// Where `>x`, `2>x` or `<x` goes; empty when that is the next word.
+fn redirect(w: &str) -> Option<&str> {
+    let to = w.trim_start_matches(|c: char| c == '&' || c.is_ascii_digit());
+    let to = to.strip_prefix(['>', '<'])?;
+    Some(to.trim_start_matches(['>', '<', '|', '&']))
+}
+
 /// The words of a command without what stands before its name.
-fn bare(text: &str) -> Vec<&str> {
+pub(crate) fn bare(text: &str) -> Vec<&str> {
     let mut words = shell_words(text).into_iter().peekable();
     while let Some(w) = words.peek().copied() {
         if is_env_assignment(w) || WRAPPERS.contains(&w) {
             words.next();
         } else if w == "timeout" {
             words.next();
-            while words
-                .next_if(|w| w.starts_with(|c: char| c == '-' || c.is_ascii_digit()))
-                .is_some()
-            {}
+            while let Some(w) =
+                words.next_if(|w| w.starts_with(|c: char| c == '-' || c.is_ascii_digit()))
+            {
+                if matches!(w, "-s" | "-k") {
+                    words.next();
+                }
+            }
+        } else if let Some(to) = redirect(w) {
+            words.next();
+            if to.is_empty() {
+                words.next();
+            }
         } else {
             break;
         }
@@ -892,7 +991,7 @@ fn bare(text: &str) -> Vec<&str> {
 /// How a simple command is called where it is shown.
 fn shown(text: &str, is_test: bool) -> Shape {
     let words = bare(text);
-    let mut name = command_shape(&words.join(" "));
+    let mut name = name_of(&words);
     if matches!(
         name.as_str(),
         "npm run" | "pnpm run" | "yarn run" | "bun run"
@@ -942,7 +1041,7 @@ fn part_key(text: &str) -> (String, bool) {
 fn part_key_in(text: &str, left: usize) -> (String, bool) {
     let mut words = bare(text).into_iter().peekable();
     // Never a piece of a value as a name.
-    let unnamed = |w: &str| w.contains(['"', '\'', '$', '`', '(', ')', '{', '}']);
+    let unnamed = |w: &str| w.contains(['"', '\'', '$', '`', '(', ')', '{', '}', '=', '<', '>']);
     let Some(first) = words.next().filter(|w| !unnamed(w)) else {
         return (String::new(), false);
     };
@@ -1192,6 +1291,7 @@ mod tests {
     use super::*;
     use crate::advisor::rules::witness::{automode_blocked, call, edit};
     use crate::metrics::Pricing;
+    use crate::tools::command_shape;
     use crate::transcript::Line;
 
     fn at(turn: usize, n: usize) -> String {
@@ -1654,6 +1754,20 @@ mod tests {
             "x=${y:-a hunter2 b} make",
             "cd \"$(git x && hunter2 y)\" && make",
             "cd $(a && hunter2 b); hunter=$(c; hunter2 d) make",
+            "files=(one hunter2 three) && make",
+            "files=(one hunter2 three); npm run build",
+            "files=(one hunter2 three)\nmake",
+            "m[key]=hunter2",
+            "msg+=hunter2 make",
+            "P+=:/x/hunter2",
+            "cd /p\ncat > n.md <<'EOF'\nfirst\nthis && hunter2 b\nEOF\nmake",
+            "cd x # go && hunter2 b\nmake",
+            "#hunter2 note\nmake",
+            ">hunter2.txt echo x",
+            "2> hunter2.log make",
+            "x=$'it\\'s hunter2 b' make",
+            "timeout -s hunter2 5 make",
+            "BODY=\"$(cat <<'EOF'\n1) say \"foo hunter2 baz\" now\nEOF\n)\"; gh pr create",
         ] {
             let mut s = Told::new();
             s.turn(1, "go").fails(cmd);
@@ -1661,7 +1775,6 @@ mod tests {
             for name in [
                 shape_of(c).name,
                 output_of(c),
-                key_of(c),
                 call_shape(c),
                 command_shape(cmd),
             ] {
@@ -1670,6 +1783,11 @@ mod tests {
         }
         assert_eq!(command_shape("x=$(vault a b) make lint"), "make lint");
         assert_eq!(command_shape("grep -E 'a && b|c' f"), "grep");
+        assert_eq!(command_shape("files=(a b)\nmake lint"), "make lint");
+        assert_eq!(
+            command_shape("cd /p\n2>log timeout -k 5 9 cargo test"),
+            "cargo test"
+        );
     }
 
     /// `exit` says that something before it failed; it is no command itself.
@@ -1708,6 +1826,39 @@ mod tests {
                 "npm run build",
             ),
             ("npm run build; { echo bad; exit 1; }", "npm run build"),
+            (
+                "npm run build | tee log; code=${PIPESTATUS[0]}; [ $code -eq 0 ] || exit $code",
+                "npm run build",
+            ),
+            (
+                "npm run build | tail; code=${pipestatus[1]}; [ $code -eq 0 ] || exit $code",
+                "npm run build",
+            ),
+            (
+                "npm run build; rc=\"$?\"; [ \"$rc\" -eq 0 ] || exit $rc",
+                "npm run build",
+            ),
+            (
+                "npm run build 2>&1 | tee log; exit ${PIPESTATUS[0]}",
+                "npm run build",
+            ),
+            (
+                "set -o pipefail; npm run build | tee log; exit $?",
+                "npm run build",
+            ),
+            // Only what the status is of.
+            (
+                "mkdir -p out; npm run build; rc=$?; echo $rc; exit $rc",
+                "npm run build",
+            ),
+            (
+                "npm run build > l; local rc=$?; rm l; exit $rc",
+                "npm run build",
+            ),
+            (
+                "mkdir o; npm run build; if [ $? -ne 0 ]; then echo bad; exit 1; fi",
+                "npm run build",
+            ),
             // What a variable is given is what may have failed.
             ("OUT=$(npm run build)", "npm run build"),
             ("OUT=\"$(npm run build)\" || exit 1", "npm run build"),
@@ -1734,6 +1885,11 @@ mod tests {
         let mut s = Told::new();
         s.turn(1, "go").fails("npm run build");
         s.ok("set -e; npm run build; exit 0");
+        assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
+        // The same line again is as good, its pipe hides nothing.
+        let line = "npm run build | tee log; exit ${PIPESTATUS[0]}";
+        let mut s = Told::new();
+        s.turn(1, "go").fails(line).ok(line);
         assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
         // It leaves the brackets alone.
         assert_eq!(named("(make a || exit 1); npm run build"), "npm run build");

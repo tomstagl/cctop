@@ -18,9 +18,9 @@ expression: "lines.join(\"\\n\")"
  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
    Run long commands in the background                later
  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
- A shell command ran for 9 minutes in the foreground. Claude
- waited and did nothing else. In the background it keeps
- working and hears when the command ends.
+ The command `git lorem` ran for 9 minutes in the foreground.
+ Claude waited and did nothing else. In the background it
+ keeps working and hears when the command ends.
 
  ▎ Run builds and test suites longer than a minute in the
  ▎ background and keep working meanwhile.

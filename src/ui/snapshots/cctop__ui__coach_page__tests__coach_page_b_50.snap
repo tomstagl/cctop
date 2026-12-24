@@ -6,7 +6,7 @@ expression: "lines.join(\"\\n\")"
  $2.31                                      $0.36
  turn 1                                    turn 6
    Run long commands in the background    later
- A shell command ran for 9 minutes in the
+ The command `git lorem` ran for 9 minutes in the
  foreground. Claude waited and did nothing else.
  In the background it keeps working and hears
  when the command ends.

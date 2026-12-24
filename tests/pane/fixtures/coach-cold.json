@@ -83,7 +83,7 @@
         "payload": "Run builds and test suites longer than a minute in the background and keep working meanwhile."
       }
     ],
-    "body": "A shell command ran in the foreground for 9 minutes and Claude waited for it. Builds and test suites that take more than a minute can run in the background: Claude keeps working and hears when they finish.",
+    "body": "The command `git lorem` ran in the foreground for 9 minutes and Claude waited for it. Builds and test suites that take more than a minute can run in the background: Claude keeps working and hears when they finish.",
     "class": "LATER",
     "evidence": [
       "a foreground Bash call longer than a minute; Claude waited for it"
@@ -91,13 +91,13 @@
     "family": "long-foreground",
     "fix_prompt": "Run builds and test suites longer than a minute in the background and keep working meanwhile.",
     "foot": "goes away when Claude backgrounds a command, or after three turns",
-    "headline": "A shell command blocked the turn for 9:09",
+    "headline": "`git lorem` blocked the turn for 9:09",
     "id": "A10",
     "name": "A long command blocked the turn",
     "promotes": "when the slot frees",
-    "row": "next     long-foreground → when the slot frees · A …"
+    "row": "next     long-foreground → when the slot frees · `g…"
   },
-  "next_row": "next     long-foreground → when the slot frees · A …",
+  "next_row": "next     long-foreground → when the slot frees · `g…",
   "nudge": {
     "acting": false,
     "action_kind": "slash",

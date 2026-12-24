@@ -31,6 +31,8 @@ pub struct Call {
     pub acts: Vec<crate::failures::Act>,
     /// Two Bash calls with the same one ran the same line.
     pub line_key: String,
+    /// Its [`command_shape`].
+    pub shape_name: String,
     /// `subagent_type` of an `Agent` call (the launch result names none).
     pub agent_type: Option<String>,
     /// A Bash command on the read-only allowlist (exploration runs).
@@ -281,78 +283,26 @@ fn is_stopped(text: &str) -> bool {
 }
 
 /// The command a shell line is about: the first `&&` segment that is not
-/// a `cd`, cut at the first `;` or `|`.
+/// a `cd`, cut at the first `;` or `|`. By the characters alone: only to
+/// compare, a name that is shown comes from [`command_shape`].
 pub fn command_core(cmd: &str) -> &str {
-    let mut open = Open::default();
-    // Where the segment began, and where a `;` or `|` ended what counts of it.
-    let (mut from, mut end) = (0, None);
-    let is_it = |s: &str| !s.starts_with("cd ") && !s.is_empty();
-    for (i, c) in cmd.char_indices() {
-        if !open.takes(c) {
-            continue;
-        }
-        if c == ' ' && i >= from && cmd[i..].starts_with(" && ") {
-            let seg = cmd[from..end.unwrap_or(i)].trim();
-            if is_it(cmd[from..i].trim()) {
-                return seg;
-            }
-            (from, end) = (i + 4, None);
-        } else if matches!(c, ';' | '|') && i >= from {
-            end = end.or(Some(i));
-        }
-    }
-    match is_it(cmd[from..].trim()) {
-        true => cmd[from..end.unwrap_or(cmd.len())].trim(),
-        // Nothing but a `cd`: the whole line, up to its first `;` or `|`.
-        false => cmd.split([';', '|']).next().unwrap_or(cmd).trim(),
-    }
-}
-
-/// What a shell line has open at a character: quotes, `$( )`, `${ }` and
-/// backticks. What stands in one is a piece of one word.
-#[derive(Default)]
-struct Open {
-    /// What closes each, the innermost last.
-    ends: Vec<char>,
-    last: char,
-    is_escaped: bool,
-}
-
-impl Open {
-    /// Takes the next character in; whether it stands outside of them all.
-    fn takes(&mut self, c: char) -> bool {
-        let before = std::mem::replace(&mut self.last, c);
-        if std::mem::take(&mut self.is_escaped) {
-            self.last = ' ';
-            return false;
-        }
-        let top = self.ends.last().copied();
-        if c == '\\' && top != Some('\'') {
-            self.is_escaped = true;
-            return false;
-        }
-        if top == Some(c) {
-            self.ends.pop();
-            return false;
-        }
-        let is_in_brackets = top == Some(')');
-        let opened = match (top, c) {
-            (Some('\'' | '`'), _) => None,
-            (_, '(') if is_in_brackets || matches!(before, '$' | '<' | '>') => Some(')'),
-            (_, '{') if before == '$' => Some('}'),
-            (_, '`') => Some('`'),
-            (Some('"'), _) => None,
-            (_, '"' | '\'') => Some(c),
-            _ => None,
-        };
-        self.ends.extend(opened);
-        top.is_none() && opened.is_none()
-    }
+    let seg = cmd
+        .split(" && ")
+        .map(str::trim)
+        .find(|s| !s.starts_with("cd ") && !s.is_empty())
+        .unwrap_or(cmd.trim());
+    seg.split([';', '|']).next().unwrap_or(seg).trim()
 }
 
 /// `TOKEN=…`: a leading environment assignment, never part of a shape.
 pub fn is_env_assignment(w: &str) -> bool {
     w.split_once('=').is_some_and(|(k, _)| {
+        // `a+=`, `a[b]=`
+        let k = k.strip_suffix('+').unwrap_or(k);
+        let k = k
+            .strip_suffix(']')
+            .and_then(|k| k.split_once('['))
+            .map_or(k, |(k, _)| k);
         k.chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
@@ -386,29 +336,15 @@ const SUBCOMMAND_TOOLS: &[&str] = &[
 /// and `TOKEN=$(pass a b) gh` are two words. One that nothing closes takes
 /// the rest.
 pub fn shell_words(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start: Option<usize> = None;
-    let mut open = Open::default();
-    for (i, c) in s.char_indices() {
-        if open.takes(c) && c.is_whitespace() {
-            if let Some(st) = start.take() {
-                out.push(&s[st..i]);
-            }
-        } else {
-            start.get_or_insert(i);
-        }
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
-    }
-    out
+    crate::failures::words_of(s)
 }
 
 /// The command's name, or nothing when what is left still holds a quote
 /// or a substitution: never a piece of a value as a name.
 fn argv0_of<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<String> {
     let argv0 = words.next()?;
-    (!argv0.contains(['"', '\'', '$', '`', '(', ')', '{', '}'])).then(|| argv0_name(argv0))
+    (!argv0.contains(['"', '\'', '$', '`', '(', ')', '{', '}', '=', '<', '>']))
+        .then(|| argv0_name(argv0))
 }
 
 /// A shell command's shape for the coach's full words (mod-pane spec
@@ -416,9 +352,12 @@ fn argv0_of<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<String> {
 /// subcommand for the tools that have them (`gh pr`, `cargo test`,
 /// `make check`); never an argument.
 pub fn command_shape(cmd: &str) -> String {
-    let mut words = shell_words(command_core(cmd))
-        .into_iter()
-        .skip_while(|w| is_env_assignment(w));
+    crate::failures::first_of(cmd).map_or(String::new(), |c| name_of(&crate::failures::bare(c)))
+}
+
+/// The name of one simple command, by its words from argv0 on.
+pub(crate) fn name_of(words: &[&str]) -> String {
+    let mut words = words.iter().copied();
     let Some(name) = argv0_of(&mut words) else {
         return String::new();
     };
@@ -434,7 +373,11 @@ pub fn command_shape(cmd: &str) -> String {
 /// tool's name (cut at 40).
 pub fn call_shape(c: &Call) -> String {
     if c.name == "Bash" {
-        command_shape(&c.input_summary)
+        match c.line_key.is_empty() {
+            true => command_shape(&c.input_summary),
+            // Its summary has lost the ends of its lines.
+            false => c.shape_name.clone(),
+        }
     } else {
         crate::ui::fmt::clip(&c.name, 40)
     }
@@ -725,6 +668,10 @@ impl Stats {
                             acts: command
                                 .filter(|_| name == "Bash")
                                 .map(crate::failures::acts)
+                                .unwrap_or_default(),
+                            shape_name: command
+                                .filter(|_| name == "Bash")
+                                .map(command_shape)
                                 .unwrap_or_default(),
                             line_key: command
                                 .filter(|_| name == "Bash")
