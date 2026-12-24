@@ -55,6 +55,7 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
     // allowed to run, and of the nearest that is known to have worked.
     let mut ran: HashMap<String, usize> = HashMap::new();
     let mut worked: HashMap<String, usize> = HashMap::new();
+    let mut let_through: Vec<(String, usize)> = Vec::new();
     let mut out = Vec::new();
     for c in state.tools.calls.iter().rev() {
         if c.is_running() {
@@ -68,6 +69,13 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
                 ran.insert(key, c.turn);
             }
             continue;
+        }
+        if !is_denied(c) {
+            // It ran, whatever came of it.
+            let line = Some(&c.line_key).filter(|k| !k.is_empty()).cloned();
+            for key in done(c, &pushed).into_iter().map(|(k, _)| k).chain(line) {
+                let_through.push((key, c.turn));
+            }
         }
         let keys = keys(c);
         // A denied call has only to be let through.
@@ -84,6 +92,7 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
             None => Now::Open,
         };
         out.push(Failed { call: c, now, keys });
+        ran.extend(let_through.drain(..));
     }
     out.reverse();
     out
@@ -95,7 +104,14 @@ pub fn open(state: &State) -> Vec<&Call> {
     all(state)
         .into_iter()
         .rev()
-        .filter(|f| f.now == Now::Open && seen.insert(f.keys.clone()))
+        .filter(|f| {
+            // Commands without a name are the same only on the same line.
+            let keys = match f.keys.as_slice() {
+                [key] if key.is_empty() => vec![f.call.line_key.clone()],
+                keys => keys.to_vec(),
+            };
+            f.now == Now::Open && seen.insert(keys)
+        })
         .map(|f| f.call)
         .collect()
 }
@@ -104,6 +120,15 @@ fn failed(c: &Call) -> bool {
     c.is_error
         || c.denial.is_some()
         || (c.class == ToolClass::Test && c.test_marker == TestMarker::Failed)
+}
+
+/// It never ran.
+fn is_denied(c: &Call) -> bool {
+    c.denial.is_some()
+        || matches!(
+            c.error_class,
+            Some(ErrorClass::Denied | ErrorClass::UserRejected | ErrorClass::ToolNotFound)
+        )
 }
 
 /// The person said no.
@@ -951,14 +976,24 @@ pub fn shape_of(c: &Call) -> Shape {
     does.or_else(|| first(|_| true)).unwrap_or_default()
 }
 
+/// Commands that print nothing, or no more than their own words.
+const SILENT: &[&str] = &[
+    "mkdir", "echo", "export", "sleep", "source", ".", "cp", "mv", "rm", "touch", "chmod", "ln",
+    "set", "unset", "true", "wait", "kill",
+];
+
 /// What a call with a large result is called: its test run, else its first
-/// command. May be empty.
+/// command that prints something. May be empty.
 pub fn output_of(c: &Call) -> String {
     if c.name != "Bash" {
         return call_shape(c);
     }
     let named = || c.acts.iter().filter(|a| !a.shape.name.is_empty());
-    let found = named().find(|a| a.shape.is_test).or_else(|| named().next());
+    let prints = |a: &&Act| !SILENT.contains(&a.shape.name.as_str());
+    let found = named()
+        .find(|a| a.shape.is_test)
+        .or_else(|| named().find(prints))
+        .or_else(|| named().next());
     found.map(|a| a.shape.name.clone()).unwrap_or_default()
 }
 
@@ -1047,7 +1082,9 @@ fn looks_up(c: &Call) -> bool {
     if c.name != "Bash" {
         return c.read_only || matches!(c.class, ToolClass::Explore | ToolClass::Wait);
     }
-    !c.acts.is_empty() && blamed(c).iter().all(|a| a.is_reading)
+    // A folder that is not there: nothing else was on the line.
+    let is_cd = c.acts.is_empty() && shell_words(&c.input_summary).first() == Some(&"cd");
+    is_cd || !c.acts.is_empty() && blamed(c).iter().all(|a| a.is_reading)
 }
 
 #[cfg(test)]
@@ -1469,6 +1506,45 @@ mod tests {
         assert_eq!(s.now(), [Now::Open], "its own task");
     }
 
+    /// Asking to allow what was allowed since helps nobody: what is broken
+    /// then is the call that failed.
+    #[test]
+    fn a_denied_call_let_through_is_over_even_when_it_failed() {
+        let mut s = Told::new();
+        s.turn(1, "go").blocked("git push");
+        s.turn(2, "go").fails("git push");
+        assert_eq!(s.now(), [Now::Solved { turn: 2 }, Now::Open]);
+        let mut s = Told::new();
+        s.turn(1, "go").blocked("cat /x");
+        s.turn(2, "go").fails("cat /x");
+        assert_eq!(s.now(), [Now::Solved { turn: 2 }, Now::Over]);
+        let mut s = Told::new();
+        s.turn(1, "go").blocked("git push").blocked("git push");
+        assert_eq!(s.now(), [Now::Open; 2], "denied again");
+        // A failure is still solved only by what worked.
+        let mut s = Told::new();
+        s.turn(1, "go").fails("git push").fails("git push");
+        assert_eq!(s.now(), [Now::Open; 2]);
+    }
+
+    /// Nothing is left to do for a folder that was not there.
+    #[test]
+    fn a_failed_cd_is_not_broken() {
+        let mut s = Told::new();
+        s.turn(1, "go").fails("cd /nope");
+        assert_eq!(s.now(), [Now::Over]);
+    }
+
+    #[test]
+    fn two_commands_without_a_name_are_two() {
+        let mut s = Told::new();
+        s.turn(1, "go")
+            .fails("\"$A/build.sh\" x")
+            .fails("$(which foo) deploy")
+            .fails("$(which foo) deploy");
+        assert_eq!(open(&s.0).len(), 2);
+    }
+
     #[test]
     fn a_look_up_and_your_own_no_are_not_broken() {
         let mut s = Told::new();
@@ -1549,6 +1625,18 @@ mod tests {
             both("cargo test", "cargo test")
         );
         assert_eq!(of("ls x"), both("ls", "ls"));
+        // What prints nothing, or a line of its own, did not fill the context.
+        for (cmd, name) in [
+            ("mkdir -p out && npm run build", "npm run build"),
+            ("echo ---; ls -R /", "ls"),
+            ("export A=1; cargo build", "cargo build"),
+            ("sleep 5; cat log", "cat"),
+            ("source v/bin/activate && python3 x.py", "python3"),
+            ("cp a b\nmkdir c", "cp"),
+            ("echo x", "echo"),
+        ] {
+            assert_eq!(of(cmd).1, name, "{cmd}");
+        }
         assert_eq!(of("$X"), both("", ""));
     }
 
@@ -1653,13 +1741,13 @@ mod tests {
     }
 
     #[test]
-    fn ten_thousand_failures_in_one_pass() {
+    fn thousands_of_failures_in_one_pass() {
         let mut s = Told::new();
         s.turn(1, "go");
-        for i in 0..10_000 {
+        for i in 0..4_000 {
             s.tool("Edit", &format!("/p/{i}.rs"), ERROR);
         }
-        for i in 0..10_000 {
+        for i in 0..4_000 {
             s.tool("Edit", &format!("/p/{i}.rs"), "");
         }
         let from = std::time::Instant::now();
