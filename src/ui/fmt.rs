@@ -141,6 +141,15 @@ pub fn clock_hhmm(ms: i64) -> String {
     format!("{:02}:{:02}", day / 3600, (day % 3600) / 60)
 }
 
+/// The same with its day where that is not the day of `newest`: `23 Dec 14:04`.
+pub fn clock_from(ms: i64, newest: i64) -> String {
+    let clock = clock_hhmm(ms);
+    match date_ymd(ms) == date_ymd(newest) {
+        true => clock,
+        false => format!("{} {clock}", day_month(ms)),
+    }
+}
+
 /// This machine's UTC offset in seconds (`tm_gmtoff`), for the hour-of-day
 /// comparisons against `/insights` figures, which Claude Code keeps in
 /// local time.
@@ -183,8 +192,12 @@ pub fn date_ymd(ms: i64) -> String {
 
 /// Epoch ms → `D Mon` in this machine's local time (`3 Dec`).
 pub fn day_month_local(ms: i64) -> String {
-    let local = ms.div_euclid(1000) + local_offset_secs();
-    let ymd = date_ymd(local * 1000);
+    day_month(ms + local_offset_secs() * 1000)
+}
+
+/// Epoch ms → `D Mon` (UTC).
+fn day_month(ms: i64) -> String {
+    let ymd = date_ymd(ms);
     let m: usize = ymd[5..7].parse().unwrap_or(1);
     let d: u32 = ymd[8..10].parse().unwrap_or(1);
     const MON: [&str; 12] = [

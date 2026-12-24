@@ -892,18 +892,21 @@ mod tests {
     fn the_first_round_sends_every_verb_and_the_next_none() {
         let mut a = fixture("fixtures/session-b.jsonl");
         let r = a.round(&all(), 50, None, Palette::Dark).unwrap();
-        assert_eq!(r.answers.len(), 17, "{:?}", r.errors);
-        assert_eq!(r.answered.len(), 17);
+        assert_eq!(r.answers.len(), crate::query::VERBS.len(), "{:?}", r.errors);
+        assert_eq!(r.answered.len(), crate::query::VERBS.len());
         assert!(r.is_news());
         let r = a.round(&all(), 50, None, Palette::Dark).unwrap();
         assert!(r.answers.is_empty(), "{:?}", keys(&r));
-        assert_eq!(r.answered.len(), 17);
+        assert_eq!(r.answered.len(), crate::query::VERBS.len());
         assert!(!r.is_news());
         let m = r.to_message(7, 12);
         assert_eq!(m["kind"], "round");
         assert_eq!(m["seq"], 7);
         assert_eq!(m["ms"], 12);
-        assert_eq!(m["answered"].as_array().unwrap().len(), 17);
+        assert_eq!(
+            m["answered"].as_array().unwrap().len(),
+            crate::query::VERBS.len()
+        );
     }
 
     #[test]
@@ -935,7 +938,7 @@ mod tests {
                 .unwrap()
                 .answers
                 .len(),
-            17
+            crate::query::VERBS.len()
         );
     }
 

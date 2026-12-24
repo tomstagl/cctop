@@ -198,6 +198,8 @@ enum QueryWhat {
     /// The sessions this one was derived from and continued in, with the
     /// chain's cost.
     Lineage,
+    /// The Events page: when trouble began, what made it good, what is still open.
+    EventsPage,
     /// Event log.
     Events {
         /// Only events newer than this (e.g. 10m, 2h).
@@ -855,6 +857,7 @@ fn query(q: QueryArgs) {
                 QueryWhat::Prefix => qy::prefix(&state),
                 QueryWhat::Sources => qy::sources(&state),
                 QueryWhat::Baseline => qy::baseline(state.baseline.as_ref()),
+                QueryWhat::EventsPage => qy::events_page(&state),
                 QueryWhat::Events { since } => {
                     let since_ms = match since.as_deref() {
                         Some(s) => match qy::parse_since(s) {

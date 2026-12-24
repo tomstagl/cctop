@@ -492,6 +492,11 @@ pub fn agents_page(state: &State) -> Value {
     serde_json::to_value(crate::agents_page::page(state)).unwrap_or(Value::Null)
 }
 
+/// The Events page (`crate::events_page`), as `cctop run` and the pane draw it.
+pub fn events_page(state: &State) -> Value {
+    serde_json::to_value(crate::events_page::page(state)).unwrap_or(Value::Null)
+}
+
 pub fn agents(state: &State) -> Value {
     use crate::agent_ledger::{self, Sort};
     let rows = agent_ledger::rows(state, Sort::Spend, false);
@@ -872,7 +877,7 @@ pub fn take_advice(state: &mut State) {
 /// Every verb [`answer`] knows. A verb answers only when it is here, so the
 /// tests that read this list (`tests/clock_steps.rs` compares every verb 10 s
 /// apart, `clock::FIELDS` may name only these) cannot miss a new one.
-pub const VERBS: [&str; 17] = [
+pub const VERBS: [&str; 18] = [
     "summary",
     "ledger",
     "dashboard",
@@ -885,6 +890,7 @@ pub const VERBS: [&str; 17] = [
     "agents-page",
     "agents",
     "advice",
+    "events-page",
     "events",
     "prefix",
     "sources",
@@ -926,6 +932,7 @@ pub fn answer_drawn(
         "prefix" => prefix(state),
         "sources" => sources(state),
         "lineage" => lineage(state),
+        "events-page" => events_page(state),
         "events" => events(state, None),
         "baseline" => baseline(state.baseline.as_ref()),
         _ => unreachable!("{verb} is in VERBS but has no answer"),

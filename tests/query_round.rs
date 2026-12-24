@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-const VERBS: [&str; 17] = [
+const VERBS: [&str; 18] = [
     "summary",
     "ledger",
     "dashboard",
@@ -19,6 +19,7 @@ const VERBS: [&str; 17] = [
     "agents-page",
     "agents",
     "advice",
+    "events-page",
     "events",
     "prefix",
     "sources",

@@ -23,6 +23,7 @@ pub mod copy_docs;
 pub mod dashboard;
 pub mod discover;
 pub mod events;
+pub mod events_page;
 pub mod failures;
 pub mod files;
 pub mod files_page;

@@ -35,6 +35,8 @@ pub struct Failed<'a> {
     pub by: Option<&'a Call>,
     /// When it failed, epoch ms.
     pub at_ms: Option<i64>,
+    /// The index of `by`, and when it had worked, epoch ms.
+    made_good: Option<(usize, Option<i64>)>,
     /// Its index among the session's calls.
     at: usize,
     keys: Vec<String>,
@@ -50,7 +52,11 @@ pub struct Cause<'a> {
     pub open: Option<&'a Call>,
     /// What made the newest failure good, when nothing is open.
     pub by: Option<&'a Call>,
-    open_at: usize,
+    /// When that had worked, epoch ms.
+    pub by_ms: Option<i64>,
+    /// Among the session's calls.
+    pub(crate) open_at: usize,
+    pub(crate) by_at: usize,
 }
 
 /// Every failed or denied call of the session, oldest first, in one pass over
@@ -129,11 +135,12 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
             None if c.denial.is_none() && looks_up(c) => Now::Over,
             None => Now::Open,
         };
-        let is_solved = matches!(now, Now::Solved { .. });
+        let solved = solved.filter(|_| matches!(now, Now::Solved { .. }));
         out.push(Failed {
             call: c,
             now,
-            by: solved.filter(|_| is_solved).map(|by| &calls[by]),
+            by: solved.map(|by| &calls[by]),
+            made_good: solved.map(|by| (by, helpers.ended_at(&calls[by]))),
             at_ms,
             at: i,
             keys,
@@ -166,7 +173,9 @@ pub fn grouped<'a>(all: &[Failed<'a>]) -> Vec<Cause<'a>> {
                 times: Vec::new(),
                 open: None,
                 by: f.by,
+                by_ms: f.made_good.and_then(|(_, ms)| ms),
                 open_at: 0,
+                by_at: f.made_good.map_or(0, |(i, _)| i),
             });
             out.len() - 1
         });
@@ -174,7 +183,8 @@ pub fn grouped<'a>(all: &[Failed<'a>]) -> Vec<Cause<'a>> {
         cause.calls.push(f.call);
         cause.times.push(f.at_ms);
         if f.now == Now::Open && cause.open.is_none() {
-            (cause.open, cause.open_at, cause.by) = (Some(f.call), f.at, None);
+            (cause.open, cause.open_at) = (Some(f.call), f.at);
+            (cause.by, cause.by_ms) = (None, None);
         }
     }
     for c in &mut out {
@@ -222,6 +232,12 @@ impl<'a> Helpers<'a> {
             .get(c.id.as_str())
             .filter(|_| c.name == "Agent")?;
         (**status == TaskStatus::Failed).then_some(at.or(c.finished_at))
+    }
+
+    /// When a call and what it started had ended.
+    fn ended_at(&self, c: &Call) -> Option<i64> {
+        let word = self.words.get(c.id.as_str()).filter(|_| c.name == "Agent");
+        word.and_then(|(_, at)| *at).or(c.finished_at)
     }
 
     fn has_finished(&self, c: &Call) -> bool {
