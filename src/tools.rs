@@ -29,6 +29,8 @@ pub struct Call {
     pub bash_class: Option<BashClass>,
     /// What a Bash command does, one entry a simple command ([`crate::failures`]).
     pub acts: Vec<crate::failures::Act>,
+    /// Two Bash calls with the same one ran the same line.
+    pub line_key: String,
     /// `subagent_type` of an `Agent` call (the launch result names none).
     pub agent_type: Option<String>,
     /// A Bash command on the read-only allowlist (exploration runs).
@@ -681,6 +683,10 @@ impl Stats {
                             acts: command
                                 .filter(|_| name == "Bash")
                                 .map(crate::failures::acts)
+                                .unwrap_or_default(),
+                            line_key: command
+                                .filter(|_| name == "Bash")
+                                .map(crate::failures::line_key)
                                 .unwrap_or_default(),
                             agent_type: (name == "Agent")
                                 .then(|| input.get("subagent_type").and_then(Value::as_str))

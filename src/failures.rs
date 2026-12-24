@@ -5,6 +5,7 @@
 //! doubt a failure is open.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use crate::phase::{classify_bash, BashClass, ToolClass};
 use crate::tools::{
@@ -72,7 +73,10 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
         // A denied call has only to be let through.
         let later = if c.denial.is_some() { &ran } else { &worked };
         let turns: Option<Vec<usize>> = keys.iter().map(|k| later.get(k).copied()).collect();
-        let now = match turns.and_then(|t| t.into_iter().max()) {
+        let by_line = is_told_by_line(c).then(|| later.get(&c.line_key).copied());
+        let by_keys = turns.and_then(|t| t.into_iter().max());
+        let solved = by_keys.into_iter().chain(by_line.flatten()).min();
+        let now = match solved {
             _ if refused(c) => Now::Over,
             Some(turn) => Now::Solved { turn },
             None if c.denial.is_some() && new_task > c.turn => Now::Over,
@@ -118,6 +122,8 @@ pub struct Act {
     is_proven: bool,
     /// The line's exit status not being 0 may come from this one.
     can_fail: bool,
+    /// A pipe hides its exit status, whatever the line's is.
+    is_piped: bool,
     /// It only reads.
     is_reading: bool,
     is_test: bool,
@@ -131,6 +137,8 @@ struct Reader<'a> {
     acts: Vec<Act>,
     /// Their text begins behind the next new line.
     heredocs: Vec<Heredoc<'a>>,
+    /// The functions it defines.
+    functions: Vec<&'a str>,
     /// Open brackets, of commands and of substitutions.
     depth: usize,
     /// `set -e` and `set -o pipefail`, as far as it is read.
@@ -143,6 +151,9 @@ struct Heredoc<'a> {
     /// `<<-`: tabs may stand before the mark.
     is_indented: bool,
 }
+
+/// Words that end a list of commands.
+const CLOSERS: &[&str] = &["then", "do", "else", "elif", "fi", "done", "esac", "}"];
 
 /// Nobody writes more brackets than this into each other.
 const DEEP: usize = 60;
@@ -326,20 +337,29 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Commands behind each other, up to a bracket that closes them.
-    fn list(&mut self) {
+    /// Commands behind each other, up to what closes them.
+    fn list(&mut self, is_inner: bool) {
         // Where the last one began, and that it is no `&&` or `||` chain.
         let mut last: Option<(usize, bool)> = None;
         loop {
             self.gap(true);
             match self.byte(0) {
                 None => return,
+                Some(b')') if is_inner => return,
                 // One that nothing opened.
                 Some(b';' | b'&' | b'|' | b')') => {
                     self.step(1);
                     continue;
                 }
                 _ => {}
+            }
+            let word = self.word();
+            if CLOSERS.contains(&word) {
+                if is_inner {
+                    return;
+                }
+                self.step(word.len());
+                continue;
             }
             // The exit status is the last one's.
             if let Some((from, is_single)) = last.take() {
@@ -422,12 +442,165 @@ impl<'a> Reader<'a> {
             self.gap(true);
             if !self.is_pipefail {
                 self.hide(from);
+                for a in &mut self.acts[from..] {
+                    a.is_piped = true;
+                }
             }
         }
     }
 
+    /// What stands at a command's start, up to a blank or an operator.
+    fn word(&self) -> &'a str {
+        let rest = &self.cmd[self.at..];
+        let end = rest.find(|c: char| c.is_whitespace() || ";&|()<>".contains(c));
+        &rest[..end.unwrap_or(rest.len())]
+    }
+
+    /// Past `word`, if it comes next.
+    fn takes(&mut self, word: &str) -> bool {
+        self.gap(true);
+        let is_next = self.word() == word;
+        if is_next {
+            self.step(word.len());
+        }
+        is_next
+    }
+
+    /// One command, or several that a bracket or a keyword holds together:
+    /// those count by themselves, the keyword is none.
     fn command(&mut self) {
+        self.depth += 1;
+        if self.is_shallow() {
+            self.any_command();
+        }
+        self.depth -= 1;
+    }
+
+    fn any_command(&mut self) {
+        let from = self.acts.len();
+        let word = self.word();
+        match word {
+            "" if self.byte(0) == Some(b'(') => {
+                if self.byte(1) == Some(b'(') {
+                    self.brackets(); // a sum
+                } else {
+                    self.step(1);
+                    self.list(true);
+                    self.step((self.byte(0) == Some(b')')) as usize);
+                }
+            }
+            "{" => {
+                self.step(1);
+                self.list(true);
+                self.takes("}");
+            }
+            "time" => {
+                self.step(word.len());
+                self.takes("-p");
+                return self.command();
+            }
+            "!" => {
+                self.step(1);
+                self.gap(false);
+                self.command();
+                return self.hide(from);
+            }
+            "if" | "while" | "until" => {
+                self.step(word.len());
+                self.list(true);
+                // A condition that does not hold is no failure.
+                self.pass(from);
+                let is_if = word == "if";
+                while self.takes("then") || self.takes("do") || self.takes("else") {
+                    self.list(true);
+                    let elif = self.acts.len();
+                    if self.takes("elif") {
+                        self.list(true);
+                        self.pass(elif);
+                    }
+                }
+                self.takes(if is_if { "fi" } else { "done" });
+                self.hide(from); // it may not have run
+            }
+            "for" | "select" => {
+                self.words();
+                self.gap(true);
+                self.step((self.byte(0) == Some(b';')) as usize);
+                if self.takes("do") {
+                    self.list(true);
+                    self.takes("done");
+                }
+                self.hide(from); // only the last round's is known
+            }
+            "case" => self.case(),
+            _ => return self.simple(word),
+        }
+        self.words(); // `> log`
+    }
+
+    /// Its patterns look like commands: nothing in it has a name.
+    fn case(&mut self) {
+        let from = self.at;
+        while self.at < self.cmd.len() {
+            self.gap(true);
+            if self.takes("esac") {
+                break;
+            }
+            match self.word().len() {
+                0 => self.skip(),
+                _ => {
+                    while self
+                        .byte(0)
+                        .is_some_and(|c| !c.is_ascii_whitespace() && !b";&|()".contains(&c))
+                    {
+                        self.skip();
+                    }
+                }
+            }
+        }
+        self.unnamed(&self.cmd[from..self.at]);
+    }
+
+    /// Something that has no name, only itself to be known by.
+    fn unnamed(&mut self, text: &str) {
+        self.acts.push(Act {
+            key: same(text),
+            shape: String::new(),
+            is_proven: false,
+            can_fail: true,
+            is_piped: false,
+            is_reading: false,
+            is_test: false,
+        });
+    }
+
+    fn simple(&mut self, word: &'a str) {
+        let is_function = word == "function";
+        let word = match word {
+            "function" => {
+                self.step(word.len());
+                self.gap(false);
+                self.word()
+            }
+            _ => word,
+        };
+        let rest = self.cmd[self.at + word.len()..].trim_start_matches([' ', '\t']);
+        let brackets = rest.strip_prefix('(').map(|r| r.trim_start_matches(' '));
+        let body = brackets.and_then(|r| r.strip_prefix(')'));
+        if !word.is_empty() && (body.is_some() || is_function) {
+            // Nothing in it runs yet.
+            let from = self.acts.len();
+            self.at = self.cmd.len() - body.unwrap_or(rest).len();
+            self.gap(true);
+            self.command();
+            self.acts.truncate(from);
+            self.functions.push(word);
+            return;
+        }
         let text = self.words();
+        if self.functions.contains(&word) {
+            return self.unnamed(self.cmd);
+        }
         self.add(text);
     }
 
@@ -476,9 +649,26 @@ impl<'a> Reader<'a> {
             shape: command_shape(text),
             is_proven: true,
             can_fail: true,
+            is_piped: false,
             is_reading,
             is_test: !is_reading && classify_bash(text) == BashClass::Test,
         });
+    }
+}
+
+/// The key of something that only its own text tells from others: a hash, never
+/// the text.
+fn same(text: &str) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.trim().hash(&mut hasher);
+    format!("#{:x}", hasher.finish())
+}
+
+/// The key of a whole line; none for no line.
+pub fn line_key(cmd: &str) -> String {
+    match cmd.trim() {
+        "" => String::new(),
+        cmd => same(cmd),
     }
 }
 
@@ -490,11 +680,12 @@ pub fn acts(cmd: &str) -> Vec<Act> {
         at: 0,
         acts: Vec::new(),
         heredocs: Vec::new(),
+        functions: Vec::new(),
         depth: 0,
         is_strict: false,
         is_pipefail: false,
     };
-    line.list();
+    line.list(false);
     line.acts
 }
 
@@ -645,6 +836,15 @@ pub fn output_of(c: &Call) -> String {
     found.map(|a| a.shape.clone()).unwrap_or_default()
 }
 
+/// Whether the very same line says that it was made good when it ends without
+/// an error: not when a pipe hides what failed, or a word that may mean
+/// something else by then.
+fn is_told_by_line(c: &Call) -> bool {
+    let is_exit = c.is_error && c.test_marker != TestMarker::Failed;
+    let is_known = |a: &&Act| !a.is_piped && !a.key.is_empty();
+    !c.line_key.is_empty() && (c.denial.is_some() || is_exit && blamed(c).iter().all(is_known))
+}
+
 /// Every action a failed call may have failed by. The look-ups between them have no key,
 /// unless there is nothing else.
 fn keys(c: &Call) -> Vec<String> {
@@ -672,6 +872,7 @@ fn done(c: &Call, pushed: &HashSet<i64>) -> Vec<(String, bool)> {
     }
     let is_pushed = c.finished_at.is_some_and(|at| pushed.contains(&at));
     let named = c.acts.iter().filter(|a| !a.key.is_empty());
+    let line = (!c.line_key.is_empty()).then(|| (c.line_key.clone(), !c.background));
     named
         .map(|a| {
             // Its own output says so, whatever hid the exit status.
@@ -680,6 +881,7 @@ fn done(c: &Call, pushed: &HashSet<i64>) -> Vec<(String, bool)> {
             // In the background it had only started.
             (a.key.clone(), is_said || (a.is_proven && !c.background))
         })
+        .chain(line)
         .collect()
 }
 
@@ -930,6 +1132,56 @@ mod tests {
         let mut s = Told::new();
         s.turn(1, "go").fails("cargo test").ok("cargo test -q");
         assert_eq!(s.now(), [Now::Solved { turn: 1 }], "its exit code");
+    }
+
+    #[test]
+    fn a_keyword_is_no_command() {
+        for (cmd, name) in [
+            ("for f in a b; do cp $f x; done", "cp"),
+            ("for f in a b\ndo\n  cp $f x\ndone > log", "cp"),
+            ("for ((i=0;i<3;i++)); do make a; done", "make a"),
+            ("if test -f x; then make a; fi", "make a"),
+            (
+                "if make a; then ls; elif make b; then make c; else make d; fi",
+                "make c",
+            ),
+            ("while read -r f; do make a; done < list", "make a"),
+            ("until make a; do sleep 1; rm x; done", "rm"),
+            ("(cd a && git push)", "git push"),
+            ("(cd a; make b) 2>&1 | tail -3", "make b"),
+            ("{ make a; } && ! ls", "make a"),
+            ("time (cd a && make b)", "make b"),
+            ("mv {a,b} && ls", "mv"),
+            ("case $x in a) zebra;; b|c) zebra; zebra;; esac", ""),
+            ("f() { zebra; }; f", ""),
+            ("function f {\n zebra\n}\nf", ""),
+        ] {
+            assert_eq!(named(cmd), name, "{cmd}");
+            let mut s = Told::new();
+            s.turn(1, "go").fails(cmd).ok("ls");
+            assert_eq!(s.now(), [Now::Open], "{cmd}");
+            s.turn(2, "go").ok(cmd);
+            let is_hidden = cmd.contains("| tail");
+            let now = if is_hidden {
+                Now::Open
+            } else {
+                Now::Solved { turn: 2 }
+            };
+            assert_eq!(s.now(), [now], "{cmd}");
+        }
+        // One round, and a branch that may not have run, prove nothing.
+        for cmd in [
+            "for f in a b; do git push $f; done",
+            "if x; then git push; fi",
+            "! git push",
+        ] {
+            let mut s = Told::new();
+            s.turn(1, "go").fails("git push").ok(cmd);
+            assert_eq!(s.now(), [Now::Open], "{cmd}");
+        }
+        let mut s = Told::new();
+        s.turn(1, "go").fails("git push").ok("(cd a && git push)");
+        assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
     }
 
     /// The tests are what failed when their output says so, the last command
@@ -1205,6 +1457,23 @@ mod tests {
             "\"$(",
             "${",
             "$'",
+            "for",
+            "for x in a",
+            "if",
+            "if a; then",
+            "if a; done; fi",
+            "case",
+            "case x in a) b",
+            "f()",
+            "f() {",
+            "function",
+            "{ }",
+            "do; done }",
+            "!",
+            &"{ ".repeat(9_000),
+            &"if ".repeat(9_000),
+            &"! ".repeat(9_000),
+            &"f() ".repeat(9_000),
             "<<''",
             &"$(".repeat(9_000),
             &"(".repeat(9_000),
