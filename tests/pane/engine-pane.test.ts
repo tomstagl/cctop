@@ -12,6 +12,7 @@ import { QUERY_FIXTURES, fixture } from './fixture';
 import { chartsRenderer, probeCharts, register } from '../../plugin/hooks/pane';
 import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
 import { DETAILS } from '../../plugin/hooks/model';
+import { ACT_ID } from '../../plugin/hooks/views/act';
 import { maxTurnsFor, overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
 import { coachJobs, coachPageOf } from '../../plugin/hooks/views/coach-page';
 import { pageJobs, pageOf } from '../../plugin/hooks/views/overview-page';
@@ -860,4 +861,33 @@ test('words do not wait for a drawing that has not come', async () => {
   assert.equal((b.$.ui.invalidates['ui.render'] ?? 0) - asked, 1);
   assert.ok(renderToText(await b.render(), BODY).some((l) => l.includes('$19.75')));
   assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
+});
+
+test('a pane closed before its charts are drawn still redraws the act dialog', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare, drawn } = cols105();
+  const drawnFor = { columns: BODY, cell: null, palette: 'dark', body: null };
+  // The card of a `cctop` without the Coach page: the one that opens the dialog.
+  const nudge = { id: 'A38', class: 'NOW', name: 'Failing in a loop', headline: '3 fails in a row', body: 'Stop the turn.', evidence: [], fix_prompt: null, actions: [], foot: '' };
+  b.round({ ...b.answers(bare), coach: { ...fixture<Record<string, unknown>>('coach'), page: undefined, nudge } }, { pictures: Object.fromEntries(drawn), drawnFor });
+  for (let i = 0; i < 3; i++) await b.advance(300);
+  await b.dispatch('command.run', { command: 'cctop-pane', args: 'coach', origin: 'person' });
+  for (let i = 0; i < 3; i++) await b.advance(300);
+  await b.render();
+  b.$.ui.press('coach-now-act');
+  await b.advance(300);
+  assert.equal(b.$.ui.opens.filter((o) => o.id === ACT_ID).length, 1, 'the dialog is open');
+  await b.dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: 'person' });
+  for (let i = 0; i < 3; i++) await b.advance(300);
+  const next = await grown();
+  const asked = b.$.ui.invalidates['ui.render'] ?? 0;
+  b.round({ overview: next.bare }, { pictures: { 'page-cost': next.cost }, drawnFor });
+  for (let i = 0; i < 8; i++) await settle();
+  assert.equal(b.$.ui.invalidates['ui.render'] ?? 0, asked, 'the redraw waits for the charts');
+  await b.dispatch('ui.close', { id: 'cctop' }, () => ({}));
+  await b.advance(300);
+  assert.equal((b.$.ui.invalidates['ui.render'] ?? 0) - asked, 1, 'the dialog is drawn with the answer');
 });
