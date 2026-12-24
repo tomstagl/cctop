@@ -55,6 +55,37 @@ struct Moment {
     fixture: String,
     lines: Option<usize>,
     base: i64,
+    /// When the 5-hour limit resets, for a session whose status line has
+    /// limits (#109).
+    resets: Option<i64>,
+}
+
+impl Moment {
+    /// What the shim would have kept in `home`: a rise over the two minutes
+    /// up to `base` that would reach 100 % 10 minutes after the reset, too
+    /// late for a tip: a tip that goes is an event, as in [`crossed_expiry`].
+    fn write_limits(&self, home: &Path) {
+        let Some(resets) = self.resets else {
+            return;
+        };
+        let pct = |at: i64| 100.0 - (resets + 600_000 - at) as f64 / 60_000.0;
+        let series: Vec<(i64, f64)> = (0..3)
+            .map(|i| self.base - (2 - i) * 60_000)
+            .map(|at| (at, pct(at)))
+            .collect();
+        // A session given by its path has no id.
+        let status = home.join(".cctop/status/.json");
+        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+        let text = serde_json::to_string(&series).unwrap();
+        std::fs::write(cctop::status::series_path(&status), text).unwrap();
+        let payload = serde_json::json!({"session_id": "", "rate_limits": {
+            "five_hour": {"used_percentage": pct(self.base), "resets_at": resets / 1000},
+            "seven_day": {"used_percentage": 20, "resets_at": self.base / 1000 + 4 * 86_400}}});
+        std::fs::write(&status, payload.to_string()).unwrap();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(self.base as u64);
+        let f = std::fs::File::options().write(true).open(&status).unwrap();
+        f.set_modified(at).unwrap();
+    }
 }
 
 /// The newest timestamp among a fixture's first `lines` lines.
@@ -72,6 +103,8 @@ fn line_ms(fixture: &str, lines: Option<usize>) -> i64 {
         .unwrap()
 }
 
+const PACED: &str = "B 738 +240s (the 5-hour limit resets)";
+
 fn moments() -> Vec<Moment> {
     let mut fixtures: Vec<String> = std::fs::read_dir(root().join("fixtures"))
         .unwrap()
@@ -86,6 +119,7 @@ fn moments() -> Vec<Moment> {
         fixture: format!("fixtures/{fixture}"),
         lines,
         base: line_ms(&format!("fixtures/{fixture}"), lines) + plus_s * 1000,
+        resets: None,
     };
     let mut out: Vec<Moment> = fixtures
         .iter()
@@ -108,7 +142,14 @@ fn moments() -> Vec<Moment> {
         fixture: "fixtures/session-w-live.jsonl".into(),
         lines: None,
         base: now,
+        resets: None,
     });
+    // The limit resets between the clocks of the pair across a
+    // minute ([`clocks`]).
+    let mut paced = at(PACED.into(), b, Some(738), 240);
+    let minute = clock::stepped(paced.base, from_ms(&paced), clock::MINUTE_MS);
+    paced.resets = Some(minute + 118_000);
+    out.push(paced);
     out
 }
 
@@ -121,6 +162,7 @@ fn round(m: &Moment, clock: i64) -> Vec<u8> {
 /// `cctop query round` over `verbs` at `clock`, as bytes.
 fn round_of(m: &Moment, clock: i64, verbs: &str) -> Vec<u8> {
     let home = Home::new();
+    m.write_limits(&home.0);
     let mut c = Command::new(env!("CARGO_BIN_EXE_cctop"));
     c.current_dir(root())
         .args(["query", "round", "--verbs", verbs, "--session", &m.fixture])
@@ -379,6 +421,11 @@ fn answers_differ_only_in_clock_fields() {
         "across a minute, these fields moved and are not in src/clock.rs FIELDS:\n{}",
         report(&bad)
     );
+    // The projection was there and went, so its fields were compared.
+    let paced = across().iter().find(|p| p.moment.name == PACED).unwrap();
+    let runs_out = |v: &Value| v["answers"]["summary"]["limits"]["exhaustion_ms"]["value"].as_i64();
+    assert!(runs_out(&paced.json.0).is_some());
+    assert_eq!(runs_out(&paced.json.1), None);
     // An expiry skips a pair only where the cache really ran out.
     assert!(expired <= 2, "{expired} pairs crossed an expiry");
 }
