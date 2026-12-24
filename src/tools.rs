@@ -80,6 +80,9 @@ pub struct Call {
     /// moved it to the background itself (`backgroundTaskId`,
     /// `timedOutAfterMs`).
     pub background: bool,
+    /// The task a command in the background became (`backgroundTaskId`), and
+    /// the one a `TaskStop` or a `KillShell` names.
+    pub task_id: Option<String>,
     /// The typed refusal, when the call was denied.
     pub denial: Option<crate::transcript::DenialKind>,
     /// What a failed call ran into, when its output carries one of the
@@ -567,6 +570,7 @@ impl Stats {
                             c.truncated |= b.persisted_output_size.is_some();
                             c.background |=
                                 b.background_task_id.is_some() || b.timed_out_after_ms.is_some();
+                            c.task_id = b.background_task_id.clone().or(c.task_id.take());
                             if let Some(g) = &b.git_operation {
                                 let when = at.unwrap_or(0);
                                 if let Some((sha, _)) = &g.commit {
@@ -718,6 +722,11 @@ impl Stats {
                                 .get("run_in_background")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
+                            task_id: matches!(name.as_str(), "TaskStop" | "KillShell")
+                                .then(|| input.get("task_id").or(input.get("shell_id")))
+                                .flatten()
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
                             denial: None,
                         });
                     }

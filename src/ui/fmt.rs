@@ -34,6 +34,25 @@ pub fn model_short(model: &str) -> String {
     }
 }
 
+/// `claude-sonnet-5-5` → `Sonnet 5.5`, `haiku` → `Haiku`; what is no family
+/// and its version stays as [`model_short`] has it.
+pub fn model_name(model: &str) -> String {
+    let short = model_short(model);
+    let mut parts = short.split('-');
+    let family = parts.next().unwrap_or("");
+    let version: Vec<&str> = parts.collect();
+    let is_number = |v: &&str| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit());
+    let is_family = !family.is_empty() && family.chars().all(|c| c.is_ascii_lowercase());
+    if !is_family || !version.iter().all(is_number) {
+        return short;
+    }
+    let name = family[..1].to_ascii_uppercase() + &family[1..];
+    match version.is_empty() {
+        true => name,
+        false => format!("{name} {}", version.join(".")),
+    }
+}
+
 /// `$4.37`, `$0.004`, `$12.5`.
 pub fn usd(v: f64) -> String {
     if v >= 100.0 {
@@ -56,6 +75,19 @@ pub fn duration_ms(ms: i64) -> String {
         format!("{}h {:02}m", s / 3600, (s % 3600) / 60)
     } else {
         format!("{}d {:02}h", s / 86_400, (s % 86_400) / 3600)
+    }
+}
+
+/// How long something took or has run, with its units: `45s`, `1m 10s`,
+/// `1h 12m`, `2d 03h`.
+pub fn lasted_ms(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m {:02}s", s / 60, s % 60)
+    } else {
+        duration_ms(ms)
     }
 }
 
@@ -203,5 +235,30 @@ mod tests {
         assert_eq!(bytes(412 << 20), "412 MB");
         assert_eq!(clock_hhmm(1_787_822_706_911), "09:25");
         assert_eq!(clip("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn a_model_is_written_as_people_write_it() {
+        for (model, name) in [
+            ("claude-sonnet-5-5", "Sonnet 5.5"),
+            ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+            ("claude-opus-5", "Opus 5"),
+            ("haiku", "Haiku"),
+            ("claude-3-5-sonnet-20241022", "3-5-sonnet"),
+            ("gpt-x1", "gpt-x1"),
+            ("", ""),
+        ] {
+            assert_eq!(model_name(model), name);
+        }
+    }
+
+    #[test]
+    fn lasted_reads_as_drawn() {
+        let said = [45, 70, 202, 72 * 60, 51 * 3600].map(|s| lasted_ms(s * 1000));
+        assert_eq!(said, ["45s", "1m 10s", "3m 22s", "1h 12m", "2d 03h"]);
+        let by_minute = crate::clock::Ages::MINUTES;
+        assert_eq!(by_minute.lasted(45_000), "<1m");
+        assert_eq!(by_minute.lasted(124_000), "2m");
+        assert_eq!(crate::clock::Ages::SECONDS.lasted(124_000), "2m 04s");
     }
 }

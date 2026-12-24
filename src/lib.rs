@@ -9,6 +9,7 @@ pub mod alerts;
 pub mod app;
 pub mod ask;
 pub mod attach;
+pub mod background;
 pub mod baseline;
 pub mod claude_home;
 pub mod clock;

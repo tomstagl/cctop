@@ -78,6 +78,8 @@ pub struct SessionInfo {
     pub resume: Option<ResumeInfo>,
     /// `Stop.background_tasks`: what is still running at turn end.
     pub background_tasks: Vec<BackgroundTask>,
+    /// When the newest `Stop` hook gave that list (epoch ms).
+    pub tasks_listed_at: Option<i64>,
     /// `Stop.session_crons` count.
     pub session_crons: usize,
     /// The last `Stop`'s assistant message ended with a question mark.
@@ -490,6 +492,9 @@ pub struct State {
     /// The line time of a run's latest notification, keyed as
     /// `workflow_notifications`: the run's terminal marker.
     pub workflow_notified_at: std::collections::BTreeMap<String, i64>,
+    /// What a notification gave a final status: the task's id, and that of
+    /// the call that started it.
+    pub ended_tasks: std::collections::HashSet<String>,
     /// Workflow runs under `subagents/workflows/`, with their failures.
     pub workflow_journals: Vec<crate::agents::WorkflowJournal>,
     /// Workflow run records under `workflows/`: identifiers, times and each
@@ -1229,6 +1234,7 @@ impl State {
             }
             "Stop" => {
                 self.elicitations.clear();
+                self.session.tasks_listed_at = Some(at);
                 self.session.background_tasks = p
                     .get("background_tasks")
                     .and_then(|v| v.as_array())
@@ -2711,9 +2717,13 @@ impl State {
     /// A `<task-notification>` landed, by whichever of Claude Code's three
     /// deliveries: an agent's goes to its link (and its `Agent`), a
     /// workflow run's to `workflow_notifications`, a background shell
-    /// command's is dropped — it never creates an agent. `at` is the
+    /// command's only ends its task — it never creates an agent. `at` is the
     /// line's time.
     fn note_task_notification(&mut self, n: crate::transcript::TaskNotification, at: Option<i64>) {
+        if !matches!(n.status, crate::transcript::TaskStatus::Other(_)) {
+            self.ended_tasks.insert(n.task_id.clone());
+            self.ended_tasks.extend(n.tool_use_id.clone());
+        }
         if n.workflow.is_some() {
             let run = self
                 .tools

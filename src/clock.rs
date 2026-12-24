@@ -206,6 +206,12 @@ impl Ages {
             .unwrap_or_else(|| crate::ui::fmt::duration_ms(ms))
     }
 
+    /// `fmt::lasted_ms`'s form: `1m 10s`, `2m` by the minute, `1h 12m`.
+    pub fn lasted(self, ms: i64) -> String {
+        self.in_minutes(ms)
+            .unwrap_or_else(|| crate::ui::fmt::lasted_ms(ms))
+    }
+
     /// The rules' spoken form (`45 seconds`, `4 minutes`); by the minute,
     /// `less than a minute`, then whole minutes floored as [`Ages::short`]
     /// floors them, so one countdown reads one time on a card.
