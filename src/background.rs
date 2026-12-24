@@ -39,23 +39,20 @@ pub fn running(state: &State) -> Vec<Command> {
         .collect();
     let has_ended = |id: &str| state.ended_tasks.contains(id) || stopped.contains(id);
 
-    // The hook's list is of all that runs, but the ids of a kind we do not
-    // know would make every command look ended.
+    let of_this_process = |at: i64| state.session.started_at_ms.is_none_or(|p| at >= p);
+
+    // The hook's list is of all that runs, also of what a helper started.
     let known: HashSet<&str> = commands().map(|(_, id, _)| id).collect();
     let listed: Vec<&BackgroundTask> = state
         .session
         .background_tasks
         .iter()
         .filter(|t| !is_final(&t.status))
+        .filter(|_| state.session.tasks_listed_at.is_none_or(of_this_process))
         .collect();
-    let mut shells = listed.iter().filter(|t| t.kind == "shell");
-    let is_telling = shells.all(|t| known.contains(t.id.as_str()));
     let is_unlisted = |id: &str, at: i64| {
-        is_telling
-            && state.session.tasks_listed_at.is_some_and(|t| t > at)
-            && !listed.iter().any(|t| t.id == id)
+        state.session.tasks_listed_at.is_some_and(|t| t > at) && !listed.iter().any(|t| t.id == id)
     };
-    let of_this_process = |at: i64| state.session.started_at_ms.is_none_or(|p| at >= p);
 
     let mut out: Vec<Command> = commands()
         .filter(|(c, id, at)| {
@@ -68,6 +65,7 @@ pub fn running(state: &State) -> Vec<Command> {
         .collect();
     out.sort_by_key(|c| c.started_at_ms);
     let others = listed.iter().filter(|t| !has_ended(&t.id));
+    let others = others.filter(|t| !known.contains(t.id.as_str()));
     out.extend(others.filter_map(|t| {
         Some(Command {
             name: kind_name(&t.kind)?,
@@ -88,10 +86,13 @@ fn name_of(c: &Call) -> String {
     }
 }
 
-/// `a monitor`; nothing for a kind that has a place of its own on the page,
-/// or for a command, which the transcript names.
+/// `a monitor`, `a command`; nothing for a kind that has a place of its own on
+/// the page.
 fn kind_name(kind: &str) -> Option<String> {
-    let elsewhere = ["shell", "agent", "workflow", "teammate"];
+    if kind == "shell" {
+        return Some("a command".into());
+    }
+    let elsewhere = ["agent", "workflow", "teammate"];
     if elsewhere.iter().any(|k| kind.contains(k)) {
         return None;
     }
@@ -246,7 +247,9 @@ mod tests {
             (at(2, 0), vec![], 0),
             (at(2, 0), vec![("m1", "monitor")], 0),
             (at(2, 0), vec![("b1", "shell")], 1),
-            (at(2, 0), vec![("elsewhere", "shell")], 1),
+            // What a helper started is no doubt about our own.
+            (at(2, 0), vec![("elsewhere", "shell")], 0),
+            (at(2, 0), vec![("elsewhere", "shell"), ("b1", "shell")], 1),
             (at(1, 1), vec![], 1),
         ] {
             let mut s = dev();
@@ -273,6 +276,11 @@ mod tests {
         let mut s = dev();
         stop(&mut s);
         assert_eq!(names(&s), ["npm run dev"]);
+        // One that a list has ended does not come back.
+        let mut s = dev();
+        listed(&mut s, &at(2, 0), &[("m", "monitor")]);
+        stop(&mut s);
+        assert_eq!(names(&s), ["a monitor"]);
         // Also after one that listed it.
         let mut s = dev();
         listed(&mut s, &at(2, 0), &[("b1", "shell")]);
@@ -289,6 +297,17 @@ mod tests {
         assert_eq!(running(&s).len(), 1);
         s.session.alive = false;
         assert!(running(&s).is_empty());
+    }
+
+    /// Only the hook knows it: it is named by its kind.
+    #[test]
+    fn a_helpers_command_is_counted() {
+        let mut s = dev();
+        listed(&mut s, &at(2, 0), &[("b1", "shell"), ("sub", "shell")]);
+        assert_eq!(names(&s), ["npm run dev", "a command"]);
+        // The list of an earlier process is not of this one.
+        s.session.started_at_ms = parse_ts_ms(&at(2, 30));
+        assert!(names(&s).is_empty());
     }
 
     #[test]

@@ -103,6 +103,11 @@ pub struct Agent {
     /// word on the status and what came back; `None` until it lands (or
     /// when the transcript was cut before it).
     pub notified: Option<TaskNotification>,
+    /// When that word first came (epoch ms).
+    pub notified_at: Option<i64>,
+    /// When it was last given something to do (epoch ms): a line of its
+    /// transcript from outside that answers no call.
+    pub last_prompt_at: Option<i64>,
     /// Length of a synchronous `Agent` result's content, when the launch
     /// was not `async_launched`.
     pub sync_result_chars: Option<usize>,
@@ -168,6 +173,8 @@ impl Agent {
             tool_use_id: meta.tool_use_id,
             launched_turn: None,
             notified: None,
+            notified_at: None,
+            last_prompt_at: None,
             sync_result_chars: None,
             started_at: None,
             finished_at: None,
@@ -328,6 +335,8 @@ impl Agent {
                     self.pending_tool_uses = self.pending_tool_uses.saturating_sub(results.len());
                     self.last_was_error_result = results.last().is_some_and(|r| r.is_error);
                     self.last_assistant_ended_with_text = false;
+                } else if at.is_some() {
+                    self.last_prompt_at = at;
                 }
             }
             _ => {}
@@ -424,6 +433,16 @@ impl Agent {
             return State::Failed;
         }
         State::Running
+    }
+
+    /// The notification that still holds: an agent Claude wrote to after it
+    /// goes on, and says itself how it stands until the next one.
+    pub fn last_word(&self) -> Option<&TaskNotification> {
+        let has_gone_on = self
+            .last_prompt_at
+            .zip(self.notified_at)
+            .is_some_and(|(prompt, at)| prompt > at);
+        self.notified.as_ref().filter(|_| !has_gone_on)
     }
 
     pub fn elapsed_ms(&self, now_ms: i64) -> Option<i64> {

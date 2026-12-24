@@ -445,6 +445,8 @@ pub struct AgentLink {
     /// justified while (or if ever) the transcript is missing.
     pub spawned: bool,
     pub notified: Option<crate::transcript::TaskNotification>,
+    /// When it came first: the same one can be delivered again.
+    pub notified_at: Option<i64>,
     /// Length of a synchronous result's content.
     pub sync_result_chars: Option<usize>,
 }
@@ -1234,39 +1236,38 @@ impl State {
             }
             "Stop" => {
                 self.elicitations.clear();
+                // One that says nothing of tasks leaves the last list as it is.
                 let listed = p.get("background_tasks").and_then(|v| v.as_array());
-                // One that says nothing of tasks lists none, and ends none.
-                self.session.tasks_listed_at = listed.map(|_| at);
-                self.session.background_tasks = listed
-                    .map(|a| {
-                        a.iter()
-                            .map(|t| BackgroundTask {
-                                id: t
-                                    .get("id")
+                if let Some(a) = listed {
+                    self.session.tasks_listed_at = Some(at);
+                    self.session.background_tasks = a
+                        .iter()
+                        .map(|t| BackgroundTask {
+                            id: t
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            kind: t
+                                .get("type")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("task")
+                                .to_string(),
+                            status: t
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            description: crate::ui::fmt::clip(
+                                t.get("description")
+                                    .or_else(|| t.get("command"))
                                     .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                kind: t
-                                    .get("type")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("task")
-                                    .to_string(),
-                                status: t
-                                    .get("status")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                description: crate::ui::fmt::clip(
-                                    t.get("description")
-                                        .or_else(|| t.get("command"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or(""),
-                                    60,
-                                ),
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                                    .unwrap_or(""),
+                                60,
+                            ),
+                        })
+                        .collect();
+                }
                 self.session.session_crons = p
                     .get("session_crons")
                     .and_then(|v| v.as_array())
@@ -2764,6 +2765,9 @@ impl State {
         if launcher.as_deref() == Some("Agent") {
             link.spawned = true;
         }
+        if link.notified.as_ref() != Some(&n) {
+            link.notified_at = at;
+        }
         link.notified = Some(n);
         self.link_agent(&id);
     }
@@ -2837,6 +2841,7 @@ impl State {
         agent.launched_turn = link.launched_turn.or(agent.launched_turn);
         if link.notified.is_some() {
             agent.notified = link.notified.clone();
+            agent.notified_at = link.notified_at;
         }
         if link.sync_result_chars.is_some() {
             agent.sync_result_chars = link.sync_result_chars;

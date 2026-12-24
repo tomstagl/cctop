@@ -332,11 +332,12 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
         },
     };
     // Without a notification, the end of the call Claude waited for.
-    let call_end = match (&a.notified, journal.of(&a.id)) {
+    let notified = a.last_word();
+    let call_end = match (notified, journal.of(&a.id)) {
         (None, None) => state.call_end_of(a),
         _ => None,
     };
-    let status = match &a.notified {
+    let status = match notified {
         Some(n) => Some(n.status.clone()),
         None => call_end.as_ref().map(|(status, _)| status.clone()),
     };
@@ -359,7 +360,7 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
     let returned_tokens = result_chars.map(|c| (c / 4) as u64);
     // A finished agent's time is what the notification measured, else the
     // span of its transcript; only a running one is timed to the clock.
-    let elapsed_ms = match &a.notified {
+    let elapsed_ms = match notified {
         Some(n) => n.duration_ms.map(|d| d as i64).or_else(|| {
             a.started_at
                 .zip(a.last_line_at)
