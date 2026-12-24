@@ -394,9 +394,9 @@ export type ChartsActions = {
  * A role's colour in a palette: the charts' own (crates/cctop-charts
  * Theme::DARK and Theme::LIGHT), so a swatch is the colour of what it names.
  */
-export const PALETTES: Record<Palette, Record<'fg' | 'track' | 'dim' | 'accent' | 'ok' | 'warn' | 'crit' | 's0' | 's1' | 's2' | 'sand' | 'strong', string>> = {
-  dark: { fg: '#EEEEEE', track: '#333333', dim: '#888899', accent: '#44CCCC', ok: '#77CC77', warn: '#DDAA44', crit: '#EE4444', s0: '#77AACC', s1: '#AA77EE', s2: '#44CCCC', sand: '#EECC99', strong: '#DD9933' },
-  light: { fg: '#222222', track: '#CCCCDD', dim: '#555555', accent: '#004477', ok: '#007700', warn: '#774400', crit: '#CC1111', s0: '#4477AA', s1: '#7744AA', s2: '#004477', sand: '#AA7722', strong: '#774400' },
+export const PALETTES: Record<Palette, Record<'fg' | 'track' | 'plain' | 'dim' | 'accent' | 'ok' | 'warn' | 'crit' | 's0' | 's1' | 's2' | 'sand' | 'strong', string>> = {
+  dark: { fg: '#EEEEEE', track: '#333333', plain: '#666666', dim: '#888899', accent: '#44CCCC', ok: '#77CC77', warn: '#DDAA44', crit: '#EE4444', s0: '#77AACC', s1: '#AA77EE', s2: '#44CCCC', sand: '#EECC99', strong: '#DD9933' },
+  light: { fg: '#222222', track: '#CCCCDD', plain: '#888888', dim: '#555555', accent: '#004477', ok: '#007700', warn: '#774400', crit: '#CC1111', s0: '#4477AA', s1: '#7744AA', s2: '#004477', sand: '#AA7722', strong: '#774400' },
 };
 
 export const roleStyle = (role: string, palette: Palette): Omit<Seg, 'text'> => {

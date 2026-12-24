@@ -327,7 +327,7 @@ test('the key\'s palettes are the charts\' own (crates/cctop-charts Theme::DARK 
   const sides = { dark: theme.slice(at('DARK'), at('LIGHT')), light: theme.slice(at('LIGHT'), theme.indexOf('pub fn of')) };
   for (const [side, src] of Object.entries(sides)) {
     const palette = PALETTES[side as 'dark' | 'light'];
-    assert.deepEqual(Object.keys(palette).sort(), ['accent', 'crit', 'dim', 'fg', 'ok', 's0', 's1', 's2', 'sand', 'strong', 'track', 'warn'], side);
+    assert.deepEqual(Object.keys(palette).sort(), ['accent', 'crit', 'dim', 'fg', 'ok', 'plain', 's0', 's1', 's2', 'sand', 'strong', 'track', 'warn'], side);
     // The Tools page's two (timeline.rs, `color`): sand and orange, on a light background `warn` for the stronger.
     const ramp = (name: string) => new RegExp(`${name}: \\[([^\\]]*)\\]`).exec(src)![1]!.match(/\((0x[0-9A-F]{2}(, )?){3}\)/g)!.map((c) => `#${c.replace(/0x|[(), ]/g, '')}`);
     const { sand, strong, ...roles } = palette;

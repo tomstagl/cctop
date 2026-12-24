@@ -726,6 +726,7 @@ fn slots_in_grey(spec: &ChartSpec, slots: u32) -> Vec<Vec<u8>> {
     let grey = Theme {
         bg: g,
         track: g,
+        plain: g,
         fg: g,
         dim: g,
         accent: g,

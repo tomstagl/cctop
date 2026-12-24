@@ -28,6 +28,9 @@ pub struct Theme {
     pub bg: Rgb,
     /// Tracks, the baseline, the midline: the parts of a chart with no data.
     pub track: Rgb,
+    /// What is there without being the news: Claude's own part of a bar beside
+    /// its helpers' (#90).
+    pub plain: Rgb,
     pub fg: Rgb,
     pub dim: Rgb,
     pub accent: Rgb,
@@ -52,6 +55,7 @@ impl Theme {
     pub const DARK: Theme = Theme {
         bg: (0x0E, 0x13, 0x18),
         track: (0x33, 0x33, 0x33),
+        plain: (0x66, 0x66, 0x66),
         fg: (0xEE, 0xEE, 0xEE),
         dim: (0x88, 0x88, 0x99),
         accent: (0x44, 0xCC, 0xCC),
@@ -103,6 +107,7 @@ impl Theme {
     pub const LIGHT: Theme = Theme {
         bg: (0xF1, 0xF3, 0xF6),
         track: (0xCC, 0xCC, 0xDD),
+        plain: (0x88, 0x88, 0x88),
         fg: (0x22, 0x22, 0x22),
         // A true grey: Claude Code shows a bluish one as a text's colour far
         // lighter at 256 colours (`colour::text256`).
@@ -232,7 +237,12 @@ mod tests {
         for (name, t) in BOTH {
             let colours = marks(&t)
                 .into_iter()
-                .chain([("track", t.track), ("fg", t.fg), ("dim", t.dim)])
+                .chain([
+                    ("track", t.track),
+                    ("plain", t.plain),
+                    ("fg", t.fg),
+                    ("dim", t.dim),
+                ])
                 .map(|c| c.1)
                 .chain(ramps(&t).into_iter().flat_map(|r| r.1));
             for c in colours {
@@ -291,6 +301,7 @@ mod tests {
             for (what, c) in marks(&t) {
                 check(what, c, 3.0);
             }
+            check("plain", t.plain, 3.0);
             for (what, r) in ramps(&t) {
                 r.iter().for_each(|c| check(what, *c, 3.0));
             }
