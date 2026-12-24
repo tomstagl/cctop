@@ -257,6 +257,29 @@ mod tests {
         }
     }
 
+    /// A `Stop` that says nothing of tasks ends none.
+    #[test]
+    fn a_stop_without_a_list_ends_nothing() {
+        let stop = |s: &mut State| {
+            s.apply_hook(&crate::hooks::HookEvent {
+                at: parse_ts_ms(&at(3, 0)).unwrap(),
+                event: "Stop".into(),
+                session_id: "s".into(),
+                tool_use_id: None,
+                tool_name: None,
+                payload: serde_json::json!({}),
+            });
+        };
+        let mut s = dev();
+        stop(&mut s);
+        assert_eq!(names(&s), ["npm run dev"]);
+        // Also after one that listed it.
+        let mut s = dev();
+        listed(&mut s, &at(2, 0), &[("b1", "shell")]);
+        stop(&mut s);
+        assert_eq!(names(&s), ["npm run dev"]);
+    }
+
     #[test]
     fn nothing_runs_after_the_session() {
         let mut s = dev();

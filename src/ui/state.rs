@@ -1234,10 +1234,10 @@ impl State {
             }
             "Stop" => {
                 self.elicitations.clear();
-                self.session.tasks_listed_at = Some(at);
-                self.session.background_tasks = p
-                    .get("background_tasks")
-                    .and_then(|v| v.as_array())
+                let listed = p.get("background_tasks").and_then(|v| v.as_array());
+                // One that says nothing of tasks lists none, and ends none.
+                self.session.tasks_listed_at = listed.map(|_| at);
+                self.session.background_tasks = listed
                     .map(|a| {
                         a.iter()
                             .map(|t| BackgroundTask {
