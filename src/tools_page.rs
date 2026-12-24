@@ -9,25 +9,18 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::advisor::rules::outcome::{
-    error_words, sentence, test_name, DENIED_PROMPT, RUN_TESTS_PROMPT,
-};
 use crate::advisor::rules::token::{SMALL_OUTPUT_PROMPT, SUMMARY};
-use crate::coach_page::{Press, TipButton};
-use crate::failures::{self, Shape};
-use crate::files_page::{self, thousands, BIG_READ};
+use crate::coach_page::TipButton;
+use crate::failures;
+use crate::files_page::{thousands, BIG_READ};
+use crate::open_failure::{self, button, file_names, file_of, named, names, PROMPT_NAME};
 use crate::phase::{is_doc_path, BashClass};
 use crate::tools::Call;
-use crate::transcript::DenialKind;
 use crate::ui::files_page::name as shortened;
 use crate::ui::State;
 
 /// The most results with a line of their own.
 const LARGE: usize = 3;
-/// The most characters of a file's name in a prompt.
-const PROMPT_NAME: usize = 60;
-/// The most characters of a file's name in the line of what is broken.
-const BROKEN_NAME: usize = 24;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ToolsPage {
@@ -182,42 +175,6 @@ fn table(tools: usize, calls: usize) -> String {
     }
 }
 
-/// How every file of the session is written, on this page and on the Files
-/// page.
-fn file_names(state: &State) -> HashMap<&str, Vec<String>> {
-    let paths: Vec<&str> = state.files.files.keys().map(String::as_str).collect();
-    let names = files_page::names(&paths, &state.session.cwd);
-    paths.into_iter().zip(names).collect()
-}
-
-/// The file a call was about: a `cat` of one file is its read.
-fn file_of(c: &Call) -> Option<&str> {
-    let is_file = c.name != "Bash" || c.read_only;
-    c.path.as_deref().filter(|_| is_file)
-}
-
-fn names(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> Vec<String> {
-    if let Some(path) = file_of(c) {
-        let key = match c.name.as_str() {
-            "Bash" => state.files.key_of(path),
-            _ => crate::files::plain(path),
-        };
-        return files.get(key.as_str()).cloned().unwrap_or_else(|| {
-            files_page::names(&[&key], &state.session.cwd)
-                .pop()
-                .unwrap_or_default()
-        });
-    }
-    if let (Some(server), Some(tool)) = (c.name.strip_prefix("mcp:"), &c.mcp_tool) {
-        return vec![format!("{server} {tool}"), server.to_string()];
-    }
-    let shape = failures::output_of(c);
-    vec![match shape.as_str() {
-        "" => "a command".into(),
-        _ => shape,
-    }]
-}
-
 fn size(c: &Call) -> [String; 2] {
     let n = format!("≈{}", thousands(c.result_tokens_est));
     let how = match c.name.as_str() {
@@ -287,113 +244,20 @@ fn advised(large: &[Large]) -> Option<Advised> {
     })
 }
 
-fn button(label: &str, short: &'static str, text: String) -> TipButton {
-    TipButton {
-        label: label.into(),
-        short,
-        kind: Press::Fill,
-        text,
-    }
-}
-
 fn broken(state: &State, files: &HashMap<&str, Vec<String>>) -> Option<Broken> {
     let open = failures::open(state);
     let c = *open.first()?;
-    // `Edit of state.rs`: the tool alone would not say what is broken.
-    let file = (c.name != "Bash")
-        .then(|| file_of(c))
-        .flatten()
-        .map(|_| names(state, files, c))
-        .filter(|n| !n.is_empty());
-    // The shortest for the line; the prompt has room to say which file it is.
-    let short = file
-        .as_ref()
-        .map(|n| shortened(&n[n.len() - 1..], BROKEN_NAME));
-    let full = file.as_ref().map(|n| shortened(n, PROMPT_NAME));
-    let mut shape = failures::shape_of(c);
-    if file.is_none() && c.name.starts_with("mcp:") {
-        shape.name = names(state, files, c).swap_remove(0);
-    }
-    let name = &shape.name;
-    let what = match (&short, name.as_str()) {
-        (Some(file), _) => format!("{name} of {file}"),
-        (None, "") => "A command".into(),
-        // `python3` works, what it ran does not.
-        (None, _) if shape.is_script => format!("A {name} script"),
-        (None, _) => name.clone(),
-    };
-    let how = if c.denial.is_some() {
-        "denied"
-    } else {
-        "failed"
-    };
+    let named = named(state, files, c);
     let more = match open.len() - 1 {
         0 => String::new(),
         n => format!(", {n} more open"),
     };
     Some(Broken {
-        what: format!("{what} {how}"),
+        what: format!("{} {}", named.what, named.how),
         said: format!(", in turn {}{more}", c.turn),
         turn: c.turn,
-        button: fix(c, &shape, full.as_deref()),
+        button: open_failure::fix(state, files, c),
     })
-}
-
-/// What to ask Claude for about an open failure: the advisor's own words
-/// where it has some.
-fn fix(c: &Call, named: &Shape, file: Option<&str>) -> TipButton {
-    let shape = named.name.as_str();
-    // `Run` a command, `Use` a tool; the call itself when its name is not all
-    // of it: `npm run` alone does something else.
-    let again = match (shape, file) {
-        ("", _) => format!("Run the command from turn {} again", c.turn),
-        _ if !named.is_whole => {
-            format!("Run the `{shape}` command from turn {} again", c.turn)
-        }
-        (_, Some(file)) => format!("Use `{shape}` on `{file}` again"),
-        _ if c.name == "Bash" => format!("Run `{shape}` again"),
-        _ => format!("Use `{shape}` again"),
-    };
-    let ask = |text| button("Ask for the fix", "Ask for the fix", text);
-    match c.denial {
-        Some(DenialKind::PermissionRule) => {
-            let it = if shape.is_empty() { "this" } else { shape };
-            return button(
-                "Ask for another way",
-                "Another way",
-                DENIED_PROMPT.replace("{shape}", it),
-            );
-        }
-        Some(_) => {
-            let label = match shape {
-                "git push" => "Push again",
-                _ => "Try it again",
-            };
-            return button(
-                label,
-                "Try again",
-                format!("{again}; I will allow it this time."),
-            );
-        }
-        None => {}
-    }
-    if let Some(test) = test_name(c).filter(|_| named.is_test) {
-        return ask(RUN_TESTS_PROMPT.replace("{test}", &test));
-    }
-    let words = error_words(c);
-    if shape.is_empty() || matches!(words.id, "command_failed" | "other") {
-        return ask(format!("{again} and fix what it reports."));
-    }
-    let on = file.map_or(String::new(), |f| format!(" on `{f}`"));
-    let what = match named.is_whole {
-        true => format!("`{shape}`"),
-        false => format!("The `{shape}` command from turn {}", c.turn),
-    };
-    ask(format!(
-        "{what} failed{on}: {}. {}.",
-        words.label,
-        sentence(words.fix)
-    ))
 }
 
 /// Made-up sessions of the page's tests, here, in the TUI's and in the pane's.
@@ -529,7 +393,7 @@ pub(crate) mod tests_support {
 mod tests {
     use super::tests_support::*;
     use super::*;
-    use crate::advisor::rules::outcome::{DenialStreak, VerifyGap, ERROR_WORDS};
+    use crate::advisor::rules::outcome::{sentence, DenialStreak, VerifyGap, ERROR_WORDS};
     use crate::advisor::rules::token::RunawayResult;
     use crate::advisor::rules::witness::call;
     use crate::advisor::Rule;
@@ -1068,7 +932,7 @@ mod tests {
             touch(&mut s, 14, "Read", "src/state.rs", 40_000);
         }
         let of = |p: &ToolsPage| p.large.iter().map(|l| l.names.clone()).collect::<Vec<_>>();
-        let files = files_page::page(&s).read.unwrap().rows;
+        let files = crate::files_page::page(&s).read.unwrap().rows;
         for n in of(&page(&s)) {
             assert!(files.iter().any(|r| r.names == n), "{n:?}");
         }

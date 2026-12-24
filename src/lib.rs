@@ -37,6 +37,7 @@ pub mod lineage;
 pub mod load;
 pub mod mcp;
 pub mod metrics;
+pub mod open_failure;
 pub mod otel;
 pub mod overview;
 pub mod overview_page;
