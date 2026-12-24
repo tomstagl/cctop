@@ -495,6 +495,34 @@ pub(crate) mod tests_support {
             }
         })
     }
+
+    pub fn fixture(name: &str) -> State {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("fixtures/session-{name}.jsonl"));
+        crate::load::state_from(&path, crate::ui::state::SessionInfo::from_fixture(&path))
+    }
+
+    /// Every fixture, every witness and the made-up sessions.
+    pub fn sessions() -> Vec<(String, State)> {
+        let names = ["a", "b", "c", "d", "e", "r", "s", "t", "w", "w-live"];
+        let mut all: Vec<(String, State)> =
+            names.iter().map(|n| (n.to_string(), fixture(n))).collect();
+        all.extend(
+            crate::advisor::rules::witness::all()
+                .into_iter()
+                .map(|(n, s)| (n.to_string(), s)),
+        );
+        for (name, s) in [
+            ("drawing", drawing()),
+            ("long", long()),
+            ("calm", calm()),
+            ("broken", broken()),
+            ("empty", empty()),
+        ] {
+            all.push((name.into(), s));
+        }
+        all
+    }
 }
 
 #[cfg(test)]
@@ -503,34 +531,9 @@ mod tests {
     use super::*;
     use crate::advisor::rules::outcome::{DenialStreak, VerifyGap, ERROR_WORDS};
     use crate::advisor::rules::token::RunawayResult;
-    use crate::advisor::rules::witness::{self, call};
+    use crate::advisor::rules::witness::call;
     use crate::advisor::Rule;
     use crate::transcript::Line;
-    use std::path::Path;
-
-    fn fixture(name: &str) -> State {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("fixtures/session-{name}.jsonl"));
-        crate::load::state_from(&path, crate::ui::state::SessionInfo::from_fixture(&path))
-    }
-
-    /// Every fixture, every witness and the made-up sessions.
-    fn sessions() -> Vec<(String, State)> {
-        let names = ["a", "b", "c", "d", "e", "r", "s", "t", "w", "w-live"];
-        let mut all: Vec<(String, State)> =
-            names.iter().map(|n| (n.to_string(), fixture(n))).collect();
-        all.extend(witness::all().into_iter().map(|(n, s)| (n.to_string(), s)));
-        for (name, s) in [
-            ("drawing", drawing()),
-            ("long", long()),
-            ("calm", calm()),
-            ("broken", tests_support::broken()),
-            ("empty", empty()),
-        ] {
-            all.push((name.into(), s));
-        }
-        all
-    }
 
     /// A session of one turn with one call and its result.
     fn one(name: &str, input: &str, tokens: usize) -> State {

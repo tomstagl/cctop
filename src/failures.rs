@@ -12,7 +12,7 @@ use crate::tools::{
     argv0_name, call_shape, command_core, is_env_assignment, is_subcommand, name_of, shell_words,
     Call, ErrorClass,
 };
-use crate::transcript::{DenialKind, TestMarker};
+use crate::transcript::{DenialKind, TaskStatus, TestMarker};
 use crate::ui::fmt::clip;
 use crate::ui::State;
 
@@ -31,12 +31,32 @@ pub enum Now {
 pub struct Failed<'a> {
     pub call: &'a Call,
     pub now: Now,
+    /// The call that made it good: the last one it needed.
+    pub by: Option<&'a Call>,
+    /// When it failed, epoch ms.
+    pub at_ms: Option<i64>,
+    /// Its index among the session's calls.
+    at: usize,
     keys: Vec<String>,
+}
+
+/// The same action, however often it failed.
+pub struct Cause<'a> {
+    /// Its failures that needed solving, oldest first; never empty.
+    pub calls: Vec<&'a Call>,
+    /// When each of them failed, epoch ms.
+    pub times: Vec<Option<i64>>,
+    /// The newest one that is open.
+    pub open: Option<&'a Call>,
+    /// What made the newest failure good, when nothing is open.
+    pub by: Option<&'a Call>,
+    open_at: usize,
 }
 
 /// Every failed or denied call of the session, oldest first, in one pass over
 /// the calls.
 pub fn all(state: &State) -> Vec<Failed<'_>> {
+    let calls = &state.tools.calls;
     let new_task = state
         .agg
         .turns
@@ -51,22 +71,30 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
         .filter(|(_, what)| what.starts_with("push "))
         .map(|(at, _)| *at)
         .collect();
-    // By key, the turn of the nearest call after the one looked at that was
-    // allowed to run, and of the nearest that is known to have worked.
+    let helpers = Helpers::of(state);
+    // By key, the nearest call after the one looked at that was allowed to
+    // run, and the nearest that is known to have worked.
     let mut ran: HashMap<String, usize> = HashMap::new();
     let mut worked: HashMap<String, usize> = HashMap::new();
+    // Helpers that finished and test runs that passed: the nearest is last.
+    let mut redone: Vec<usize> = Vec::new();
     let mut let_through: Vec<(String, usize)> = Vec::new();
     let mut out = Vec::new();
-    for c in state.tools.calls.iter().rev() {
+    for (i, c) in calls.iter().enumerate().rev() {
         if c.is_running() {
             continue;
         }
-        if !failed(c) {
+        let word = helpers.failed_at(c).filter(|_| !failed(c));
+        if !failed(c) && word.is_none() {
+            let is_passed = c.is_confirmed_test() && c.test_marker == TestMarker::Passed;
+            if is_passed || helpers.has_finished(c) {
+                redone.push(i);
+            }
             for (key, is_proven) in done(c, &pushed) {
                 if is_proven {
-                    worked.insert(key.clone(), c.turn);
+                    worked.insert(key.clone(), i);
                 }
-                ran.insert(key, c.turn);
+                ran.insert(key, i);
             }
             continue;
         }
@@ -74,46 +102,135 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
             // It ran, whatever came of it.
             let line = Some(&c.line_key).filter(|k| !k.is_empty()).cloned();
             for key in done(c, &pushed).into_iter().map(|(k, _)| k).chain(line) {
-                let_through.push((key, c.turn));
+                let_through.push((key, i));
             }
         }
+        // A helper fails long after the call that started it.
+        let at_ms = word.unwrap_or(c.finished_at);
         let keys = keys(c);
-        // A denied call has only to be let through.
-        let later = if c.denial.is_some() { &ran } else { &worked };
-        let turns: Option<Vec<usize>> = keys.iter().map(|k| later.get(k).copied()).collect();
-        let by_line = is_told_by_line(c).then(|| later.get(&c.line_key).copied());
-        let by_keys = turns.and_then(|t| t.into_iter().max());
-        let solved = by_keys.into_iter().chain(by_line.flatten()).min();
+        let solved = if c.name == "Agent" && c.denial.is_none() {
+            // Not by one that worked beside it.
+            let is_later = |i: &&usize| at_ms.is_none_or(|at| calls[**i].started_at > Some(at));
+            redone.iter().rev().find(is_later).copied()
+        } else {
+            // A denied call has only to be let through.
+            let later = if c.denial.is_some() { &ran } else { &worked };
+            let each: Option<Vec<usize>> = keys.iter().map(|k| later.get(k).copied()).collect();
+            let by_line = is_told_by_line(c).then(|| later.get(&c.line_key).copied());
+            let by_keys = each.and_then(|t| t.into_iter().max());
+            by_keys.into_iter().chain(by_line.flatten()).min()
+        };
         let now = match solved {
             _ if refused(c) => Now::Over,
-            Some(turn) => Now::Solved { turn },
+            Some(by) => Now::Solved {
+                turn: calls[by].turn,
+            },
             None if c.denial.is_some() && new_task > c.turn => Now::Over,
             None if c.denial.is_none() && looks_up(c) => Now::Over,
             None => Now::Open,
         };
-        out.push(Failed { call: c, now, keys });
+        let is_solved = matches!(now, Now::Solved { .. });
+        out.push(Failed {
+            call: c,
+            now,
+            by: solved.filter(|_| is_solved).map(|by| &calls[by]),
+            at_ms,
+            at: i,
+            keys,
+        });
         ran.extend(let_through.drain(..));
     }
     out.reverse();
     out
 }
 
+/// Every cause that is open or was solved, the one that failed last first.
+/// What never needed solving is in none.
+pub fn causes(state: &State) -> Vec<Cause<'_>> {
+    grouped(&all(state))
+}
+
+/// [`causes`] of what [`all`] found.
+pub fn grouped<'a>(all: &[Failed<'a>]) -> Vec<Cause<'a>> {
+    let mut at: HashMap<Vec<&str>, usize> = HashMap::new();
+    let mut out: Vec<Cause> = Vec::new();
+    for f in all.iter().rev().filter(|f| f.now != Now::Over) {
+        // Commands without a name are the same only on the same line.
+        let keys = match f.keys.as_slice() {
+            [key] if key.is_empty() => vec![f.call.line_key.as_str()],
+            keys => keys.iter().map(String::as_str).collect(),
+        };
+        let i = *at.entry(keys).or_insert_with(|| {
+            out.push(Cause {
+                calls: Vec::new(),
+                times: Vec::new(),
+                open: None,
+                by: f.by,
+                open_at: 0,
+            });
+            out.len() - 1
+        });
+        let cause = &mut out[i];
+        cause.calls.push(f.call);
+        cause.times.push(f.at_ms);
+        if f.now == Now::Open && cause.open.is_none() {
+            (cause.open, cause.open_at, cause.by) = (Some(f.call), f.at, None);
+        }
+    }
+    for c in &mut out {
+        c.calls.reverse();
+        c.times.reverse();
+    }
+    out
+}
+
 /// The open ones, newest first; the same action once, its newest.
 pub fn open(state: &State) -> Vec<&Call> {
-    let mut seen: HashSet<Vec<String>> = HashSet::new();
-    all(state)
-        .into_iter()
-        .rev()
-        .filter(|f| {
-            // Commands without a name are the same only on the same line.
-            let keys = match f.keys.as_slice() {
-                [key] if key.is_empty() => vec![f.call.line_key.clone()],
-                keys => keys.to_vec(),
-            };
-            f.now == Now::Open && seen.insert(keys)
-        })
-        .map(|f| f.call)
-        .collect()
+    let mut open = causes(state);
+    open.sort_by_key(|c| std::cmp::Reverse(c.open_at));
+    open.into_iter().filter_map(|c| c.open).collect()
+}
+
+/// How the helpers ended, by the `Agent` call that started each: that call's
+/// own result often says only that it started.
+struct Helpers<'a> {
+    /// The word of the notification that still holds, and when it came.
+    words: HashMap<&'a str, (&'a TaskStatus, Option<i64>)>,
+    /// The calls Claude waited for.
+    waited: HashSet<&'a str>,
+}
+
+impl<'a> Helpers<'a> {
+    fn of(state: &'a State) -> Helpers<'a> {
+        let agents = state.agents.values();
+        let word = |a: &'a crate::agents::Agent| {
+            let id = a.tool_use_id.as_deref()?;
+            Some((id, (&a.last_word()?.status, a.notified_at)))
+        };
+        let spawns = state.tools.agent_spawns.iter();
+        let waited = spawns.filter(|s| !s.is_async && s.team_name.is_none());
+        Helpers {
+            words: agents.filter_map(word).collect(),
+            waited: waited.map(|s| s.tool_use_id.as_str()).collect(),
+        }
+    }
+
+    /// When the notification says that the call's helper failed.
+    fn failed_at(&self, c: &Call) -> Option<Option<i64>> {
+        let (status, at) = self
+            .words
+            .get(c.id.as_str())
+            .filter(|_| c.name == "Agent")?;
+        (**status == TaskStatus::Failed).then_some(at.or(c.finished_at))
+    }
+
+    fn has_finished(&self, c: &Call) -> bool {
+        let is_told = || match self.words.get(c.id.as_str()) {
+            Some((status, _)) => **status == TaskStatus::Completed,
+            None => self.waited.contains(c.id.as_str()),
+        };
+        c.name == "Agent" && is_told()
+    }
 }
 
 fn failed(c: &Call) -> bool {
@@ -1236,7 +1353,8 @@ fn keys(c: &Call) -> Vec<String> {
 /// known to have worked.
 fn done(c: &Call, pushed: &HashSet<i64>) -> Vec<(String, bool)> {
     if c.name != "Bash" {
-        return vec![(tool_key(c), true)];
+        // Whether a helper did its work, `Helpers` knows.
+        return vec![(tool_key(c), c.name != "Agent")];
     }
     let is_pushed = c.finished_at.is_some_and(|at| pushed.contains(&at));
     let named = c.acts.iter().filter(|a| !a.key.is_empty());
@@ -2200,18 +2318,234 @@ mod tests {
         assert_eq!(s.now(), [Now::Open]);
     }
 
+    fn by(s: &Told) -> Vec<Option<(usize, String)>> {
+        let of = |c: &Call| (c.turn, c.input_summary.clone());
+        all(&s.0).iter().map(|f| f.by.map(of)).collect()
+    }
+
+    #[test]
+    fn the_call_that_made_it_good_is_known() {
+        let mut s = Told::new();
+        s.turn(2, "go").fails("cargo test");
+        s.turn(3, "go").fails("cargo test");
+        assert_eq!(by(&s), [None, None]);
+        s.turn(5, "go").ok("git pull").ok("cargo test");
+        let test = Some((5, "cargo test".to_string()));
+        assert_eq!(by(&s), [test.clone(), test]);
+        // The last one it needed.
+        let mut s = Told::new();
+        s.turn(1, "go").fails("cargo build && git push");
+        s.turn(4, "go").ok("git push");
+        s.turn(6, "go").ok("cargo build");
+        assert_eq!(by(&s), [Some((6, "cargo build".into()))]);
+    }
+
+    #[test]
+    fn a_failure_never_retried_stays_open() {
+        let mut s = Told::new();
+        s.turn(1, "go").fails("cargo build");
+        s.turn(9, "go").fails("make site").ok("make site");
+        s.turn(41, "next: write the docs").ok("cargo fmt");
+        let all = causes(&s.0);
+        assert_eq!(all.len(), 2);
+        assert!(all[0].open.is_none() && all[0].by.is_some());
+        assert_eq!(all[1].open.map(|c| c.turn), Some(1));
+        assert!(all[1].by.is_none());
+        assert_eq!(open(&s.0).first().map(|c| c.turn), Some(1));
+    }
+
+    #[test]
+    fn a_cause_counts_its_failures() {
+        let mut s = Told::new();
+        for t in 1..=28 {
+            s.turn(t, "go").fails("cargo test");
+        }
+        s.turn(29, "go").ok("cargo test");
+        let is_one = |s: &Told, calls, open: Option<usize>, by: Option<usize>| {
+            let all = causes(&s.0);
+            assert_eq!(all.len(), 1);
+            assert_eq!(all[0].calls.len(), calls);
+            assert_eq!(all[0].open.map(|c| c.turn), open);
+            assert_eq!(all[0].by.map(|c| c.turn), by);
+        };
+        is_one(&s, 28, None, Some(29));
+        s.turn(30, "go").fails("cargo test");
+        is_one(&s, 29, Some(30), None);
+        let now = s.now();
+        assert_eq!(now[..28], [Now::Solved { turn: 29 }; 28]);
+        assert_eq!(now[28], Now::Open);
+    }
+
+    #[test]
+    fn over_is_no_cause() {
+        let mut s = Told::new();
+        s.turn(1, "go")
+            .blocked("git push")
+            .fails("ls nowhere")
+            .tool(
+                "Bash",
+                "x",
+                r#","is_error":true,"toolDenialKind":"user-rejected""#,
+            );
+        s.turn(2, "implement the parser");
+        assert_eq!(s.now(), [Now::Over; 3]);
+        assert!(causes(&s.0).is_empty());
+    }
+
+    #[test]
+    fn a_denied_call_is_open_until_it_runs_or_a_new_task() {
+        let blocked = || {
+            let mut s = Told::new();
+            s.turn(3, "go").blocked("git push");
+            s
+        };
+        let s = blocked();
+        assert_eq!(causes(&s.0)[0].open.map(|c| c.turn), Some(3));
+        let mut s = blocked();
+        s.turn(4, "go").ok("git push");
+        let all = causes(&s.0);
+        assert!(all[0].open.is_none());
+        assert_eq!(all[0].by.map(|c| c.turn), Some(4));
+        let mut s = blocked();
+        s.turn(4, "implement the parser");
+        assert!(causes(&s.0).is_empty());
+    }
+
+    /// Asked in the way it was before a cause had a count.
+    fn open_as_before(state: &State) -> Vec<String> {
+        let mut seen: HashSet<Vec<String>> = HashSet::new();
+        let open = all(state).into_iter().rev().filter(|f| {
+            let keys = match f.keys.as_slice() {
+                [key] if key.is_empty() => vec![f.call.line_key.clone()],
+                keys => keys.to_vec(),
+            };
+            f.now == Now::Open && seen.insert(keys)
+        });
+        open.map(|f| f.call.id.clone()).collect()
+    }
+
+    #[test]
+    fn open_is_the_open_causes() {
+        let mut mixed = Told::new();
+        mixed
+            .turn(1, "go")
+            .fails("$X a")
+            .fails("git push")
+            .fails("$X b");
+        mixed.turn(2, "go").fails("make site").fails("$X a");
+        // Let through, which is no proof: the first failure is still open.
+        mixed
+            .turn(3, "go")
+            .blocked("git push")
+            .ok("git push | tail -3");
+        let mut sessions = crate::tools_page::tests_support::sessions();
+        sessions.push(("mixed".into(), mixed.0));
+        for (name, s) in sessions {
+            let now: Vec<String> = open(&s).iter().map(|c| c.id.clone()).collect();
+            assert_eq!(now, open_as_before(&s), "{name}");
+            for c in causes(&s) {
+                assert!(!c.calls.is_empty(), "{name}");
+                assert_ne!(c.open.is_some(), c.by.is_some(), "{name}");
+            }
+        }
+    }
+
+    impl Told {
+        /// An `Agent` call: `async`, `sync` or `error` is how it came back.
+        fn helper(&mut self, id: &str, how: &str) -> &mut Told {
+            let (call_id, ts) = self.id();
+            let extra = match how {
+                "async" => format!(
+                    r#","toolUseResult":{{"isAsync":true,"status":"async_launched","agentId":"{id}"}}"#
+                ),
+                "sync" => format!(
+                    r#","toolUseResult":{{"status":"completed","agentId":"{id}","totalToolUseCount":1}}"#
+                ),
+                _ => ERROR.to_string(),
+            };
+            call(&mut self.0, &call_id, &ts, "Agent", "{}", "x", &extra);
+            self
+        }
+
+        /// Its task notification, while a turn runs.
+        fn word(&mut self, id: &str, status: &str) -> &mut Told {
+            let at = at(self.0.agg.turns.len(), self.0.tools.calls.len());
+            let text = format!("<task-notification><task-id>{id}</task-id><status>{status}</status><summary>s</summary></task-notification>");
+            let line = serde_json::json!({"type": "queue-operation", "operation": "enqueue", "timestamp": at, "content": text});
+            self.0.apply(&Line::parse(&line.to_string()).unwrap());
+            self
+        }
+    }
+
+    const PASSED: &str = "test result: ok. 3 passed; 0 failed";
+
+    #[test]
+    fn a_helper_that_only_started_proves_nothing() {
+        for (word, calls, open) in [
+            ("", 1, true),
+            ("completed", 1, false),
+            ("failed", 2, true),
+            ("killed", 1, true),
+        ] {
+            let mut s = Told::new();
+            s.turn(1, "go").helper("a0", "error").helper("a1", "async");
+            if !word.is_empty() {
+                s.word("a1", word);
+            }
+            let all = causes(&s.0);
+            assert_eq!((all.len(), all[0].calls.len()), (1, calls), "{word}");
+            assert_eq!(all[0].open.is_some(), open, "{word}");
+        }
+        let mut s = Told::new();
+        s.turn(1, "go").helper("a0", "error").helper("a1", "sync");
+        assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
+    }
+
+    #[test]
+    fn a_helper_that_failed_is_a_failure() {
+        let mut s = Told::new();
+        s.turn(2, "go").helper("a1", "async");
+        assert!(causes(&s.0).is_empty(), "it works");
+        // One that began beside it is no second try.
+        s.helper("a2", "async").word("a2", "completed");
+        s.turn(3, "go").sh("cargo test", PASSED, 0);
+        s.word("a1", "failed");
+        assert_eq!(s.now(), [Now::Open]);
+        assert_eq!(causes(&s.0).len(), 1);
+        s.turn(4, "go").ok("cargo test");
+        s.sh("cargo test", "test result: FAILED. 1 passed; 1 failed", 1);
+        assert_eq!(s.now()[0], Now::Open, "no run that passed");
+        s.turn(5, "go").sh("cargo test", PASSED, 0);
+        assert_eq!(s.now(), [Now::Solved { turn: 5 }; 2]);
+        // Or one that did its work after it.
+        let mut s = Told::new();
+        s.turn(2, "go").helper("a1", "async").word("a1", "failed");
+        s.turn(3, "go")
+            .helper("a2", "async")
+            .word("a2", "completed");
+        assert_eq!(s.now(), [Now::Solved { turn: 3 }]);
+    }
+
     #[test]
     fn thousands_of_failures_in_one_pass() {
         let mut s = Told::new();
         s.turn(1, "go");
+        for i in 0..1_000 {
+            s.helper(&format!("a{i}"), "async")
+                .word(&format!("a{i}"), "failed");
+        }
         for i in 0..4_000 {
             s.tool("Edit", &format!("/p/{i}.rs"), ERROR);
         }
         for i in 0..4_000 {
             s.tool("Edit", &format!("/p/{i}.rs"), "");
         }
+        s.turn(2, "go").sh("cargo test", PASSED, 0);
         let from = std::time::Instant::now();
-        assert!(all(&s.0).iter().all(|f| f.now == Now::Solved { turn: 1 }));
+        let all = causes(&s.0);
+        assert_eq!(all.len(), 4_001);
+        assert!(all.iter().all(|c| c.open.is_none()));
+        assert_eq!(all.last().unwrap().calls.len(), 1_000);
         assert!(from.elapsed().as_millis() < 1_000, "{:?}", from.elapsed());
     }
 }
