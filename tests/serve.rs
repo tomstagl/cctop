@@ -934,3 +934,76 @@ fn an_old_want_gets_no_pictures() {
     assert!(r["answers"]["overview"]["charts"].is_array());
     assert!(!r["answers"]["overview"].to_string().contains("\"drawn\""));
 }
+
+/// #108: with the clock held 30 s after the last line, the only thing that
+/// can move a chart is what was read. Lines appended then move the words and
+/// the drawings of one round together, and both are what a fresh query draws.
+#[test]
+fn an_append_inside_a_minute_moves_the_charts_with_the_text() {
+    let home = Home::new("append-charts");
+    let (first, rest) = cut(300);
+    let file = home.0.join("grown.jsonl");
+    std::fs::write(&file, first).unwrap();
+    let session = path(&file);
+    let last = |lines: &[String]| {
+        lines
+            .iter()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter_map(|v| cctop::metrics::cost::parse_ts_ms(v["timestamp"].as_str()?))
+            .max()
+            .unwrap()
+    };
+    let now = (last(&rest[..240]) + 30_000).to_string();
+    let env: &[(&str, &str)] = &[("CCTOP_FAKE_NOW", &now)];
+    let queried = || {
+        let args = [
+            "round",
+            "--verbs",
+            "overview",
+            "--columns",
+            "122",
+            "--max-turns",
+            "20",
+        ];
+        let round = home.query_with(&args, &session, env);
+        round["answers"]["overview"].clone()
+    };
+    let page = |o: &Value| o["page"]["charts"].as_array().unwrap().clone();
+    let mut s = home.serve_with(&session, env);
+    s.hello();
+    want_drawn(&mut s, 122, Value::Null);
+    let r = s.round(60.0);
+    let (mut held, mut words) = (r["pictures"].clone(), r["answers"]["overview"].clone());
+    for step in 0..4 {
+        let before = (held.clone(), page(&words));
+        append(&file, &rest[step * 60..(step + 1) * 60].concat());
+        let r = s.round(10.0);
+        // One line carries both: no later one brings the charts.
+        let moved = r["pictures"].as_object().unwrap();
+        assert!(
+            moved.contains_key("page-cost"),
+            "step {step}: {:?}",
+            moved.keys()
+        );
+        for (key, d) in moved {
+            held[key] = d.clone();
+        }
+        words = r["answers"]["overview"].clone();
+        let fresh = page(&queried());
+        assert_eq!(fresh.len(), 4);
+        for (now, fresh) in page(&words).iter().zip(&fresh) {
+            let key = fresh["drawn"]["key"].as_str().unwrap();
+            assert_eq!(now["figure"], fresh["figure"], "step {step}: {key}");
+            assert_eq!(now["spec"], fresh["spec"], "step {step}: {key}");
+            assert_eq!(
+                held[key]["cells"], fresh["drawn"]["cells"],
+                "step {step}: {key}"
+            );
+        }
+        assert_ne!(
+            (held.clone(), page(&words)),
+            before,
+            "step {step} moved nothing"
+        );
+    }
+}
