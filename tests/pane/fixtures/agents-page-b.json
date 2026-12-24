@@ -1,0 +1,49 @@
+{
+  "background": [],
+  "caption": {
+    "all": [
+      "What each turn cost.",
+      "Cost of each turn."
+    ],
+    "folded": [
+      "What each turn cost, turns 1 to {n} averaged.",
+      "Cost a turn, ‹{n} averaged."
+    ],
+    "keys": []
+  },
+  "helpers": [],
+  "none": "no helpers in these turns",
+  "runs": [],
+  "turns": [
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 2.305902
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 5.948672
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.333506
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 9.263268
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 1.835973
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.361636
+    }
+  ]
+}

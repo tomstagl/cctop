@@ -39,7 +39,7 @@ import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
-import { agentRows } from './views/agents';
+import { agentRows, type AgentsActions } from './views/agents';
 import { renderView } from './views/index';
 import { barFacts, type OverviewActions } from './views/overview';
 import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
@@ -740,10 +740,16 @@ function toolsActions($: EngineInterface): ToolsActions {
   };
 }
 
-// What the agents view's Buttons do: a run's row opens its detail, `back` the
-// list (view state); an agent's row puts its transcript in the main view.
-function agentsActions($: EngineInterface): { open(run: string | null): void; jump(agentId: string): void } {
-  return { open: (run) => apply($, { type: 'agents.run', run }), jump: (agentId) => viewAgent($, agentId) };
+// What the agents view's Buttons do: a run's row opens its detail, `back` where
+// it was opened (view state); an agent's row puts its transcript in the main
+// view. The page's prompt goes to the box as the coach's do.
+function agentsActions($: EngineInterface): Omit<AgentsActions, 'el' | 'height'> {
+  return {
+    open: (run) => apply($, { type: 'agents.run', run }),
+    jump: (agentId) => viewAgent($, agentId),
+    fill: (text) => fillPrompt($, text),
+    show: (body) => apply($, { type: 'agents.body', body }),
+  };
 }
 
 // `$.ui.view`: an agent's transcript in Claude Code's main view, or `{}` back
@@ -1705,11 +1711,12 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     ...model,
     open: true,
     view: view ?? model.view,
-    // Opened, or asked for by name, the Overview, the Coach, the Files and the Tools are their page, never what is behind it.
+    // Opened, or asked for by name, the Overview, the Coach, the Files, the Tools and the Agents are their page, never what is behind it.
     ...(!opened || view === 'overview' ? { body: 'overview' } : {}),
     ...(!opened || view === 'coach' ? { coachBody: 'page' as const } : {}),
     ...(!opened || view === 'files' ? { filesBody: 'page' as const } : {}),
     ...(!opened || view === 'tools' ? { toolsBody: 'page' as const } : {}),
+    ...(!opened || view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}),
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
   };
@@ -1769,10 +1776,10 @@ async function closePane($: EngineInterface): Promise<void> {
 }
 
 // A view-bar press: the view changes, the choice is remembered, the pane
-// redraws. The Overview, the Coach, the Files and the Tools open on their page, also from what is behind it.
+// redraws. The Overview, the Coach, the Files, the Tools and the Agents open on their page, also from what is behind it.
 function selectView($: EngineInterface, view: View): void {
   const before = model;
-  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}), ...(view === 'tools' ? { toolsBody: 'page' as const } : {}) };
+  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}), ...(view === 'tools' ? { toolsBody: 'page' as const } : {}), ...(view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}) };
   chartsChanged($, before);
   if (view === 'agents') void readAgents($);
   persistPane($);

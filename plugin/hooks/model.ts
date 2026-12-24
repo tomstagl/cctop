@@ -32,9 +32,9 @@ export const TESTED_WITH = '2.1.353';
 export const MIN_DOCK_COLUMNS = 110;
 
 /** The `cctop query` verbs the pane polls, in the order one tick runs them. */
-export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents', 'advice', 'events'] as const;
+export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'advice', 'events'] as const;
 /** Verbs an older `cctop` lacks with nothing lost but a page: the view draws what it drew before, and says nothing. */
-export const OPTIONAL_VERBS: readonly QueryVerb[] = ['tools-page', 'files-page'];
+export const OPTIONAL_VERBS: readonly QueryVerb[] = ['tools-page', 'files-page', 'agents-page'];
 /** Verbs a tick skips while a turn runs: they change at turn boundaries, the ticks between turns read them. */
 export const IDLE_ONLY_VERBS: readonly QueryVerb[] = ['advice'];
 /** The one round a hidden pane runs when a main turn ends (#73): the coach's toasts and notifications and the placed transcript rows come from these. */
@@ -201,6 +201,8 @@ export type Model = {
   filesBody: 'page' | 'every';
   /** What the Tools view shows: its page (#89), or the table of every tool behind it. */
   toolsBody: 'page' | 'table';
+  /** What the Agents view shows: its page (#90), or the list of every helper, teammate and server behind it. */
+  agentsBody: 'page' | 'list';
   /** The text the coach last put in the prompt box (`$.prompt.fill` said it took): the card's "nothing has been sent" line. Cleared by the next turn. */
   coachFilled: string | null;
   /** `id:fired_at_ms` of the nudge last toasted, and the turn it was toasted in (one toast per turn). */
@@ -222,7 +224,7 @@ export type Model = {
   keys: boolean;
   /** The overview's picked readout per per-turn chart (chart id → turn), a turn number's press; absent = the latest turn. Cleared by a new turn and by pressing the picked turn again. */
   readouts: Record<string, number>;
-  /** The agents view's open workflow run (its id, a `Button` press); null = the list. */
+  /** The agents view's open workflow run (its id, a `Button` press); null = the page or the list. */
   openRun: string | null;
   /** `$.agent.list()` as last read: what the agent rows' ids are mapped against (agentmap.ts). */
   liveAgents: LiveAgent[];
@@ -287,6 +289,7 @@ export type Action =
   | { type: 'coach.body'; body: 'page' | 'why' }
   | { type: 'files.body'; body: 'page' | 'every' }
   | { type: 'tools.body'; body: 'page' | 'table' }
+  | { type: 'agents.body'; body: 'page' | 'list' }
   | { type: 'coach.toasted'; key: string; turn: number }
   | { type: 'act.open'; id: string | null }
   | { type: 'act.close' }
@@ -382,6 +385,7 @@ export function initialModel(): Model {
     coachBody: 'page',
     filesBody: 'page',
     toolsBody: 'page',
+    agentsBody: 'page',
     coachFilled: null,
     coachToasted: null,
     coachToastTurn: null,
@@ -532,6 +536,7 @@ export function reduce(model: Model, action: Action): Model {
         coachBody: 'page',
         filesBody: 'page',
         toolsBody: 'page',
+        agentsBody: 'page',
         coachFilled: null,
         actSel: null,
         actNote: null,
@@ -590,6 +595,8 @@ export function reduce(model: Model, action: Action): Model {
       return model.filesBody === action.body ? model : { ...model, filesBody: action.body };
     case 'tools.body':
       return model.toolsBody === action.body ? model : { ...model, toolsBody: action.body };
+    case 'agents.body':
+      return model.agentsBody === action.body ? model : { ...model, agentsBody: action.body };
     case 'coach.filled':
       return model.coachFilled === action.text ? model : { ...model, coachFilled: action.text };
     case 'act.open':
@@ -672,6 +679,7 @@ export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
   coachBody: 'drawn',
   filesBody: 'drawn',
   toolsBody: 'drawn',
+  agentsBody: 'drawn',
   coachFilled: 'drawn',
   coachToasted: 'books',
   coachToastTurn: 'books',

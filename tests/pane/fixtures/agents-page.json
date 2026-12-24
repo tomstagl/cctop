@@ -1,0 +1,105 @@
+{
+  "background": [],
+  "caption": {
+    "all": [
+      "What each turn cost.",
+      "Cost of each turn."
+    ],
+    "folded": [
+      "What each turn cost, turns 1 to {n} averaged.",
+      "Cost a turn, ‹{n} averaged."
+    ],
+    "keys": []
+  },
+  "headline": "One helper finished",
+  "helpers": [
+    {
+      "has_line": false,
+      "names": [
+        "Check whether a setup step needs the user personally"
+      ],
+      "said": [
+        "42s, ≈$0.13",
+        "≈$0.13"
+      ],
+      "state": "done"
+    }
+  ],
+  "list": [
+    "1 helper",
+    "Every helper, teammate and server"
+  ],
+  "runs": [],
+  "turns": [
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.353991
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.519173
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.329933
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.0
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.0
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.606382
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.0
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.0
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.04259
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.035454
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.594619
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 2.087569
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 1.016779
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 4.066683
+    }
+  ]
+}

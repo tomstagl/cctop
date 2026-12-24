@@ -15,7 +15,7 @@ import { at, stringAt } from './format';
 import { OK, clip, dim, lineWidth, seg, textRow, width, type Line } from './frame';
 import type { ViewElements } from './overview';
 import { PALETTES } from './overview-charts';
-import { barRows, fill, noteRows, paintColor, scale, type Look, type Part } from './timeline';
+import { barRows, captionRows, noteRows, scale, type Look, type Part } from './timeline';
 
 // ------------------------------------------------------------------ the object
 
@@ -141,18 +141,13 @@ export function renderToolsPage(p: ToolsPage, columns: number, input: ToolsPageI
   const row = (line: Line, key?: string): Item => ({ el: textRow(line, el, key) });
   const blank = (): Item => ({ ...row([seg(' ')]), isBlank: true });
 
-  /** What the bars are, and what the strong colour is where one is drawn: the first form that leaves both in one row, else the key has its own. */
+  /** What the bars are, and what the strong colour is where one is drawn. */
   const caption = (): Line[] => {
     const c = p.caption;
     if (c === null) return [];
     const said = s.older === 0 ? c.all : (c.folded.map((x) => x.replace('{n}', String(s.older))) as Pair);
-    const fits = clip(said.find((x) => width(x) <= l.t) ?? said[1], l.t);
-    if (c.key === null || !p.large.some((x) => x.turn > s.older)) return [[dim(fits)]];
-    const mark = seg(fill('strong', look.isMono).repeat(2), look.isMono ? {} : { color: paintColor('strong', input.palette) });
-    for (const text of said) {
-      for (const key of c.key) if (width(text) + 4 + width(key) <= l.t) return [[dim(`${text} `), mark, dim(` ${key}`)]];
-    }
-    return [[dim(fits)], [mark, dim(` ${c.key[0]}`)]];
+    const isDrawn = p.large.some((x) => x.turn > s.older);
+    return captionRows(said, c.key === null || !isDrawn ? [] : [{ paint: 'strong', words: c.key }], l.t, look);
   };
 
   /** `≈22k in one read`, with the turn where no bar says it. */

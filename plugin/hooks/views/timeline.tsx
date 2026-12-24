@@ -5,7 +5,7 @@
 // all older turns. The twin of src/ui/timeline.rs, row for row.
 import type { Palette } from '../charts';
 import { fileName } from './files-page';
-import { clip, width, type Line, type Seg } from './frame';
+import { clip, dim, width, type Line, type Seg } from './frame';
 import { PALETTES } from './overview-charts';
 
 /** The cells of a turn, and of its bar. */
@@ -16,17 +16,18 @@ const MARK = 2;
 /** The most notes a chart has lines for. */
 const NOTES = 3;
 
-/** `rest`: what is there without being worth a word; `strong`: what the notes are about; `older`: the average of the older turns. */
-export type Paint = 'rest' | 'strong' | 'older';
+/** `rest`: what is there without being worth a word; `strong`: what the notes are about; `older`: the average of the older turns; `plain`: what is there beside the news, where the news has two colours; `failed`: what failed. */
+export type Paint = 'rest' | 'strong' | 'older' | 'plain' | 'failed';
 /** A part of a bar, from the bottom up. */
 export type Part = { value: number; paint: Paint };
 /** `isMono`: no colours (`NO_COLOR`). */
 export type Look = { palette: Palette; isMono: boolean };
 
-export const paintColor = (p: Paint, palette: Palette): string => PALETTES[palette][p === 'rest' ? 'sand' : p === 'strong' ? 'strong' : 'dim'];
+const COLOURS = { rest: 'sand', strong: 'strong', older: 'dim', plain: 'plain', failed: 'crit' } as const;
+export const paintColor = (p: Paint, palette: Palette): string => PALETTES[palette][COLOURS[p]];
 
-/** The character a part is drawn with where a cell is all of one: without colours it tells the strong one apart. */
-export const fill = (p: Paint, isMono: boolean): string => (isMono && p !== 'strong' ? '▒' : '█');
+/** The character a part is drawn with where a cell is all of one: without colours it tells the parts apart. */
+export const fill = (p: Paint, isMono: boolean): string => (!isMono || p === 'strong' ? '█' : p === 'failed' ? '▚' : '▒');
 
 /** `older`: how many of the oldest turns share the first slot. */
 export type Scale = { slots: number; older: number };
@@ -157,6 +158,31 @@ export function barRows(turns: Part[][], bold: number[], w: number, rows: number
     c.put(rows, at, label, isBold(i) ? { bold: true } : { dim: true });
   }
   return c.lines();
+}
+
+// ----------------------------------------------------------------- the caption
+
+/** What a colour means, long and short. */
+export type CaptionKey = { paint: Paint; words: [string, string] };
+
+/** What the bars are (`said`, long and short) and what their colours mean, for the parts that are drawn: the first form that leaves all in one row, else the keys have rows of their own (the TUI's `caption`). */
+export function captionRows(said: [string, string], keys: CaptionKey[], w: number, look: Look): Line[] {
+  // A blank, `██` and a blank before the words of each.
+  const need = (k: 0 | 1): number => keys.reduce((n, x) => n + 4 + width(x.words[k]), 0);
+  const drawn = (some: CaptionKey[], k: 0 | 1): Line =>
+    some.flatMap((x, i): Line => [
+      ...(i > 0 ? [dim(' ')] : []),
+      { text: fill(x.paint, look.isMono).repeat(2), ...(look.isMono ? {} : { color: paintColor(x.paint, look.palette) }) },
+      dim(` ${x.words[k]}`),
+    ]);
+  const both = [0, 1] as const;
+  for (const s of both) {
+    for (const k of both) if (width(said[s]) + need(k) <= w) return [keys.length === 0 ? [dim(said[s])] : [dim(`${said[s]} `), ...drawn(keys, k)]];
+  }
+  const fits = dim(clip(said.find((x) => width(x) <= w) ?? said[1], w));
+  // The first has no blank before it.
+  const k = both.find((x) => need(x) <= w + 1);
+  return [[fits], ...(k === undefined ? keys.map((x) => drawn([x], 1)) : [drawn(keys, k)])];
 }
 
 // ------------------------------------------------------------------- the notes

@@ -1,4 +1,6 @@
-// The Agents & MCP view: subagents as the TUI's agents view lists them
+// The Agents view: the page of agents-page.tsx (#90), and behind a press of
+// its last line, or from a `cctop` that sends no page, the list with everything
+// it leaves out: subagents as the TUI's agents view lists them
 // (state glyph, type, model family, elapsed, tokens, priced cost, what came
 // back, waste with its reason), the team the session leads as a second
 // group (glyph, name, model, elapsed, context, tokens, its own cost with
@@ -10,7 +12,9 @@
 // `detail` (or `detail_narrow` below 116 body columns), verbatim, under a
 // `back` Button (workflows PRD §4.4).
 import type { ElementTable, RenderElement } from 'claude-code';
-import { failedBeforeAnswer, type Model } from '../model';
+import { failedBeforeAnswer, isSupported, type Model } from '../model';
+import { agentsPageOf, renderAgentsPage } from './agents-page';
+import { backRow } from './band';
 import { DASH, ageLong, agesOf, at, formatBytes, formatDuration, formatUsd, isMissing, measured, shownClock, stringAt, tokensOf, type Ages } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { mapAgents, type AgentRow } from '../agentmap';
@@ -187,7 +191,17 @@ export const DETAIL_WIDE = 116;
 
 /** The elements the agents view presses with, and what a press does; built in pane.tsx over `$`. */
 export type AgentsElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text' | 'Button'>;
-export type AgentsActions = { el: AgentsElements; open(run: string | null): void; jump(agentId: string): void };
+export type AgentsActions = {
+  el: AgentsElements;
+  open(run: string | null): void;
+  jump(agentId: string): void;
+  /** Puts `text` in an empty prompt box; never sends it. */
+  fill?(text: string): void;
+  /** The list of them all, and back to the page. */
+  show?(body: 'page' | 'list'): void;
+  /** The rows the page has, where the pane knows. */
+  height?: number;
+};
 
 /** The run's row as the TUI's group line: dim, its `✗N` red when agents failed. */
 function runLine(w: unknown): Line {
@@ -264,6 +278,19 @@ export function renderAgents(model: Model, el: ViewElements, columns: number, no
     for (const a of agents) if (at(a, 'workflow') === model.openRun) rows.push(agentRow(a));
     return panel(p, rows, columns, fel);
   }
+  const page = isSupported(model, 'agents-page') ? agentsPageOf(model.query['agents-page']) : null;
+  const { fill, show, height } = actions ?? {};
+  if (page !== null && model.agentsBody === 'page') {
+    const canPress = actions !== undefined && fill !== undefined && show !== undefined;
+    return renderAgentsPage(page, columns, {
+      el: fel,
+      palette: model.palette,
+      filled: model.coachFilled,
+      isMono: model.charts?.env.noColor === true,
+      ...(canPress ? { actions: { fill, list: () => show('list'), open: (run: string) => actions.open(run) } } : {}),
+      ...(height === undefined ? {} : { height }),
+    });
+  }
   const rows: FrameRow[] = [];
   // A run's agents are its row, not a row each (the TUI's list).
   for (const a of agents) {
@@ -289,5 +316,13 @@ export function renderAgents(model: Model, el: ViewElements, columns: number, no
   // The pane's own age: by the answer's clock while idle (whole minutes, #72).
   for (const t of listAt(data, 'tasks')) rows.push(row(taskCells(t, shownClock(model, now), agesOf(model)), inner));
   if (rows.length === 0) rows.push(line('no subagents, MCP servers or background tasks'));
-  return panel(p, rows, columns, fel);
+  const list = panel(p, rows, columns, fel);
+  if (page === null || actions === undefined || show === undefined) return list;
+  const { Box, Button } = actions.el;
+  return (
+    <Box flexDirection="column">
+      {backRow('every helper', 'agents', columns, el, 'rule_agents', { Button, id: 'agents-page-back', onPress: () => show('page') })}
+      {list}
+    </Box>
+  );
 }

@@ -1,0 +1,95 @@
+{
+  "background": [],
+  "caption": {
+    "all": [
+      "What each turn cost.",
+      "Cost of each turn."
+    ],
+    "folded": [
+      "What each turn cost, turns 1 to {n} averaged.",
+      "Cost a turn, ‹{n} averaged."
+    ],
+    "keys": []
+  },
+  "helpers": [],
+  "list": [
+    "All 3 teammates",
+    "Every helper, teammate and server"
+  ],
+  "none": "no helpers in these turns",
+  "runs": [],
+  "team": {
+    "cost": "≈$0.48",
+    "rows": [
+      {
+        "context": "62k",
+        "cost": "$0.31",
+        "model": "Haiku 4.5",
+        "name": "diff-pane-research",
+        "state": "finished",
+        "word": "finished"
+      },
+      {
+        "context": "62k",
+        "cost": "≈$0.17",
+        "model": "Haiku 4.5",
+        "name": "diff-pane-research-2",
+        "state": "working",
+        "word": "working"
+      },
+      {
+        "model": "Haiku",
+        "name": "diff-pane-research-3",
+        "state": "missing",
+        "word": "no transcript"
+      }
+    ],
+    "total": [
+      "in the session total",
+      "in the total"
+    ],
+    "words": "3 teammates, 1 working"
+  },
+  "turns": [
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.177678
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.04766
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.672379
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.526431
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.152678
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.132886
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 8.07767
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.474134
+    }
+  ]
+}
