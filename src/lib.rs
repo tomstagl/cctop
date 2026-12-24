@@ -60,6 +60,7 @@ pub mod tasks;
 pub mod team;
 pub mod theme;
 pub mod tools;
+pub mod tools_page;
 pub mod transcript;
 pub mod ui;
 pub mod verdict;

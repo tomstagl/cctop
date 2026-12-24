@@ -45,15 +45,16 @@ use crate::tools::{call_shape, command_core, command_shape};
 /// How many of a failure's causes the Coach page names.
 const CAUSES_SHORT: usize = 2;
 
+/// What A32 and the Tools page ask Claude for after a test run that failed.
+pub(crate) const RUN_TESTS_PROMPT: &str = "Run {test} and fix any failures before continuing.";
+/// What A45 and the Tools page say about a command the settings deny.
+pub(crate) const DENIED_PROMPT: &str = "You can't run `{shape}` here (it's denied by my settings). Use another way or tell me what you need.";
+
 /// What a fix prompt calls a test command whose shape would not run it.
 pub(crate) const THE_TESTS: &str = "the tests";
 
-/// The test command this session runs: the last confirmed check, else the
-/// last test-class Bash; its shape (`cargo test`, `make check`), never its
-/// arguments. A shape that is no test command by itself (what `uv run`, `npx`
-/// or `docker compose` runs is in the arguments a shape drops), or a script
-/// reached by a path, cut to its basename, is "the tests": the fix prompts go
-/// to Claude, who ran the command.
+/// The test command this session runs ([`test_name`]): the last confirmed
+/// check, else the last test-class Bash.
 pub(crate) fn known_test(state: &State) -> Option<String> {
     let tests = || {
         state
@@ -63,9 +64,18 @@ pub(crate) fn known_test(state: &State) -> Option<String> {
             .rev()
             .filter(|c| c.name == "Bash" && c.bash_class == Some(BashClass::Test))
     };
-    let c = tests()
+    tests()
         .find(|c| c.is_confirmed_test())
-        .or_else(|| tests().next())?;
+        .or_else(|| tests().next())
+        .and_then(test_name)
+}
+
+/// What a test run is called: its shape (`cargo test`, `make check`), never
+/// its arguments. A shape that is no test command by itself (what `uv run`, `npx`
+/// or `docker compose` runs is in the arguments a shape drops), or a script
+/// reached by a path, cut to its basename, is "the tests": the fix prompts go
+/// to Claude, who ran the command.
+pub(crate) fn test_name(c: &Call) -> Option<String> {
     let shape = command_shape(&c.input_summary);
     if shape.is_empty() {
         return None;
@@ -300,7 +310,7 @@ fn and_list(items: &[&str]) -> String {
 }
 
 /// The first letter in upper case.
-fn sentence(s: &str) -> String {
+pub(crate) fn sentence(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
@@ -329,7 +339,7 @@ impl Rule for VerifyGap {
                     "A failure found now is cheap to fix: the files are still in context.",
                 ],
                 body: "Claude edited {files} {ago} ago ({edits} over {calls} calls) and nothing has run a test or a build since. The later a failure shows up, the more of the work has to be redone; a test run now is cheap and the files are still in context.",
-                fix_prompt: Some("Run {test} and fix any failures before continuing."),
+                fix_prompt: Some(RUN_TESTS_PROMPT),
                 foot: "goes away after a test run or a read of an edited file",
                 ..PLAIN
             },
@@ -391,7 +401,7 @@ impl Rule for VerifyGap {
             calls_since
         );
         a.action = format!("queue: 'run {test}, fix failures' or /goal");
-        a.action_text = format!("Run {test} and fix any failures before continuing.");
+        a.action_text = RUN_TESTS_PROMPT.replace("{test}", &test);
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
         a.retires_on = "a test run or a read of an edited file";
@@ -1448,7 +1458,7 @@ impl Rule for DenialStreak {
                     "Another way, or what you need, ends that.",
                 ],
                 body: "{shape} is denied by a permissions.deny rule in your settings, so Claude cannot run it however it tries. Tell it the alternative, or what you need instead.",
-                fix_prompt: Some("You can't run `{shape}` here (it's denied by my settings). Use another way or tell me what you need."),
+                fix_prompt: Some(DENIED_PROMPT),
                 foot: "goes away at the end of the turn",
                 ..PLAIN
             },
@@ -1495,10 +1505,7 @@ impl Rule for DenialStreak {
             a.headline = format!("{} is denied by your rules", call_shape(c));
             a.evidence = "a permissions.deny rule in settings".into();
             a.action = "tell Claude the alternative — it cannot run this".into();
-            a.action_text = format!(
-                "You can't run `{}` here (it's denied by my settings). Use another way or tell me what you need.",
-                call_shape(c)
-            );
+            a.action_text = DENIED_PROMPT.replace("{shape}", &call_shape(c));
             a.action_kind = ActionKind::Prompt;
             a.saving = Saving::Avoids;
             a.retires_on = "turn end";

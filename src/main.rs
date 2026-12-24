@@ -144,6 +144,9 @@ enum QueryWhat {
     },
     /// Per-tool statistics and the largest results.
     Tools,
+    /// The Tools page: what each turn's tools added, the largest results, what
+    /// is still broken.
+    ToolsPage,
     /// Files touched.
     Files,
     /// The Files page: read most often, changed most.
@@ -823,6 +826,7 @@ fn query(q: QueryArgs) {
                 QueryWhat::Summary => qy::summary(&state),
                 QueryWhat::Ledger { last } => qy::ledger_json(&state, *last),
                 QueryWhat::Tools => qy::tools(&state),
+                QueryWhat::ToolsPage => qy::tools_page(&state),
                 QueryWhat::Files => qy::files(&state),
                 QueryWhat::FilesPage => qy::files_page(&state),
                 QueryWhat::Agents => qy::agents(&state),

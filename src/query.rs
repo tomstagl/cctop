@@ -477,6 +477,11 @@ pub fn files(state: &State) -> Value {
     )
 }
 
+/// The Tools page (`crate::tools_page`), as `cctop run` and the pane draw it.
+pub fn tools_page(state: &State) -> Value {
+    serde_json::to_value(crate::tools_page::page(state)).unwrap_or(Value::Null)
+}
+
 /// The Files page (`crate::files_page`), as `cctop run` and the pane draw it.
 pub fn files_page(state: &State) -> Value {
     serde_json::to_value(crate::files_page::page(state)).unwrap_or(Value::Null)
@@ -858,12 +863,13 @@ pub fn take_advice(state: &mut State) {
 /// Every verb [`answer`] knows. A verb answers only when it is here, so the
 /// tests that read this list (`tests/clock_steps.rs` compares every verb 10 s
 /// apart, `clock::FIELDS` may name only these) cannot miss a new one.
-pub const VERBS: [&str; 15] = [
+pub const VERBS: [&str; 16] = [
     "summary",
     "ledger",
     "dashboard",
     "overview",
     "coach",
+    "tools-page",
     "tools",
     "files",
     "files-page",
@@ -897,6 +903,7 @@ pub fn answer_drawn(
     Ok(match verb {
         "summary" => summary(state),
         "ledger" => ledger_json(state, None),
+        "tools-page" => tools_page(state),
         "tools" => tools(state),
         "files" => files(state),
         "files-page" => files_page(state),

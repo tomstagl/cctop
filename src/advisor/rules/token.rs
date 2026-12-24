@@ -387,7 +387,7 @@ impl Rule for RunawayResult {
                     "Narrow commands keep the rest of the session cheaper.",
                 ],
                 body: "{tool} results take up {tokens} tokens since the last /clear or compaction, {share} of the window. They stay in context and every later call re-reads them. Narrow the command (head, grep, Glob), or let a subagent read it and return a summary.",
-                fix_prompt: Some("Keep tool output small from here on: pipe long commands through head or grep, use Glob and ranged reads, and hand big explorations to a subagent that returns a summary."),
+                fix_prompt: Some(SMALL_OUTPUT_PROMPT),
                 foot: "goes away at the next /clear or compaction",
                 ..PLAIN
             },
@@ -492,6 +492,11 @@ impl Rule for RunawayResult {
         Some(a)
     }
 }
+
+/// What A03 and the Tools page ask Claude for.
+pub(crate) const SMALL_OUTPUT_PROMPT: &str = "Keep tool output small from here on: pipe long commands through head or grep, use Glob and ranged reads, and hand big explorations to a subagent that returns a summary.";
+/// A03's advice for what no command narrows; the end of its body.
+pub(crate) const SUMMARY: &str = "let a subagent read it and return a summary";
 
 /// What A04 and the Files page ask Claude for.
 pub(crate) const CHURN_PROMPT: &str =

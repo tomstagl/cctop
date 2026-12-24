@@ -20,8 +20,9 @@ use crate::ui::State;
 const ROWS: usize = 5;
 /// From how many reads a file has a row.
 pub(crate) const READ_OFTEN: usize = 3;
-/// From how many tokens one read is worth a word.
-const BIG_READ: u64 = 5_000;
+/// From how many tokens one result is worth a word, here and on the Tools
+/// page.
+pub(crate) const BIG_READ: u64 = 5_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FilesPage {
@@ -127,7 +128,7 @@ pub fn page(state: &State) -> FilesPage {
 }
 
 /// An estimate, so without the tenths `fmt::tokens` gives small ones.
-fn thousands(tokens: u64) -> String {
+pub(crate) fn thousands(tokens: u64) -> String {
     match tokens {
         1_000..=9_999 => format!("{}k", (tokens + 500) / 1_000),
         n => fmt::tokens(n),
@@ -456,7 +457,7 @@ pub(crate) mod tests_support {
 
     /// The time of second `sec` in turn `n`.
     pub fn at(n: usize, sec: usize) -> String {
-        format!("2026-01-01T10:{n:02}:{sec:02}.000Z")
+        format!("2026-01-01T{}:{:02}:{sec:02}.000Z", 10 + n / 60, n % 60)
     }
 
     /// `turns` turns of a session in `/p`; `more` adds to one.

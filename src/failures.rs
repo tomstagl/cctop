@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::phase::{classify_bash, BashClass, ToolClass};
 use crate::tools::{
-    argv0_name, command_core, is_env_assignment, is_subcommand, shell_words, Call, ErrorClass,
+    argv0_name, call_shape, command_core, command_shape, is_env_assignment, is_subcommand,
+    shell_words, Call, ErrorClass,
 };
 use crate::transcript::{DenialKind, TestMarker};
 use crate::ui::fmt::clip;
@@ -111,6 +112,8 @@ fn refused(c: &Call) -> bool {
 pub struct Act {
     /// What it does ([`part_key`]); empty when nothing names it.
     key: String,
+    /// The same as it is shown (`tools::command_shape`).
+    shape: String,
     /// The line's exit status being 0 says that this one worked.
     is_proven: bool,
     /// It and what it is piped into only read.
@@ -242,6 +245,7 @@ pub fn acts(cmd: &str) -> Vec<Act> {
         .filter(|(_, p)| p.text != "cd" && !p.text.starts_with("cd "))
         .map(|(i, p)| Act {
             key: part_key(p.text),
+            shape: command_shape(p.text),
             is_proven: i >= start
                 && p.op != "&"
                 && !is_caught
@@ -352,6 +356,28 @@ pub fn key_of(c: &Call) -> String {
         "Bash" => part_key(command_core(&c.input_summary)),
         name => clip(name, 40),
     }
+}
+
+/// What a failed call is called: the first of its commands that does more than
+/// look something up, whatever `cd` stands before it. May be empty.
+pub fn shape_of(c: &Call) -> String {
+    shape(c, |a| !a.is_reading)
+}
+
+/// What a call with a large result is called: its test run, else its first
+/// command. May be empty.
+pub fn output_of(c: &Call) -> String {
+    shape(c, |a| a.is_test)
+}
+
+/// The first command of a call that `is_it`, else its first.
+fn shape(c: &Call, is_it: impl Fn(&Act) -> bool) -> String {
+    if c.name != "Bash" {
+        return call_shape(c);
+    }
+    let named = || c.acts.iter().filter(|a| !a.shape.is_empty());
+    let found = named().find(|a| is_it(a)).or_else(|| named().next());
+    found.map(|a| a.shape.clone()).unwrap_or_default()
 }
 
 /// Every action of a failed call. The look-ups between them have no key,
@@ -717,6 +743,25 @@ mod tests {
             r#","toolUseResult":{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":"b1"}"#,
         );
         assert_eq!(s.now(), [Now::Open]);
+    }
+
+    #[test]
+    fn a_call_is_named_by_what_it_did() {
+        let of = |cmd: &str| {
+            let mut s = Told::new();
+            s.turn(1, "go").fails(cmd);
+            let c = &s.0.tools.calls[0];
+            (shape_of(c), output_of(c))
+        };
+        let both = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(of("cd /p\ngit push origin x"), both("git push", "git push"));
+        assert_eq!(of("git status; rm -rf x"), both("rm", "git status"));
+        assert_eq!(
+            of("echo go && cargo test -q"),
+            both("cargo test", "cargo test")
+        );
+        assert_eq!(of("ls x"), both("ls", "ls"));
+        assert_eq!(of("$X"), both("", ""));
     }
 
     #[test]
