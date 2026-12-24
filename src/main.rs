@@ -789,7 +789,7 @@ fn query(q: QueryArgs) {
     let out = match &q.what {
         QueryWhat::Explain { metric_id } => qy::explain(metric_id),
         QueryWhat::Config => qy::config(&cctop::config::Config::load()),
-        QueryWhat::Lineage => qy::lineage(&load_state(&q.attach)),
+        QueryWhat::Lineage => qy::lineage(&load_state_lines(&q.attach, q.lines)),
         QueryWhat::Coach { line: true, .. } => {
             let state = load_state_lines(&q.attach, q.lines);
             let columns = q.columns.map_or(80, usize::from);

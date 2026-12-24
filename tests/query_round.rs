@@ -120,6 +120,38 @@ fn max_turns_reaches_the_overview_and_only_the_asked_verbs_answer() {
     assert_eq!(asked, ["overview", "tools"]);
 }
 
+/// A point in time: `--lines` reaches each verb on its own as it does a
+/// round. Fixture B names the session it continued in on line 798 of 799.
+#[test]
+fn a_cut_answers_the_same_for_each_verb_and_a_round() {
+    let home = Home::new("cut");
+    let b = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-b.jsonl");
+    let lineage_at = |n: &str| {
+        let round = home.json(&["round", "--verbs", &VERBS.join(","), "--lines", n], &b);
+        assert_eq!(round["errors"], serde_json::json!({}), "{n}");
+        for verb in VERBS {
+            assert_eq!(
+                round["answers"][verb],
+                home.json(&[verb, "--lines", n], &b),
+                "{verb} at {n} lines"
+            );
+        }
+        round["answers"]["lineage"].clone()
+    };
+    let whole = home.json(&["lineage"], &b);
+    assert_eq!(whole["descendants"].as_array().unwrap().len(), 1);
+
+    let early = lineage_at("100");
+    assert_eq!(early["descendants"], serde_json::json!([]));
+    assert_eq!(early["missing"], 0);
+    let usd = |v: &Value| v["chain_cost_usd"].as_f64().unwrap();
+    assert!(0.0 < usd(&early) && usd(&early) < usd(&whole) / 2.0);
+
+    // One line before the link, and with it.
+    assert_eq!(lineage_at("797")["descendants"], serde_json::json!([]));
+    assert_eq!(lineage_at("798")["descendants"], whole["descendants"]);
+}
+
 #[test]
 fn a_verb_this_version_lacks_reports_its_error_and_the_others_answer() {
     let home = Home::new("unknown");
