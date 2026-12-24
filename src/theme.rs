@@ -370,8 +370,8 @@ impl Theme {
         Style::default().fg(self.crit)
     }
 
-    /// The coach's glyphs (○ ◐ ● ◆ ▸ ↻ ✓ ▇ ▁) with their ASCII fallbacks
-    /// (`-` `+` `!` `?` `>` `~` `v` `#` `-`), applied to a whole line.
+    /// The coach's glyphs (○ ◐ ● ◆ ▸ ↻ ✓ ■ ▇ ▁) with their ASCII fallbacks
+    /// (`-` `+` `!` `?` `>` `~` `v` `=` `#` `-`), applied to a whole line.
     pub fn coach_text(&self, s: &str) -> String {
         if !self.ascii {
             return s.to_string();
@@ -386,6 +386,7 @@ impl Theme {
                 '↻' => '~',
                 '✓' => 'v',
                 '✗' => 'x',
+                '■' => '=',
                 '▇' => '#',
                 '▆' => '=',
                 '▁' => '-',

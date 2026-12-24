@@ -37,6 +37,10 @@ pub enum Paint {
     Strong,
     /// The average of the older turns.
     Older,
+    /// What is there beside the news, where the news has two colours.
+    Plain,
+    /// What failed.
+    Failed,
 }
 
 /// The colour of a part: sand, and the ramp's orange, which on a dark
@@ -49,16 +53,21 @@ pub(super) fn color(t: &Theme, p: Paint) -> Color {
         (Paint::Strong, Palette::Dark) => c.calm_ramp[3],
         (Paint::Strong, Palette::Light) => c.warn,
         (Paint::Older, _) => c.dim,
+        (Paint::Plain, _) => c.plain,
+        (Paint::Failed, _) => c.crit,
     }))
 }
 
 /// The character a part is drawn with where a cell is all of one: without
-/// colours it is what tells the strong one apart.
+/// colours it is what tells the parts apart; a failed one is hatched, as a
+/// failed turn is on the Overview.
 pub(super) fn fill(t: &Theme, p: Paint) -> char {
     match (p, t.ascii, t.is_mono()) {
         (Paint::Strong, true, _) => '#',
+        (Paint::Failed, true, _) => 'x',
         (_, true, _) => ':',
-        (Paint::Rest | Paint::Older, _, true) => '▒',
+        (Paint::Failed, _, true) => '▚',
+        (Paint::Rest | Paint::Older | Paint::Plain, _, true) => '▒',
         _ => '█',
     }
 }
@@ -226,6 +235,59 @@ pub(super) fn bars(t: &Theme, turns: &[Vec<Part>], bold: &[usize], w: usize, row
     b
 }
 
+/// What the bars are and what their colours mean, for the parts that are drawn:
+/// the first form that leaves all in one row, else the keys have rows of their
+/// own. `said` and the words of a key are long and short.
+pub(super) fn caption(
+    t: &Theme,
+    said: &[String; 2],
+    keys: &[(Paint, [&'static str; 2])],
+    w: usize,
+) -> Block {
+    let mut b = Block::new(w);
+    let chars = |s: &str| s.chars().count();
+    // A blank, `██` and a blank before the words of each.
+    let need = |k: usize| {
+        keys.iter()
+            .map(|(_, words)| 4 + chars(words[k]))
+            .sum::<usize>()
+    };
+    let draw = |b: &mut Block, row: usize, mut x: usize, keys: &[(Paint, [&str; 2])], k: usize| {
+        for (paint, words) in keys {
+            let mark = fill(t, *paint).to_string().repeat(2);
+            b.put(row, x, &mark, Style::default().fg(color(t, *paint)));
+            b.put(row, x + 3, &t.coach_text(words[k]), t.dim());
+            x += 4 + chars(words[k]);
+        }
+    };
+    let row = b.row();
+    let put = |b: &mut Block, said: &str| b.put(row, 0, &t.coach_text(said), t.dim());
+    let one = [(0, 0), (0, 1), (1, 0), (1, 1)]
+        .into_iter()
+        .find(|(s, k): &(usize, usize)| chars(&said[*s]) + need(*k) <= w);
+    if let Some((s, k)) = one {
+        put(&mut b, &said[s]);
+        draw(&mut b, row, chars(&said[s]) + 1, keys, k);
+        return b;
+    }
+    let fits = said.iter().find(|s| chars(s) <= w).unwrap_or(&said[1]);
+    put(&mut b, &clip(fits, w));
+    // The first has no blank before it.
+    match [0, 1].into_iter().find(|k| need(*k) <= w + 1) {
+        Some(k) => {
+            let row = b.row();
+            draw(&mut b, row, 0, keys, k);
+        }
+        None => {
+            for i in 0..keys.len() {
+                let row = b.row();
+                draw(&mut b, row, 0, &keys[i..=i], 1);
+            }
+        }
+    }
+    b
+}
+
 /// What happened in a turn.
 pub struct Note<'a> {
     pub turn: usize,
@@ -366,7 +428,8 @@ pub(super) fn notes(t: &Theme, notes: &[Note], s: Scale, w: usize) -> Block {
     b
 }
 
-fn role_mark(t: &Theme, role: Role) -> Style {
+/// The style of a mark before a name: bold, but for a dim one.
+pub(super) fn role_mark(t: &Theme, role: Role) -> Style {
     match role {
         Role::Dim => role_style(t, role),
         _ => Style::default()
@@ -655,5 +718,81 @@ mod tests {
                 assert!(contrast(rest, strong) >= 1.5, "{name}: {rest:?} {strong:?}");
             }
         }
+    }
+
+    /// Claude's own part, the helpers' and a failed one's: seen on the
+    /// background and apart from each other.
+    #[test]
+    fn the_three_paints_are_apart() {
+        use cctop_charts::colour::{contrast, rgb_to_oklab, text256, xterm256};
+        for name in ["default-dark", "default-light"] {
+            let t = Theme::bundled(name).unwrap().for_caps(Caps::full());
+            let rgb = |p| match color(&t, p) {
+                Color::Rgb(r, g, b) => (r, g, b),
+                c => panic!("{c:?}"),
+            };
+            let all = [Paint::Plain, Paint::Strong, Paint::Failed].map(rgb);
+            for shown in [|c| c, |c| xterm256(c).1, |c| text256(c).1] {
+                let [plain, strong, failed] = all.map(shown);
+                for c in [plain, strong, failed] {
+                    assert!(contrast(c, charts(&t).bg) >= 3.0, "{name}: {c:?}");
+                }
+                // No 12-bit grey is 3:1 on a light background and 1.4:1 from
+                // the red as a 256-colour text at once.
+                for c in [strong, failed] {
+                    let got = contrast(plain, c);
+                    assert!(got >= 1.35, "{name}: {plain:?} {c:?} {got:.2}");
+                }
+                // Orange and red are as light as each other at 256 colours:
+                // their hue tells them apart, and the mark at the line's end.
+                let (a, b) = (rgb_to_oklab(strong), rgb_to_oklab(failed));
+                let d = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt();
+                assert!(d >= 0.08, "{name}: {strong:?} {failed:?} {d:.3}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_part_differs_without_colour() {
+        let part = |value, paint| Part { value, paint };
+        let turn = vec![
+            part(1.0, Paint::Failed),
+            part(1.0, Paint::Strong),
+            part(1.0, Paint::Plain),
+        ];
+        let caps = Caps::full();
+        let mono = dark(Caps { mono: true, ..caps });
+        let drawn = |t: &Theme| text(bars(t, std::slice::from_ref(&turn), &[], 4, 3));
+        assert_eq!(drawn(&mono), ["▒▒▒", "███", "▚▚▚", " 1"]);
+        let ascii = dark(Caps {
+            ascii: true,
+            ..caps
+        });
+        assert_eq!(drawn(&ascii), [":::", "###", "xxx", " 1"]);
+    }
+
+    #[test]
+    fn a_caption_keeps_its_keys() {
+        let t = dark(Caps::full());
+        let said = ["What each turn cost.", "Cost of each turn."].map(String::from);
+        let keys = [
+            (Paint::Strong, ["a helper", "helper"]),
+            (Paint::Failed, ["a helper that failed", "failed"]),
+        ];
+        for w in 20..=80 {
+            let rows = text(caption(&t, &said, &keys, w));
+            for r in &rows {
+                assert!(r.chars().count() <= w, "{w}: {rows:#?}");
+                assert!(!r.contains('…'), "{w}: {rows:#?}");
+            }
+            let all = rows.join("\n");
+            assert_eq!(all.matches("██").count(), 2, "{w}: {all}");
+            assert!(all.contains("helper") && all.contains("failed"), "{w}");
+        }
+        assert_eq!(
+            text(caption(&t, &said, &keys, 60)),
+            ["What each turn cost. ██ a helper ██ a helper that failed"]
+        );
+        assert_eq!(text(caption(&t, &said, &[], 60)), ["What each turn cost."]);
     }
 }

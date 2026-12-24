@@ -118,40 +118,17 @@ impl Draw<'_> {
         }
     }
 
-    /// What the bars are, and what the other colour is where one is drawn:
-    /// the first form that leaves both in one row, else the key has its own.
+    /// What the bars are, and what the other colour is where one is drawn.
     fn caption(&self, b: &mut Block) {
         let Some(c) = &self.p.caption else { return };
-        let w = self.l.t;
         let said = match self.s.older {
             0 => c.all.map(String::from),
             n => c.folded.map(|s| s.replace("{n}", &n.to_string())),
         };
         let is_drawn = self.p.large.iter().any(|l| l.turn > self.s.older);
-        let fits = said.iter().find(|s| chars(s) <= w).unwrap_or(&said[1]);
-        let Some(keys) = c.key.filter(|_| is_drawn) else {
-            let row = b.row();
-            self.put(b, row, 0, &clip(fits, w), self.t.dim());
-            return;
-        };
-        // A blank, `██` and a blank before the key's words.
-        let one = [(0, 0), (0, 1), (1, 0), (1, 1)]
-            .map(|(s, k): (usize, usize)| (&said[s], keys[k]))
-            .into_iter()
-            .find(|(s, k)| chars(s) + 4 + chars(k) <= w);
-        let (text, key, at) = match one {
-            Some((s, k)) => (s, k, chars(s) + 1),
-            None => (fits, keys[0], 0),
-        };
-        let mut row = b.row();
-        self.put(b, row, 0, &clip(text, w), self.t.dim());
-        if at == 0 {
-            row = b.row();
-        }
-        let mark = timeline::fill(self.t, Paint::Strong).to_string().repeat(2);
-        let style = Style::default().fg(timeline::color(self.t, Paint::Strong));
-        b.put(row, at, &mark, style);
-        self.put(b, row, at + 3, key, self.t.dim());
+        let key = c.key.filter(|_| is_drawn).map(|k| (Paint::Strong, k));
+        let rows = timeline::caption(self.t, &said, key.as_slice(), self.l.t).rows;
+        b.rows.extend(rows);
     }
 
     /// `≈22k in one read`, with the turn where no bar says it.
