@@ -135,12 +135,10 @@ let paletteFailureLogged = false;
 let chartRenderer: ChartRenderer | null = null;
 // The overview's pictures (US-007), rendered off the render hook: by key, the
 // picture and the text it was drawn from (pictureKey), so only a changed chart is
-// drawn again. `mounted` is what the last render drew under each key (a
-// blit needs the same kind and size mounted), `chartsTimer` the pending
+// drawn again. `chartsTimer` is the pending
 // refresh, `chartsBusy`/`chartsAgain` one refresh at a time with one more
 // after it, `probeTimer` the probe blit waiting for the probe's Image to mount.
 let pictures = new Map<string, { key: string; picture: Picture }>();
-let mounted = new Map<string, Picture>();
 let chartsTimer: Timer | null = null;
 let chartsBusy = false;
 let chartsAgain = false;
@@ -152,6 +150,9 @@ let resizeTimer: Timer | null = null;
 // read again with the next refresh: they came into view, or the turns that fit
 // the width changed.
 let chartsQuery = false;
+// A redraw a model change asked for that waits for the refresh of its charts:
+// words and charts of one answer go to the screen in one tree (#108).
+let renderOwed = false;
 // Probe blits sent this session that came back saying nothing of the terminal.
 let probeTries = 0;
 // Whether the last tree drew the probe's own 1-cell Image (PROBE_KEY).
@@ -426,14 +427,18 @@ function replaceModel($: EngineInterface, next: Model): void {
   model = next;
   // Only a change the pane draws asks for a render (#73): a tick's time, a
   // usage read with the same figures or a toast's key change nothing on screen.
-  if ((model.open || model.actOpen) && needsRender(before, model)) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  // One that moves the charts too waits for them (#108): the refresh asks for it.
+  const isRefreshing = chartsChanged($, before);
+  if ((model.open || model.actOpen) && needsRender(before, model)) {
+    if (isRefreshing) renderOwed = true;
+    else requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  }
   // A new turn too, while the pane is open: a fire held back by the
   // one-toast-per-turn rule is toasted then, now that an unchanged answer is
   // not applied again (#73). A closed pane's last answer raises nothing.
   if (model.query.coach !== before.query.coach || (model.open && model.turn.number !== before.turn.number)) coachChanged($);
   if (model.query.coach !== before.query.coach || model.query.summary !== before.query.summary) placeNotes($, model.query.coach !== before.query.coach, model.query.summary !== before.query.summary);
   if (model.queryAt !== before.queryAt) checkFilled($);
-  chartsChanged($, before);
   if (model.sessionId !== before.sessionId) {
     agentsAsked.clear();
     placedRows.clear();
@@ -513,9 +518,10 @@ function modeOf(m: Model): ChartsMode {
 // they just came into view (their verb is read at once, not at the next tick), or their object or what the
 // pane knows of picture-or-cells, or the palette, moved while it is shown (the pictures are
 // drawn again, off the render hook; a new width is noteRender's).
-function chartsChanged($: EngineInterface, before: Model): void {
+// Answers whether that drawing comes at once: not after a read of its verb or a resize.
+function chartsChanged($: EngineInterface, before: Model): boolean {
   const screen = screenOf(model);
-  if (screen === null) return;
+  if (screen === null) return false;
   const opened = screenOf(before) !== screen;
   const recoloured = model.palette !== before.palette;
   // Polled, the overview's cells come drawn in the palette: read again for another one.
@@ -523,7 +529,10 @@ function chartsChanged($: EngineInterface, before: Model): void {
   const turned = screen === 'overview' && model.body !== before.body;
   if (opened || recoloured || turned) chartsQuery = true;
   // The engine's pictures (#77) are a change too, as is the engine starting or stopping to draw.
-  if (opened || recoloured || turned || model.query[screen] !== before.query[screen] || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws) scheduleCharts($);
+  const isMoved = opened || recoloured || turned || model.query[screen] !== before.query[screen] || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws;
+  if (!isMoved) return false;
+  scheduleCharts($);
+  return !chartsQuery && resizeTimer === null;
 }
 
 // (Re)arms the resize settle: the refresh waits until the width has held
@@ -558,11 +567,11 @@ function scheduleCharts($: EngineInterface): void {
 }
 
 // Draws the overview's pictures that changed (spec §5.4): one wasm call per
-// picture whose spec, size, mode, palette or cell moved since it was last drawn. When
-// every changed picture is mounted at the same kind and size, each is
-// swapped in place with `$.ui.blit`; anything else (a first draw, a new
-// size, a refused blit) asks for one redraw, which carries every changed
-// picture, none of them blitted. Pictures no longer drawn are dropped. `imagePlan` keeps the tree
+// picture whose spec, size, mode, palette or cell moved since it was last drawn, then
+// one redraw that carries them all with the words of the same answer. Never `$.ui.blit`:
+// the surface mounts a tree at its next frame, after the hook returned, so cells swapped
+// in meanwhile are painted over by the older ones of that tree and stay so until the
+// next redraw (#108). Pictures no longer drawn are dropped. `imagePlan` keeps the tree
 // under what Claude Code takes: the charts past it are cells. Every picture is
 // set before the next `await` after the cell's pixels are read, so a render never mixes two plans.
 async function refreshCharts($: EngineInterface): Promise<void> {
@@ -613,7 +622,6 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
     let redraw = false;
-    const changed: { key: string; picture: Picture }[] = [];
     // The query's cells are drawn only until the wasm is there: its arrival is a change too.
     const fallback = chartRenderer === null ? 'query' : 'wasm';
     const began = traceOn ? Date.now() : 0;
@@ -638,31 +646,20 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       // A spec that moved below a pixel, or in what is not drawn: the same
       // picture, already where it goes. Nothing is sent.
       if (was !== undefined && samePicture(was, picture)) continue;
-      const shown = mounted.get(job.key);
-      if (shown === undefined || shown.kind !== picture.kind || shown.cols !== picture.cols || shown.rows !== picture.rows) redraw = true;
-      changed.push({ key: job.key, picture });
+      redraw = true;
     }
     // Counts and time only, never chart data.
     if (traceOn) $.ui.log(`cctop: charts pass wasm=${count.wasm} native=${count.native} query=${count.query} ${Date.now() - began}ms`, { to: 'debug' });
-    // One send per picture per change (#74): when one of them needs the
-    // redraw, that one render carries them all and nothing is blitted, which
-    // would send a picture twice. Otherwise each is swapped in place.
-    if (!redraw) {
-      await Promise.all(
-        changed.map(({ key, picture }) =>
-          blitPicture($, key, picture).then((ok) => {
-            if (ok) mounted.set(key, picture);
-            else redraw = true;
-          }),
-        ),
-      );
-    }
-    if (redraw && model.open) await requestRender($);
+    if (redraw) renderOwed = true;
   } finally {
     chartsBusy = false;
     if (chartsAgain) {
       chartsAgain = false;
       scheduleCharts($);
+    }
+    if (renderOwed) {
+      renderOwed = false;
+      if (model.open || model.actOpen) await requestRender($);
     }
   }
 }
@@ -702,35 +699,8 @@ function stopChartTimers(): void {
   probeTimer = null;
 }
 
-// Swaps one mounted picture: an Image's source or a Raster's cells, at the
-// size it is mounted. True when the surface took it.
-function blitPicture($: EngineInterface, key: string, picture: Picture): Promise<boolean> {
-  const args =
-    picture.kind === 'image'
-      ? { requestId: PANE_ID, key, source: { png: picture.png }, columns: picture.cols, rows: picture.rows }
-      : { requestId: PANE_ID, key, cells: picture.cells, columns: picture.cols, rows: picture.rows };
-  // Cells are text, not a picture: only a PNG is traced.
-  if (picture.kind === 'image') traceSend($, 'blit', key, picture.png);
-  return $.ui.blit(args).then(
-    (answer) => answer.deny === undefined,
-    (err: unknown) => {
-      $.ui.log(`cctop: chart blit failed: ${String(err)}`);
-      return false;
-    },
-  );
-}
-
-// The pictures a render may draw, each one it draws noted as mounted.
-function picturesForRender(): Pictures {
-  mounted = new Map();
-  return {
-    get: (key) => {
-      const p = pictures.get(key)?.picture;
-      if (p !== undefined) mounted.set(key, p);
-      return p;
-    },
-  };
-}
+// The pictures a render draws.
+const picturesForRender: Pictures = { get: (key) => pictures.get(key)?.picture };
 
 // Whether the pane still asks the terminal (inside tmux only, #74): its
 // 1-cell probe Image is drawn at the bottom of the docked pane while the
@@ -1810,7 +1780,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
     );
   }
   // Raster and Image are the terminal's: elsewhere body 1 draws blank boxes.
-  const charts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender() } : undefined;
+  const charts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender } : undefined;
   probeMounted = charts !== undefined && probeShown();
   const bar = viewBar($, el, columns);
   const screenRows = e.viewport?.rows;
@@ -1964,7 +1934,7 @@ export const register: Register = (on) => {
   standing.clear();
   standingTaken = { coach: false, summary: false };
   pictures = new Map();
-  mounted = new Map();
+  renderOwed = false;
   chartsBusy = false;
   chartsAgain = false;
   stopChartTimers();

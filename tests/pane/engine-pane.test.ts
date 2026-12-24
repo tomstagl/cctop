@@ -466,7 +466,8 @@ test('the coach asks for its own charts, and the Overview for its own again', as
   b.$.ui.press('coach-page-why');
   await settle();
   await b.render();
-  await b.advance(5000);
+  b.round({});
+  await b.advance(1);
   assert.equal(b.wants().at(-1)?.columns, null);
   // A snooze from the page asks for the page of this width.
   await go('coach');
@@ -519,7 +520,7 @@ test('engine pictures: Ghostty mounts the engine\'s PNGs, no wasm call, each sen
   assert.equal(keys.length, images.length);
 });
 
-test('a round that changes one picture blits that one alone, and its frames are not drawn', async () => {
+test('a round that changes one picture draws that one alone, in one render, and not its frames', async () => {
   const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
   await b.open();
   b.hello(['cells', 'png']);
@@ -532,13 +533,19 @@ test('a round that changes one picture blits that one alone, and its frames are 
   const cost = drawn.get('page-cost')!;
   // Another drawing of the same size stands for a changed cost chart.
   const moved = { ...cost, cells: (await local()).cells({ ...bare.page.charts.find((c) => c.id === 'cost')!.spec, kind: 'pills' }, cost.cols, cost.rows)! };
+  await b.advance(300);
+  const asked = b.$.ui.invalidates['ui.render'] ?? 0;
   // #80's in-between frames ride along: the pane does not draw them yet.
   b.round({}, { pictures: { 'page-cost': { ...moved, frames: [cost.cells, moved.cells] } }, drawnFor: { columns: BODY, cell: null } });
   await b.advance(1);
   await b.advance(1);
-  assert.equal(b.$.ui.blits.length, 1, 'one blit: the final cells, no frame');
-  const blit = b.$.ui.blits[0] as { key: string; cells?: string };
-  assert.deepEqual([blit.key, blit.cells], ['page-cost', moved.cells]);
+  await b.advance(300);
+  assert.equal((b.$.ui.invalidates['ui.render'] ?? 0) - asked, 1, 'one render: the final cells, no frame');
+  assert.equal(b.$.ui.blits.length, 0);
+  for (const r of chartNodes(await b.render(), 'Raster')) {
+    const key = r.props?.key as string;
+    assert.equal(r.props?.cells, key === 'page-cost' ? moved.cells : drawn.get(key)?.cells, key);
+  }
   assert.equal(chartsRenderer()?.renders, 0);
 });
 
@@ -743,4 +750,114 @@ test('a pane opened again reads the theme again: another session may have change
   await b.dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: 'person' });
   for (let i = 0; i < 6; i++) await settle();
   assert.equal(paletteNow(b), 'light');
+});
+
+// -- #108: the words and the charts of one answer in one tree ----------------
+
+/** What the terminal shows: a tree is painted at the surface's next frame, after its hook returned; cells swapped in before that are painted over by it. */
+function screenOf(b: ReturnType<typeof chartsBoot>) {
+  let next: unknown = null;
+  let words: string[] = [];
+  let cells = new Map<string, unknown>();
+  const trees: { words: string; cost: unknown }[] = [];
+  b.$.ui.renderListeners.push(() => {
+    setTimeout(() => void b.render().then((tree) => (next = tree)), 0);
+  });
+  const blit = b.$.ui.blit;
+  b.$.ui.blit = async (args) => {
+    const { key, cells: swapped } = args as { key: string; cells?: string };
+    if (cells.has(key)) cells.set(key, swapped);
+    return blit(args);
+  };
+  return {
+    frame() {
+      if (next === null) return;
+      words = renderToText(next as RenderElement, BODY);
+      cells = new Map(chartNodes(next, 'Raster').map((r) => [r.props?.key as string, r.props?.cells]));
+      trees.push({ words: words.join('\n'), cost: cells.get('page-cost') });
+      next = null;
+    },
+    shows: (text: string) => words.some((l) => l.includes(text)),
+    cells: (key: string) => cells.get(key),
+    trees,
+  };
+}
+
+/** Fixture B's overview after one more dollar: another figure, and the cost chart drawn anew at the same box. */
+async function grown(): Promise<{ full: RawOverview; bare: RawOverview; cost: Drawn }> {
+  const cost = cols105().drawn.get('page-cost')!;
+  const spec = { ...cols105().bare.page.charts.find((c) => c.id === 'cost')!.spec, kind: 'pills' };
+  const moved: Drawn = { ...cost, cells: (await local()).cells(spec as never, cost.cols, cost.rows)! };
+  assert.notEqual(moved.cells, cost.cells);
+  const after = (o: RawOverview): RawOverview => JSON.parse(JSON.stringify(o).replaceAll('$18.75', '$19.75')) as RawOverview;
+  const { full, bare } = cols105();
+  const next = after(full);
+  next.page.charts.find((c) => c.id === 'cost')!.drawn = moved;
+  return { full: next, bare: after(bare), cost: moved };
+}
+
+for (const feed of ['engine', 'poll'] as const) {
+  test(`${feed}: an append's words and charts reach the screen in one tree`, async () => {
+    const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' }, feed === 'poll' ? { children: null } : {});
+    const s = screenOf(b);
+    await b.open();
+    const { bare, drawn } = cols105();
+    const drawnFor = { columns: BODY, cell: null, palette: 'dark', body: null };
+    if (feed === 'engine') {
+      b.hello(['cells', 'png']);
+      await b.advance(1);
+      b.round(b.answers(bare), { pictures: Object.fromEntries(drawn), drawnFor });
+    }
+    for (let i = 0; i < 3; i++) await b.advance(300);
+    s.frame();
+    assert.ok(s.shows('$18.75'), 'the page before');
+    assert.equal(s.cells('page-cost'), drawn.get('page-cost')!.cells);
+    const next = await grown();
+    const [asked, seen] = [b.$.ui.invalidates['ui.render'] ?? 0, s.trees.length];
+    if (feed === 'engine') {
+      b.round({ overview: next.bare }, { pictures: { 'page-cost': next.cost }, drawnFor });
+      for (let i = 0; i < 8; i++) await settle();
+    } else {
+      b.$.process.script[`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY} --palette dark`] = ok(JSON.stringify(next.full));
+      const reads = () => b.$.process.calls.filter((a) => a[2] === 'overview').length;
+      const before = reads();
+      for (let i = 0; i < 110 && reads() === before; i++) await b.advance(100);
+      assert.ok(reads() > before, 'the idle poll');
+      for (let i = 0; i < 8; i++) await b.advance(0);
+    }
+    // The refresh of the charts, then the surface's frame.
+    await b.advance(1);
+    s.frame();
+    await b.advance(300);
+    s.frame();
+    assert.ok(s.shows('$19.75'), 'the new words');
+    assert.equal(s.cells('page-cost'), next.cost.cells, 'and the new chart beside them');
+    for (const t of s.trees.slice(seen)) assert.equal(t.cost === next.cost.cells, t.words.includes('$19.75'), 'no tree of new words beside an old chart');
+    if (feed === 'engine') assert.equal((b.$.ui.invalidates['ui.render'] ?? 0) - asked, 1, 'one render for the answer');
+    assert.equal(b.$.ui.blits.length, 0, 'nothing is swapped into a tree that may not be mounted');
+    // The same answer again: nothing is asked for, nothing drawn.
+    const quiet = b.$.ui.invalidates['ui.render'] ?? 0;
+    if (feed === 'engine') b.round({}, { pictures: {}, drawnFor });
+    await b.advance(11_000);
+    assert.equal(b.$.ui.invalidates['ui.render'] ?? 0, quiet, 'idle');
+  });
+}
+
+test('words do not wait for a drawing that has not come', async () => {
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
+  await b.open();
+  b.hello(['cells', 'png']);
+  await b.advance(1);
+  const { bare, drawn } = cols105();
+  b.round(b.answers(bare), { pictures: Object.fromEntries(drawn), drawnFor: { columns: BODY, cell: null, palette: 'dark', body: null } });
+  for (let i = 0; i < 3; i++) await b.advance(300);
+  const asked = b.$.ui.invalidates['ui.render'] ?? 0;
+  // The answer is new, its drawings are still for another width.
+  b.round({ overview: (await grown()).bare }, { pictures: {}, drawnFor: { columns: BODY - 1, cell: null, palette: 'dark', body: null } });
+  await b.advance(1);
+  await b.advance(1);
+  await b.advance(300);
+  assert.equal((b.$.ui.invalidates['ui.render'] ?? 0) - asked, 1);
+  assert.ok(renderToText(await b.render(), BODY).some((l) => l.includes('$19.75')));
+  assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
 });

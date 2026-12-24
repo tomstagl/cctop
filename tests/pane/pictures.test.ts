@@ -209,18 +209,18 @@ test('a change that resizes one chart and moves another: one render carries both
   for (const [key, n] of counts) assert.equal(n, 1, key);
 });
 
-test('a blit-only change: the next tree carries exactly what was blitted', async () => {
+test('a change of values alone is one render with the changed pictures, and no blit', async () => {
   const { $, advance, render } = await bootPane();
-  await render();
-  const blits = $.ui.blits.length;
+  const step = sends($, render);
+  await step();
+  await advance(400);
+  const [blits, asked] = [$.ui.blits.length, $.ui.invalidates['ui.render'] ?? 0];
   await answer($, advance, nudged(2));
-  const sent = $.ui.blits.slice(blits) as { key: string; source?: { png: string } }[];
-  assert.ok(sent.length > 0, 'the moved charts were blitted');
-  const tree = await render();
-  for (const b of sent) {
-    const n = all(tree, 'Image').find((x) => x.props?.key === b.key);
-    assert.equal((n?.props?.source as { png: string } | undefined)?.png, b.source?.png, b.key);
-  }
+  await advance(300);
+  assert.equal($.ui.blits.length, blits);
+  assert.equal(($.ui.invalidates['ui.render'] ?? 0) - asked, 1);
+  const { counts } = await step();
+  assert.deepEqual([...counts].sort(), [['chart-cost_per_turn', 1], ['chart-spend', 1]]);
 });
 
 test('a spec that moves but draws the same picture sends nothing', async () => {
@@ -371,8 +371,7 @@ test('a resize that changes the turns that fit draws once, with the new answer',
   await advance(300);
   const want = new Set([...moved(B(), 122, 99).map((j) => j.key), 'chart-spend', 'chart-cost_per_turn']);
   assert.equal(wasm.renders, renders + want.size, 'one pass, with the answer');
-  // The answer's text asks for one render as any data change does; the pictures for one more.
-  assert.equal(($.ui.invalidates['ui.render'] ?? 0) - asked, 2, 'the answer and one picture pass');
+  assert.equal(($.ui.invalidates['ui.render'] ?? 0) - asked, 1, 'one render: the answer and its pictures');
 });
 
 test('a render at the same width starts no settle', async () => {
@@ -417,7 +416,7 @@ async function sha8(text: string): Promise<string> {
 
 test('CCTOP_PANE_TRACE=1 logs every send once, with its size and hash', async () => {
   const { $, advance, render } = await bootPane({ env: { CCTOP_PANE_TRACE: '1' } });
-  // What each key carried, by blit or by tree; the sends this test expects.
+  // What each key carried; the sends this test expects.
   const carried = new Map<string, string>();
   const want: { how: string; key: string; data: string }[] = [];
   const takeTree = (tree: RenderElement | undefined) => {
@@ -430,15 +429,10 @@ test('CCTOP_PANE_TRACE=1 logs every send once, with its size and hash', async ()
   };
   takeTree(await render());
   await advance(400);
-  const blits = $.ui.blits.length;
+  const first = want.length;
   await answer($, advance, nudged(2));
-  for (const b of $.ui.blits.slice(blits) as { key: string; source?: { png: string }; cells?: string }[]) {
-    const data = b.source?.png ?? String(b.cells);
-    want.push({ how: 'blit', key: b.key, data });
-    carried.set(b.key, data);
-  }
-  assert.ok($.ui.blits.length > blits, 'the change was blitted');
   takeTree(await render());
+  assert.equal(want.length, first + 2, 'the two changed pictures');
   await advance(1);
   const lines = $.ui.logs.filter((l) => l.startsWith('cctop: send'));
   for (const l of lines) assert.match(l, TRACE);
@@ -452,18 +446,17 @@ test('CCTOP_PANE_TRACE=1 logs every send once, with its size and hash', async ()
   assert.deepEqual(
     got.map((g) => line(g.how, g.key, g.bytes, g.hash)).sort(),
     expected.sort(),
-    'one line per send, with its size and hash: the tree once, then each blit; the tree after the blits carries nothing new',
+    'one line per send, with its size and hash: every picture once, then the changed ones',
   );
 });
 
-test('CCTOP_PANE_TRACE=1 with cells: a cell blit is no picture, nothing is traced', async () => {
+test('CCTOP_PANE_TRACE=1 with cells: cells are no picture, nothing is traced', async () => {
   const { $, advance, render } = await bootPane({ env: { CCTOP_PANE_CHARTS: 'cells', CCTOP_PANE_TRACE: '1' } });
-  await render();
-  const blits = $.ui.blits.length;
+  const cells = (tree: RenderElement | undefined) => all(tree, 'Raster').map((n) => n.props?.cells);
+  const before = cells(await render());
   await answer($, advance, nudged(2));
-  await render();
+  assert.notEqual(JSON.stringify(cells(await render())), JSON.stringify(before), 'the change went out as cells');
   await advance(1);
-  assert.ok($.ui.blits.length > blits, 'the change went out as cell blits');
   assert.deepEqual($.ui.logs.filter((l) => l.startsWith('cctop: send')), []);
 });
 

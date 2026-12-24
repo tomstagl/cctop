@@ -546,7 +546,7 @@ async function bootPane(env: Record<string, string>, columns = 122, view = 'over
 
 const overviewQueries = ($: FakeEngine) => $.process.calls.filter((argv) => argv[2] === 'overview');
 
-test('the pane draws only the charts whose spec changed, off the render hook, and swaps them with $.ui.blit', async () => {
+test('the pane draws only the charts whose spec changed, off the render hook, in one render of words and charts', async () => {
   const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'Apple_Terminal' }, 122, 'tools');
   await advance(1);
   assert.equal(overviewQueries($).length, 0, 'the overview is not read while its charts are not shown');
@@ -560,7 +560,7 @@ test('the pane draws only the charts whose spec changed, off the render hook, an
   assert.deepEqual(overviewQueries($).at(-1), OVERVIEW_ARGV(122).split(' '));
   const jobs = pictureJobs(B(), 122);
   assert.equal(wasm.renders, jobs.length, 'one wasm call per picture');
-  assert.equal($.ui.blits.length, 0, 'nothing mounted yet: a redraw, not a blit');
+  assert.equal($.ui.blits.length, 0, 'a redraw, not a blit');
   const tree = await render();
   for (const j of jobs) assert.equal(pictureOf(tree, j.key)?.type, 'Raster', j.key);
   await render();
@@ -572,18 +572,21 @@ test('the pane draws only the charts whose spec changed, off the render hook, an
   assert.ok(overviewQueries($).length > queried, 'the idle tick read the overview again');
   assert.equal(wasm.renders, jobs.length);
   assert.equal($.ui.blits.length, 0);
-  // One spec moves: one wasm call, one blit of that Raster at its mounted size.
+  // One spec moves: one wasm call, and one render that carries that Raster anew.
   const moved = JSON.parse(JSON.stringify(older('overview-b'))) as { charts: { id: string; spec: { series: { points: { y: number }[] }[] } }[] };
   moved.charts.find((c) => c.id === 'cost_per_turn')!.spec.series[0]!.points[5]!.y = 3.5;
   $.process.script[OVERVIEW_ARGV(122)] = ok(JSON.stringify(moved));
+  const asked = $.ui.invalidates['ui.render'] ?? 0;
   await advance(10_000);
   await advance(1);
   assert.equal(wasm.renders, jobs.length + 1);
-  assert.equal($.ui.blits.length, 1);
-  const blit = $.ui.blits[0] as { requestId: string; key: string; cells?: string; columns?: number; rows?: number };
-  const cost = jobs.find((j) => j.key === chartKey('cost_per_turn'))!;
-  assert.deepEqual([blit.requestId, blit.key, blit.columns, blit.rows], ['cctop', cost.key, cost.cols, cost.rows]);
-  assert.equal(typeof blit.cells, 'string');
+  assert.equal(($.ui.invalidates['ui.render'] ?? 0) - asked, 1);
+  assert.equal($.ui.blits.length, 0);
+  const after = await render();
+  for (const j of jobs) {
+    const [was, now] = [pictureOf(tree, j.key)?.props?.cells, pictureOf(after, j.key)?.props?.cells];
+    assert.equal(now !== was, j.key === chartKey('cost_per_turn'), j.key);
+  }
   assert.ok(!$.ui.logs.some((l) => l.includes('failed')), JSON.stringify($.ui.logs));
 });
 
@@ -678,13 +681,16 @@ test('a session that grows while the pane is open keeps updating, under the limi
   assert.ok(!$.ui.logs.some((l) => l.includes('failed')), JSON.stringify($.ui.logs));
 });
 
-test('an update with the same boxes keeps every chart what it was, and swaps it in place', async () => {
+test('an update with the same boxes keeps every chart what it was, and draws the changed ones anew', async () => {
   const { $, advance, render } = await bootPane({ TERM_PROGRAM: 'ghostty' }, CROWDED, 'overview', crowded());
   await advance(1);
   await advance(1);
   const kinds = (tree: RenderElement): [string, string][] =>
     [...all(tree, 'Image'), ...all(tree, 'Raster')].map((n): [string, string] => [String(n.props?.key), n.type]).sort();
-  const first = kinds(await render());
+  const sources = (tree: RenderElement): Map<string, string> =>
+    new Map([...all(tree, 'Image'), ...all(tree, 'Raster')].map((n) => [String(n.props?.key), JSON.stringify(n.props?.source ?? n.props?.cells)]));
+  let shown = await render();
+  const first = kinds(shown);
   assert.deepEqual(new Set(first.map(([, kind]) => kind)), new Set(['Image', 'Raster']), 'some of each');
   await advance(200); // the probe
   for (let i = 1; i <= 5; i++) {
@@ -692,16 +698,13 @@ test('an update with the same boxes keeps every chart what it was, and swaps it 
     // A move the charts show: a picture drawn the same as the shown one is not sent (#74).
     for (const id of ['cost_per_turn', 'spend']) moved.charts.find((c) => c.id === id)!.spec.series[0]!.points.at(-1)!.y *= i % 2 === 1 ? 3 : 0.3;
     $.process.script[OVERVIEW_ARGV(CROWDED)] = ok(JSON.stringify(moved));
-    const blits = $.ui.blits.length;
     await advance(10_000);
     await advance(1);
-    const swapped = $.ui.blits.slice(blits) as { key: string; source?: unknown; cells?: unknown }[];
-    assert.deepEqual(
-      swapped.map((b) => [b.key, b.source === undefined ? 'Raster' : 'Image']).sort(),
-      first.filter(([key]) => key === chartKey('cost_per_turn') || key === chartKey('spend')),
-      `update ${i}: both charts swapped in place, in the kind they had`,
-    );
-    assert.deepEqual(kinds(await render()), first, `update ${i}`);
+    const next = await render();
+    const [was, now] = [sources(shown), sources(next)];
+    assert.deepEqual([...now.keys()].filter((k) => now.get(k) !== was.get(k)).sort(), [chartKey('cost_per_turn'), chartKey('spend')], `update ${i}: both charts anew, no other`);
+    assert.deepEqual(kinds(next), first, `update ${i}`);
+    shown = next;
   }
 });
 
