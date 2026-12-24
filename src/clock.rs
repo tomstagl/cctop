@@ -144,6 +144,7 @@ pub const FIELDS: &[Field] = &[
     Field { verb: "agents-page", path: "team.rows.*.word", step: Step::Clock },
     Field { verb: "agents-page", path: "team.more.words", step: Step::Clock },
     Field { verb: "agents-page", path: "runs.*.words", step: Step::Clock },
+    Field { verb: "agents-page", path: "runs_more", step: Step::Clock },
     Field { verb: "agents-page", path: "background.*.time.*", step: Step::Clock },
     // overview: the notes that say how long ago and how long left.
     Field { verb: "overview", path: "charts.context.note", step: Step::Clock },

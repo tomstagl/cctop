@@ -105,6 +105,7 @@ const APART = 2;
 const MODEL = 11;
 const WORD = 10;
 const CONTEXT = 5;
+/** The column's least; it grows with the cost, a blank before it. */
 const COST = 8;
 const IN_CONTEXT = ' in context';
 /** The name's column is no narrower than this where there is room. */
@@ -126,7 +127,8 @@ export function agentsLayout(p: AgentsPage, columns: number): AgentsLayout {
   const beside = Math.min(60, 35 + Math.floor(Math.max(0, inner - 98) / 4));
   const [t, words] = form === 'beside' ? [inner - beside - GAP, beside] : [inner, inner];
   const longest = Math.max(0, ...(p.team?.rows ?? []).map((m) => width(m.name)));
-  const others = MARK + 1 + MODEL + WORD + CONTEXT + IN_CONTEXT.length + COST + PRESS;
+  const cost = Math.max(COST, ...(p.team?.rows ?? []).map((m) => width(m.cost ?? '') + 1));
+  const others = MARK + 1 + MODEL + WORD + CONTEXT + IN_CONTEXT.length + cost + PRESS;
   return { form, t, words, rows: form === 'narrow' ? 4 : 6, n: words >= ONE_ROW && longest + others <= words ? Math.min(Math.max(longest, NAMES), words - others) : null };
 }
 

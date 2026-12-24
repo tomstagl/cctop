@@ -34,6 +34,7 @@ const APART: usize = 2;
 const MODEL: usize = 11;
 const WORD: usize = 10;
 const CONTEXT: usize = 5;
+/// The column's least; it grows with the cost, a blank before it.
 const COST: usize = 8;
 /// The name's column is no narrower than this where there is room.
 const NAMES: usize = 10;
@@ -67,9 +68,11 @@ pub fn layout(p: &AgentsPage, columns: u16) -> Layout {
         Form::Beside => (inner - beside - GAP, beside),
         _ => (inner, inner),
     };
-    let mates = p.team.iter().flat_map(|t| &t.rows);
-    let longest = mates.map(|m| chars(&m.name)).max().unwrap_or(0);
-    let others = MARK + 1 + MODEL + WORD + CONTEXT + IN_CONTEXT.len() + COST + PRESS;
+    let mates = || p.team.iter().flat_map(|t| &t.rows);
+    let longest = mates().map(|m| chars(&m.name)).max().unwrap_or(0);
+    let costs = mates().filter_map(|m| m.cost.as_ref());
+    let cost = costs.map(|c| chars(c) + 1).max().unwrap_or(0).max(COST);
+    let others = MARK + 1 + MODEL + WORD + CONTEXT + IN_CONTEXT.len() + cost + PRESS;
     Layout {
         form,
         t,
@@ -510,7 +513,7 @@ mod tests {
         Theme::bundled("default-dark").unwrap().for_caps(caps)
     }
 
-    fn made_up() -> [(&'static str, State); 14] {
+    fn made_up() -> [(&'static str, State); 15] {
         [
             ("drawing", drawing()),
             ("none", none()),
@@ -526,6 +529,7 @@ mod tests {
             ("names", names()),
             ("hours", for_hours()),
             ("crowd", crowd()),
+            ("costly", costly()),
         ]
     }
 
@@ -603,6 +607,12 @@ mod tests {
                 for m in p.team.iter().flat_map(|t| &t.rows) {
                     let want = format!("{} {}", mate_mark(m.state).0, m.name);
                     assert!(right.contains(&want), "{name} at {w}: {want}\n{rows:#?}");
+                    // Its cost stands apart from what is before it.
+                    let cost = m.cost.as_deref().unwrap_or("");
+                    assert!(
+                        right.contains(&format!(" {cost}")),
+                        "{name} at {w}: {cost}\n{rows:#?}"
+                    );
                 }
                 // Nor what is said of those without a row, or their cost.
                 if let Some(more) = p.team.as_ref().and_then(|t| t.more.as_ref()) {
@@ -646,7 +656,7 @@ mod tests {
         );
     }
 
-    /// A command and its time are two texts.
+    /// A command and its time are two texts; `41m 00s` needs no second blank.
     #[test]
     fn a_time_stands_apart_from_its_command() {
         for s in [in_background(), for_hours()] {

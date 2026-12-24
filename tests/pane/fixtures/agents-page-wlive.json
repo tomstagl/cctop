@@ -22,7 +22,7 @@
       "cost": "≈$24.89",
       "failed": "56 failed",
       "run": "wf_0aa065ff-0a0",
-      "words": "sweep-2, step 4: Verify, 56 failed"
+      "words": "sweep-2, never finished, 56 failed"
     }
   ],
   "turns": [

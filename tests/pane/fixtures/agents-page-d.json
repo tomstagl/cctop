@@ -34,8 +34,8 @@
         "cost": "≈$0.17",
         "model": "Haiku 4.5",
         "name": "diff-pane-research-2",
-        "state": "working",
-        "word": "working"
+        "state": "idle",
+        "word": "gone"
       },
       {
         "model": "Haiku",
@@ -48,7 +48,7 @@
       "in the session total",
       "in the total"
     ],
-    "words": "3 teammates, 1 working"
+    "words": "3 teammates"
   },
   "turns": [
     {

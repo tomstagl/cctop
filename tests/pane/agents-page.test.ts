@@ -23,7 +23,7 @@ const repo = join(__dirname, '..', '..', '..');
 const presses = new Map<string, () => void>();
 const el = fakeElements(presses);
 const WIDTHS = [46, 50, 62, 80, 105, 190];
-const NAMES = ['drawing', 'none', 'one', 'twenty', 'failed', 'team', 'workflow', 'background', 'servers', 'long', 'start', 'names', 'hours', 'crowd'];
+const NAMES = ['drawing', 'none', 'one', 'twenty', 'failed', 'team', 'workflow', 'background', 'servers', 'long', 'start', 'names', 'hours', 'crowd', 'costly'];
 const RUN = 'wf_0aa065ff-0a0';
 
 const TUI = (): Record<string, unknown> => fixture('agents-rows');
