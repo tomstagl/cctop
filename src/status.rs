@@ -1,12 +1,22 @@
 //! The status-line JSON Claude Code pipes to the user's status-line command.
 //! `cctop statusline-shim` tees it to `~/.cctop/status/<session_id>.json`;
 //! [`Watcher`] reads that file. This is the only source of rate limits.
+//!
+//! The file holds the newest payload alone, and the pace of the 5-hour limit
+//! needs several. The shim sees every one, so it keeps their percentages
+//! beside it, in `<session_id>.5h.json` ([`series_path`]): a watcher that was
+//! just made knows what a long-running one knows (#109).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde::Deserialize;
+
+use crate::metrics::limits::FIT_WINDOW_MS;
+
+/// Two samples with the same percentage are kept at least this far apart.
+pub const SAME_PCT_MS: i64 = 60_000;
 
 /// `~/.cctop`.
 pub fn cctop_dir() -> PathBuf {
@@ -296,6 +306,13 @@ pub fn store(payload: &[u8]) -> std::io::Result<Option<PathBuf>> {
 
 /// [`store`] under an explicit cctop home.
 pub fn store_in(home: &Path, payload: &[u8]) -> std::io::Result<Option<PathBuf>> {
+    // The real time, never `CCTOP_FAKE_NOW`: the payload's mtime is real too.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    store_at(home, payload, now.map_or(0, |d| d.as_millis() as i64))
+}
+
+/// [`store_in`] at a given time.
+pub fn store_at(home: &Path, payload: &[u8], at_ms: i64) -> std::io::Result<Option<PathBuf>> {
     let Some(s) = std::str::from_utf8(payload).ok().and_then(Sample::parse) else {
         return Ok(None);
     };
@@ -306,10 +323,59 @@ pub fn store_in(home: &Path, payload: &[u8]) -> std::io::Result<Option<PathBuf>>
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, payload)?;
-    std::fs::rename(&tmp, &path)?;
+    // The series first: whoever sees the new payload finds its sample. The
+    // payload matters more, so a series that cannot be written is let go.
+    if let Some(rl) = &s.rate_limits {
+        let mut series = read_series(&path);
+        if note_5h(&mut series, at_ms, rl.five_hour.used_percentage) {
+            if let Ok(text) = serde_json::to_vec(&series) {
+                let _ = replace(&series_path(&path), &text);
+            }
+        }
+    }
+    replace(&path, payload)?;
     Ok(Some(path))
+}
+
+/// Write `bytes` to a file beside `path`, then rename it over `path`.
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, bytes)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+}
+
+/// `status/<id>.5h.json` beside `status/<id>.json`. A session id has no dot
+/// ([`is_safe_session_id`]), so no session's own file has this name.
+pub fn series_path(status: &Path) -> PathBuf {
+    status.with_extension("5h.json")
+}
+
+/// The kept `(epoch ms, five_hour used %)` samples, oldest first; empty when
+/// the file is missing or not understood.
+pub fn read_series(status: &Path) -> Vec<(i64, f64)> {
+    std::fs::read(series_path(status))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Takes a sample in: only when its percentage is new or the last one is
+/// [`SAME_PCT_MS`] away. Drops what the fit no longer reads, and what a clock
+/// since set back put after the sample. True when kept. Percentages compare
+/// with room for the last digit, which a trip through JSON can change.
+pub fn note_5h(series: &mut Vec<(i64, f64)>, at_ms: i64, pct: f64) -> bool {
+    if series
+        .last()
+        .is_some_and(|(t, p)| (p - pct).abs() < 1e-6 && (at_ms - t).abs() < SAME_PCT_MS)
+    {
+        return false;
+    }
+    series.retain(|(t, _)| *t >= at_ms - FIT_WINDOW_MS && *t <= at_ms);
+    series.push((at_ms, pct));
+    true
 }
 
 /// `cctop statusline-shim [-- original command...]`: tee stdin to the status
@@ -347,7 +413,8 @@ pub struct Watcher {
     path: PathBuf,
     last_mtime: Option<std::time::SystemTime>,
     pub latest: Option<Sample>,
-    /// `(epoch ms, five_hour used %)`, oldest first, last 24 h.
+    /// `(epoch ms, five_hour used %)`, oldest first: the samples the shim
+    /// kept over the window of the fit ([`note_5h`]).
     pub series_5h: Vec<(i64, f64)>,
 }
 
@@ -388,12 +455,25 @@ impl Watcher {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         if let Some(rl) = &s.rate_limits {
-            self.series_5h.push((s.at_ms, rl.five_hour.used_percentage));
-            let cutoff = s.at_ms - 24 * 3600 * 1000;
-            self.series_5h.retain(|(t, _)| *t >= cutoff);
+            self.take_5h(s.at_ms, rl.five_hour.used_percentage);
         }
         self.latest = Some(s);
         true
+    }
+
+    /// The samples the shim kept, unless this watcher knows newer ones (an
+    /// older shim keeps none), then the payload's own when the shim did not.
+    fn take_5h(&mut self, at_ms: i64, pct: f64) {
+        let kept = read_series(&self.path);
+        if let Some(&(newest, _)) = kept.last() {
+            if self.series_5h.last().is_none_or(|(t, _)| newest >= *t) {
+                self.series_5h = kept;
+                if newest > at_ms {
+                    return; // its payload is about to be written
+                }
+            }
+        }
+        note_5h(&mut self.series_5h, at_ms, pct);
     }
 
     pub fn path(&self) -> &Path {
@@ -544,6 +624,171 @@ mod tests {
                 .is_none(),
             "a path in the id writes nothing"
         );
+    }
+
+    /// `PAYLOAD` with another percentage of the 5-hour limit.
+    fn payload(pct: f64) -> String {
+        PAYLOAD.replace(
+            "\"used_percentage\":62",
+            &format!("\"used_percentage\":{pct}"),
+        )
+    }
+
+    /// A fresh cctop home, removed on drop.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(name: &str) -> Home {
+            let dir =
+                std::env::temp_dir().join(format!("cctop-pace-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Home(dir)
+        }
+
+        fn status(&self) -> PathBuf {
+            self.0.join("status/abc-123.json")
+        }
+
+        fn store(&self, at_ms: i64, pct: f64) {
+            let stored = store_at(&self.0, payload(pct).as_bytes(), at_ms);
+            assert_eq!(stored.unwrap(), Some(self.status()));
+        }
+
+        fn kept(&self) -> Vec<(i64, f64)> {
+            read_series(&self.status())
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn written_at(path: &Path, at_ms: i64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at_ms as u64);
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(t).unwrap();
+    }
+
+    const T: i64 = 1_790_000_000_000;
+    const MINUTE: i64 = 60_000;
+
+    #[test]
+    fn the_shim_keeps_the_last_half_hour() {
+        let home = Home::new("window");
+        home.store(T, 40.0);
+        home.store(T + MINUTE, 41.0);
+        home.store(T + 31 * MINUTE, 42.0);
+        assert_eq!(
+            home.kept(),
+            [(T + MINUTE, 41.0), (T + 31 * MINUTE, 42.0)],
+            "what the fit no longer reads goes"
+        );
+        let stored = std::fs::read_to_string(home.status()).unwrap();
+        assert_eq!(stored, payload(42.0), "the payload stays as it came");
+    }
+
+    #[test]
+    fn a_repeated_percentage_is_kept_once_a_minute() {
+        let home = Home::new("repeated");
+        for after in [0, 1_000, 59_999, 60_000] {
+            home.store(T + after, 62.0);
+        }
+        home.store(T + 60_001, 63.0);
+        assert_eq!(
+            home.kept(),
+            [(T, 62.0), (T + 60_000, 62.0), (T + 60_001, 63.0)]
+        );
+    }
+
+    #[test]
+    fn a_clock_set_back_starts_from_its_own_time() {
+        let home = Home::new("back");
+        home.store(T, 62.0);
+        home.store(T - 60 * MINUTE, 62.0);
+        assert_eq!(home.kept(), [(T - 60 * MINUTE, 62.0)]);
+    }
+
+    #[test]
+    fn a_payload_without_limits_leaves_the_series() {
+        let home = Home::new("without");
+        let bare = br#"{"session_id":"abc-123"}"#;
+        store_at(&home.0, bare, T).unwrap();
+        assert!(!series_path(&home.status()).exists());
+        home.store(T, 40.0);
+        store_at(&home.0, bare, T + MINUTE).unwrap();
+        assert_eq!(std::fs::read(home.status()).unwrap(), bare);
+        assert_eq!(home.kept(), [(T, 40.0)]);
+    }
+
+    #[test]
+    fn a_broken_series_file_starts_over() {
+        let home = Home::new("broken");
+        home.store(T, 40.0);
+        std::fs::write(series_path(&home.status()), "not json").unwrap();
+        assert_eq!(home.kept(), []);
+        home.store(T + MINUTE, 41.0);
+        assert_eq!(home.kept(), [(T + MINUTE, 41.0)]);
+    }
+
+    #[test]
+    fn a_series_that_cannot_be_written_does_not_stop_the_payload() {
+        let home = Home::new("blocked");
+        std::fs::create_dir_all(series_path(&home.status())).unwrap();
+        home.store(T, 40.0);
+        let stored = std::fs::read_to_string(home.status()).unwrap();
+        assert_eq!(stored, payload(40.0));
+        let files = std::fs::read_dir(home.0.join("status")).unwrap().count();
+        assert_eq!(files, 2, "no temporary file is left behind");
+    }
+
+    /// #109: the series is the same whether a watcher saw every status line
+    /// or only the last one, though it times its own sample by the file.
+    #[test]
+    fn a_watcher_made_late_knows_what_an_early_one_knows() {
+        let home = Home::new("late");
+        let mut early = Watcher::at(home.status());
+        for (i, pct) in [40.0, 45.0, 50.0, 55.0, 60.0].into_iter().enumerate() {
+            let at = T - (4 - i as i64) * MINUTE;
+            home.store(at, pct);
+            written_at(&home.status(), at + 7);
+            assert!(early.poll());
+        }
+        let late = Watcher::at(home.status());
+        assert_eq!(early.series_5h, late.series_5h);
+        assert_eq!(late.series_5h.len(), 5);
+        let ex = crate::metrics::limits::exhaustion(&late.series_5h, T).unwrap();
+        assert!((ex - (T + 8 * MINUTE)).abs() <= 1, "{}", ex - T);
+    }
+
+    /// The series is written before its payload: a reader between the two
+    /// takes the kept samples as they are.
+    #[test]
+    fn a_payload_older_than_the_kept_samples_adds_none() {
+        let home = Home::new("between");
+        home.store(T, 40.0);
+        home.store(T + MINUTE, 41.0);
+        std::fs::write(home.status(), payload(40.0)).unwrap();
+        written_at(&home.status(), T + 7);
+        let w = Watcher::at(home.status());
+        assert_eq!(w.series_5h, [(T, 40.0), (T + MINUTE, 41.0)]);
+    }
+
+    /// Payloads an older shim wrote, or one whose series could not be kept.
+    #[test]
+    fn without_a_series_file_a_watcher_collects_its_own() {
+        let home = Home::new("own");
+        std::fs::create_dir_all(home.0.join("status")).unwrap();
+        let mut w = Watcher::at(home.status());
+        for i in 0..3 {
+            std::fs::write(home.status(), payload(40.0 + i as f64)).unwrap();
+            written_at(&home.status(), T + i * 1_000);
+            assert!(w.poll());
+        }
+        let own = [(T, 40.0), (T + 1_000, 41.0), (T + 2_000, 42.0)];
+        assert_eq!(w.series_5h, own);
     }
 
     #[test]
