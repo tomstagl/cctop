@@ -16,6 +16,7 @@
     scripts/pane_e2e.py coach                       # the Coach page at 62 (in 30 rows), 80 and 105 columns: its charts, its presses
     scripts/pane_e2e.py files                       # the Files page at 62, 80 and 105 columns: git's own counts, its presses, a live change
     scripts/pane_e2e.py tools                       # the Tools page at 62, 80 and 105 columns: the query's words, its presses, a push that worked
+    scripts/pane_e2e.py agents                      # the Agents page at 62, 80 and 105 columns: the query's words, its presses, a helper that finishes
     scripts/pane_e2e.py append                      # a growing session: charts and figures are the answer's after each append, engine and polling; idle, no chart more than once a minute
     scripts/pane_e2e.py pace                        # a 5-hour limit rising over real status lines: the Coach page says to slow down, engine and polling
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
@@ -1154,6 +1155,13 @@ def check_theme(tree, binary, theme, tmux):
             wrong, n = until(pane, side, 15, least=1, shown=text_256)
             problems += [f"the tools: {x}" for x in wrong]
             said.append(f"{n} on the tools")
+            # The Agents page's (#90): without a helper its own grey alone.
+            time.sleep(2)
+            pane.click("Agents")
+            pane.wait(lambda _: "What each turn cost" in pane.body(), 30)
+            wrong, n = until(pane, side, 15, least=1, shown=text_256)
+            problems += [f"the agents: {x}" for x in wrong]
+            said.append(f"{n} on the agents")
             time.sleep(2)
             pane.click("Overview")
             pane.wait(lambda _: "4: Cost" in pane.body(), 30)
@@ -1397,6 +1405,86 @@ def check_files(tree, binary, body, cols, rows):
             said.append(f"a change on screen after {time.time() - started:.0f} s")
             if (project / ".git/index").read_bytes() != index:
                 problems.append("the repository's index was written")
+            if pane.broken():
+                problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
+            if pane.said():
+                problems.append(f"written to the transcript: {pane.said()[0][25:260]}")
+    return "; ".join(said), problems
+
+
+# `agents`: as FILES_LAYOUTS, but with room for the menu Claude Code opens
+# below the box for `/mcp`: it takes its rows from the pane.
+AGENTS_LAYOUTS = [(62, 150, 50), (80, 185, 50), (105, 245, 50)]
+# A time in a text: what runs goes on between the question and the screen.
+TIMES = re.compile(r", no news for .*|<?\d+ ?(?:seconds?|minutes?|hours?|[smhd]\b)(?: \d\d[smh]\b)?|less than a minute")
+
+
+def check_agents(tree, binary, body, cols, rows):
+    """The Agents page (#90) on the drawing's session, live
+    (scripts/agents-session.py): every word `cctop query agents-page` sends is
+    on screen but the running times; the button puts `/mcp` in the box and sends
+    nothing; a run's row opens its detail, the last line the list; what ends the
+    running helper reaches the page."""
+    problems, said = [], []
+    make = [sys.executable, str(Path(tree) / "scripts/agents-session.py")]
+    with tempfile.TemporaryDirectory(prefix="cctop-e2e-agents-") as folder:
+        session = Path(folder) / "session.jsonl"
+        subprocess.run(make + [str(session)], check=True)
+        env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1"}
+        with Pane(tree, binary, cols, rows, session, env, body + 1, live=True) as pane:
+            words = lambda: " ".join(pane.body().split())
+
+            def press(label, what, test):
+                # Claude Code 2.1.332 drops a click that comes right after another.
+                time.sleep(2)
+                if not pane.click(label) or not pane.wait(lambda _: test(), 15):
+                    problems.append(f"a click on {label!r} {what}; the pane shows\n{pane.body()}\nand the box {pane.box()!r}")
+
+            headline = "One helper failed in turn 11; the tests passed in turn 12"
+            press("Agents", "does not show the page", lambda: headline in words())
+            got = (pane.marker() or {}).get("bodyColumns")
+            if got != body:
+                problems.append(f"the body is {got} columns wide, expected {body}: this proves nothing")
+            home = {**os.environ, "HOME": str(pane.dir / "home"), "CCTOP_HOME": str(pane.dir / "cctop"), "CCTOP_FIXTURE_LIVE": "1"}
+
+            def asked():
+                out = subprocess.run([str(binary), "query", "agents-page", "--session", str(pane.session)], capture_output=True, text=True, timeout=60, env=home)
+                page = json.loads(out.stdout)
+                want = [page["headline"]] + [k["words"][0] for k in page["caption"]["keys"]]
+                for x in page["helpers"]:
+                    want += [x["names"][0], x["said"][0]]
+                # Beside the chart the groups are wrapped: their words are there.
+                team, server = page["team"], page["servers"]
+                groups = [team["words"], team["total"][0], team["cost"], page["list"][body >= 100], server["button"]["label"]]
+                groups += [m[k] for m in team["rows"] for k in ("name", "model", "word", "context", "cost")]
+                groups += [r[k] for r in page["runs"] for k in ("words", "cost")] + [t[k] for t in page["background"] for k in ("name", "time")]
+                groups += [y["text"] for y in server["lines"]]
+                want += groups if body < 100 else [w for g in groups for w in TIMES.sub(" ", g).split()]
+                return page, [part.strip(" ,") for t in want for part in TIMES.split(t) if part.strip(" ,")]
+
+            # A run is quiet or not, a teammate idle or not, a moment later.
+            for _ in range(5):
+                page, want = asked()
+                missing = [x for x in want if x not in words()]
+                if not missing:
+                    break
+                time.sleep(1)
+            else:
+                problems.append(f"{missing} not on screen in {rows} rows:\n{pane.body()}")
+            said.append(f"{len(want)} texts as queried")
+            press(page["servers"]["button"]["label"], "does not fill the box", lambda: pane.box().strip() == "/mcp" and "In your prompt box, not sent." in words())
+            if [f for f in (pane.dir / "config").rglob("*.jsonl") if "/mcp" in f.read_text()]:
+                problems.append("the press sent its text: it is in Claude Code's own transcript")
+            pane.empty_box()
+            press("build ticket", "does not open the run", lambda: "Verify" in words() and headline not in words() and re.search(r"\bback\b", pane.body()))
+            press("back", "does not go back", lambda: headline in words())
+            press(page["list"][body >= 100], "does not open the list", lambda: "0: agents" in pane.body() and "0.36 failed" in words())
+            press("0: agents", "does not go back", lambda: headline in words())
+            subprocess.run(make + ["--reviewed", str(pane.session)], check=True)
+            started = time.time()
+            if not pane.wait(lambda _: "still running" not in pane.body() and "✓ Review the diff" in words(), 60):
+                problems.append(f"a helper that finished does not reach the pane:\n{pane.body()}")
+            said.append(f"the finished helper on screen after {time.time() - started:.0f} s")
             if pane.broken():
                 problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
             if pane.said():
@@ -2055,7 +2143,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "append", "pace", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "agents", "append", "pace", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -2129,8 +2217,8 @@ def main():
             failed |= bool(problems)
             print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
-    if a.what in ("coach", "files", "tools"):
-        check, sizes = {"coach": (check_coach, COACH_LAYOUTS), "files": (check_files, FILES_LAYOUTS), "tools": (check_tools, TOOLS_LAYOUTS)}[a.what]
+    if a.what in ("coach", "files", "tools", "agents"):
+        check, sizes = {"coach": (check_coach, COACH_LAYOUTS), "files": (check_files, FILES_LAYOUTS), "tools": (check_tools, TOOLS_LAYOUTS), "agents": (check_agents, AGENTS_LAYOUTS)}[a.what]
         failed = False
         for body, cols, rows in sizes:
             name = f"{a.what}, {body} columns in {rows} rows"
