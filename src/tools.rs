@@ -283,12 +283,71 @@ fn is_stopped(text: &str) -> bool {
 /// The command a shell line is about: the first `&&` segment that is not
 /// a `cd`, cut at the first `;` or `|`.
 pub fn command_core(cmd: &str) -> &str {
-    let seg = cmd
-        .split(" && ")
-        .map(str::trim)
-        .find(|s| !s.starts_with("cd ") && !s.is_empty())
-        .unwrap_or(cmd.trim());
-    seg.split([';', '|']).next().unwrap_or(seg).trim()
+    let mut open = Open::default();
+    // Where the segment began, and where a `;` or `|` ended what counts of it.
+    let (mut from, mut end) = (0, None);
+    let is_it = |s: &str| !s.starts_with("cd ") && !s.is_empty();
+    for (i, c) in cmd.char_indices() {
+        if !open.takes(c) {
+            continue;
+        }
+        if c == ' ' && i >= from && cmd[i..].starts_with(" && ") {
+            let seg = cmd[from..end.unwrap_or(i)].trim();
+            if is_it(cmd[from..i].trim()) {
+                return seg;
+            }
+            (from, end) = (i + 4, None);
+        } else if matches!(c, ';' | '|') && i >= from {
+            end = end.or(Some(i));
+        }
+    }
+    match is_it(cmd[from..].trim()) {
+        true => cmd[from..end.unwrap_or(cmd.len())].trim(),
+        // Nothing but a `cd`: the whole line, up to its first `;` or `|`.
+        false => cmd.split([';', '|']).next().unwrap_or(cmd).trim(),
+    }
+}
+
+/// What a shell line has open at a character: quotes, `$( )`, `${ }` and
+/// backticks. What stands in one is a piece of one word.
+#[derive(Default)]
+struct Open {
+    /// What closes each, the innermost last.
+    ends: Vec<char>,
+    last: char,
+    is_escaped: bool,
+}
+
+impl Open {
+    /// Takes the next character in; whether it stands outside of them all.
+    fn takes(&mut self, c: char) -> bool {
+        let before = std::mem::replace(&mut self.last, c);
+        if std::mem::take(&mut self.is_escaped) {
+            self.last = ' ';
+            return false;
+        }
+        let top = self.ends.last().copied();
+        if c == '\\' && top != Some('\'') {
+            self.is_escaped = true;
+            return false;
+        }
+        if top == Some(c) {
+            self.ends.pop();
+            return false;
+        }
+        let is_in_brackets = top == Some(')');
+        let opened = match (top, c) {
+            (Some('\'' | '`'), _) => None,
+            (_, '(') if is_in_brackets || matches!(before, '$' | '<' | '>') => Some(')'),
+            (_, '{') if before == '$' => Some('}'),
+            (_, '`') => Some('`'),
+            (Some('"'), _) => None,
+            (_, '"' | '\'') => Some(c),
+            _ => None,
+        };
+        self.ends.extend(opened);
+        top.is_none() && opened.is_none()
+    }
 }
 
 /// `TOKEN=…`: a leading environment assignment, never part of a shape.
@@ -321,42 +380,22 @@ const SUBCOMMAND_TOOLS: &[&str] = &[
     "bun", "deno",
 ];
 
-/// A shell command's shape for the coach's full words (mod-pane spec
-/// §5.6): argv0 as a name, leading `VAR=…` assignments dropped, plus one
-/// subcommand for the tools that have them (`gh pr`, `cargo test`,
-/// `make check`); never an argument.
 /// The whitespace-separated words of a shell command; a quoted span (`'…'`
-/// or `"…"`, a backslash escaping the next character) stays inside its
-/// word, so `TOKEN="a b" gh` is two words, never three.
+/// or `"…"`, a backslash escaping the next character) and a substitution
+/// (`$(…)`, `${…}`, `` `…` ``) stay inside their word, so `TOKEN="a b" gh`
+/// and `TOKEN=$(pass a b) gh` are two words. One that nothing closes takes
+/// the rest.
 pub fn shell_words(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
+    let mut open = Open::default();
     for (i, c) in s.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match (quote, c) {
-            (_, '\\') if quote != Some('\'') => {
-                escaped = true;
-                start.get_or_insert(i);
+        if open.takes(c) && c.is_whitespace() {
+            if let Some(st) = start.take() {
+                out.push(&s[st..i]);
             }
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                start.get_or_insert(i);
-            }
-            (None, c) if c.is_whitespace() => {
-                if let Some(st) = start.take() {
-                    out.push(&s[st..i]);
-                }
-            }
-            (None, _) => {
-                start.get_or_insert(i);
-            }
+        } else {
+            start.get_or_insert(i);
         }
     }
     if let Some(st) = start {
@@ -366,13 +405,16 @@ pub fn shell_words(s: &str) -> Vec<&str> {
 }
 
 /// The command's name, or nothing when what is left still holds a quote
-/// or a substitution (`$(…)`, `` `…` ``, `${…}`, which the split does not
-/// keep whole): never a piece of a value as a name.
+/// or a substitution: never a piece of a value as a name.
 fn argv0_of<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<String> {
     let argv0 = words.next()?;
     (!argv0.contains(['"', '\'', '$', '`', '(', ')', '{', '}'])).then(|| argv0_name(argv0))
 }
 
+/// A shell command's shape for the coach's full words (mod-pane spec
+/// §5.6): argv0 as a name, leading `VAR=…` assignments dropped, plus one
+/// subcommand for the tools that have them (`gh pr`, `cargo test`,
+/// `make check`); never an argument.
 pub fn command_shape(cmd: &str) -> String {
     let mut words = shell_words(command_core(cmd))
         .into_iter()
