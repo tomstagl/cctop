@@ -4,7 +4,7 @@ expression: text
 ---
  cctop  claude-sonnet-5 · turn 14 · 52:41 · E…  ○ IDLE 19:54
  1: ctx 40% 570k left         2: 5h — no status line
- 3: cache 50m≈ 1h TTL         4: spend $9.90 ≈$16.3/h
+ 3: cache 50m≈ 1h TTL         4: spend ≈$10.0 ≈$16.3/h
  5: ✓ none rework 1 open      6: 257 calls 5 err
  ▸ Edited 1 src file, no test/build run yet
 ─── events ────────────────────────── 0: home  ·  ? keys ───

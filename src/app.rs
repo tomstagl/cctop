@@ -182,7 +182,9 @@ impl App {
     pub fn new(panels: Vec<Box<dyn Panel>>, sink: Sink) -> App {
         App {
             panels,
-            state: State::default(),
+            // Not `default`: it leaves out the helpers and the team, which
+            // `cctop query` counts.
+            state: State::new(crate::metrics::Pricing::default()),
             refresh_ms: REFRESH_DEFAULT_MS,
             help: false,
             quit: false,

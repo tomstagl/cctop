@@ -491,6 +491,23 @@ mod tests {
     const OLD: &str = "b34fc081-f0e9-48ae-9c1a-552587db6403";
     const NEW: &str = "9d337130-79ad-4df0-8bd5-1365210208b1";
 
+    /// What `cctop query` counts, `cctop run` counts too until `a` is pressed.
+    #[test]
+    fn helpers_and_team_are_counted_from_the_start() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-d.jsonl");
+        let info = SessionInfo::from_fixture(&path);
+        let mut app = App::new(
+            Vec::new(),
+            Box::new(|l: &crate::transcript::Line, s: &mut State| s.apply(l)),
+        );
+        attach(&mut app, &path, info.clone(), false);
+        let query = State::new(crate::metrics::Pricing::bundled());
+        assert_eq!(app.state.tokens_include_agents, query.tokens_include_agents);
+        app.state.tokens_include_agents = false;
+        attach(&mut app, &path, info, false);
+        assert!(!app.state.tokens_include_agents, "a choice stays");
+    }
+
     /// After a session-id change `attach` builds the watcher for the new id:
     /// the hook reads that id's spool, not the old one's.
     #[test]

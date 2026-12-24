@@ -118,7 +118,7 @@ pub enum Work {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TeamPart {
     pub words: String,
-    /// Whether the session's cost has the team's in it, long and short.
+    /// That the session's cost has the team's in it, long and short.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<[&'static str; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -545,11 +545,11 @@ fn team_part(state: &State, rows: &[TeammateRow]) -> Option<TeamPart> {
     let cost = state.team_cost().and_then(money);
     Some(TeamPart {
         words,
-        // As `State::cost_combined` counts it; `a` in `cctop run` leaves it out.
-        total: cost.as_ref().map(|_| match state.tokens_include_agents {
-            true => ["in the session total", "in the total"],
-            false => ["not in the total shown", "not in the total"],
-        }),
+        // As `State::cost_combined` counts it, on the Overview and in every
+        // answer; the Tokens panel's `a` moves that panel's own figure only.
+        total: cost
+            .as_ref()
+            .map(|_| ["in the session total", "in the total"]),
         cost,
         rows: mates,
         more,
@@ -1422,22 +1422,30 @@ mod tests {
         assert_eq!(more.words, "and 4 more, 1 working, 1 failed");
     }
 
+    /// The Overview's figure always counts the team; what the Tokens panel
+    /// shows with `a` changes neither it nor the sentence.
     #[test]
     fn the_team_says_whether_it_is_in_the_total() {
         let mut s = drawing();
         let of = |s: &State| page(s).team.unwrap().total.unwrap()[0];
-        assert_eq!(of(&s), "in the session total");
-        s.tokens_include_agents = false;
-        assert_eq!(of(&s), "not in the total shown");
-        let headline = |s: &State| s.cost_breakdown().unwrap().headline.usd;
-        let without = headline(&s);
-        s.tokens_include_agents = true;
-        let with = headline(&s);
-        assert_eq!(with, s.cost_combined().unwrap().usd);
         let team = s.team_cost().unwrap().usd;
-        s.team = None;
-        assert!((with - s.cost_combined().unwrap().usd - team).abs() < 1e-9);
-        assert!((without - headline(&s)).abs() > 0.1);
+        for include in [true, false] {
+            s.tokens_include_agents = include;
+            assert_eq!(of(&s), "in the session total");
+            let with = s.cost_combined().unwrap().usd;
+            let mut without = s.clone();
+            without.team = None;
+            let without = without.cost_combined().unwrap().usd;
+            assert!((with - without - team).abs() < 1e-9);
+            let overview = crate::overview_page::page(&s, 14);
+            let figure = &overview
+                .charts
+                .iter()
+                .find(|c| c.id == "cost")
+                .unwrap()
+                .figure;
+            assert!(figure.contains(&format!("{with:.2}")), "{figure}");
+        }
     }
 
     #[test]
