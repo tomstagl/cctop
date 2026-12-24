@@ -4,6 +4,9 @@
 //!
 //! A spool of a running session stays as it is, whatever its age: its hooks
 //! append to it. It is cleaned by the first sweep after the session's end.
+//!
+//! The samples of the 5-hour limit (`status/*.5h.json`) go after the same
+//! time as old spools. A session that still runs has written its own since.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -64,10 +67,10 @@ pub fn if_due(home: &Path, now: SystemTime) -> bool {
 
 /// Delete what is older than [`PRUNE_AFTER_MS`], clean the spools of ended
 /// sessions, leave those in `live` alone. Also prunes the pane's context
-/// spools.
+/// spools and the samples of the 5-hour limit.
 pub fn sweep(home: &Path, now_ms: i64, live: &HashSet<String>) -> Swept {
     let mut swept = Swept {
-        pruned: crate::context_spool::prune(home, now_ms),
+        pruned: crate::context_spool::prune(home, now_ms) + prune_limit_samples(home, now_ms),
         cleaned: 0,
     };
     let entries = std::fs::read_dir(spool_dir(home)).into_iter().flatten();
@@ -98,6 +101,20 @@ pub fn sweep(home: &Path, now_ms: i64, live: &HashSet<String>) -> Swept {
         }
     }
     swept
+}
+
+/// Deletes the `status/*.5h.json` older than [`PRUNE_AFTER_MS`]; how many.
+fn prune_limit_samples(home: &Path, now_ms: i64) -> usize {
+    let entries = std::fs::read_dir(home.join("status")).into_iter().flatten();
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".5h.json"))
+        .filter(|e| {
+            e.metadata()
+                .is_ok_and(|m| age_ms(&m, now_ms) > PRUNE_AFTER_MS)
+        })
+        .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
 }
 
 fn ends_with_session_end(spool: &[u8]) -> bool {
@@ -216,6 +233,28 @@ mod tests {
         pruned: 0,
         cleaned: 1,
     };
+
+    /// #109: the samples of the 5-hour limit go; the status files stay.
+    #[test]
+    fn old_limit_samples_are_pruned() {
+        let home = tmp("pace");
+        let status = home.join("status");
+        std::fs::create_dir_all(&status).unwrap();
+        let file = |name: &str, days: u32| {
+            let path = status.join(name);
+            std::fs::write(&path, "[]").unwrap();
+            age(&path, DAY * days);
+            path
+        };
+        let old = file("s1.5h.json", 8);
+        let recent = file("s2.5h.json", 6);
+        let payload = file("s1.json", 8);
+        let swept = sweep(&home, now(), &live(&[]));
+        assert_eq!((swept.pruned, swept.cleaned), (1, 0));
+        assert!(!old.exists());
+        assert!(recent.exists() && payload.exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn a_sweep_is_due_once_a_day() {
