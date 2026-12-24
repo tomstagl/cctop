@@ -111,13 +111,25 @@ fn refused(c: &Call) -> bool {
     c.denial == Some(DenialKind::UserRejected) || c.error_class == Some(ErrorClass::UserRejected)
 }
 
+/// What a command is called where it is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shape {
+    /// `tools::command_shape`, and the script of an `npm run`. May be empty.
+    pub name: String,
+    /// The name is all of the command: whoever runs it does the same again.
+    pub is_whole: bool,
+    /// An interpreter's name, the script is left out.
+    pub is_script: bool,
+    pub is_test: bool,
+}
+
 /// One simple command of a shell line, as far as it is kept: never its words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Act {
     /// What it does ([`part_key`]); empty when nothing names it.
     key: String,
-    /// The same as it is shown (`tools::command_shape`).
-    shape: String,
+    /// The same as it is shown: never an argument.
+    shape: Shape,
     /// The line's exit status being 0 says that this one worked.
     is_proven: bool,
     /// The line's exit status not being 0 may come from this one.
@@ -126,7 +138,6 @@ pub struct Act {
     is_piped: bool,
     /// It only reads.
     is_reading: bool,
-    is_test: bool,
     /// Runs a script that the line itself holds, or is given by a pipe.
     is_inline: bool,
 }
@@ -596,12 +607,11 @@ impl<'a> Reader<'a> {
     fn unnamed(&mut self, text: &str) {
         self.acts.push(Act {
             key: same(text),
-            shape: String::new(),
+            shape: Shape::default(),
             is_proven: false,
             can_fail: true,
             is_piped: false,
             is_reading: false,
-            is_test: false,
             is_inline: false,
         });
     }
@@ -680,12 +690,11 @@ impl<'a> Reader<'a> {
         self.acts.push(Act {
             key,
             is_inline,
-            shape: command_shape(text),
+            shape: shown(text, !is_reading && classify_bash(text) == BashClass::Test),
             is_proven: true,
             can_fail: true,
             is_piped: false,
             is_reading,
-            is_test: !is_reading && classify_bash(text) == BashClass::Test,
         });
     }
 }
@@ -742,11 +751,8 @@ fn has_second(name: &str, first: &str) -> bool {
     }
 }
 
-/// What one simple command does: its name, the subcommands that name an
-/// action (`git push`, `gh pr view`, `npm run lint`), and for an interpreter
-/// the script. Empty when nothing names it. And whether it runs a script that
-/// has no name ([`Act::is_inline`]).
-fn part_key(text: &str) -> (String, bool) {
+/// The words of a command without what stands before its name.
+fn bare(text: &str) -> Vec<&str> {
     let mut words = shell_words(text).into_iter().peekable();
     while let Some(w) = words.peek().copied() {
         if is_env_assignment(w) || WRAPPERS.contains(&w) {
@@ -761,24 +767,74 @@ fn part_key(text: &str) -> (String, bool) {
             break;
         }
     }
+    words.collect()
+}
+
+/// How a simple command is called where it is shown.
+fn shown(text: &str, is_test: bool) -> Shape {
+    let words = bare(text);
+    let mut name = command_shape(&words.join(" "));
+    if matches!(
+        name.as_str(),
+        "npm run" | "pnpm run" | "yarn run" | "bun run"
+    ) {
+        // The name of a script, as in `make lint`.
+        if let Some(script) = words.get(2).filter(|w| is_subcommand(w)) {
+            name = format!("{name} {script}");
+        }
+    }
+    // `2>&1` and `> log` change nothing of what it does.
+    let mut rest = shell_words(text).into_iter();
+    let mut said = Vec::new();
+    while let Some(w) = rest.next() {
+        let to = w.trim_start_matches(|c: char| c == '&' || c.is_ascii_digit());
+        if !to.starts_with('>') {
+            said.push(w);
+        } else if to.trim_start_matches(['>', '|', '&']).is_empty() {
+            rest.next();
+        }
+    }
+    let first = name.split(' ').next().unwrap_or("");
+    Shape {
+        is_whole: !name.is_empty() && said.join(" ") == name && !is_interpreter(first),
+        is_script: is_interpreter(first)
+            && !matches!(first, "npx" | "uvx")
+            && words.get(1) != Some(&"-m"),
+        is_test,
+        name,
+    }
+}
+
+/// `python3.12` too.
+fn is_interpreter(name: &str) -> bool {
+    let name = name.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit());
+    INTERPRETERS.contains(&name)
+}
+
+/// What one simple command does: its name, the subcommands that name an
+/// action (`git push`, `gh pr view`, `npm run lint`), and for an interpreter
+/// the script. Empty when nothing names it. And whether it runs a script that
+/// has no name ([`Act::is_inline`]).
+fn part_key(text: &str) -> (String, bool) {
+    let mut words = bare(text).into_iter().peekable();
     // Never a piece of a value as a name.
     let unnamed = |w: &str| w.contains(['"', '\'', '$', '`', '(', ')', '{', '}']);
     let Some(first) = words.next().filter(|w| !unnamed(w)) else {
         return (String::new(), false);
     };
     let name = argv0_name(first);
-    // `python3.12` too.
-    let bare = name.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit());
-    if INTERPRETERS.contains(&bare) {
+    if is_interpreter(&name) {
         // `-c`, `-lc`, `-e`: the script comes next.
         let holds = |w: &str| {
             let flags = w.strip_prefix('-').filter(|f| !f.starts_with('-'));
             matches!(w, "--eval" | "--print")
-                || flags.is_some_and(|f| match bare {
-                    "node" | "tsx" => f.ends_with(['e', 'p']),
-                    "ruby" | "perl" => f.ends_with(['e', 'E']),
-                    "npx" | "uvx" => false,
-                    _ => f.ends_with('c'),
+                || flags.is_some_and(|f| {
+                    match name.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit()) {
+                        "node" | "tsx" => f.ends_with(['e', 'p']),
+                        "ruby" | "perl" => f.ends_with(['e', 'E']),
+                        "npx" | "uvx" => false,
+                        _ => f.ends_with('c'),
+                    }
                 })
         };
         for w in words.by_ref() {
@@ -859,11 +915,12 @@ pub fn key_of(c: &Call) -> String {
 /// says so, else those its exit status may come from. All of them when neither
 /// tells, and for a denied call.
 fn blamed(c: &Call) -> Vec<&Act> {
-    let is_told = c.test_marker == TestMarker::Failed && c.acts.iter().any(|a| a.is_test);
+    let is_told = c.test_marker == TestMarker::Failed && c.acts.iter().any(|a| a.shape.is_test);
     // The failed tests are why the line ended with an error.
-    let is_explained = is_told && (!c.is_error || c.acts.iter().any(|a| a.is_test && a.is_proven));
+    let is_explained =
+        is_told && (!c.is_error || c.acts.iter().any(|a| a.shape.is_test && a.is_proven));
     let is_blamed =
-        |a: &&Act| (is_told && a.is_test) || (!is_explained && (a.can_fail || c.is_stopped));
+        |a: &&Act| (is_told && a.shape.is_test) || (!is_explained && (a.can_fail || c.is_stopped));
     let found: Vec<&Act> = c.acts.iter().filter(is_blamed).collect();
     if found.is_empty() || c.denial.is_some() {
         return c.acts.iter().collect();
@@ -873,9 +930,13 @@ fn blamed(c: &Call) -> Vec<&Act> {
 
 /// What a failed call is called: the first command it may have failed by that
 /// does more than look something up. May be empty.
-pub fn shape_of(c: &Call) -> String {
+pub fn shape_of(c: &Call) -> Shape {
     if c.name != "Bash" {
-        return call_shape(c);
+        return Shape {
+            name: call_shape(c),
+            is_whole: true,
+            ..Shape::default()
+        };
     }
     let acts = blamed(c);
     let first = |is_it: fn(&Act) -> bool| {
@@ -883,7 +944,7 @@ pub fn shape_of(c: &Call) -> String {
         let any = found.peek().map(|a| a.shape.clone());
         found
             .map(|a| a.shape.clone())
-            .find(|s| !s.is_empty())
+            .find(|s| !s.name.is_empty())
             .or(any)
     };
     let does = first(|a| !a.is_reading);
@@ -896,9 +957,9 @@ pub fn output_of(c: &Call) -> String {
     if c.name != "Bash" {
         return call_shape(c);
     }
-    let named = || c.acts.iter().filter(|a| !a.shape.is_empty());
-    let found = named().find(|a| a.is_test).or_else(|| named().next());
-    found.map(|a| a.shape.clone()).unwrap_or_default()
+    let named = || c.acts.iter().filter(|a| !a.shape.name.is_empty());
+    let found = named().find(|a| a.shape.is_test).or_else(|| named().next());
+    found.map(|a| a.shape.name.clone()).unwrap_or_default()
 }
 
 /// Whether the very same line says that it was made good when it ends without
@@ -941,7 +1002,7 @@ fn done(c: &Call, pushed: &HashSet<i64>) -> Vec<(String, bool)> {
     named
         .map(|a| {
             // Its own output says so, whatever hid the exit status.
-            let is_said = (c.test_marker == TestMarker::Passed && a.is_test)
+            let is_said = (c.test_marker == TestMarker::Passed && a.shape.is_test)
                 || (is_pushed && a.key == "git push");
             // In the background it had only started.
             (a.key.clone(), is_said || (a.is_proven && !c.background))
@@ -1355,7 +1416,7 @@ mod tests {
         ] {
             let mut s = Told::new();
             s.turn(1, "go").sh(cmd, out, exit);
-            let open: Vec<String> = open(&s.0).iter().map(|c| shape_of(c)).collect();
+            let open: Vec<String> = open(&s.0).iter().map(|c| shape_of(c).name).collect();
             assert_eq!(open, [name], "{cmd}");
             s.turn(3, "go").sh(retry, said, 0);
             assert_eq!(s.now(), [Now::Solved { turn: 3 }], "{cmd}, {retry}");
@@ -1478,7 +1539,7 @@ mod tests {
             let mut s = Told::new();
             s.turn(1, "go").fails(cmd);
             let c = &s.0.tools.calls[0];
-            (shape_of(c), output_of(c))
+            (shape_of(c).name, output_of(c))
         };
         let both = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(of("cd /p\ngit push origin x"), both("git push", "git push"));
@@ -1496,7 +1557,7 @@ mod tests {
         let mut s = Told::new();
         s.turn(1, "go").fails(cmd);
         let open = open(&s.0);
-        open.first().map_or("nothing".into(), |c| shape_of(c))
+        open.first().map_or("nothing".into(), |c| shape_of(c).name)
     }
 
     #[test]

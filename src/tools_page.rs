@@ -14,7 +14,7 @@ use crate::advisor::rules::outcome::{
 };
 use crate::advisor::rules::token::{SMALL_OUTPUT_PROMPT, SUMMARY};
 use crate::coach_page::{Press, TipButton};
-use crate::failures;
+use crate::failures::{self, Shape};
 use crate::files_page::{self, thousands, BIG_READ};
 use crate::phase::{is_doc_path, BashClass};
 use crate::tools::Call;
@@ -290,14 +290,17 @@ fn broken(state: &State, files: &HashMap<&str, Vec<String>>) -> Option<Broken> {
         .map(|_| names(state, files, c))
         .and_then(|n| n.last().cloned())
         .map(|n| shortened(&[n], BROKEN_NAME));
-    let shape = match (&file, c.name.starts_with("mcp:")) {
-        (None, true) => names(state, files, c).swap_remove(0),
-        _ => failures::shape_of(c),
-    };
-    let what = match (&file, shape.as_str()) {
-        (Some(file), _) => format!("{shape} of {file}"),
+    let mut shape = failures::shape_of(c);
+    if file.is_none() && c.name.starts_with("mcp:") {
+        shape.name = names(state, files, c).swap_remove(0);
+    }
+    let name = &shape.name;
+    let what = match (&file, name.as_str()) {
+        (Some(file), _) => format!("{name} of {file}"),
         (None, "") => "A command".into(),
-        (None, _) => shape.clone(),
+        // `python3` works, what it ran does not.
+        (None, _) if shape.is_script => format!("A {name} script"),
+        (None, _) => name.clone(),
     };
     let how = if c.denial.is_some() {
         "denied"
@@ -318,10 +321,15 @@ fn broken(state: &State, files: &HashMap<&str, Vec<String>>) -> Option<Broken> {
 
 /// What to ask Claude for about an open failure: the advisor's own words
 /// where it has some.
-fn fix(c: &Call, shape: &str, file: Option<&str>) -> TipButton {
-    // `Run` a command, `Use` a tool; the call itself when it has no name.
+fn fix(c: &Call, named: &Shape, file: Option<&str>) -> TipButton {
+    let shape = named.name.as_str();
+    // `Run` a command, `Use` a tool; the call itself when its name is not all
+    // of it: `npm run` alone does something else.
     let again = match (shape, file) {
         ("", _) => format!("Run the command from turn {} again", c.turn),
+        _ if !named.is_whole => {
+            format!("Run the `{shape}` command from turn {} again", c.turn)
+        }
         (_, Some(file)) => format!("Use `{shape}` on `{file}` again"),
         _ if c.name == "Bash" => format!("Run `{shape}` again"),
         _ => format!("Use `{shape}` again"),
@@ -349,7 +357,7 @@ fn fix(c: &Call, shape: &str, file: Option<&str>) -> TipButton {
         }
         None => {}
     }
-    if let Some(test) = test_name(c).filter(|_| c.bash_class == Some(BashClass::Test)) {
+    if let Some(test) = test_name(c).filter(|_| named.is_test) {
         return ask(RUN_TESTS_PROMPT.replace("{test}", &test));
     }
     let words = error_words(c);
@@ -357,8 +365,12 @@ fn fix(c: &Call, shape: &str, file: Option<&str>) -> TipButton {
         return ask(format!("{again} and fix what it reports."));
     }
     let on = file.map_or(String::new(), |f| format!(" on `{f}`"));
+    let what = match named.is_whole {
+        true => format!("`{shape}`"),
+        false => format!("The `{shape}` command from turn {}", c.turn),
+    };
     ask(format!(
-        "`{shape}` failed{on}: {}. {}.",
+        "{what} failed{on}: {}. {}.",
         words.label,
         sentence(words.fix)
     ))
@@ -796,6 +808,87 @@ mod tests {
         assert_eq!(
             nameless.button.text,
             "Run the command from turn 1 again and fix what it reports."
+        );
+    }
+
+    /// A command that is more than its name is never asked for by the name.
+    #[test]
+    fn the_button_asks_for_the_command_that_failed() {
+        for (cmd, what, run) in [
+            ("npm run build", "npm run build", "`npm run build`"),
+            (
+                "npm run build:web",
+                "npm run",
+                "the `npm run` command from turn 1",
+            ),
+            (
+                "npm run lint -- --fix",
+                "npm run lint",
+                "the `npm run lint` command from turn 1",
+            ),
+            (
+                "python3 scripts/build.py",
+                "A python3 script",
+                "the `python3` command from turn 1",
+            ),
+            (
+                "node build.js",
+                "A node script",
+                "the `node` command from turn 1",
+            ),
+            (
+                "bash scripts/x.sh",
+                "A bash script",
+                "the `bash` command from turn 1",
+            ),
+            (
+                "python3 -c 'a()'",
+                "A python3 script",
+                "the `python3` command from turn 1",
+            ),
+            ("npx tsc", "npx", "the `npx` command from turn 1"),
+            (
+                "gh pr create --fill",
+                "gh pr",
+                "the `gh pr` command from turn 1",
+            ),
+            ("cp a b", "cp", "the `cp` command from turn 1"),
+            (
+                "FAST=1 make site",
+                "make site",
+                "the `make site` command from turn 1",
+            ),
+            (
+                "timeout 60 make site",
+                "make site",
+                "the `make site` command from turn 1",
+            ),
+            ("cd x && make site > log 2>&1", "make site", "`make site`"),
+            ("cargo test; make site", "make site", "`make site`"),
+        ] {
+            let b = page(&session(1, |s, t| fails(s, t, cmd, "Exit code 2")))
+                .broken
+                .unwrap();
+            assert_eq!(b.what, format!("{what} failed"), "{cmd}");
+            assert_eq!(
+                b.button.text,
+                format!("Run {run} again and fix what it reports."),
+                "{cmd}"
+            );
+        }
+        let denied = page(&session(1, |s, t| blocked(s, t, "git push origin main")));
+        assert_eq!(
+            denied.broken.unwrap().button.text,
+            "Run the `git push` command from turn 1 again; I will allow it this time."
+        );
+        let rejected = "Exit code 1 ! [rejected] main (fetch first)";
+        let push = page(&session(1, |s, t| {
+            fails(s, t, "git push origin main", rejected)
+        }));
+        let text = push.broken.unwrap().button.text;
+        assert!(
+            text.starts_with("The `git push` command from turn 1 failed: "),
+            "{text}"
         );
     }
 

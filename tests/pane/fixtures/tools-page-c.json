@@ -4,7 +4,7 @@
       "kind": "fill",
       "label": "Ask for the fix",
       "short": "Ask for the fix",
-      "text": "Run `git branch` again and fix what it reports."
+      "text": "Run the `git branch` command from turn 6 again and fix what it reports."
     },
     "said": ", in turn 6",
     "turn": 6,

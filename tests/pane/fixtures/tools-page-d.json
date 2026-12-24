@@ -4,7 +4,7 @@
       "kind": "fill",
       "label": "Ask for the fix",
       "short": "Ask for the fix",
-      "text": "Run `lorem_ipsum_dolor_sit_a…` again and fix what it reports."
+      "text": "Run the `lorem_ipsum_dolor_sit_a…` command from turn 7 again and fix what it reports."
     },
     "said": ", in turn 7, 1 more open",
     "turn": 7,

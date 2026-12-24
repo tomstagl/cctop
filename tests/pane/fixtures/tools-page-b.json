@@ -4,7 +4,7 @@
       "kind": "fill",
       "label": "Try it again",
       "short": "Try again",
-      "text": "Run `git lorem` again; I will allow it this time."
+      "text": "Run the `git lorem` command from turn 5 again; I will allow it this time."
     },
     "said": ", in turn 5, 6 more open",
     "turn": 5,
