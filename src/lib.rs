@@ -5,6 +5,7 @@
 pub mod advisor;
 pub mod agent_ledger;
 pub mod agents;
+pub mod agents_page;
 pub mod alerts;
 pub mod app;
 pub mod ask;

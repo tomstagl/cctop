@@ -886,7 +886,7 @@ fn strip_parts(g: &crate::agent_ledger::WorkflowGroup) -> (String, String, Strin
 
 /// Whether a run belongs on the strip: `Live`, or `Stalled` for less than
 /// [`STALLED_DROP_MS`].
-fn on_strip(g: &crate::agent_ledger::WorkflowGroup, now: i64) -> bool {
+pub(crate) fn on_strip(g: &crate::agent_ledger::WorkflowGroup, now: i64) -> bool {
     match g.verdict.state {
         RunState::Live => true,
         RunState::Stalled => g

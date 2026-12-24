@@ -151,6 +151,9 @@ enum QueryWhat {
     Files,
     /// The Files page: read most often, changed most.
     FilesPage,
+    /// The Agents page: what each turn's helpers cost, the team, workflow runs,
+    /// what runs in the background, servers that need you.
+    AgentsPage,
     /// Subagents, MCP servers, background tasks.
     Agents,
     /// Ranked Advisor recommendations with explanations.
@@ -829,6 +832,7 @@ fn query(q: QueryArgs) {
                 QueryWhat::ToolsPage => qy::tools_page(&state),
                 QueryWhat::Files => qy::files(&state),
                 QueryWhat::FilesPage => qy::files_page(&state),
+                QueryWhat::AgentsPage => qy::agents_page(&state),
                 QueryWhat::Agents => qy::agents(&state),
                 QueryWhat::Advice => qy::advice(&state),
                 QueryWhat::Dashboard => qy::dashboard(&state),

@@ -133,6 +133,18 @@ pub const FIELDS: &[Field] = &[
     Field { verb: "agents", path: "teammates.*.elapsed.value", step: Step::Clock },
     Field { verb: "agents", path: "workflows.*.detail.*", step: Step::Clock },
     Field { verb: "agents", path: "workflows.*.detail_narrow.*", step: Step::Clock },
+    // agents-page: whether a helper, a teammate or a run still works, and for
+    // how long; how long a command has run in the background.
+    Field { verb: "agents-page", path: "headline", step: Step::Clock },
+    Field { verb: "agents-page", path: "helpers.*.names.*", step: Step::Clock },
+    Field { verb: "agents-page", path: "helpers.*.state", step: Step::Clock },
+    Field { verb: "agents-page", path: "helpers.*.said.*", step: Step::Clock },
+    Field { verb: "agents-page", path: "team.words", step: Step::Clock },
+    Field { verb: "agents-page", path: "team.rows.*.state", step: Step::Clock },
+    Field { verb: "agents-page", path: "team.rows.*.word", step: Step::Clock },
+    Field { verb: "agents-page", path: "team.more.words", step: Step::Clock },
+    Field { verb: "agents-page", path: "runs.*.words", step: Step::Clock },
+    Field { verb: "agents-page", path: "background.*.time", step: Step::Clock },
     // overview: the notes that say how long ago and how long left.
     Field { verb: "overview", path: "charts.context.note", step: Step::Clock },
     Field { verb: "overview", path: "charts.cache.note", step: Step::Clock },
