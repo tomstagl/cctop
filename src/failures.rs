@@ -127,6 +127,17 @@ pub struct Act {
     /// It only reads.
     is_reading: bool,
     is_test: bool,
+    /// Runs a script that the line itself holds, or is given by a pipe.
+    is_inline: bool,
+}
+
+impl Act {
+    /// Two inline scripts are the same only with the same text.
+    fn adds(&mut self, script: &str) {
+        if self.is_inline {
+            self.key += &same(script);
+        }
+    }
 }
 
 /// Reads a shell line as far as its commands. What a quote, a substitution, a
@@ -150,6 +161,8 @@ struct Heredoc<'a> {
     mark: &'a str,
     /// `<<-`: tabs may stand before the mark.
     is_indented: bool,
+    /// The commands of its pipeline; none until that is read.
+    acts: std::ops::Range<usize>,
 }
 
 /// Words that end a list of commands.
@@ -176,6 +189,7 @@ impl<'a> Reader<'a> {
     fn new_line(&mut self) {
         self.step(1);
         for doc in std::mem::take(&mut self.heredocs) {
+            let from = self.at;
             while self.at < self.cmd.len() {
                 let end = self.line_end();
                 let line = self.cmd[self.at..end].trim_end_matches('\r');
@@ -188,6 +202,10 @@ impl<'a> Reader<'a> {
                 if line == doc.mark {
                     break;
                 }
+            }
+            let text = &self.cmd[from..self.at];
+            for a in self.acts.get_mut(doc.acts).into_iter().flatten() {
+                a.adds(text);
             }
         }
     }
@@ -333,7 +351,11 @@ impl<'a> Reader<'a> {
         let mark = &self.cmd[from..self.at];
         self.step(matches!(quote, Some(b'"' | b'\'')) as usize);
         if !mark.is_empty() || quote.is_some() {
-            self.heredocs.push(Heredoc { mark, is_indented });
+            self.heredocs.push(Heredoc {
+                mark,
+                is_indented,
+                acts: 0..0,
+            });
         }
     }
 
@@ -423,17 +445,26 @@ impl<'a> Reader<'a> {
     /// `a | b`: the exit status is the last one's. When that one only cuts the
     /// output, the ones before it are what may have failed.
     fn pipeline(&mut self) {
-        let first = self.acts.len();
+        let (first, start) = (self.acts.len(), self.at);
         let does = |a: &Act| !a.is_reading && a.key.split(' ').next() != Some("tee");
         loop {
             let from = self.acts.len();
             self.command();
+            // What it is given is as much its script as its own words.
+            let text = &self.cmd[start..self.at];
+            for a in &mut self.acts[from..] {
+                a.adds(text);
+            }
             self.gap(false);
             if self.byte(0) != Some(b'|') || self.byte(1) == Some(b'|') {
                 let is_last = !self.is_pipefail && self.acts[from..].iter().any(does);
                 let is_any = self.acts[first..].iter().any(does);
                 for (i, a) in self.acts.iter_mut().enumerate().skip(first) {
                     a.can_fail &= !(is_last && i < from) && (!is_any || does(a));
+                }
+                let last = self.acts.len();
+                for doc in self.heredocs.iter_mut().filter(|d| d.acts.is_empty()) {
+                    doc.acts = first..last;
                 }
                 return;
             }
@@ -571,6 +602,7 @@ impl<'a> Reader<'a> {
             is_piped: false,
             is_reading: false,
             is_test: false,
+            is_inline: false,
         });
     }
 
@@ -644,8 +676,10 @@ impl<'a> Reader<'a> {
             _ => {}
         }
         let is_reading = only_reads(text);
+        let (key, is_inline) = part_key(text);
         self.acts.push(Act {
-            key: part_key(text),
+            key,
+            is_inline,
             shape: command_shape(text),
             is_proven: true,
             can_fail: true,
@@ -694,7 +728,7 @@ const WRAPPERS: &[&str] = &["sudo", "time", "nohup", "exec"];
 
 /// Runs what its first argument names.
 const INTERPRETERS: &[&str] = &[
-    "python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl", "npx", "uvx", "tsx",
+    "python", "node", "bash", "sh", "zsh", "ruby", "perl", "npx", "uvx", "tsx",
 ];
 
 /// Commands with subcommands: the first word names what they do.
@@ -710,8 +744,9 @@ fn has_second(name: &str, first: &str) -> bool {
 
 /// What one simple command does: its name, the subcommands that name an
 /// action (`git push`, `gh pr view`, `npm run lint`), and for an interpreter
-/// the script. Empty when nothing names it.
-fn part_key(text: &str) -> String {
+/// the script. Empty when nothing names it. And whether it runs a script that
+/// has no name ([`Act::is_inline`]).
+fn part_key(text: &str) -> (String, bool) {
     let mut words = shell_words(text).into_iter().peekable();
     while let Some(w) = words.peek().copied() {
         if is_env_assignment(w) || WRAPPERS.contains(&w) {
@@ -728,21 +763,51 @@ fn part_key(text: &str) -> String {
     }
     // Never a piece of a value as a name.
     let unnamed = |w: &str| w.contains(['"', '\'', '$', '`', '(', ')', '{', '}']);
-    let Some(first) = words.next().filter(|w| !unnamed(w) && *w != "#") else {
-        return String::new();
+    let Some(first) = words.next().filter(|w| !unnamed(w)) else {
+        return (String::new(), false);
     };
     let name = argv0_name(first);
-    if INTERPRETERS.contains(&name.as_str()) {
-        let mut words =
-            words.skip_while(|w| w.starts_with('-') && !matches!(*w, "-c" | "-m" | "-e"));
-        return match words.next().filter(|w| !unnamed(w)) {
-            Some("-m") => format!("{name} -m {}", words.next().unwrap_or("")),
-            Some(w) => format!("{name} {w}"),
-            None => name,
+    // `python3.12` too.
+    let bare = name.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit());
+    if INTERPRETERS.contains(&bare) {
+        // `-c`, `-lc`, `-e`: the script comes next.
+        let holds = |w: &str| {
+            let flags = w.strip_prefix('-').filter(|f| !f.starts_with('-'));
+            matches!(w, "--eval" | "--print")
+                || flags.is_some_and(|f| match bare {
+                    "node" | "tsx" => f.ends_with(['e', 'p']),
+                    "ruby" | "perl" => f.ends_with(['e', 'E']),
+                    "npx" | "uvx" => false,
+                    _ => f.ends_with('c'),
+                })
         };
+        for w in words.by_ref() {
+            if w == "-m" {
+                return (format!("{name} -m {}", words.next().unwrap_or("")), false);
+            }
+            if w == "-" || w.starts_with(['<', '>']) {
+                break;
+            }
+            if holds(w) {
+                return (format!("{name} {w}"), true);
+            }
+            if !w.starts_with('-') {
+                return match unnamed(w) {
+                    true => (name, true),
+                    false => (format!("{name} {w}"), false),
+                };
+            }
+        }
+        return (name, true);
     }
     if first.contains('/') && classify_bash(&name) == BashClass::Explore {
-        return name; // a script: what follows it is an argument
+        return (name, false); // a script: what follows it is an argument
+    }
+    if matches!(name.as_str(), "uv" | "poetry" | "pdm" | "pipenv") && words.peek() == Some(&"run") {
+        words.next();
+        while words.next_if(|w| w.starts_with('-')).is_some() {}
+        let (key, is_inline) = part_key(&words.collect::<Vec<_>>().join(" "));
+        return (format!("{name} run {key}"), is_inline);
     }
     if name == "git" {
         while words.next_if(|w| matches!(*w, "-C" | "-c")).is_some() {
@@ -760,7 +825,7 @@ fn part_key(text: &str) -> String {
             }
         }
     }
-    out
+    (out, false)
 }
 
 /// What a tool other than Bash did, and to what.
@@ -785,7 +850,7 @@ fn tool_key(c: &Call) -> String {
 /// shown names a command by `tools::call_shape`.
 pub fn key_of(c: &Call) -> String {
     match c.name.as_str() {
-        "Bash" => part_key(command_core(&c.input_summary)),
+        "Bash" => part_key(command_core(&c.input_summary)).0,
         name => clip(name, 40),
     }
 }
@@ -1132,6 +1197,43 @@ mod tests {
         let mut s = Told::new();
         s.turn(1, "go").fails("cargo test").ok("cargo test -q");
         assert_eq!(s.now(), [Now::Solved { turn: 1 }], "its exit code");
+    }
+
+    #[test]
+    fn another_inline_script_is_another_command() {
+        for (failed, other) in [
+            (
+                "python3 - <<'EOF'\nmigrate()\nEOF",
+                "python3 - <<'EOF'\nprint(1)\nEOF",
+            ),
+            ("python3 <<EOF\nmigrate()\nEOF", "python3 --version"),
+            ("python3 -c 'migrate()'", "python3 -c 'print(1)'"),
+            ("python3 -c \"migrate()\"", "python3 -m json.tool x"),
+            ("node -e 'a()'", "node -e 'b()'"),
+            ("node --eval 'a()'", "node -pe 'a()'"),
+            ("bash -c 'git push'", "bash -c 'ls'"),
+            ("bash -lc 'git push'", "bash -lc 'ls'"),
+            ("cat a | python3 -", "cat b | python3 -"),
+            (
+                "cat <<EOF | python3\na()\nEOF",
+                "cat <<EOF | python3\nb()\nEOF",
+            ),
+            ("python3 <<< 'a()'", "python3 <<< 'b()'"),
+            ("python3 \"$X\" a", "python3 \"$X\" b"),
+            ("uv run python -c 'a()'", "uv run python -c 'b()'"),
+            ("uv run a.py", "uv run b.py"),
+            ("python3.12 -c 'a()'", "python3.12 -c 'b()'"),
+        ] {
+            let mut s = Told::new();
+            s.turn(1, "go").fails(failed).ok(other);
+            assert_eq!(s.now(), [Now::Open], "{failed}, {other}");
+            s.ok(&format!("cd /p\n{failed}"));
+            assert_eq!(s.now(), [Now::Solved { turn: 1 }], "{failed}");
+        }
+        // `bash -e` runs the script it names.
+        let mut s = Told::new();
+        s.turn(1, "go").fails("bash -e a.sh").ok("bash a.sh b");
+        assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
     }
 
     #[test]
