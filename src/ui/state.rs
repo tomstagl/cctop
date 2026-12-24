@@ -2775,6 +2775,39 @@ impl State {
         })
     }
 
+    /// How and when (epoch ms) a helper ended whose `Agent` call has an error
+    /// for a result: `Killed` when you refused or interrupted the call, else
+    /// `Failed`. Its own transcript may stop in the middle of a tool call and
+    /// no notification comes. None for one that finished, or that wrote on
+    /// after its call had ended.
+    pub fn call_end_of(
+        &self,
+        a: &crate::agents::Agent,
+    ) -> Option<(crate::transcript::TaskStatus, i64)> {
+        use crate::transcript::{DenialKind, TaskStatus};
+        let call = self.tools.get(a.tool_use_id.as_deref()?)?;
+        let end = call.finished_at?;
+        // Both transcripts are written at the end, in no fixed order.
+        let has_gone_on = a
+            .last_line_at
+            .is_some_and(|at| at > end + crate::agents::FAILED_AFTER_MS);
+        let is_done = a.state(self.clock_ms()) == crate::agents::State::Done;
+        if call.name != "Agent" || !call.is_error || has_gone_on || is_done {
+            return None;
+        }
+        // The interrupt ends the turn: nothing was called after it.
+        let turn = self.agg.turns.get(call.turn.wrapping_sub(1));
+        let mut later = self.tools.calls.iter().rev();
+        let is_interrupted = turn.is_some_and(|t| t.interrupted_after_calls.is_some())
+            && !later.any(|c| c.turn == call.turn && c.started_at.is_some_and(|at| at > end));
+        let is_yours = is_interrupted || call.denial == Some(DenialKind::UserRejected);
+        let status = match is_yours {
+            true => TaskStatus::Killed,
+            false => TaskStatus::Failed,
+        };
+        Some((status, end))
+    }
+
     /// Apply one link to its agent, creating a placeholder for a launched
     /// agent whose transcript is not there (yet).
     fn link_agent(&mut self, id: &str) {

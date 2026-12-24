@@ -1324,6 +1324,88 @@ mod tests {
         assert_eq!(head(&s), "One helper is still working");
     }
 
+    /// Claude waited for a helper whose call ended with an error in turn 2,
+    /// `then` beside the result; ten turns follow.
+    fn ended_call(extra: &str, then: Option<&str>, is_told: bool) -> State {
+        let mut s = session(12, |s, t| {
+            if t != 2 {
+                return;
+            }
+            helper(s, 0, "Review the diff", "running", 80, 0.20);
+            let a = s.agents.values_mut().next().unwrap();
+            a.tool_use_id = Some("call".into());
+            // From turn 2's 10th second on.
+            let line = |sec, text: &str| {
+                Line::parse(&format!(
+                    r#"{{"type":"user","timestamp":"{}","message":{{"role":"user","content":[{text}]}}}}"#,
+                    at(2, sec)
+                ))
+                .unwrap()
+            };
+            let mut mine = Agent::new(&a.id, Default::default());
+            mine.description = a.description.clone();
+            mine.tool_use_id = a.tool_use_id.clone();
+            mine.push(&line(10, r#"{"type":"text","text":"go"}"#));
+            mine.push(&Line::parse(&format!(r#"{{"type":"assistant","timestamp":"{}","message":{{"id":"x","model":"claude-opus-5-5","content":[{{"type":"tool_use","id":"t","name":"Bash","input":{{}}}}],"stop_reason":"tool_use","usage":{{"output_tokens":10000}}}}}}"#, at(2, 50))).unwrap());
+            if is_told {
+                mine.push(&line(
+                    61,
+                    r#"{"type":"tool_result","tool_use_id":"t","content":"x","is_error":true}"#,
+                ));
+            }
+            *a = mine;
+            s.apply(&Line::parse(&format!(r#"{{"type":"assistant","timestamp":"{}","message":{{"id":"c","model":"claude-opus-5","content":[{{"type":"tool_use","id":"call","name":"Agent","input":{{"description":"d","prompt":"p"}}}}],"usage":{{"output_tokens":10}}}}}}"#, at(2, 10))).unwrap());
+            s.apply(&Line::parse(&format!(r#"{{"type":"user","timestamp":"{}","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"call","content":"x","is_error":true}}]}}{extra}}}"#, at(2, 61))).unwrap());
+            if let Some(text) = then {
+                s.apply(&line(61, &format!(r#"{{"type":"text","text":"{text}"}}"#)));
+            }
+        });
+        s.session.started_at_ms = parse_ts_ms(&at(0, 0));
+        s
+    }
+
+    /// Esc while Claude waits for a helper: it does not run on, whatever its
+    /// own transcript ends with, and it did not fail.
+    #[test]
+    fn a_helper_you_interrupt_was_stopped() {
+        let esc = "[Request interrupted by user for tool use]";
+        for is_told in [false, true] {
+            for (extra, then) in [
+                ("", Some(esc)),
+                (r#","toolDenialKind":"user-rejected""#, None),
+            ] {
+                let mut s = ended_call(extra, then, is_told);
+                let p = page(&s);
+                assert_eq!(names(&p), ["Review the diff stopped"], "{extra} {is_told}");
+                assert_eq!(
+                    p.headline.as_deref(),
+                    Some("One helper of turn 2 was stopped")
+                );
+                assert_eq!(p.helpers[0].said[0], "51s, ≈$0.20");
+                let row = &agent_ledger::rows(&s, Sort::Started, false)[0];
+                assert_eq!(row.state, AgentState::Failed);
+                assert_eq!(row.waste.unwrap().reason, agent_ledger::WasteReason::Killed);
+                let running = agent_ledger::count_in(&s, AgentState::Running);
+                assert_eq!(running, 0);
+                s.now_ms += 600_000;
+                assert_eq!(page(&s).helpers, p.helpers);
+            }
+        }
+    }
+
+    /// The call ended with an error and nobody stopped it.
+    #[test]
+    fn a_helper_whose_call_failed_does_not_run() {
+        let s = ended_call("", None, false);
+        assert_eq!(names(&page(&s)), ["Review the diff failed"]);
+        assert_eq!(head(&s), "One helper failed in turn 2");
+        // One that has written on since then runs.
+        let mut s = ended_call("", None, false);
+        let a = s.agents.values_mut().next().unwrap();
+        a.last_line_at = parse_ts_ms(&at(4, 0));
+        assert_eq!(head(&s), "One helper is still working");
+    }
+
     /// The time of one that is over does not move with the clock.
     #[test]
     fn a_failed_helper_keeps_its_time() {

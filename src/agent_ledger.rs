@@ -25,7 +25,7 @@ pub enum WasteReason {
     /// entry for it, or (no notification yet) the 60 s heuristic.
     Failed,
     /// The notification said `killed` (a `TaskStop`, or the session ended
-    /// under it).
+    /// under it), or you interrupted the call Claude waited for.
     Killed,
     /// `completed` with an absent or empty `<result>`; or a synchronous
     /// result with no content.
@@ -73,6 +73,7 @@ pub struct AgentRow {
     /// Claude Code's word when a notification arrived (`failed` and
     /// `killed` both read as failed), else the transcript heuristic.
     pub state: AgentState,
+    /// The notification's word, or how the call Claude waited for ended.
     pub status: Option<TaskStatus>,
     pub is_fork: bool,
     pub workflow: Option<String>,
@@ -294,20 +295,23 @@ impl<'a> JournalWord<'a> {
 /// An agent's state as every surface reads it: what its run's journal says
 /// (a `result` entry → done: the transcript may end on the
 /// `StructuredOutput` call and its result, with no closing line; a `failed`
-/// entry → failed), else the transcript's own reading
+/// entry → failed), else failed when the call Claude waited for ended with an
+/// error ([`State::call_end_of`]), else the transcript's own reading
 /// ([`Agent::state`]). The ledger lets a task notification speak first.
-pub fn effective_state(journal: &JournalWord, a: &Agent, now_ms: i64) -> AgentState {
-    journal.of(&a.id).unwrap_or_else(|| a.state(now_ms))
+pub fn effective_state(state: &State, journal: &JournalWord, a: &Agent) -> AgentState {
+    journal
+        .of(&a.id)
+        .or_else(|| state.call_end_of(a).map(|_| AgentState::Failed))
+        .unwrap_or_else(|| a.state(state.clock_ms()))
 }
 
 /// How many of `state`'s agents are in `want`, through [`effective_state`].
 pub fn count_in(state: &State, want: AgentState) -> usize {
     let journal = JournalWord::of_state(state);
-    let now = state.clock_ms();
     state
         .agents
         .values()
-        .filter(|a| effective_state(&journal, a, now) == want)
+        .filter(|a| effective_state(state, &journal, a) == want)
         .count()
 }
 
@@ -327,7 +331,15 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
             source: Source::Unpriced,
         },
     };
-    let status = a.notified.as_ref().map(|n| n.status.clone());
+    // Without a notification, the end of the call Claude waited for.
+    let call_end = match (&a.notified, journal.of(&a.id)) {
+        (None, None) => state.call_end_of(a),
+        _ => None,
+    };
+    let status = match &a.notified {
+        Some(n) => Some(n.status.clone()),
+        None => call_end.as_ref().map(|(status, _)| status.clone()),
+    };
     // Claude Code's notification is the later word; without one, the
     // journal's (see [`effective_state`]).
     let said = status.is_none().then(|| journal.of(&a.id)).flatten();
@@ -357,7 +369,7 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
             .started_at
             .zip(a.last_line_at)
             .map(|(s, l)| (l - s).max(0)),
-        None => a.elapsed_ms(now),
+        None => a.elapsed_ms(call_end.map_or(now, |(_, end)| end)),
     };
     let idle_for = a
         .last_line_at

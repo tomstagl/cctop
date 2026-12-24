@@ -140,12 +140,13 @@ impl Panel for Agents {
         agents.sort_by_key(|a| std::cmp::Reverse(a.started_at));
         let journal = crate::agent_ledger::JournalWord::of_state(state);
         for a in agents {
-            let (glyph, style) = match crate::agent_ledger::effective_state(&journal, a, now) {
+            let (glyph, style) = match crate::agent_ledger::effective_state(state, &journal, a) {
                 AgentState::Running => ("◐", accent),
                 AgentState::Done => ("✓", state.theme.ok()),
                 AgentState::Failed => ("✗", state.theme.crit()),
             };
-            let elapsed = a.elapsed_ms(now).map(fmt::duration_ms).unwrap_or_default();
+            let end = state.call_end_of(a).map_or(now, |(_, end)| end);
+            let elapsed = a.elapsed_ms(end).map(fmt::duration_ms).unwrap_or_default();
             let model = fmt::model_family(&a.model);
             // A fork's inherited context: the cache read of its first own
             // call (`fork-context-ref.contextLength` is not tokens).
