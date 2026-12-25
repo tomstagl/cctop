@@ -510,10 +510,12 @@ pub fn why_lines<'a>(t: &Theme, width: usize, c: &Coach) -> Vec<Line<'a>> {
                 Span::styled("retires   ", dim),
                 Span::raw(format!("on {} · since turn {}", n.retires_on, n.since_turn)),
             ]));
-            lines.push(Line::from(vec![
-                Span::styled("saving    ", dim),
-                Span::raw(format!("{} (an estimate)", n.saving)),
-            ]));
+            if !n.saving.is_empty() {
+                lines.push(Line::from(vec![
+                    Span::styled("saving    ", dim),
+                    Span::raw(t.coach_text(&format!("{} (an estimate)", n.saving))),
+                ]));
+            }
             if !n.action_text.is_empty() && f.fix_prompt.as_ref() != Some(&n.action_text) {
                 lines.push(Line::from(vec![
                     Span::styled(format!("{:<10}", n.action_kind.label()), dim),

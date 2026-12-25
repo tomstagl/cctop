@@ -8,7 +8,7 @@ expression: "render_to_string(&app, 80, 30)"
 │background'                                                                   │
 │ prompt    Run builds and test suites longer than a minute in the background  │
 │and keep working meanwhile.                                                   │
-│ Saving    ~9:09/turn                                                         │
+│ Saving    ~9:09 once                                                         │
 │ Retires   on 3 turns · since turn 6 · window 5 turns                         │
 │                                                                              │
 │ Why       A foreground Bash call blocks the turn until it exits. For builds  │

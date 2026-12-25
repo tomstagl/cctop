@@ -718,7 +718,7 @@ pub fn advice_item(x: &advisor::Advice) -> Value {
         "action": x.action,
         "action_text": x.action_text,
         "action_kind": x.action_kind.label(),
-        "saving": x.saving.label(),
+        "saving": x.worth.short(),
         "since_turn": x.since_turn,
         "window_turns": x.window_turns,
         "retires_on": x.retires_on,
@@ -2136,5 +2136,57 @@ mod autocompact_surfaces {
             chart(&ov, "context")["spec"]["thresholds"][0]["name"].as_str(),
             Some("auto-compact")
         );
+    }
+}
+
+#[cfg(test)]
+mod savings {
+    use super::*;
+
+    /// #93: whatever names a tip names one saving.
+    #[test]
+    fn one_tip_one_saving() {
+        use crate::advisor::rules::witness;
+        let mut sessions = witness::every_state();
+        for (name, s) in witness::every_state() {
+            let mut s = s;
+            witness::unpriced(&mut s);
+            sessions.push((format!("{name} without a price"), s));
+        }
+        let mut told = std::collections::BTreeMap::new();
+        for (name, s) in sessions {
+            let engine = advisor::Engine::for_state(&s);
+            let advice = advice_of(&engine);
+            let coach = crate::coach::snapshot(&s, &engine);
+            let dashboard =
+                serde_json::to_string(&crate::dashboard::snapshot(&s, &engine)).unwrap();
+            // A hard stop is avoided, not saved.
+            assert!(!dashboard.contains("saves avoids"), "{name}");
+            let Some(n) = &coach.nudge else { continue };
+            let a = &engine.current[0];
+            assert_eq!(n.saving, a.worth.short(), "{name}");
+            assert_eq!(advice["primary"]["saving"], n.saving, "{name}");
+            assert_eq!(advice["items"][0]["saving"], n.saving, "{name}");
+            let said = a.worth.said();
+            assert!(dashboard.contains(&said), "{name}: {said}");
+            let is_said = dashboard.contains("\"    saves ") || said == "avoids a hard stop";
+            assert_eq!(is_said, !said.is_empty(), "{name}: {said}");
+            if let Some(after) = &coach.page.after {
+                let usd = a.worth.figure().unwrap();
+                assert!(usd.starts_with('$'), "{name}: {usd}");
+                assert_eq!(after.words[1], format!("{usd} less"), "{name}");
+                *told.entry("after /clear").or_insert(0) += 1;
+            }
+            let kind = match a.worth {
+                crate::worth::Worth::Usd { .. } => "dollars",
+                crate::worth::Worth::Tokens { .. } => "tokens",
+                crate::worth::Worth::Time { .. } => "time",
+                crate::worth::Worth::Avoids => "a hard stop",
+                crate::worth::Worth::Nothing => "nothing",
+            };
+            *told.entry(kind).or_insert(0) += 1;
+        }
+        assert_eq!(told.len(), 6, "{told:?}");
+        assert!(told["dollars"] >= 3 && told["tokens"] >= 1, "{told:?}");
     }
 }

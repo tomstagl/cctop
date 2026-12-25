@@ -133,7 +133,7 @@
     "name": "The context is getting expensive",
     "queued": 1,
     "retires_on": "a /compact or /clear",
-    "saving": "~3.12M/turn",
+    "saving": "≈$1.81/turn",
     "since_turn": 14
   },
   "nudges_this_hour": 1,

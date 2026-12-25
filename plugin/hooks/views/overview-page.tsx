@@ -235,8 +235,8 @@ export type Band = { cls: string; title: string; saving: string; button: TipButt
 export function bandOf(coach: Coach | null, page: CoachPage | null): Band | null {
   const n = coach?.nudge ?? null;
   if (n === null) return null;
-  // The coach words a saving as `~8.16M/turn`; any other text is a sentence of its own.
-  const saving = n.saving.startsWith('~') ? `saves ${n.saving}` : n.saving;
+  // The coach words a saving as `≈$1.80/turn` or `~8.16M/turn`; any other text is a sentence of its own.
+  const saving = /^[≈~]/.test(n.saving) ? `saves ${n.saving}` : n.saving;
   const tip = page?.tip.rule === n.id ? page.tip : null;
   const text = fillTexts(n)[0] ?? n.fixPrompt;
   const own: TipButton | null = text === null ? null : { label: 'Put the prompt in the box', short: 'Put in the box', kind: 'fill', text };

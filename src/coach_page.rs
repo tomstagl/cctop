@@ -16,6 +16,7 @@ use crate::requests::LocatedCause;
 use crate::transcript::TestMarker;
 use crate::ui::State;
 use crate::verdict::{self, money};
+use crate::worth::Worth;
 
 /// The width the page is built for when nobody says one.
 const COLUMNS: u16 = 62;
@@ -254,7 +255,7 @@ pub(crate) fn page(state: &State, engine: &Engine, columns: Option<u16>) -> Coac
             name: "after /clear",
             words: [
                 "about".into(),
-                format!("{} less", money(f.saving())),
+                format!("{} less", Worth::fresh(state).figure().unwrap_or_default()),
                 "per turn".into(),
             ],
         });

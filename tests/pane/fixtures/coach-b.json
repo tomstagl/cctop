@@ -107,7 +107,7 @@
     "name": "A long command blocked the turn",
     "queued": 0,
     "retires_on": "3 turns",
-    "saving": "~9:09/turn",
+    "saving": "~9:09 once",
     "since_turn": 6
   },
   "nudges_this_hour": 1,

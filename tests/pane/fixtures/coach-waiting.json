@@ -133,7 +133,7 @@
     "name": "Claude is waiting for you",
     "queued": 3,
     "retires_on": "your reply",
-    "saving": "~4m/turn",
+    "saving": "",
     "since_turn": 6
   },
   "nudges_this_hour": 1,

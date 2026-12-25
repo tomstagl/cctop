@@ -24,7 +24,7 @@
       "name": "The cache expired",
       "retires_on": "3 turns",
       "rule": "A02",
-      "saving": "~147k once",
+      "saving": "≈$0.37 once",
       "since_turn": 7,
       "window_turns": 3
     }
@@ -56,7 +56,7 @@
     "name": "The cache expired",
     "retires_on": "3 turns",
     "rule": "A02",
-    "saving": "~147k once",
+    "saving": "≈$0.37 once",
     "since_turn": 7,
     "window_turns": 3
   },

@@ -54,21 +54,6 @@ impl Saving {
             Saving::OneOff(t) => t,
         }
     }
-
-    pub fn label(self) -> String {
-        match self {
-            Saving::Tokens(t) => format!("~{}/turn", crate::ui::fmt::tokens(t)),
-            Saving::OneOff(t) => format!("~{} once", crate::ui::fmt::tokens(t)),
-            Saving::Seconds(s) => {
-                format!("~{}/turn", crate::ui::fmt::duration_ms(s as i64 * 1000))
-            }
-            Saving::Minutes(m) => format!(
-                "~{}/turn",
-                crate::clock::Ages::MINUTES.long(m as i64 * 60_000)
-            ),
-            Saving::Avoids => "avoids a hard stop".into(),
-        }
-    }
 }
 
 /// How soon the person should act. `Ord`: `Now < Next < Later`, so a

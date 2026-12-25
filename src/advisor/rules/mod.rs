@@ -818,22 +818,10 @@ mod tests {
         assert_eq!(runs, want);
     }
 
-    /// Every fixture session as it ended, by name.
-    fn fixtures_ended() -> Vec<(String, State)> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
-        let names = ["a", "b", "c", "d", "e", "r", "s", "t", "w", "w-live"];
-        let of = |n: &&str| {
-            let path = root.join(format!("session-{n}.jsonl"));
-            let info = crate::ui::state::SessionInfo::from_fixture(&path);
-            (n.to_string(), crate::load::state_from(&path, info))
-        };
-        names.iter().map(of).collect()
-    }
-
     /// What a tip says it saves is not what ranks it: the order stays.
     #[test]
     fn the_rank_is_as_before() {
-        let mut all = fixtures_ended();
+        let mut all = witness::fixtures_ended();
         all.extend(witnesses().into_iter().map(|(n, s)| (n.to_string(), s)));
         let order = |(name, s): &(String, State)| {
             let e = crate::advisor::Engine::for_state(s);
@@ -866,30 +854,6 @@ mod tests {
             "a47_server: A47",
         ];
         assert_eq!(got, want);
-    }
-
-    /// The witnesses, those of [`witness::also`] and the fixtures.
-    fn every_state() -> Vec<(String, State)> {
-        let mut all: Vec<(String, State)> = witnesses()
-            .into_iter()
-            .chain(witness::also().into_iter().map(|(n, mut s)| {
-                s.clock_override = s.now_ms != 0;
-                (n, s)
-            }))
-            .map(|(n, s)| (n.to_string(), s))
-            .collect();
-        all.extend(fixtures_ended());
-        all
-    }
-
-    fn unpriced(s: &mut State) {
-        s.agg.model = Some("no-such-model".into());
-        for t in &mut s.agg.turns {
-            t.models = vec!["no-such-model".into()];
-        }
-        for m in s.requests.misses_mut() {
-            m.model = "no-such-model".into();
-        }
     }
 
     /// What each rule's figure is: dollars (`$`), a time (`t`), a hard stop
@@ -942,7 +906,7 @@ mod tests {
         let ids: Vec<&str> = rules.iter().map(|r| r.id()).collect();
         assert_eq!(WORTH.map(|w| w.0).to_vec(), ids);
         let mut seen = std::collections::BTreeSet::new();
-        for (name, s) in every_state() {
+        for (name, s) in witness::every_state() {
             for (r, (id, kind, per)) in rules.iter().zip(WORTH) {
                 let Some(a) = r.evaluate(&s) else { continue };
                 let at = format!("{id} on {name}: {:?}", a.worth);
@@ -969,7 +933,7 @@ mod tests {
     fn the_worth_is_the_figure_the_words_name() {
         use std::collections::BTreeMap;
         let mut named: BTreeMap<&str, usize> = BTreeMap::new();
-        for (name, s) in every_state() {
+        for (name, s) in witness::every_state() {
             for a in all().iter().filter_map(|r| r.evaluate(&s)) {
                 let Worth::Usd { usd, .. } = a.worth else {
                     continue;
@@ -1037,8 +1001,8 @@ mod tests {
 
     #[test]
     fn without_a_price_no_tip_names_dollars() {
-        for (name, mut s) in every_state() {
-            unpriced(&mut s);
+        for (name, mut s) in witness::every_state() {
+            witness::unpriced(&mut s);
             for a in all().iter().filter_map(|r| r.evaluate(&s)) {
                 // Its price comes from Claude Code's hook, or from agents
                 // on a model that has one.

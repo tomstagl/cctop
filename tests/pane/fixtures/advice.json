@@ -57,7 +57,7 @@
       "name": "The context is getting expensive",
       "retires_on": "a /compact or /clear",
       "rule": "A23",
-      "saving": "~2.37M/turn",
+      "saving": "≈$2.22/turn",
       "since_turn": 14,
       "window_turns": 1
     },
@@ -90,7 +90,7 @@
       "name": "Large tool results",
       "retires_on": "the next boundary",
       "rule": "A03",
-      "saving": "~152k/turn",
+      "saving": "≈$0.24/turn",
       "since_turn": 14,
       "window_turns": 13
     }

@@ -24,7 +24,7 @@
       "name": "A long command blocked the turn",
       "retires_on": "3 turns",
       "rule": "A10",
-      "saving": "~9:09/turn",
+      "saving": "~9:09 once",
       "since_turn": 6,
       "window_turns": 5
     }
@@ -56,7 +56,7 @@
     "name": "A long command blocked the turn",
     "retires_on": "3 turns",
     "rule": "A10",
-    "saving": "~9:09/turn",
+    "saving": "~9:09 once",
     "since_turn": 6,
     "window_turns": 5
   },

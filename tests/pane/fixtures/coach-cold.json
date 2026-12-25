@@ -127,7 +127,7 @@
     "name": "Heavy always-on context",
     "queued": 1,
     "retires_on": "an inspector opened (i or m on Context)",
-    "saving": "~147k/turn",
+    "saving": "≈$0.07/turn",
     "since_turn": 6
   },
   "nudges_this_hour": 1,

@@ -334,7 +334,7 @@ pub fn snapshot_at(state: &State, engine: &Engine, columns: Option<u16>) -> Coac
                 acting: o.acting,
                 fired_at_ms: o.fired_at_ms,
                 queued,
-                saving: a.saving.label(),
+                saving: a.worth.short(),
                 explain: crate::advisor::rules::explain(a.doc_key),
             }
         });
@@ -1641,7 +1641,20 @@ mod tests {
             "{}",
             nudge.full.headline
         );
-        assert_eq!(nudge.saving, "~4m/turn");
+        // How long it waited is not what an answer saves; the words say it.
+        assert_eq!(nudge.saving, "");
+        // A command that has run for nine minutes while Claude waits.
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        s.session.alive = true;
+        s.apply(&crate::advisor::rules::fixtures::prompt(
+            "2026-01-01T00:00:00Z",
+        ));
+        s.apply(&crate::transcript::Line::parse(r#"{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"id":"b1","model":"m","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"cargo build"}},{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[]}}],"usage":{"output_tokens":1}}}"#).unwrap());
+        s.set_clock(crate::advisor::rules::witness::t("2026-01-01T00:09:12Z"));
+        assert!(s.ages().minutes);
+        let a10 = crate::advisor::rules::all();
+        let a10 = a10.iter().find(|r| r.id() == "A10").unwrap();
+        assert_eq!(a10.evaluate(&s).unwrap().worth.short(), "~9m once");
         assert_eq!(
             seconds_in("WAITING 0:12 · ok 8s ago · 1.4s"),
             ["0:12", "8s"]

@@ -1335,7 +1335,7 @@ expression: "serde_json::to_string_pretty(&d).unwrap()"
         ],
         [
           {
-            "text": "    saves ~9:09/turn",
+            "text": "    saves ~9:09 once",
             "tone": "dim"
           }
         ],

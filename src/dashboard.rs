@@ -1973,8 +1973,9 @@ fn body_advisor(c: &Coach, engine: &Engine) -> Body {
             if !n.line3.trim().is_empty() {
                 rows.push(vec![dim(format!("    {}", n.line3.trim()))]);
             }
-            if !n.saving.is_empty() {
-                rows.push(vec![dim(format!("    saves {}", n.saving))]);
+            let said = engine.current.first().map(|a| a.worth.said());
+            if let Some(said) = said.filter(|s| !s.is_empty()) {
+                rows.push(vec![dim(format!("    {said}"))]);
             }
             rows.push(Vec::new());
             rows.push(vec![

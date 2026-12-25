@@ -421,7 +421,7 @@ Everything on screen is defined once in a metrics registry (`src/metrics/registr
 
 | Metric | Unit | How it is computed | Sources | Caveats | Estimate |
 |---|---|---|---|---|---|
-| **Estimated saving** <a id="advice_saving"></a> `advice_saving` | tokens|seconds | Rule-specific estimate of what following the advice saves per remaining turn | D2 | Ranking key; always an estimate | ≈ always |
+| **Estimated saving** <a id="advice_saving"></a> `advice_saving` | USD|tokens|seconds | What following the tip saves in each turn, once or in an hour, as every surface that names the tip says it: dollars at the price of the session's model, tokens where it has none or it is less than a cent, a time for what makes you wait, `avoids a hard stop`, or nothing. To start fresh: `cost_after_clear`'s saving per turn. A cache that is written again (a rebuild, a pause, a model switch): once, what writing it costs; the re-read it replaces, under a tenth of that, is not taken off. A large result, an unused server, searching in the chat: its tokens × the session's median calls per turn, read from the cache. The first tokens of every request: a fifth of them. Less thinking: the share of the output that Claude Code's own effort index gives. A loop: its wake-ups in an hour × the context above a fresh one, only when its interval is known | D2 D2a D3 D4 D9 | Not the ranking key. It is about the next time, not about what is already spent: another paste, another run of agents or a search as long again would cost it | ≈ always |
 
 ### Coach
 

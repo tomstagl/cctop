@@ -960,3 +960,43 @@ pub(crate) fn also() -> Vec<(&'static str, State)> {
         ("a46", a46),
     ]
 }
+
+/// Every fixture session as it ended, by name.
+#[cfg(test)]
+pub(crate) fn fixtures_ended() -> Vec<(String, State)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+    let names = ["a", "b", "c", "d", "e", "r", "s", "t", "w", "w-live"];
+    let of = |n: &&str| {
+        let path = root.join(format!("session-{n}.jsonl"));
+        let info = crate::ui::state::SessionInfo::from_fixture(&path);
+        (n.to_string(), crate::load::state_from(&path, info))
+    };
+    names.iter().map(of).collect()
+}
+
+/// [`all`] at their clocks, those of [`also`] and the fixtures.
+#[cfg(test)]
+pub(crate) fn every_state() -> Vec<(String, State)> {
+    let mut every: Vec<(String, State)> = all()
+        .into_iter()
+        .chain(also())
+        .map(|(name, mut s)| {
+            s.clock_override = s.now_ms != 0;
+            (name.to_string(), s)
+        })
+        .collect();
+    every.extend(fixtures_ended());
+    every
+}
+
+/// The session on a model without a price.
+#[cfg(test)]
+pub(crate) fn unpriced(s: &mut State) {
+    s.agg.model = Some("no-such-model".into());
+    for t in &mut s.agg.turns {
+        t.models = vec!["no-such-model".into()];
+    }
+    for m in s.requests.misses_mut() {
+        m.model = "no-such-model".into();
+    }
+}

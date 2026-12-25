@@ -920,11 +920,10 @@ fn advise(a: AdviseArgs) {
         if !x.action_text.is_empty() {
             println!("   {}: {}", x.action_kind.label(), x.action_text);
         }
-        println!(
-            "   saving:   {} · retires on {}",
-            x.saving.label(),
-            x.retires_on
-        );
+        if !x.worth.short().is_empty() {
+            println!("   saving:   {}", x.worth.short());
+        }
+        println!("   retires:  on {}", x.retires_on);
     }
     for (rule, why) in &engine.suppressed {
         println!("   held back: {rule} ({why})");

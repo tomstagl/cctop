@@ -259,6 +259,20 @@ test('the band says the coach\'s title and does what its button does (#88)', asy
   assert.equal(olderBand('coach-b')?.title, coachOf(coach)!.nudge!.headline);
 });
 
+test('the band says a saving as one, and nothing where there is none (#93)', async () => {
+  const coach = (saving: string) => {
+    const raw = fixture('coach-fresh') as { nudge: object };
+    return { ...raw, nudge: { ...raw.nudge, saving } };
+  };
+  const fresh = fixture('coach-fresh') as { nudge: { saving: string }; page: { after: { words: string[] } } };
+  const usd = fresh.page.after.words[1]!.replace(' less', '');
+  assert.equal(fresh.nudge.saving, `≈${usd}/turn`);
+  for (const [saving, said] of [[fresh.nudge.saving, `saves ≈${usd}/turn`], ['~152k once', 'saves ~152k once'], ['avoids a hard stop', 'avoids a hard stop'], ['', '']] as const) {
+    const { lines } = await view(modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: coach(saving) }]), 80);
+    assert.equal(lines[1]!.replace('Start fresh after this task', '').trim(), said, saving);
+  }
+});
+
 test('a nudge brings the band also when every chart is Good', async () => {
   const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }]);
   for (const columns of WIDTHS) {
@@ -266,7 +280,7 @@ test('a nudge brings the band also when every chart is Good', async () => {
     const at = columns < 60 ? 0 : 1;
     assert.ok(lines[at]?.startsWith('   Run long commands in the background'), lines[at]);
     // Its saving goes first where the row is too short for both.
-    assert.equal(lines[at]?.includes('saves ~9:09/turn'), columns >= 62, `${columns}: ${lines[at]}`);
+    assert.equal(lines[at]?.includes('saves ~9:09 once'), columns >= 62, `${columns}: ${lines[at]}`);
     assert.ok(columns < 60 || /^ ▄+$/.test(lines[0]!), lines[0]);
     const buttons = all(tree, 'Button').filter((b) => String(b.props?.key).startsWith('page-band-'));
     assert.deepEqual(buttons.map((b) => b.props?.key), ['page-band-do', 'page-band-snooze', 'page-band-why'], `${columns}`);

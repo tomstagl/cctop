@@ -102,7 +102,11 @@ impl Panel for AdvisorPanel {
                 w.saturating_sub(class.chars().count()),
             )),
         ]);
-        let tail = format!("  {} · n next · x snooze", a.saving.label());
+        let saving = match a.worth.short() {
+            s if s.is_empty() => s,
+            s => state.theme.coach_text(&format!("{s} · ")),
+        };
+        let tail = format!("  {saving}n next · x snooze");
         let action_w = w.saturating_sub(tail.chars().count());
         let l2 = Line::from(vec![
             Span::raw("   "),
@@ -148,10 +152,13 @@ impl Panel for AdvisorPanel {
                 Span::raw(a.action_text.clone()),
             ]));
         }
-        lines.push(Line::from(vec![
-            Span::styled(" Saving    ", dim),
-            Span::raw(a.saving.label()),
-        ]));
+        let saving = a.worth.short();
+        if !saving.is_empty() {
+            lines.push(Line::from(vec![
+                Span::styled(" Saving    ", dim),
+                Span::raw(state.theme.coach_text(&saving)),
+            ]));
+        }
         lines.push(Line::from(vec![
             Span::styled(" Retires   ", dim),
             Span::raw(format!(
