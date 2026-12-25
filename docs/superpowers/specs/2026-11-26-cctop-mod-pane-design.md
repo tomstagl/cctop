@@ -108,7 +108,7 @@ transcript / hooks / status / otel  →  ui::State  →  overview.rs (NEW) / coa
 
 1. **First guess from the environment:** `TERM_PROGRAM`, `KITTY_WINDOW_ID`, `TMUX` and `ITERM_SESSION_ID`, read with literal `$.env.get` calls. ghostty, kitty, iTerm.app or WezTerm → try pictures; Apple_Terminal or vscode → cells.
 2. **Probe:** the first time a chart is drawn as an `Image`, the pane blits the same source once. A `{ deny }` whose reason names the alt marks the session "cells".
-3. **Override:** `$.env.get("CCTOP_PANE_CHARTS")` = `image` | `cells` | `auto`, plus `~/.cctop/config.toml` `[pane] charts = …` read through `cctop query config`.
+3. **Override:** `$.env.get("CCTOP_PANE_CHARTS")` = `image` | `cells` | `auto`, plus `~/.config/cctop/config.toml` `[pane] charts = …` read through `cctop query config`.
 4. The decision is stored in module state and in the marker (`charts: "image" | "cells"`); `cctop pane status` prints it.
 
 ### 5.4 Data flow and cadence
