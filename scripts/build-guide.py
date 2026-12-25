@@ -401,9 +401,15 @@ for slug, num, name, blurb, md_key, note in PANELS:
     page(slug, name, f"What the {name} panel shows in cctop, what each reading means, and what to do about it.", body, crumb=name)
 
 # ---- Events (no metrics.md table — it's a log, not a computed reading) ----
-events_body = opener("8", "Events", "The chronological stream every other panel is built from: tool calls starting and finishing, hooks firing, permission prompts opening and closing, compactions, and notes cctop records about the session. Nothing here is aggregated — it's the raw timeline.",
-    "The newest line is at the bottom; <kbd>f</kbd> filters by kind.") + """<article class="entry" id="events">
-<div class="mg"><h3>The timeline</h3><span class="reads">reads as<br><code>20:41:17 perm   Bash allowed (auto)</code></span></div>
+events_body = opener("8", "Events", "When trouble began, what made it good and what is still open; behind it the log: tool calls, hooks, permission prompts, compactions, and notes cctop records about the session.",
+    "<kbd>e</kbd> shows the log with the newest line at the bottom, <kbd>/</kbd> searches it, <kbd>Enter</kbd> has it full screen.") + """<article class="entry" id="page">
+<div class="mg"><h3>What is still open</h3><span class="reads">reads as<br><code>Fine until turn 11; one thing is still open: git push</code></span></div>
+<dl>
+<dt>What it means</dt><dd>A bar a turn: its tool calls, with the failed ones on top. One colour says that something made them good later, red that they are still open. Lines lead from the turns to at most three things: what is open first, then the latest fix and the failure it made good. The same failure is one thing with a count, and the rest is counted in one line. Whether a failure is solved is judged by what ran later, never by what anyone wrote, and in doubt it counts as open. <a href="tools.html#open_failures">The rule</a>. In a long session several turns share a bar. Times are UTC.</dd>
+<dt class="act">What to do</dt><dd>Read the sentence at the top after a break. While something is open the line that starts with <code>Next:</code> says what to ask Claude for, and <kbd>a</kbd> drafts the prompt.</dd>
+</dl></article>
+<article class="entry" id="events">
+<div class="mg"><h3>The log</h3><span class="reads">reads as<br><code>20:41:17 perm   Bash allowed (auto)</code></span></div>
 <dl>
 <dt>What it means</dt><dd>The other panels show you totals and rates; Events shows you the order things happened in. That's what you need to reconstruct why one particular turn was slow or expensive, rather than just knowing that it was. Each line is a time, a kind — <code>tool</code>, <code>hook</code>, <code>perm</code>, <code>agent</code>, <code>compact</code>, <code>api</code>, <code>note</code>, <code>away</code>, <code>coach</code> (a nudge fired, was acted on, expired or was snoozed), <code>cost</code> (a priced moment: a named cache miss, a cold write, a model switch, a loop fire) — and what happened.</dd>
 <dt class="act">What to do</dt><dd>Use it to find the exact moment things went sideways — a run of tool errors, a compaction, a long permission wait — then switch to the relevant numbered panel for the detail behind that moment.</dd>
