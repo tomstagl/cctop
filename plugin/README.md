@@ -74,7 +74,7 @@ lit and pressed as one area. It shows the same views as the TUI:
 | Tools | 5 | Which turn filled the context and with what, what to do about it next time, what is still broken; a press on the last line shows calls, errors, p50/p95 and tokens per tool |
 | Agents | 6 | What each turn's helpers cost, who failed or still works, the team, workflow runs, background commands, servers that need you; a press on the last line lists them all with waste, returned tokens and restarts |
 | Files | 7 | The file Claude reads over and over and what to ask for, what was read most often, what changed most, the edits no test has seen; a press on a counted line lists every file |
-| Events | 8 | Tool / hook / permission / compaction / coach / cost stream |
+| Events | 8 | When trouble began, what made it good, what is still open and the prompt for it; a press on `All … events` shows the log: tool / hook / permission / compaction / coach / cost |
 | Advisor | 9 | The slot's occupant, then what is queued and what is snoozed |
 
 **The Coach page.** The hill is the cost of each turn, warmer as turns get
@@ -135,6 +135,19 @@ that still run in the background; servers that need a login, failed to start or
 stopped, with a button that puts `/mcp` into an empty prompt box and never sends
 it. A group without entries is left out. The last line opens the list of them
 all, `0: agents` comes back. With a `cctop` before 0.12.0 the view is that list.
+
+**The Events page.** A bar a turn: its tool calls, those that failed on top, in
+one colour when something made them good later and in red when they are still
+open; one failed call is always seen, however many there were. In a long session
+several turns share a bar. Lines lead from the bars to at most three things: what
+is open first, then the latest fix and what it made good. The same failure is one
+thing with a count, further open ones have a row each, and the rest is counted.
+The sentence at the top counts only what is open; when in doubt that is a failure
+too many (`open_failures` in docs/metrics.md has the rule). While something is
+open the first button puts the prompt for the next step into an empty prompt box;
+it never sends it. The other button opens the log with the newest 50 events, a
+press on its first row shows earlier ones, `0: events` comes back. Times are UTC,
+as in the log. With a `cctop` before 0.12.0 the view is that log.
 
 **The Files page.** At the top stands the file read whole three times or more
 with no change in between, or read again between Claude's own edits, with what to

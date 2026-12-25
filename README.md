@@ -146,6 +146,37 @@ what changed most since the session started, and the edits no test has seen. A
 press on a line that ends with `›` lists every file; in the terminal view `e`
 does, and `Esc` comes back.
 
+The Events view, and panel `8` in the terminal view, open on a page as well: the
+tool calls of each turn with the failed ones in colour, when trouble began, what
+made it good and what is still open, with a prompt for the next step (made-up
+session):
+
+```
+ Fine until turn 11; one thing is still open: git push
+ Tool calls in each turn. ██ failed, solved ▚▚ failed, open
+
+                                 ▄▄▄     ███     ▚▚▚
+                 ▇▇▇     ▃▃▃     ███     ▇▇▇ ▇▇▇ ▇▇▇ ▃▃▃
+         ▇▇▇     ███ ▂▂▂ ███ ▇▇▇ ███     ███ ███ ███ ███
+     ▂▂▂ ███ ▆▆▆ ███ ███ ███ ███ ███ ▂▂▂ ███ ███ ███ ███
+ ▁▁▁ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
+  1   2   3   4   5   6   7   8   9  10  11  12  13  14
+                                          │   │   │
+ ✗ cargo test and a helper failed ────────╯   │   │
+   14:04 and 14:05, solved in turn 12         │   │
+ ✓ cargo test passed, then a commit ──────────╯   │
+   14:15 and 14:16                                │
+ ✗ git push denied ───────────────────────────────╯
+   14:19, needs your approval
+
+ Next: ask Claude to push again, and allow it this time.
+```
+
+The log of every event is a press away; in the terminal view `e` shows it, with
+`/` to search, and `Enter` has it full screen.
+
 The view bar switches between the Overview, the Coach, Tools, Agents, Files,
 Events and the Advisor, the same way `c`/`s`/`f`/`p` work in the terminal
 view. The Coach view opens on the page above, the same rows as the TUI's `c`

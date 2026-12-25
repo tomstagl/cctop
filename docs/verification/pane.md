@@ -1705,6 +1705,90 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+103. **The Events page in iTerm2** (#92).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-25 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py events` at
+    62, 80 and 105 pane columns: every text of `cctop query events-page` on
+    screen; the button filled the box and nothing was sent; the log, earlier
+    events and back; an appended push that worked left nothing open. Not read:
+    how any of these terminals draws it.
+
+104. **The Events page in Ghostty** (#92).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+105. **The Events page in kitty** (#92).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+106. **The Events page in WezTerm** (#92).
+    Setup: WezTerm.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+107. **The Events page in Terminal.app** (#92).
+    Setup: Terminal.app.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+108. **The Events page in the VS Code panel** (#92).
+    Setup: the VS Code panel.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

@@ -23,6 +23,7 @@ All commands accept `--session <id|name|pid>` (default: the session you are in, 
 | What should I do now / next (the coach: four lights, the one nudge, what is next or snoozed) | `cctop query coach` |
 | Current ranked recommendations with evidence and explanation | `cctop query advice` |
 | What is in the fixed prefix (CLAUDE.md, tool schemas, MCP) | `cctop query prefix` |
+| What is still open, when trouble began, what made it good | `cctop query events-page` |
 | Recent events (tools, hooks, permissions, compactions) | `cctop query events --since 10m` |
 | Definition, formula and caveats of a metric | `cctop query explain <metric_id>` |
 | Compare to the user's own recent sessions | `cctop query baseline` |
