@@ -3,15 +3,14 @@
 // before wherever the engine is not there.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import type { ProcessRunResult, RenderElement } from 'claude-code';
+import type { RenderElement } from 'claude-code';
 import { fakeEngine, fakeOn, hostReload, paneRender, type FakeChild, type FakeEngine, type ProcessScript } from './harness';
+import { BODY, MANIFEST, MARKER, SESSION, T0, chartNodes, chartsBoot, cols105, local, manifest, ok, settle, type RawOverview } from './charts-boot';
 import { renderToText } from './render';
 import { whole } from './slices';
 import { QUERY_FIXTURES, fixture } from './fixture';
 import { chartsRenderer, probeCharts, register } from '../../plugin/hooks/pane';
-import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
+import { imagePlan, type Drawn } from '../../plugin/hooks/charts';
 import { DETAILS } from '../../plugin/hooks/model';
 import { ACT_ID } from '../../plugin/hooks/views/act';
 import { maxTurnsFor, overviewOf, pictureJobs } from '../../plugin/hooks/views/overview-charts';
@@ -20,15 +19,9 @@ import { pageJobs, pageOf } from '../../plugin/hooks/views/overview-page';
 import { LEASE_TEXT, pollText, serveArgv } from '../../plugin/hooks/engine';
 
 const SURFACE = { columns: 160, bodyColumns: 72 };
-const T0 = Date.UTC(2026, 8, 12, 12, 0, 0);
-const SESSION = 'fake-session';
-const MARKER = `/home/user/.cctop/pane/${SESSION}.json`;
-const MANIFEST = '/plugins/cctop/.claude-plugin/plugin.json';
-const manifest = readFileSync(join(__dirname, '..', '..', '..', 'plugin', '.claude-plugin', 'plugin.json'), 'utf8');
 
 const VERBS = ['summary', 'coach', 'tools', 'files', 'agents', 'advice', 'events'];
 const help = (verbs: readonly string[]): string => `Commands:\n${verbs.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n`;
-const ok = (stdout: string): ProcessRunResult => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false });
 
 function binaryScripts(verbs: readonly string[] = VERBS): Record<string, ProcessScript> {
   const scripts: Record<string, ProcessScript> = { 'cctop --version': ok('cctop 0.12.0\n'), 'cctop query --help': ok(help(verbs)) };
@@ -36,8 +29,6 @@ function binaryScripts(verbs: readonly string[] = VERBS): Record<string, Process
   scripts[`cctop query coach --snooze A23 --session ${SESSION} --surface pane`] = ok(JSON.stringify({ ...fixture<Record<string, unknown>>('coach'), next: null, snooze: 'A23 snoozed for 5 turns' }));
   return scripts;
 }
-
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 // The engine's hello and a first round from the fixtures, of the verbs the pane asks.
 function serve(child: FakeChild, verbs: readonly string[] = VERBS): void {
@@ -259,103 +250,6 @@ test('a snooze asks the engine for the coach afresh', async () => {
 
 // -- #77: the charts from the engine ----------------------------------------
 
-const CHART_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'];
-const CHART_HELP = `Commands:\n${CHART_VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n      --columns <COLUMNS>  The asker's width\n      --palette <PALETTE>  The background\n`;
-const BODY = 105;
-type RawChart = { id: string; spec: { kind: string; series: { points: { y: number }[] }[] }; bar?: { kind: string }; drawn?: Drawn; bar_drawn?: Drawn };
-type RawOverview = { charts: RawChart[]; page: { charts: RawChart[] } };
-
-/** Fixture B's overview as a binary with `--columns 105` answers it, and the same without its drawings (what the engine's answer carries). */
-function cols105(): { full: RawOverview; bare: RawOverview; drawn: Map<string, Drawn> } {
-  const full = fixture<RawOverview>('overview-cols105-b');
-  const drawn = new Map<string, Drawn>();
-  const bare = JSON.parse(JSON.stringify(full)) as RawOverview;
-  for (const c of [...bare.charts, ...bare.page.charts]) {
-    if (c.drawn) drawn.set(c.drawn.key, c.drawn);
-    if (c.bar_drawn) drawn.set(c.bar_drawn.key, c.bar_drawn);
-    delete c.drawn;
-    delete c.bar_drawn;
-  }
-  return { full, bare, drawn };
-}
-
-let localP: Promise<ChartRenderer> | null = null;
-/** A renderer of the test's own: the engine's stand-in, apart from the pane's. */
-function local(): Promise<ChartRenderer> {
-  localP ??= (async () => {
-    const bytes = readFileSync(join(__dirname, '..', '..', '..', 'plugin', 'hooks', 'charts.wasm'));
-    const wa = (globalThis as unknown as { WebAssembly: { compile(b: Uint8Array): Promise<WebAssembly.Module> } }).WebAssembly;
-    return instantiateCharts(await wa.compile(bytes));
-  })();
-  return localP;
-}
-
-function chartsBoot(env: Record<string, string>, opts: { children?: Boot['children'] } = {}) {
-  const { full } = cols105();
-  const process: Record<string, ProcessScript> = {
-    'cctop --version': ok('cctop 0.12.0\n'),
-    'cctop query --help': ok(CHART_HELP),
-    'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
-    [`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY} --palette dark`]: ok(JSON.stringify(full)),
-  };
-  for (const verb of CHART_VERBS.filter((v) => v !== 'overview')) {
-    process[`cctop query ${verb} --session ${SESSION} --surface pane`] = ok(JSON.stringify(fixture(verb === 'dashboard' ? 'dashboard-b' : (verb as (typeof QUERY_FIXTURES)[number]))));
-  }
-  const $ = fakeEngine({
-    now: T0,
-    env: { HOME: '/home/user', ...env },
-    process,
-    files: { [MANIFEST]: manifest },
-    children: opts.children === undefined ? () => 'accept' : (opts.children ?? undefined),
-  });
-  const surface = { columns: 200, bodyColumns: BODY };
-  const { on, dispatch } = fakeOn($, { surface });
-  register(on, {});
-  const advance = async (ms: number) => {
-    $.clock.tick(ms);
-    for (let i = 0; i < 8; i++) await settle();
-  };
-  const render = () => dispatch<RenderElement>('ui.render', paneRender('cctop', surface.columns, { bodyColumns: surface.bodyColumns }));
-  const open = async () => {
-    await dispatch('session.start', { cwd: '/p', surface: 'terminal', isInteractive: true }, () => ({ cwd: '/p' }));
-    for (let i = 0; i < 4; i++) await settle();
-    await dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: 'person' });
-    for (let i = 0; i < 4; i++) await settle();
-    await render();
-    await advance(1);
-  };
-  const child = () => $.children?.opened.at(-1) as FakeChild;
-  const wants = () => child().sent.filter((t) => t.startsWith('{"want"')).map((t) => (JSON.parse(t) as { want: Record<string, unknown> }).want);
-  const hello = (draws: string[] | undefined, palettes: string[] | null = draws ? ['dark', 'light'] : null) =>
-    child().out(`${JSON.stringify({ kind: 'hello', schema: 1, version: '0.12.0', verbs: CHART_VERBS, ...(draws ? { draws } : {}), ...(palettes ? { palettes } : {}) })}\n`);
-  let seq = 0;
-  const round = (answers: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
-    seq += 1;
-    child().out(`${JSON.stringify({ kind: 'round', seq, ms: 20, answers, errors: {}, answered: Object.keys(answers), ...extra })}\n`);
-  };
-  /** Every other verb's answer from the fixtures, and the overview as `overview`. */
-  const answers = (overview: unknown) => {
-    const out: Record<string, unknown> = { overview };
-    for (const verb of CHART_VERBS.filter((v) => v !== 'overview')) out[verb] = fixture(verb === 'dashboard' ? 'dashboard-b' : (verb as (typeof QUERY_FIXTURES)[number]));
-    return out;
-  };
-  return { $, surface, dispatch, advance, render, open, child, wants, hello, round, answers };
-}
-
-const chartNodes = (tree: unknown, type: string): { props?: Record<string, unknown> }[] => {
-  const out: { props?: Record<string, unknown> }[] = [];
-  const walk = (n: unknown) => {
-    if (n === null || typeof n !== 'object') return;
-    if (Array.isArray(n)) return n.forEach(walk);
-    const node = n as { type?: unknown; props?: Record<string, unknown>; children?: unknown };
-    if (node.type === type && typeof node.props?.key === 'string' && /^(page|chart)-(context|cost|cache|tools|spend|cost_per_turn|tool_calls)(-bar)?$/.test(node.props.key as string)) out.push(node);
-    walk(node.children);
-    walk(node.props?.children);
-  };
-  walk(whole(tree as RenderElement));
-  return out;
-};
-
 test('with an engine that draws, the want carries the width and, for pictures, the cell', async () => {
   const cells = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' });
   await cells.open();
@@ -555,7 +449,7 @@ test('a round that changes one picture draws that one alone, in one render, and 
   const moved = { ...cost, cells: (await local()).cells({ ...bare.page.charts.find((c) => c.id === 'cost')!.spec, kind: 'pills' }, cost.cols, cost.rows)! };
   await b.advance(300);
   const asked = b.$.ui.invalidates['ui.render'] ?? 0;
-  // #80's in-between frames ride along: the pane does not draw them yet.
+  // Frames it did not ask for ride along: where motion is off (#80) they are not drawn.
   b.round({}, { pictures: { 'page-cost': { ...moved, frames: [cost.cells, moved.cells] } }, drawnFor: { columns: BODY, cell: null } });
   await b.advance(1);
   await b.advance(1);
