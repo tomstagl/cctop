@@ -138,10 +138,12 @@ pub fn page(state: &State, tips: &Tips) -> AdvisorPage {
     let has_call = state.agg.turns.iter().any(|t| t.api_calls > 0);
     let empty = match tips.all.first() {
         _ if tips.is_off => Some("The coach is off for this session"),
-        None if !has_call => Some(match state.agg.turns.is_empty() {
-            true if !state.session.alive => "This session has no turn",
-            true => "turn 1 has not started yet",
-            false => "turn 1 has no answer yet",
+        None if !has_call => Some(match (state.agg.turns.len(), state.session.alive) {
+            (0, true) => "turn 1 has not started yet",
+            (0, false) => "This session has no turn",
+            (_, true) => "turn 1 has no answer yet",
+            (1, false) => "turn 1 got no answer",
+            (_, false) => "No turn got an answer",
         }),
         _ => None,
     };
@@ -656,6 +658,10 @@ mod tests {
         asked.session.alive = true;
         asked.apply(&rules::fixtures::prompt("2026-01-01T00:00:00Z"));
         assert_eq!(page_of(&asked), only("turn 1 has no answer yet"));
+        asked.session.alive = false;
+        assert_eq!(page_of(&asked), only("turn 1 got no answer"));
+        asked.apply(&rules::fixtures::prompt("2026-01-01T00:01:00Z"));
+        assert_eq!(page_of(&asked), only("No turn got an answer"));
     }
 
     #[test]
