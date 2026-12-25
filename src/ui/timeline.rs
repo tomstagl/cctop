@@ -1,8 +1,9 @@
 //! Bars over turns, and lines from a turn down to what happened in it: the
 //! part the Tools page (#89) shares with the pages of the agents and the
 //! events. It knows none of them. A turn has a slot of four cells, a bar of
-//! three and a gap; in a session longer than the slots the first one is the
-//! grey average of all older turns, as on the Overview and the Coach page.
+//! three and a gap. In a session longer than the slots the first one is the
+//! grey average of all older turns, as on the Overview and the Coach page, or
+//! several turns share each bar: the page's choice.
 //! `plugin/hooks/views/timeline.tsx` is the twin of this file, row for row.
 
 use cctop_charts::{Palette, Role};
@@ -41,6 +42,10 @@ pub enum Paint {
     Plain,
     /// What failed.
     Failed,
+    /// A call that failed and was made good, and one that is still open. Both
+    /// stand on top of a bar, in whole rows: one of a hundred is seen too.
+    Solved,
+    Open,
 }
 
 /// The colour of a part: sand, and the ramp's orange, which on a dark
@@ -50,11 +55,11 @@ pub(super) fn color(t: &Theme, p: Paint) -> Color {
     let c = charts(t);
     t.cell_color(Some(match (p, t.palette()) {
         (Paint::Rest, _) => c.warm_ramp[1],
-        (Paint::Strong, Palette::Dark) => c.calm_ramp[3],
-        (Paint::Strong, Palette::Light) => c.warn,
+        (Paint::Strong | Paint::Solved, Palette::Dark) => c.calm_ramp[3],
+        (Paint::Strong | Paint::Solved, Palette::Light) => c.warn,
         (Paint::Older, _) => c.dim,
         (Paint::Plain, _) => c.plain,
-        (Paint::Failed, _) => c.crit,
+        (Paint::Failed | Paint::Open, _) => c.crit,
     }))
 }
 
@@ -63,10 +68,10 @@ pub(super) fn color(t: &Theme, p: Paint) -> Color {
 /// failed turn is on the Overview.
 pub(super) fn fill(t: &Theme, p: Paint) -> char {
     match (p, t.ascii, t.is_mono()) {
-        (Paint::Strong, true, _) => '#',
-        (Paint::Failed, true, _) => 'x',
+        (Paint::Strong | Paint::Solved, true, _) => '#',
+        (Paint::Failed | Paint::Open, true, _) => 'x',
         (_, true, _) => ':',
-        (Paint::Failed, _, true) => '▚',
+        (Paint::Failed | Paint::Open, _, true) => '▚',
         (Paint::Rest | Paint::Older | Paint::Plain, _, true) => '▒',
         _ => '█',
     }
@@ -77,19 +82,34 @@ pub struct Scale {
     pub slots: usize,
     /// How many of the oldest turns share the first slot.
     pub older: usize,
+    /// How many turns share each slot; 1 beside an average.
+    pub per: usize,
 }
 
-/// `turns` turns in `w` cells.
+/// `turns` turns in `w` cells where several share a bar in a long session.
+pub fn shared(turns: usize, w: usize) -> Scale {
+    let most = ((w + 1) / SLOT).max(1);
+    let per = turns.div_ceil(most).max(1);
+    Scale {
+        slots: turns.div_ceil(per),
+        older: 0,
+        per,
+    }
+}
+
+/// `turns` turns in `w` cells, the older ones averaged in a long session.
 pub fn scale(turns: usize, w: usize) -> Scale {
     let most = ((w + 1) / SLOT).max(1);
     match turns <= most {
         true => Scale {
             slots: turns,
             older: 0,
+            per: 1,
         },
         false => Scale {
             slots: most,
             older: turns - (most - 1),
+            per: 1,
         },
     }
 }
@@ -98,7 +118,7 @@ impl Scale {
     /// The slot of turn `n`, counted from 1.
     pub fn slot(&self, n: usize) -> usize {
         match self.older {
-            0 => n.max(1) - 1,
+            0 => (n.max(1) - 1) / self.per,
             older => n.saturating_sub(older),
         }
     }
@@ -108,18 +128,40 @@ impl Scale {
         self.slot(n) * SLOT + BAR / 2
     }
 
-    /// What stands under slot `i`: its turn, `‹47` for 47 older ones.
+    /// What stands under slot `i`: its turn, `‹47` for 47 older ones, the first
+    /// of those that share it.
     fn label(&self, i: usize) -> String {
         match (self.older, i) {
-            (0, i) => (i + 1).to_string(),
+            (0, i) => (i * self.per + 1).to_string(),
             (older, 0) => format!("‹{older}"),
             (older, i) => (older + i).to_string(),
         }
     }
 }
 
+/// The parts of the turns that share a bar: one of each paint, what failed on
+/// top.
+fn summed(turns: &[Vec<Part>]) -> Vec<Part> {
+    let mut out: Vec<Part> = Vec::new();
+    for p in turns.iter().flatten() {
+        match out.iter_mut().find(|o| o.paint == p.paint) {
+            Some(o) => o.value += p.value,
+            None => out.push(*p),
+        }
+    }
+    out.sort_by_key(|p| match p.paint {
+        Paint::Open => 2,
+        Paint::Solved => 1,
+        _ => 0,
+    });
+    out
+}
+
 /// The parts of every slot: the average has one, over all the older turns.
 fn stacked(turns: &[Vec<Part>], s: Scale) -> Vec<Vec<Part>> {
+    if s.per > 1 {
+        return turns.chunks(s.per).map(summed).collect();
+    }
     let (old, shown) = turns.split_at(s.older.min(turns.len()));
     let mut out = Vec::new();
     if !old.is_empty() {
@@ -144,6 +186,18 @@ fn eighths(value: f64, largest: f64, rows: usize) -> usize {
 /// `n` eighths of a cell from below.
 fn eighth(n: usize) -> char {
     [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][n.min(8)]
+}
+
+/// A failed part on top of another takes whole rows, whatever its share, and
+/// the ones below give way: the bar's height stays true.
+fn raised(tops: &mut [(usize, Paint)]) {
+    for i in (1..tops.len()).rev() {
+        let (top, paint) = tops[i];
+        if matches!(paint, Paint::Solved | Paint::Open) {
+            let below = &mut tops[i - 1].0;
+            *below = (*below).min(top.saturating_sub(1) / 8 * 8);
+        }
+    }
 }
 
 /// One cell of a bar whose parts end at `tops` (in eighths, from below).
@@ -179,9 +233,15 @@ fn cell(t: &Theme, tops: &[(usize, Paint)], row: usize) -> Option<(char, Style)>
 /// `rows` rows of bars and the one of their turns; those in `bold` stand out.
 /// The newest turn has its number, then the older ones' average and the bold
 /// ones, then from the left whatever keeps a blank on both sides.
-pub(super) fn bars(t: &Theme, turns: &[Vec<Part>], bold: &[usize], w: usize, rows: usize) -> Block {
+pub(super) fn bars(
+    t: &Theme,
+    turns: &[Vec<Part>],
+    bold: &[usize],
+    s: Scale,
+    w: usize,
+    rows: usize,
+) -> Block {
     let mut b = Block::new(w);
-    let s = scale(turns.len(), w);
     let stacks = stacked(turns, s);
     let sum = |p: &Vec<Part>| p.iter().map(|p| p.value).sum::<f64>();
     let largest = stacks.iter().map(sum).fold(0.0, f64::max);
@@ -202,6 +262,7 @@ pub(super) fn bars(t: &Theme, turns: &[Vec<Part>], bold: &[usize], w: usize, row
             };
             tops.push((top, p.paint));
         }
+        raised(&mut tops);
         for row in 0..rows {
             if let Some((c, style)) = cell(t, &tops, row) {
                 b.put(rows - 1 - row, i * SLOT, &c.to_string().repeat(BAR), style);
@@ -296,6 +357,8 @@ pub struct Note<'a> {
     /// Under it, longest first. A leading `≈` hangs in the cell before.
     pub said: Vec<String>,
     pub mark: (char, Role),
+    /// The colour of its line: `Dim`, or `Crit` for what is still open.
+    pub line: Role,
 }
 
 /// Where a note's text goes, and what is free for it there.
@@ -409,22 +472,35 @@ pub(super) fn notes(t: &Theme, notes: &[Note], s: Scale, w: usize) -> Block {
     }
     let dim = t.dim();
     let bold = Style::default().fg(t.fg).add_modifier(Modifier::BOLD);
-    let draw = |b: &mut Block, row: usize, lines: &[usize]| {
-        for x in lines {
-            b.put(row, *x, &t.coach_text("│"), dim);
+    let line = |role: Role| match role {
+        Role::Dim => dim,
+        _ => Style::default().fg(role_color(t, role)),
+    };
+    // Of the lines in one cell the coloured one is seen.
+    let at = |lines: &[(usize, Role)], x: usize| {
+        let mut here = lines.iter().filter(|l| l.0 == x).map(|l| l.1);
+        line(here.find(|r| *r != Role::Dim).unwrap_or(Role::Dim))
+    };
+    let draw = |b: &mut Block, row: usize, lines: &[(usize, Role)]| {
+        for (x, _) in lines {
+            b.put(row, *x, &t.coach_text("│"), at(lines, *x));
         }
     };
-    let mut lines: Vec<usize> = order.iter().map(|(i, _)| s.line(notes[*i].turn)).collect();
-    lines.sort_unstable();
+    // In the order `placed` counts them.
+    let mut lines: Vec<(usize, Role)> = (0..notes.len().min(NOTES))
+        .map(|i| (s.line(notes[i].turn), notes[i].line))
+        .collect();
+    lines.sort_by_key(|l| l.0);
     let row = b.row();
     draw(&mut b, row, &lines);
     for (i, p) in order {
         let note = &notes[i];
-        let x = lines.remove(p.note);
+        let style = at(&lines, s.line(note.turn));
+        let (x, role) = lines.remove(p.note);
         let (row, under) = (b.row(), b.row());
         draw(&mut b, row, &lines);
         draw(&mut b, under, &lines);
-        let goes_on = lines.contains(&x);
+        let goes_on = lines.iter().any(|l| l.0 == x);
         let name = name(note.names, p.name);
         b.put(
             row,
@@ -436,11 +512,12 @@ pub(super) fn notes(t: &Theme, notes: &[Note], s: Scale, w: usize) -> Block {
         if p.is_left {
             let from = p.at + MARK + name.chars().count() + 1;
             let corner = if goes_on { "┤" } else { "╯" };
-            let line = format!("{}{corner}", "─".repeat(x.saturating_sub(from)));
-            b.put(row, from.min(x), &t.coach_text(&line), dim);
+            let to = "─".repeat(x.saturating_sub(from));
+            b.put(row, from.min(x), &t.coach_text(&to), line(role));
+            b.put(row, x, &t.coach_text(corner), style);
         } else {
             let corner = if goes_on { "├" } else { "╰" };
-            b.put(row, x, &t.coach_text(corner), dim);
+            b.put(row, x, &t.coach_text(corner), style);
         }
         let said = note.said.iter().find(|s| hanging(s) <= p.said);
         let said = match said.or(note.said.last()) {
@@ -493,6 +570,7 @@ mod tests {
                 names,
                 said: vec![said.to_string(), "≈22k".into()],
                 mark: ('●', Role::Dim),
+                line: Role::Dim,
             })
             .collect();
         text(notes(&dark(Caps::full()), &all, scale(turns, w), w))
@@ -624,7 +702,7 @@ mod tests {
             assert_eq!(s.slots, n.min(15), "{n}");
             assert_eq!(s.older, if n > 15 { n - 14 } else { 0 }, "{n}");
             let turns: Vec<Vec<Part>> = (0..n).map(|i| plain(i as f64)).collect();
-            let rows = text(bars(&t, &turns, &[n / 2], 60, 6));
+            let rows = text(bars(&t, &turns, &[n / 2], scale(turns.len(), 60), 60, 6));
             assert_eq!(rows.len(), 7);
             let numbers: Vec<&str> = rows[6].split_whitespace().collect();
             let newest = n.to_string();
@@ -638,7 +716,11 @@ mod tests {
         }
         let mean = &stacked(
             &[plain(2.0), plain(4.0), plain(9.0)],
-            Scale { slots: 2, older: 2 },
+            Scale {
+                slots: 2,
+                older: 2,
+                per: 1,
+            },
         )[0];
         assert_eq!((mean[0].value, mean[0].paint), (3.0, Paint::Older));
     }
@@ -649,7 +731,11 @@ mod tests {
     fn a_bold_turn_beside_the_older_ones_has_its_number() {
         let t = dark(Caps::full());
         let turns: Vec<Vec<Part>> = (0..300).map(|_| plain(1.0)).collect();
-        let axis = |bold: &[usize]| text(bars(&t, &turns, bold, 60, 6)).pop().unwrap();
+        let axis = |bold: &[usize]| {
+            text(bars(&t, &turns, bold, scale(turns.len(), 60), 60, 6))
+                .pop()
+                .unwrap()
+        };
         assert!(axis(&[]).starts_with("‹286    288 "), "{}", axis(&[]));
         assert!(axis(&[287]).starts_with("‹286 287 "), "{}", axis(&[287]));
         assert!(axis(&[287, 288]).contains(" 288"), "{}", axis(&[287, 288]));
@@ -659,7 +745,7 @@ mod tests {
     fn bars_are_in_proportion() {
         let t = dark(Caps::full());
         let turns: Vec<Vec<Part>> = [1_000_000.0, 500_000.0, 1.0, 0.0].map(plain).to_vec();
-        let rows = text(bars(&t, &turns, &[], 60, 6));
+        let rows = text(bars(&t, &turns, &[], scale(turns.len(), 60), 60, 6));
         assert_eq!(
             rows,
             [
@@ -692,7 +778,7 @@ mod tests {
         let t = dark(Caps::full());
         let turns = [two(4.0, 1.0), two(20.0, 28.0)];
         // Of 48 eighths: 5 in all, 4 of them strong; 20 and 48.
-        let b = bars(&t, &turns, &[], 8, 6);
+        let b = bars(&t, &turns, &[], scale(turns.len(), 8), 8, 6);
         let (strong, rest) = (color(&t, Paint::Strong), color(&t, Paint::Rest));
         let (c, style) = b.rows[5][0];
         assert_eq!((c, style.fg, style.bg), ('▅', Some(strong), None));
@@ -709,7 +795,7 @@ mod tests {
         let turns = [two(1.0, 9.0), plain(10.0), two(10.0, 0.0)];
         let mono = dark(Caps { mono: true, ..caps });
         assert_eq!(
-            text(bars(&mono, &turns, &[], 12, 3)),
+            text(bars(&mono, &turns, &[], scale(turns.len(), 12), 12, 3)),
             ["▒▒▒ ▒▒▒ ███", "▒▒▒ ▒▒▒ ███", "███ ▒▒▒ ███", " 1   2   3"]
         );
         let ascii = dark(Caps {
@@ -717,7 +803,7 @@ mod tests {
             ..caps
         });
         assert_eq!(
-            text(bars(&ascii, &turns, &[], 12, 3)),
+            text(bars(&ascii, &turns, &[], scale(turns.len(), 12), 12, 3)),
             ["::: ::: ###", "::: ::: ###", "### ::: ###", " 1   2   3"]
         );
     }
@@ -787,7 +873,7 @@ mod tests {
         ];
         let caps = Caps::full();
         let mono = dark(Caps { mono: true, ..caps });
-        let drawn = |t: &Theme| text(bars(t, std::slice::from_ref(&turn), &[], 4, 3));
+        let drawn = |t: &Theme| text(bars(t, std::slice::from_ref(&turn), &[], scale(1, 4), 4, 3));
         assert_eq!(drawn(&mono), ["▒▒▒", "███", "▚▚▚", " 1"]);
         let ascii = dark(Caps {
             ascii: true,
@@ -819,5 +905,181 @@ mod tests {
             ["What each turn cost. ██ a helper ██ a helper that failed"]
         );
         assert_eq!(text(caption(&t, &said, &[], 60)), ["What each turn cost."]);
+    }
+
+    fn part(value: f64, paint: Paint) -> Part {
+        Part { value, paint }
+    }
+
+    #[test]
+    fn turns_share_a_bar() {
+        let t = dark(Caps::full());
+        for n in [0, 1, 14, 15, 16, 100, 120, 1_000, 5_000] {
+            let s = shared(n, 60);
+            assert!(s.slots <= 15 && s.older == 0, "{n}: {s:?}");
+            if n <= 16 {
+                assert_eq!(s.per, if n > 15 { 2 } else { 1 }, "{n}");
+            }
+            for turn in 1..=n {
+                assert!(s.slot(turn) < s.slots, "{turn} of {n}");
+            }
+            let turns: Vec<Vec<Part>> = (0..n)
+                .map(|i| vec![part(1.0, Paint::Open), part(i as f64, Paint::Rest)])
+                .collect();
+            let all = stacked(&turns, s);
+            assert_eq!(all.len(), s.slots);
+            let sum = |of: &[Vec<Part>]| of.iter().flatten().map(|p| p.value).sum::<f64>();
+            assert_eq!(sum(&all), sum(&turns), "{n}");
+            if s.per > 1 {
+                let paints: Vec<Paint> = all[0].iter().map(|p| p.paint).collect();
+                assert_eq!(paints, [Paint::Rest, Paint::Open], "what failed on top");
+            }
+            let axis = text(bars(&t, &turns, &[n / 2], s, 60, 7)).pop().unwrap();
+            let numbers: Vec<usize> = axis
+                .split_whitespace()
+                .map(|w| w.parse().unwrap())
+                .collect();
+            assert_eq!(numbers.first().copied(), (n > 0).then_some(1), "{axis}");
+            assert!(numbers.iter().all(|x| (x - 1) % s.per == 0), "{axis}");
+        }
+    }
+
+    #[test]
+    fn a_failed_call_is_always_seen() {
+        let caps = Caps::full();
+        let themes = [
+            dark(caps),
+            dark(Caps { mono: true, ..caps }),
+            dark(Caps {
+                ascii: true,
+                ..caps
+            }),
+        ];
+        for t in &themes {
+            for rows in [4, 7] {
+                for paint in [Paint::Solved, Paint::Open] {
+                    for of in 1..=400usize {
+                        let with = |failed: f64| {
+                            let rest = part(of as f64 - failed, Paint::Rest);
+                            let all = [rest, part(failed, paint)];
+                            all.into_iter().filter(|p| p.value > 0.0).collect()
+                        };
+                        let most = vec![part(400.0, Paint::Rest)];
+                        let column = |bar: Vec<Part>| {
+                            let turns = [bar, most.clone()];
+                            let b = bars(t, &turns, &[], shared(2, 8), 8, rows);
+                            (0..rows).map(|y| b.rows[y][0]).collect::<Vec<_>>()
+                        };
+                        let (bar, plain) = (column(with(1.0)), column(with(0.0)));
+                        let is_it = |(c, style): &(char, Style)| match t.is_mono() || t.ascii {
+                            true => *c == fill(t, paint),
+                            false => style.fg == Some(color(t, paint)),
+                        };
+                        assert!(bar.iter().any(is_it), "1 of {of} at {rows}: {bar:?}");
+                        let height = |cells: &[(char, Style)]| {
+                            cells.iter().filter(|(c, _)| *c != ' ').count()
+                        };
+                        assert_eq!(height(&bar), height(&plain), "1 of {of} at {rows}");
+                        if !(t.is_mono() || t.ascii) {
+                            let top = |cells: &[(char, Style)]| {
+                                cells.iter().map(|c| c.0).find(|c| *c != ' ')
+                            };
+                            assert_eq!(top(&bar), top(&plain), "1 of {of} at {rows}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn solved_and_open_in_one_bar() {
+        let caps = Caps::full();
+        let mono = dark(Caps { mono: true, ..caps });
+        let turn = [vec![
+            part(98.0, Paint::Rest),
+            part(1.0, Paint::Solved),
+            part(1.0, Paint::Open),
+        ]];
+        let drawn = |rows| text(bars(&mono, &turn, &[], shared(1, 4), 4, rows));
+        assert_eq!(drawn(4), ["▚▚▚", "███", "▒▒▒", "▒▒▒", " 1"]);
+        assert_eq!(drawn(2), ["▚▚▚", "███", " 1"]);
+        assert_eq!(drawn(1), ["▚▚▚", " 1"]);
+    }
+
+    /// From the bar to the corner; where two lines share a cell the open one's
+    /// is seen.
+    #[test]
+    fn an_open_line_is_red_all_the_way() {
+        let t = dark(Caps::full());
+        let crit = Style::default().fg(role_color(&t, Role::Crit));
+        let names = ["make site", "git push", "npm test"].map(|n| vec![n.to_string()]);
+        let drawn = |of: [(usize, Role); 3]| {
+            let all: Vec<Note> = of
+                .iter()
+                .zip(&names)
+                .map(|((turn, line), names)| Note {
+                    turn: *turn,
+                    names,
+                    said: vec!["14:04".into()],
+                    mark: ('x', Role::Dim),
+                    line: *line,
+                })
+                .collect();
+            notes(&t, &all, shared(14, 60), 60).rows
+        };
+        let is_line = |c: char| "│─╯╰┤├".contains(c);
+        let rows = drawn([(11, Role::Dim), (12, Role::Dim), (13, Role::Crit)]);
+        let mut red = 0;
+        for (y, row) in rows.iter().enumerate() {
+            for (x, (c, style)) in row.iter().enumerate().filter(|(_, c)| is_line(c.0)) {
+                let is_open = x == 49 || y == 5;
+                assert_eq!(*style == crit, is_open, "{x},{y}: {c}");
+                red += usize::from(is_open);
+            }
+        }
+        assert!(red > 30, "{red}");
+        // Two notes on one bar, the open one below the other.
+        let rows = drawn([(13, Role::Dim), (13, Role::Crit), (13, Role::Dim)]);
+        let last = rows
+            .iter()
+            .rposition(|r| r.iter().any(|c| "╯╰".contains(c.0) && c.1 != crit));
+        assert!(last.is_some());
+        assert_eq!(rows[0][49], ('│', crit));
+        let open = rows.iter().position(|r| {
+            r.iter()
+                .map(|c| c.0)
+                .collect::<String>()
+                .contains("git push")
+        });
+        for row in &rows[..=open.unwrap()] {
+            let c = row[49];
+            assert!(is_line(c.0) && c.1 == crit, "{c:?}");
+        }
+    }
+
+    /// Sand, and the two paints of what failed.
+    #[test]
+    fn sand_orange_and_red_are_apart() {
+        use cctop_charts::colour::{contrast, rgb_to_oklab, text256, xterm256};
+        for name in ["default-dark", "default-light"] {
+            let t = Theme::bundled(name).unwrap().for_caps(Caps::full());
+            let rgb = |p| match color(&t, p) {
+                Color::Rgb(r, g, b) => (r, g, b),
+                c => panic!("{c:?}"),
+            };
+            let all = [Paint::Rest, Paint::Solved, Paint::Open].map(rgb);
+            for shown in [|c| c, |c| xterm256(c).1, |c| text256(c).1] {
+                let [sand, orange, red] = all.map(shown);
+                for c in [orange, red] {
+                    assert!(contrast(c, charts(&t).bg) >= 3.0, "{name}: {c:?}");
+                    let got = contrast(sand, c);
+                    assert!(got >= 1.4, "{name}: {sand:?} {c:?} {got:.2}");
+                }
+                let (a, b) = (rgb_to_oklab(orange), rgb_to_oklab(red));
+                let d = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt();
+                assert!(d >= 0.08, "{name}: {orange:?} {red:?} {d:.3}");
+            }
+        }
     }
 }

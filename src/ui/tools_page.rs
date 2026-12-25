@@ -153,7 +153,7 @@ impl Draw<'_> {
         }
         let turns = parts(p);
         let bold: Vec<usize> = p.large.iter().map(|l| l.turn).collect();
-        let bars = timeline::bars(self.t, &turns, &bold, l.t, l.rows);
+        let bars = timeline::bars(self.t, &turns, &bold, self.s, l.t, l.rows);
         b.rows.extend(bars.rows);
         if l.form == Form::Narrow {
             self.list(b);
@@ -167,6 +167,7 @@ impl Draw<'_> {
                 names: &l.names,
                 said: self.said(l),
                 mark: ('●', Role::Dim),
+                line: Role::Dim,
             })
             .collect();
         b.rows

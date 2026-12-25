@@ -199,7 +199,7 @@ impl Draw<'_> {
             }
             let lines = p.helpers.iter().filter(|h| h.has_line);
             let bold: Vec<usize> = lines.filter_map(|h| h.turn).collect();
-            let bars = timeline::bars(self.t, &parts(&p.turns), &bold, l.t, l.rows);
+            let bars = timeline::bars(self.t, &parts(&p.turns), &bold, self.s, l.t, l.rows);
             b.rows.extend(bars.rows);
         }
         if let Some(none) = p.none {
@@ -242,6 +242,7 @@ impl Draw<'_> {
                 names: &h.names,
                 said: h.said.iter().map(|s| with_turn(s, older)).collect(),
                 mark: mark(h.state),
+                line: Role::Dim,
             })
         };
         helpers.iter().filter_map(of).collect()
