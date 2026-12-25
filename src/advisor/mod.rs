@@ -968,6 +968,7 @@ impl Engine {
         if state.session.pid.is_some() && !state.session.session_id.is_empty() {
             if let Some(home) = default_home() {
                 e.attach(&home, &state.session.session_id, false);
+                e.pending_requests(state.agg.human_turns());
             }
         }
         e.evaluate(state);
@@ -1543,21 +1544,7 @@ impl Engine {
                 text.push('\n');
                 if std::fs::write(&req, text).is_ok() {
                     // Reflect it locally so this reader's own output agrees.
-                    self.snoozed.insert(
-                        rule,
-                        Snooze {
-                            until_turn: (!session_wide).then_some(turn + 5),
-                            count: if session_wide { 3 } else { 1 },
-                        },
-                    );
-                    self.current.retain(|a| a.rule != rule);
-                    if self
-                        .occupant
-                        .as_ref()
-                        .is_some_and(|o| o.advice.rule == rule)
-                    {
-                        self.occupant = None;
-                    }
+                    self.quiet(rule, session_wide, turn);
                     format!("{rule} snooze queued for the running dashboard")
                 } else {
                     format!("{rule}: could not queue the snooze")
@@ -1575,6 +1562,48 @@ impl Engine {
         }
     }
 
+    /// A snooze that waits for the writer is one already, for this reader.
+    fn quiet(&mut self, rule: &'static str, session_wide: bool, turn: usize) {
+        let before = self.snoozed.get(rule).map_or(0, |s| s.count);
+        let count = if session_wide {
+            3
+        } else {
+            before.saturating_add(1)
+        };
+        let until_turn = (count < 3).then_some(turn + 5);
+        self.snoozed.insert(rule, Snooze { until_turn, count });
+        self.current.retain(|a| a.rule != rule);
+        if self
+            .occupant
+            .as_ref()
+            .is_some_and(|o| o.advice.rule == rule)
+        {
+            self.occupant = None;
+        }
+    }
+
+    /// The snoozes the running dashboard has yet to read: until then every
+    /// other reader would still show the tip.
+    fn pending_requests(&mut self, turn: usize) {
+        let path = self.path.as_ref().filter(|_| !self.writer);
+        let Some(path) = path.filter(|p| lock_alive(&lock_path(p))) else {
+            return;
+        };
+        let text = std::fs::read_to_string(requests_path(path)).unwrap_or_default();
+        for (rule, session_wide) in self.requests_in(&text) {
+            self.quiet(rule, session_wide, turn);
+        }
+    }
+
+    fn requests_in(&self, text: &str) -> Vec<(&'static str, bool)> {
+        let of = |line: &str| {
+            let v: serde_json::Value = serde_json::from_str(line).ok()?;
+            let session = v.get("session").and_then(|s| s.as_bool()).unwrap_or(false);
+            Some((self.rule_id(v.get("rule")?.as_str()?)?, session))
+        };
+        text.lines().filter_map(of).collect()
+    }
+
     /// The writer applies the snoozes readers queued.
     pub fn poll_requests(&mut self, turn: usize, now: i64) -> Vec<String> {
         let mut out = Vec::new();
@@ -1586,15 +1615,7 @@ impl Engine {
             return out;
         };
         let _ = std::fs::remove_file(&req);
-        for line in text.lines().filter(|l| !l.trim().is_empty()) {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-                continue;
-            };
-            let rule = v.get("rule").and_then(|r| r.as_str()).unwrap_or("");
-            let Some(id) = self.rules.iter().map(|r| r.id()).find(|id| *id == rule) else {
-                continue;
-            };
-            let session_wide = v.get("session").and_then(|s| s.as_bool()).unwrap_or(false);
+        for (id, session_wide) in self.requests_in(&text) {
             out.push(if session_wide {
                 self.snooze_session(id, now)
             } else {
@@ -2423,6 +2444,13 @@ mod tests {
             Some(9),
             "the file is the writer's"
         );
+        // So does the next one, before the writer has read it.
+        let mut next = mk();
+        next.attach(&home, "s1", false);
+        next.pending_requests(6);
+        assert_eq!(next.snoozed(), vec![("A", None)]);
+        next.evaluate(&state_with_turns(6));
+        assert!(next.current.is_empty() && next.occupant.is_none());
         let applied = e.poll_requests(6, 0);
         assert_eq!(applied, vec!["A snoozed for the session".to_string()]);
         e.save();
