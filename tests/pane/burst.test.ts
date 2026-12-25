@@ -39,6 +39,13 @@ const SECOND: Move = { cost: 2, context: 200_000 };
 const drawnFor = { columns: BODY, cell: null, palette: 'dark', body: null };
 const ENV = { TERM_PROGRAM: 'Apple_Terminal', CCTOP_PANE_MOTION: 'on' };
 
+/** Every Raster of a tree as it is mounted, slice by slice. */
+function rasters(tree: unknown): [string, unknown][] {
+  if (tree === null || typeof tree !== 'object') return [];
+  const n = tree as { type?: string; props?: Record<string, unknown>; children?: unknown[] };
+  return [...(n.type === 'Raster' ? [[String(n.props?.key), n.props?.cells] as [string, unknown]] : []), ...(n.children ?? []).flatMap(rasters)];
+}
+
 /** The pane on the Overview with fixture B drawn, and everything that leaves it from here on. */
 async function boot(env: Record<string, string> = ENV, children?: null) {
   const b = chartsBoot(env, children === null ? { children: null } : {});
@@ -47,15 +54,26 @@ async function boot(env: Record<string, string> = ENV, children?: null) {
   const trees: { at: number; text: string; cells: Map<string, unknown> }[] = [];
   b.$.ui.renderListeners.push(() => void seen.push({ at: ms, what: 'redraw' }));
   const blit = b.$.ui.blit;
+  // What the terminal shows, as read in Claude Code 2.1.357: a blit paints its Raster, and a
+  // later tree paints it again only where it gives it other cells than the tree before.
+  const mounted = new Map<string, unknown>();
+  const screen = new Map<string, unknown>();
   b.$.ui.blit = async (args) => {
     const { key, cells } = args as { key: string; cells: string };
     seen.push({ at: ms, what: 'blit', key, cells });
+    screen.set(key, cells);
     return blit(args);
   };
   b.$.ui.renderListeners.push(() => {
     setTimeout(() => {
       const at = ms;
-      void b.render().then((tree) => trees.push({ at, text: renderToText(tree, BODY).join('\n'), cells: new Map(chartNodes(tree as RenderElement, 'Raster').map((r) => [String(r.props?.key), r.props?.cells])) }));
+      void b.render().then((tree) => {
+        for (const [key, cells] of rasters(tree)) {
+          if (mounted.get(key) !== cells) screen.set(key, cells);
+          mounted.set(key, cells);
+        }
+        trees.push({ at, text: renderToText(tree, BODY).join('\n'), cells: new Map(chartNodes(tree as RenderElement, 'Raster').map((r) => [String(r.props?.key), r.props?.cells])) });
+      });
     }, 0);
   });
   /** The clock in steps of ten, everything settled after each; in larger ones once a burst is long over. */
@@ -86,7 +104,8 @@ async function boot(env: Record<string, string> = ENV, children?: null) {
   const blits = () => seen.filter((x) => x.what === 'blit');
   const redraws = () => seen.filter((x) => x.what === 'redraw');
   const last = () => trees.at(-1)!;
-  const isFinal = (a: Answer): boolean => Object.entries(a.cells).every(([k, cells]) => last().cells.get(k) === cells);
+  /** The last tree has the answer's cells, and so has the screen. */
+  const isFinal = (a: Answer): boolean => Object.entries(a.cells).every(([k, cells]) => last().cells.get(k) === cells) && [...mounted].every(([k, cells]) => screen.get(k) === cells);
   return { ...b, page, seen, trees, run, answer, blits, redraws, last, isFinal };
 }
 
@@ -191,6 +210,27 @@ test('a new answer in the middle ends the burst', async () => {
   await b.run(1000);
   assert.equal(b.blits().length, n);
   assert.ok(b.isFinal(e) && !b.isFinal(d));
+});
+
+test('charts that go back in the middle of a burst are painted again', async () => {
+  const b = await boot();
+  const last = cols105().bare.page.charts;
+  const was: Move = Object.fromEntries(['cost', 'context'].map((id) => [id, last.find((c) => c.id === id)!.spec.series[0]!.points.at(-1)!.y]));
+  const a = await moved('$19.75', FIRST);
+  for (const frames of [false, true]) {
+    const n = b.blits().length;
+    await b.answer(a);
+    while (b.blits().length < n + 4) await b.run(10);
+    // The cells of the tree that is mounted: Claude Code sees no change in them.
+    const back = await moved('$20.25', was, FIRST);
+    for (const [key, cells] of Object.entries(back.cells)) assert.equal(cells, b.page[key]!.cells);
+    await b.answer(back, frames);
+    await b.run(270);
+    assert.ok(b.last().text.includes('$20.25'), 'the words come with the next redraw');
+    await b.run(1500);
+    assert.ok(b.isFinal(back), `with${frames ? '' : 'out'} frames`);
+    assert.equal(b.seen.at(-1)?.what, 'redraw');
+  }
 });
 
 test('words alone in the middle still end on the final cells', async () => {

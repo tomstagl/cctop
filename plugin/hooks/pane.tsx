@@ -157,6 +157,11 @@ let probeTimer: Timer | null = null;
 // `timer` or `isBusy` says that it runs.
 type Burst = { moves: Move[]; steps: Blit[][]; next: number; now: Map<string, string>; timer: Timer | null; isBusy: boolean; began: number; blits: number };
 let burst: Burst | null = null;
+// The charts whose blits no tree has replaced yet: a burst was dropped, its
+// redraw is still to come. Claude Code paints a Raster again only where a tree
+// gives it other cells than the tree before (read on 2.1.357), so cells that
+// go back to those of the last tree would leave a blit's on screen.
+const blitted = new Set<string>();
 // A new width waiting to hold for RESIZE_SETTLE_MS: while it is armed no
 // refresh runs, and every trigger folds into the one after it.
 let resizeTimer: Timer | null = null;
@@ -383,6 +388,7 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   renderWaiters = [];
   for (const resolve of waiters) resolve();
   if (wasHidden) unhide($);
+  blitted.clear();
   startBurst($);
 }
 
@@ -676,13 +682,18 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       // picture, already where it goes. Nothing is sent.
       if (was !== undefined && samePicture(was, picture)) continue;
       redraw = true;
-      const frames = job.native?.frames ?? [];
-      if (isMotion && native?.kind === 'raster' && frames.length > 0 && was?.kind === 'raster' && was.cols === native.cols && was.rows === native.rows) {
-        moves.push({ key: job.key, cols: native.cols, rows: native.rows, ...(job.spans === undefined ? {} : { spans: job.spans }), from: was.cells, frames });
+      if (picture.kind !== 'raster' || was?.kind !== 'raster' || was.cols !== picture.cols || was.rows !== picture.rows) continue;
+      const frames = isMotion && native !== null ? (job.native?.frames ?? []) : [];
+      if (frames.length > 0 || blitted.has(job.key)) {
+        moves.push({ key: job.key, cols: picture.cols, rows: picture.rows, ...(job.spans === undefined ? {} : { spans: job.spans }), from: was.cells, frames });
       }
     }
+    // A chart left in the middle of a burst goes through one tree with the
+    // cells it was moving to, whether it moves again or not: they differ from
+    // the last tree's where a blit painted, so that one is painted, and the new ones after it.
     const steps = burstSteps(moves);
-    if (steps !== null) burst = { moves, steps, next: 0, now: new Map(moves.map((m) => [m.key, m.from])), timer: null, isBusy: false, began: 0, blits: 0 };
+    const kept = steps === null ? moves.filter((m) => blitted.has(m.key)).map((m) => ({ ...m, frames: [] })) : moves;
+    if (kept.length > 0) burst = { moves: kept, steps: steps ?? [], next: 0, now: new Map(kept.map((m) => [m.key, m.from])), timer: null, isBusy: false, began: 0, blits: 0 };
     // Counts and time only, never chart data.
     if (traceOn) $.ui.log(`cctop: charts pass wasm=${count.wasm} native=${count.native} query=${count.query} ${Date.now() - began}ms`, { to: 'debug' });
     if (redraw) renderOwed = true;
@@ -724,6 +735,7 @@ function endBurst(): Burst | null {
   const b = burst;
   b?.timer?.cancel();
   burst = null;
+  if (b !== null && b.blits > 0) for (const m of b.moves) blitted.add(m.key);
   return b;
 }
 
@@ -772,7 +784,7 @@ async function stepBurst($: EngineInterface): Promise<void> {
 
 // One trace line a burst, to the debug log only: counts and time, never cells.
 function traceBurst($: EngineInterface, b: Burst, how: 'done' | 'denied' | 'cut'): void {
-  if (traceOn) $.ui.log(`cctop: burst ${b.next} steps ${b.blits} blits ${b.began === 0 ? 0 : Date.now() - b.began}ms ${how}`, { to: 'debug' });
+  if (traceOn && b.steps.length > 0) $.ui.log(`cctop: burst ${b.next} steps ${b.blits} blits ${b.began === 0 ? 0 : Date.now() - b.began}ms ${how}`, { to: 'debug' });
 }
 
 // The pixels a PNG gives one cell, from the engine's `cellPixels` (the size
@@ -2124,6 +2136,7 @@ export const register: Register = (on) => {
   chartsBusy = false;
   chartsAgain = false;
   stopChartTimers();
+  blitted.clear();
   probeTries = 0;
   probeMounted = false;
   cellFailureLogged = false;
