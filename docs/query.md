@@ -158,10 +158,10 @@ Coach page's `$1.80 less` and the sentences come from one estimate per rule
 | Form | When |
 |---|---|
 | `≈$1.80/turn`, `≈$0.70 once`, `≈$1.20/hour` | the model has a price and it is a cent or more |
-| `~152k/turn`, `~111k once`, `~2.40M/hour` | tokens, without a price or under a cent |
+| `~152k/turn`, `~111k once`, `~2.40M/hour` | tokens, without a price or under a cent; for a fresh start only without a price |
 | `~9:09 once`, `~0:12/turn` | what makes you or Claude wait |
 | `avoids a hard stop` | a limit, lost work, a context that is cut |
-| empty | nothing that can be measured: an answer Claude waits for, a loop whose interval is not known |
+| empty | a fresh start that saves less than 5 cents or a tenth of the last turn; nothing that can be measured: an answer Claude waits for, a loop whose interval is not known |
 
 `once` is about the next time, not about what is already spent: another large
 paste, another read of the same file, another run of agents that bring nothing

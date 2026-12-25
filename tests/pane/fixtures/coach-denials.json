@@ -92,12 +92,12 @@
     "body": "At 720k tokens every call re-reads the whole context: about $0.37 a call and $5.61 a turn at this session's 15 calls per turn, against $0.96 a turn at 100k. The next 30 calls cost about $11.22. At the next clean stop: /compact with a focus, or a hand-off note and /clear, brings it back down.",
     "class": "NEXT",
     "evidence": [
-      "15 calls per turn on this session · next 30 calls ≈$11"
+      "15 calls in a usual turn · next 30 calls ≈$11"
     ],
     "family": "context-reset",
     "fix_prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
     "foot": "goes away after a /compact or /clear",
-    "headline": "ctx 720k → ≈$.37/call, ≈$5.6/turn (was ≈$.96)",
+    "headline": "ctx 720k → ≈$.37/call, ≈$5.6/usual turn (was ≈$.96)",
     "id": "A23",
     "name": "The context is getting expensive",
     "promotes": "next-row only",

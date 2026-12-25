@@ -52,7 +52,7 @@
         "Edited 1 src file, no test/build run yet",
         "1 edits since the last check · 17:29 · 29 calls"
       ],
-      "foot": "since turn 8 · goes away after a test run or a read of an edited file",
+      "foot": "A32 · since turn 8 · goes away after a test run or a read of an edited file",
       "next": [
         {
           "bold": false,
@@ -85,7 +85,7 @@
         "cache miss: model → fable-5-1 · 111k re-written ≈$2.24",
         "model_changed · turn 7 · 1 named misses this session"
       ],
-      "foot": "since turn 8 · a tip, nothing to type · goes away after three turns",
+      "foot": "A01 · since turn 8 · a tip, nothing to type · goes away after three turns",
       "next": [],
       "rule": "A01",
       "saving": "≈$2.24 once",
@@ -118,7 +118,7 @@
         "`lorem_ipsum_dolor_sit_a…` blocked the turn for 1:38",
         "a foreground Bash call longer than a minute; Claude waited for it"
       ],
-      "foot": "since turn 8 · goes away when Claude backgrounds a command, or after three turns",
+      "foot": "A10 · since turn 8 · goes away when Claude backgrounds a command, or after three turns",
       "next": [
         {
           "bold": false,

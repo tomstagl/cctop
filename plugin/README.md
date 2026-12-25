@@ -156,7 +156,10 @@ price or it is less than a cent. A tip that saves time, avoids a hard stop or
 saves nothing that can be measured has no number, and its sentences stand there
 instead. The bars compare your last turn with one like it with the tip, when each
 turn gets cheaper; for a saving that comes once or by the hour the last turn
-stands alone. Tip, figure and button are the Coach's, whichever view you look at.
+stands alone. Tip, figure and button are the Coach's while it has a tip. When the Coach has
+nothing for this moment and a tip waits, right after a `Snooze` for example, the
+Coach says `Nothing to do right now` and this page shows the waiting tip, marked
+`later`.
 The button puts its prompt into an empty prompt box and never sends it, `Snooze`
 keeps the tip quiet for five turns and the next one takes its place. The last row
 opens every tip with what it is based on, `0: advisor` comes back. With a `cctop`

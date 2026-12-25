@@ -504,6 +504,13 @@ pub fn money(v: f64) -> String {
     format!("${v:.2}")
 }
 
+/// What is left of `usd` after `less`, counted from the two as they are
+/// printed: beside them it may not be a cent off.
+pub fn money_left(usd: f64, less: f64) -> String {
+    let cents = |v: f64| (v * 100.0).round();
+    money((cents(usd) - cents(less)).max(0.0) / 100.0)
+}
+
 fn verdict(level: Level, text: String, todo: Option<&str>, metric_id: &'static str) -> Verdict {
     Verdict {
         level,

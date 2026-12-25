@@ -50,7 +50,7 @@
         "`git lorem` blocked the turn for 9:09",
         "a foreground Bash call longer than a minute; Claude waited for it"
       ],
-      "foot": "since turn 6 · goes away when Claude backgrounds a command, or after three turns",
+      "foot": "A10 · since turn 6 · goes away when Claude backgrounds a command, or after three turns",
       "next": [
         {
           "bold": false,

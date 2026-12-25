@@ -118,16 +118,16 @@
     "body": "At 412k tokens every call re-reads the whole context: about $0.21 a call and $2.06 a turn at this session's 10 calls per turn, against $0.50 a turn at 100k. The next 30 calls cost about $6.19. This is a clean stop: /compact with a focus, or a hand-off note and /clear, brings it back down.",
     "class": "NEXT",
     "evidence": [
-      "10 calls per turn on this session · next 30 calls ≈$6.2"
+      "10 calls in a usual turn · next 30 calls ≈$6.2"
     ],
     "explain": "Every API call re-reads the whole context at the cache-read price, and a turn is many calls. Past 300 k on a 1M window each call costs several times what it did at 100 k, so a clean stop (end_turn, nothing in the background) is the moment to /compact with a focus or to write a hand-off note and /clear. The projection uses this session's own calls per turn, never a constant.",
     "family": "context-reset",
     "fired_at_ms": 1767263210000,
     "fix_prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
     "foot": "goes away after a /compact or /clear",
-    "headline": "ctx 412k → ≈$.21/call, ≈$2.1/turn (was ≈$.50)",
+    "headline": "ctx 412k → ≈$.21/call, ≈$2.1/usual turn (was ≈$.50)",
     "id": "A23",
-    "line1": "▸ ctx 412k → ≈$.21/call, ≈$2.1/turn (was ≈$.50)",
+    "line1": "▸ ctx 412k → ≈$.21/call, ≈$2.1/usual turn (was ≈$.5…",
     "line2": "  clean stop: /compact <focus>, or hand-off + /clear",
     "line3": "  NEXT · since turn 14 · +1 queued (n)",
     "name": "The context is getting expensive",

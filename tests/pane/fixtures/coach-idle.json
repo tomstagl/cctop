@@ -84,14 +84,14 @@
         "payload": "/context"
       }
     ],
-    "body": "Every request starts with the same 49k tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about $0.86 a turn at 35 calls per turn. The largest part is built-in tools (schemas) (12k tokens). /context shows what fills it, and i on cctop's Context panel breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
+    "body": "Every request starts with the same 49k tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about $0.86 a turn at 35 calls per turn. The largest part is built-in tools (schemas) (12k tokens). /context shows what fills it, and i on the Context panel of cctop run breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
     "class": "LATER",
     "evidence": [
       "largest: built-in tools (schemas) (12k)"
     ],
     "family": "prefix-tip",
     "fix_prompt": null,
-    "foot": "goes away when you open the breakdown (i or m on Context)",
+    "foot": "goes away when you open the breakdown (i or m on Context in cctop run)",
     "headline": "Fixed prefix 49k tokens ≈$0.86/turn at 35 calls",
     "id": "A17",
     "name": "Heavy always-on context",
@@ -118,16 +118,16 @@
     "body": "At 333k tokens every call re-reads the whole context: about $0.18 a call and $6.33 a turn at this session's 35 calls per turn, against $2.25 a turn at 100k. The next 30 calls cost about $5.42. This is a clean stop: /compact with a focus, or a hand-off note and /clear, brings it back down.",
     "class": "NEXT",
     "evidence": [
-      "35 calls per turn on this session · next 30 calls ≈$5.4"
+      "35 calls in a usual turn · next 30 calls ≈$5.4"
     ],
     "explain": "Every API call re-reads the whole context at the cache-read price, and a turn is many calls. Past 300 k on a 1M window each call costs several times what it did at 100 k, so a clean stop (end_turn, nothing in the background) is the moment to /compact with a focus or to write a hand-off note and /clear. The projection uses this session's own calls per turn, never a constant.",
     "family": "context-reset",
     "fired_at_ms": 1789396553739,
     "fix_prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
     "foot": "goes away after a /compact or /clear",
-    "headline": "ctx 333k → ≈$.18/call, ≈$6.3/turn (was ≈$2.2)",
+    "headline": "ctx 333k → ≈$.18/call, ≈$6.3/usual turn (was ≈$2.2)",
     "id": "A23",
-    "line1": "▸ ctx 333k → ≈$.18/call, ≈$6.3/turn (was ≈$2.2)",
+    "line1": "▸ ctx 333k → ≈$.18/call, ≈$6.3/usual turn (was ≈$2.…",
     "line2": "  clean stop: /compact <focus>, or hand-off + /clear",
     "line3": "  NEXT · since turn 4 · +2 queued (n)",
     "name": "The context is getting expensive",

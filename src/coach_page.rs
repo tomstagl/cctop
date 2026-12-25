@@ -15,7 +15,7 @@ use crate::overview_page::Turns;
 use crate::requests::LocatedCause;
 use crate::transcript::TestMarker;
 use crate::ui::State;
-use crate::verdict::{self, money};
+use crate::verdict::{self, money, money_left};
 use crate::worth::Worth;
 
 /// The width the page is built for when nobody says one.
@@ -251,7 +251,7 @@ pub(crate) fn page(state: &State, engine: &Engine, columns: Option<u16>) -> Coac
             drawn: None,
         });
         page.after = Some(After {
-            value: format!("≈{}", money(f.fresh)),
+            value: format!("≈{}", money_left(f.last, f.saving())),
             name: "after /clear",
             words: [
                 "about".into(),
@@ -663,7 +663,7 @@ mod tests {
         let f = fresh().fresh_turn().unwrap();
         assert!(said(&p.tip).contains(&format!("about {} per turn", money(f.saving()))));
         let after = p.after.as_ref().unwrap();
-        assert_eq!(after.value, format!("≈{}", money(f.fresh)));
+        assert_eq!(after.value, format!("≈{}", money_left(f.last, f.saving())));
         assert_eq!(after.words[1], format!("{} less", money(f.saving())));
         assert_eq!(p.ends.as_ref().unwrap().1.value, money(f.last));
     }

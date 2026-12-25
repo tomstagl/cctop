@@ -1532,9 +1532,9 @@ impl Rule for BigPrefix {
                     "{each}",
                     "A shorter CLAUDE.md and fewer tools make every call smaller.",
                 ],
-                body: "Every request starts with the same {prefix} tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about {per_turn} a turn at {calls} per turn.{biggest} /context shows what fills it, and i on cctop's Context panel breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
+                body: "Every request starts with the same {prefix} tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about {per_turn} a turn at {calls} per turn.{biggest} /context shows what fills it, and i on the Context panel of cctop run breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
                 fix_prompt: None,
-                foot: "goes away when you open the breakdown (i or m on Context)",
+                foot: "goes away when you open the breakdown (i or m on Context in cctop run)",
                 ..PLAIN
             },
         ]
@@ -3244,14 +3244,14 @@ impl Rule for ContextCost {
         let at_100k = g.per_turn_at_100k;
         let mut a = Advice::new("A23", "context-reset", Urgency::Next);
         a.headline = format!(
-            "ctx {} → ≈{}/call, ≈{}/turn (was ≈{})",
+            "ctx {} → ≈{}/call, ≈{}/usual turn (was ≈{})",
             fmt::tokens(v.size),
             crate::coach::usd_short(g.per_call),
             crate::coach::usd_short(g.per_turn),
             crate::coach::usd_short(at_100k)
         );
         a.evidence = format!(
-            "{:.0} calls per turn on this session · next 30 calls ≈{}",
+            "{:.0} calls in a usual turn · next 30 calls ≈{}",
             g.calls_per_turn,
             crate::coach::usd_short(g.next_30_calls)
         );
@@ -3864,5 +3864,19 @@ mod phase5_tests {
         small.apply(&Line::parse(r#"{"type":"assistant","timestamp":"2026-01-01T10:00:05Z","message":{"id":"m1","model":"claude-opus-5","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":2,"cache_creation_input_tokens":40000,"output_tokens":10}}}"#).unwrap());
         small.now_ms = t("2026-01-01T12:14:06Z");
         assert!(ColdResume.evaluate(&small).is_none());
+    }
+
+    /// The saving is the last turn's, these figures a usual one's: said, or
+    /// they contradict each other.
+    #[test]
+    fn a_fresh_start_says_which_turn_its_costs_are_of() {
+        let s = crate::advisor_page::tests_support::named("a");
+        let a = crate::advisor_page::tests_support::tip_of("A23", &s);
+        assert!(a.headline.contains("/usual turn (was"), "{}", a.headline);
+        assert!(
+            a.evidence.contains("calls in a usual turn"),
+            "{}",
+            a.evidence
+        );
     }
 }

@@ -109,7 +109,7 @@
         "payload": "/context"
       }
     ],
-    "body": "Every request starts with the same 49k tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about $0.37 a turn at 15 calls per turn. The largest part is built-in tools (schemas) (12k tokens). /context shows what fills it, and i on cctop's Context panel breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
+    "body": "Every request starts with the same 49k tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about $0.37 a turn at 15 calls per turn. The largest part is built-in tools (schemas) (12k tokens). /context shows what fills it, and i on the Context panel of cctop run breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
     "class": "LATER",
     "evidence": [
       "largest: built-in tools (schemas) (12k)"
@@ -118,7 +118,7 @@
     "family": "prefix-tip",
     "fired_at_ms": 1789428336352,
     "fix_prompt": null,
-    "foot": "goes away when you open the breakdown (i or m on Context)",
+    "foot": "goes away when you open the breakdown (i or m on Context in cctop run)",
     "headline": "Fixed prefix 49k tokens ≈$0.37/turn at 15 calls",
     "id": "A17",
     "line1": "▸ Fixed prefix 49k tokens ≈$0.37/turn at 15 calls",

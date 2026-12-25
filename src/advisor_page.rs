@@ -12,8 +12,8 @@ use crate::advisor::{rules, Advice, Engine, Run, SessionMode, Urgency};
 use crate::coach_page::{button, side, Press, TipButton};
 use crate::ui::fmt;
 use crate::ui::State;
-use crate::verdict::{self, money};
-use crate::worth::{Per, Worth};
+use crate::verdict::{self, money, money_left};
+use crate::worth::{is_shown, Per, Worth};
 
 /// What the engine says, from the engine itself or as `cctop run` keeps it.
 pub struct Tips<'a> {
@@ -101,7 +101,7 @@ pub struct Bar {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Tip {
-    /// What a snooze names; no surface shows it.
+    /// What a snooze names.
     pub rule: &'static str,
     pub class: Urgency,
     pub title: &'static str,
@@ -125,7 +125,7 @@ pub struct Listed {
     /// What the button puts in the box.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
-    /// Since when it is here, and when it goes away.
+    /// The rule, since when it is here, and when it goes away.
     pub foot: String,
     /// The first one's: how the rule reasons.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -245,9 +245,10 @@ fn row(a: &Advice, has_slot: bool) -> Listed {
         prompt: { tip.button.as_ref() }
             .filter(|b| b.kind == Press::Fill)
             .map(|b| b.text.trim().to_string()),
+        // A snooze and `cctop query advice` name the rule.
         foot: match a.since_turn {
-            0 => a.foot.clone(),
-            n => format!("since turn {n} · {}", a.foot),
+            0 => format!("{} · {}", a.rule, a.foot),
+            n => format!("{} · since turn {n} · {}", a.rule, a.foot),
         },
         about: None,
         tip,
@@ -300,7 +301,7 @@ impl LastTurn {
 
     /// In dollars as the Coach's last column, without a price in tokens.
     fn priced(&self) -> Option<Took> {
-        let usd = self.usd.filter(|usd| *usd > 0.0);
+        let usd = self.usd.filter(|usd| is_shown(*usd));
         usd.map(|amount| Took {
             amount,
             is_usd: true,
@@ -363,7 +364,10 @@ fn bars(last: &LastTurn, a: &Advice) -> Vec<Bar> {
                 true => "A turn after /clear",
                 false => "A turn like it, with the tip",
             },
-            value: format!("≈{}", after.value()),
+            value: match took.is_usd {
+                true => format!("≈{}", money_left(took.amount, less)),
+                false => format!("≈{}", after.value()),
+            },
             share: after.amount / took.amount,
             inside: Some(format!("≈{} saved", of(less).figure())),
         }
@@ -721,13 +725,26 @@ mod tests {
             };
             let line = p.number.unwrap().line;
             let less = usd(line.split(' ').nth(1).unwrap()).unwrap();
-            assert!((last - after - less).abs() < 0.0101, "{name}: {line}");
+            // As printed: nobody should find a cent missing.
+            assert!((last - after - less).abs() < 1e-6, "{name}: {line}");
             both += 1;
         }
         assert!(both >= 3, "{both}");
         // More than the last turn cost: the number stands, the bar does not.
         assert_eq!(made_up()[3].0, "large");
         assert_eq!(made_up()[3].1.bars.len(), 1);
+    }
+
+    /// A turn that rounds to no cents is told in tokens.
+    #[test]
+    fn no_bar_says_zero_dollars() {
+        for (name, rule) in [("a25", "A25"), ("a04_reads", "A04"), ("a04_churn", "A04")] {
+            let s = named(name);
+            let p = page_with(&s, &[tip_of(rule, &s)], &[]);
+            for b in &p.bars {
+                assert!(!b.value.contains("$0.00"), "{name}: {b:?}");
+            }
+        }
     }
 
     #[test]
@@ -740,7 +757,13 @@ mod tests {
             assert_eq!(listed, ranked, "{name}");
             for t in &p.tips {
                 assert!(!t.tip.why.is_empty() && !t.evidence.is_empty(), "{name}");
-                assert!(!t.foot.is_empty() && !t.tip.title.is_empty(), "{name}");
+                assert!(!t.tip.title.is_empty(), "{name}");
+                // The name a snooze and `cctop query advice` give it.
+                let id = format!("{} · ", t.tip.rule);
+                assert!(t.foot.starts_with(&id) && t.foot.len() > id.len(), "{name}");
+                // The pane has no such keys.
+                let keys = t.foot.contains("(i or m") && !t.foot.contains("cctop run");
+                assert!(!keys, "{name}: {}", t.foot);
             }
             assert_eq!(p.rest.is_empty(), listed.is_empty(), "{name}");
             assert!(p.tips.iter().skip(1).all(|t| t.about.is_none()), "{name}");

@@ -54,17 +54,22 @@ impl Worth {
     }
 
     /// What a fresh start saves in each turn, from the session's one estimate
-    /// (`cost_after_clear`); in tokens where that is not worth a word.
+    /// (`cost_after_clear`), in tokens where the model has no price. Nothing
+    /// where it is too little for the Coach to name it.
     pub fn fresh(state: &State) -> Worth {
-        let priced = state.fresh_turn().filter(|f| f.worth_showing());
-        let tokens = || {
-            let (last, fresh) = state.fresh_tokens()?;
-            Some(last.saturating_sub(fresh))
-        };
-        match priced {
-            Some(f) => Worth::of(Some(f.saving()), 0, Per::Turn),
-            None => Worth::of(None, tokens().unwrap_or(0), Per::Turn),
+        if let Some(f) = state.fresh_turn() {
+            let usd = f.worth_showing().then(|| f.saving());
+            return Worth::of(usd, 0, Per::Turn);
         }
+        let less = state.fresh_tokens().map(|(last, fresh)| {
+            let less = last.saturating_sub(fresh);
+            if less >= last / 10 {
+                less
+            } else {
+                0
+            }
+        });
+        Worth::of(None, less.unwrap_or(0), Per::Turn)
     }
 
     /// `$1.80`, `412k`; none for a time, a hard stop and nothing.
@@ -172,11 +177,11 @@ mod tests {
         let tokens = last - fresh;
         assert!(tokens > 0);
         assert_eq!(Worth::fresh(&unpriced(s)), Worth::Tokens { tokens, per });
-        // A small context: no dollars that the Coach does not name.
+        // A small context saves next to nothing: the Coach names no saving
+        // then, and tokens in its place would only look like one.
         let s = crate::overview_page::tests_support::session(&[30_000, 31_000]);
         assert!(!s.fresh_turn().unwrap().worth_showing());
-        let small = Worth::fresh(&s);
-        assert!(!matches!(small, Worth::Usd { .. }), "{small:?}");
+        assert_eq!(Worth::fresh(&s), Worth::Nothing);
         let none = State::new(crate::metrics::Pricing::bundled());
         assert_eq!(Worth::fresh(&none), Worth::Nothing);
     }

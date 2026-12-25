@@ -69,10 +69,10 @@
       },
       "class": "NEXT",
       "evidence": [
-        "ctx 412k → ≈$.21/call, ≈$2.1/turn (was ≈$.50)",
-        "10 calls per turn on this session · next 30 calls ≈$6.2"
+        "ctx 412k → ≈$.21/call, ≈$2.1/usual turn (was ≈$.50)",
+        "10 calls in a usual turn · next 30 calls ≈$6.2"
       ],
-      "foot": "since turn 14 · goes away after a /compact or /clear",
+      "foot": "A23 · since turn 14 · goes away after a /compact or /clear",
       "next": [
         {
           "bold": false,
@@ -135,7 +135,7 @@
         "3 compactions this session (309k → 0 last) ≈",
         "each one spends output on a summary and loses detail the model re-reads; ctx now 412k"
       ],
-      "foot": "since turn 14 · goes away after a /compact or /clear",
+      "foot": "A06 · since turn 14 · goes away after a /compact or /clear",
       "next": [
         {
           "bold": false,

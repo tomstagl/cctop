@@ -14,8 +14,8 @@ expression: "lines.join(\"\\n\")"
    what fails.
    ▎ Run make check and fix any failures
    ▎ before continuing.
-   since turn 14 · goes away after a test run
-   or a read of an edited file
+   A32 · since turn 14 · goes away after a
+   test run or a read of an edited file
    Source edits with no test, build or
    type-check between them accumulate
    unverified assumptions; the later a
@@ -34,17 +34,17 @@ expression: "lines.join(\"\\n\")"
    Your last turn cost $4.07, the first one
    $0.35. A fresh start would save about
    $2.22 per turn.
-   · ctx 396k → ≈$.08/call, ≈$.66/turn (was
-     ≈$.18)
-   · 8 calls per turn on this session · next
-     30 calls ≈$2.5
+   · ctx 396k → ≈$.08/call, ≈$.66/usual turn
+     (was ≈$.18)
+   · 8 calls in a usual turn · next 30 calls
+     ≈$2.5
    Next: ask for a hand-off note, then type
    /clear.
    ▎ Write a short hand-off note to
    ▎ HANDOFF.md: goal, decisions, open items,
    ▎ next step.
-   since turn 14 · goes away after a /compact
-   or /clear
+   A23 · since turn 14 · goes away after a
+   /compact or /clear
 
  ◆ Keep tool output small
                           later · ≈$0.24/turn
@@ -64,5 +64,5 @@ expression: "lines.join(\"\\n\")"
    ▎ use Glob and ranged reads, and hand big
    ▎ explorations to a subagent that returns
    ▎ a summary.
-   since turn 14 · goes away at the next
-   /clear or compaction
+   A03 · since turn 14 · goes away at the
+   next /clear or compaction

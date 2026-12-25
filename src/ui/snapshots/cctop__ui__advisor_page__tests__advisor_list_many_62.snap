@@ -6,12 +6,12 @@ expression: "lines.join(\"\\n\")"
    Claude re-reads 412k tokens on every call. Your last turn
    cost $2.09, the first one $0.28. A fresh start would save
    about $1.81 per turn.
-   · ctx 412k → ≈$.21/call, ≈$2.1/turn (was ≈$.50)
-   · 10 calls per turn on this session · next 30 calls ≈$6.2
+   · ctx 412k → ≈$.21/call, ≈$2.1/usual turn (was ≈$.50)
+   · 10 calls in a usual turn · next 30 calls ≈$6.2
    Next: ask for a hand-off note, then type /clear.
    ▎ Write a short hand-off note to HANDOFF.md: goal,
    ▎ decisions, open items, next step.
-   since turn 3 · goes away after a /compact or /clear
+   A23 · since turn 3 · goes away after a /compact or /clear
    Every API call re-reads the whole context at the
    cache-read price, and a turn is many calls. Past 300 k on
    a 1M window each call costs several times what it did at
@@ -28,8 +28,8 @@ expression: "lines.join(\"\\n\")"
    · 1 edits since the last check · 11:00 · 0 calls
    Next: ask Claude to run the tests and fix what fails.
    ▎ Run cargo test and fix any failures before continuing.
-   since turn 3 · goes away after a test run or a read of an
-   edited file
+   A32 · since turn 3 · goes away after a test run or a read
+   of an edited file
 
  ◆ Allow this command for good                     ~0:45/turn
    You approved gh api 3 times. Claude waited 45 seconds in
@@ -38,7 +38,7 @@ expression: "lines.join(\"\\n\")"
    · 3 permission prompts this session; the model idles while
      it waits
    Next: add the rule to your settings.
-   since turn 3 · goes away when the rule appears in
+   A09 · since turn 3 · goes away when the rule appears in
    permissions.allow
 
  ◆ Run long commands in the background     later · ~1:58 once
@@ -52,7 +52,7 @@ expression: "lines.join(\"\\n\")"
    Next: ask for long commands in the background.
    ▎ Run builds and test suites longer than a minute in the
    ▎ background and keep working meanwhile.
-   since turn 3 · goes away when Claude backgrounds a
+   A10 · since turn 3 · goes away when Claude backgrounds a
    command, or after three turns
 
  Snoozed until turn 12: large tool results

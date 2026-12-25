@@ -52,7 +52,7 @@
         "Edited 1 src file, no test/build run yet",
         "1 edits since the last check · 20:41 · 126 calls"
       ],
-      "foot": "since turn 14 · goes away after a test run or a read of an edited file",
+      "foot": "A32 · since turn 14 · goes away after a test run or a read of an edited file",
       "next": [
         {
           "bold": false,
@@ -88,10 +88,10 @@
       },
       "class": "NEXT",
       "evidence": [
-        "ctx 396k → ≈$.08/call, ≈$.66/turn (was ≈$.18)",
-        "8 calls per turn on this session · next 30 calls ≈$2.5"
+        "ctx 396k → ≈$.08/call, ≈$.66/usual turn (was ≈$.18)",
+        "8 calls in a usual turn · next 30 calls ≈$2.5"
       ],
-      "foot": "since turn 14 · goes away after a /compact or /clear",
+      "foot": "A23 · since turn 14 · goes away after a /compact or /clear",
       "next": [
         {
           "bold": false,
@@ -154,7 +154,7 @@
         "mcp:claude-in-chrome results: 152k since the last boundary (15 % of the window)",
         "biggest: `mcp:claude-in-chrome` pushed 1.6k tokens into context · re-read 89× ≈$0.03"
       ],
-      "foot": "since turn 14 · goes away at the next /clear or compaction",
+      "foot": "A03 · since turn 14 · goes away at the next /clear or compaction",
       "next": [
         {
           "bold": false,
