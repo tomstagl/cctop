@@ -245,7 +245,7 @@ READS = {
     "agent_state": "◐ Explore  find render call sites  0:41", "agent_tokens": "92k  opus",
     "mcp_rss": "mcp playwright  188 MB", "mcp_calls": "9 calls · p95 2.1s",
     "file_touches": "R×6  E×5", "file_lines": "+210 −31", "file_rereads": "re-read ⚠",
-    "advice_saving": "~4k/turn",
+    "advice_saving": "≈$1.81/turn",
     "coach_context": "◐ context  396k ▇▇▇▇▁▁▁▁▁▁ 40% · ≈$.08/call",
     "coach_cache": "○ cache    warm 50m (1h) ≈",
     "coach_limits": "○ limits   — no status line",
@@ -448,7 +448,7 @@ for cls, what in CLASSES:
     <ul class="rules">{"".join(items)}</ul>
   </div>
 </section>''')
-advisor_body = opener("9", "Advisor", f"{RULE_COUNT} deterministic rules over the same data the other panels show — no model call, no network, never a keyword in your prompt. Each rule fires on a concrete threshold from this session's own evidence (a tool result, a denial kind, an interrupt marker, an API-error line, a git operation) and says what it found and the change to make. The coach keeps one nudge in a slot by class — NOW interrupts, NEXT waits for the turn's end, LATER waits for a free slot — with a fixed lifetime per class, a cooldown per rule, and an <em>acted</em> test that retires the nudge the moment you did the thing. <kbd>x</kbd> snoozes it for five turns, <kbd>X</kbd> for the session; three snoozes in a row and the rule stays quiet on its own. The Advisor panel lists the slot's occupant first, then what is queued behind it.",
+advisor_body = opener("9", "Advisor", f"{RULE_COUNT} deterministic rules over the same data the other panels show — no model call, no network, never a keyword in your prompt. Each rule fires on a concrete threshold from this session's own evidence (a tool result, a denial kind, an interrupt marker, an API-error line, a git operation) and says what it found and the change to make. The coach keeps one nudge in a slot by class — NOW interrupts, NEXT waits for the turn's end, LATER waits for a free slot — with a fixed lifetime per class, a cooldown per rule, and an <em>acted</em> test that retires the nudge the moment you did the thing. <kbd>x</kbd> snoozes it for five turns, <kbd>X</kbd> for the session; three snoozes in a row and the rule stays quiet on its own. The panel opens on what the best tip saves, as one number beside your last turn; <kbd>e</kbd> lists every tip with its evidence, the slot's occupant first, then what is queued behind it.",
     'Ask a running session about any of them — the bundled <code>cctop-insights</code> skill answers from the same numbers — or run <code>cctop advise</code>. <code>cctop coach-stats</code> shows how often each rule fired, was acted on or snoozed.') \
     + "\n".join(entry(*row) for row in sections.get("Advisor", [])) \
     + f"""

@@ -276,13 +276,13 @@ tr:target td{background:var(--spot-soft)}
   <div class="mg"><span class="no"><small>§</small>9</span><span class="lbl">Advisor</span><span class="note"><b>Note</b>Ask a running session about any of them — the bundled <code>cctop-insights</code> skill answers from the same numbers — or run <code>cctop advise</code>. <code>cctop coach-stats</code> shows how often each rule fired, was acted on or snoozed.</span></div>
   <div class="body">
     <h1 style="font-size:clamp(30px,3.6vw,44px);line-height:1.02;margin-bottom:14px">Advisor</h1>
-    <p>36 deterministic rules over the same data the other panels show — no model call, no network, never a keyword in your prompt. Each rule fires on a concrete threshold from this session's own evidence (a tool result, a denial kind, an interrupt marker, an API-error line, a git operation) and says what it found and the change to make. The coach keeps one nudge in a slot by class — NOW interrupts, NEXT waits for the turn's end, LATER waits for a free slot — with a fixed lifetime per class, a cooldown per rule, and an <em>acted</em> test that retires the nudge the moment you did the thing. <kbd>x</kbd> snoozes it for five turns, <kbd>X</kbd> for the session; three snoozes in a row and the rule stays quiet on its own. The Advisor panel lists the slot's occupant first, then what is queued behind it.</p>
+    <p>36 deterministic rules over the same data the other panels show — no model call, no network, never a keyword in your prompt. Each rule fires on a concrete threshold from this session's own evidence (a tool result, a denial kind, an interrupt marker, an API-error line, a git operation) and says what it found and the change to make. The coach keeps one nudge in a slot by class — NOW interrupts, NEXT waits for the turn's end, LATER waits for a free slot — with a fixed lifetime per class, a cooldown per rule, and an <em>acted</em> test that retires the nudge the moment you did the thing. <kbd>x</kbd> snoozes it for five turns, <kbd>X</kbd> for the session; three snoozes in a row and the rule stays quiet on its own. The panel opens on what the best tip saves, as one number beside your last turn; <kbd>e</kbd> lists every tip with its evidence, the slot's occupant first, then what is queued behind it.</p>
   </div>
 </section>
 <article class="entry" id="advice_saving">
 <div class="mg">
 <h3>Estimated saving</h3>
-<span class="reads">reads as<br><code>~4k/turn</code></span>
+<span class="reads">reads as<br><code>≈$1.81/turn</code></span>
 </div><dl>
 <dt>What it means</dt><dd>What following a recommendation saves for every remaining turn of the session — tokens, or seconds for the timing rules. Inside a class (NOW, NEXT, LATER) it decides which candidate takes the slot.</dd>
 <dt class="act">What to do</dt><dd>Treat it as an order of magnitude, not an invoice. When two recommendations are close, take the one that's easier to act on.</dd>
