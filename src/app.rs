@@ -799,8 +799,8 @@ impl App {
         }
     }
 
-    /// A panel full-screen; the Tools, the Agents and the Files panel start on
-    /// their page.
+    /// A panel full-screen; the Tools, the Agents, the Files and the Events
+    /// panel start on their page.
     fn open_panel(&mut self, id: PanelId) {
         self.state.open = Some(id);
         self.state.overlay = None;
@@ -808,6 +808,8 @@ impl App {
         self.state.tools_ui.table = false;
         self.state.agents_ui.list = false;
         self.state.agents_ui.top = 0;
+        self.state.events_ui.log = false;
+        self.state.events_ui.top = 0;
     }
 
     /// The coach view's keys (§6.5); global keys fall through. What only the
@@ -1074,6 +1076,7 @@ impl App {
                     let is_behind = match self.state.open {
                         Some(5) => self.state.tools_ui.table,
                         Some(6) => self.state.agents_ui.list,
+                        Some(8) => self.state.events_ui.log,
                         _ => self.state.files_ui.every,
                     };
                     let first = match (self.state.open, is_behind) {
@@ -1091,6 +1094,13 @@ impl App {
                             "e every file  Esc back"
                         }
                         (Some(7), true) => "Esc files  j/k scroll  s sort",
+                        (Some(8), _) if self.state.overlay == Some(8) => "Esc back",
+                        (Some(8), _) if self.state.events.is_empty() => "Esc back",
+                        (Some(8), false) if self.state.events_ui.top_max.get() > 0 => {
+                            "e every event  Enter full screen  j/k scroll  Esc back"
+                        }
+                        (Some(8), false) => "e every event  Enter full screen  Esc back",
+                        (Some(8), true) => "Esc events  / search",
                         _ => "Esc back",
                     };
                     format!("{first}  a ask  c coach  t theme  L sessions  q")
@@ -2400,6 +2410,112 @@ mod tests {
             a.handle_key(key(k));
         }
         assert_eq!(render_to_string(&a, 80, 20), top);
+    }
+
+    /// Panel 8 opens on its page; `e` has the log with all its keys, `Enter`
+    /// the log full screen, `Esc` comes back a step at a time (#92).
+    #[test]
+    fn panel_8_has_a_page_and_a_log() {
+        use crate::events_page::tests_support::{drawing, fifty_open, one, start};
+        let mut a = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        a.state = drawing();
+        a.state.open = Some(7);
+        let press = |a: &mut App, code| a.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        a.handle_key(key('8'));
+        let page = render_to_string(&a, 80, 40);
+        assert!(page.contains("git push denied ───"), "{page}");
+        assert!(page.contains("e every event  Enter full screen"), "{page}");
+        assert!(!page.contains("j/k scroll"), "{page}");
+        // The log's keys do nothing on the page.
+        for k in ['/', 'n', 'g', 'G', 'j', 'k'] {
+            a.handle_key(key(k));
+            assert_eq!(render_to_string(&a, 80, 40), page, "{k}");
+        }
+        a.handle_key(key('a'));
+        let (_, asked) = a.state.ask.take().unwrap();
+        assert_eq!(asked, "Run `git push` again; I will allow it this time.");
+
+        a.handle_key(key('e'));
+        let log = render_to_string(&a, 80, 40);
+        assert!(log.contains("tool   Bash"), "{log}");
+        assert!(log.contains("Esc events  / search"), "{log}");
+        a.handle_key(key('/'));
+        for c in "bash".chars() {
+            a.handle_key(key(c));
+        }
+        press(&mut a, KeyCode::Enter);
+        let found = a.state.events_ui.scroll;
+        a.handle_key(key('n'));
+        assert_ne!(a.state.events_ui.scroll, found, "n: the next match");
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.state.events_ui.search, None);
+        assert_eq!(render_to_string(&a, 80, 40), log);
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.state.overlay, Some(8));
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(render_to_string(&a, 80, 40), log);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        press(&mut a, KeyCode::Enter);
+        assert!(render_to_string(&a, 80, 40).contains("/ search"));
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        // A search left behind takes no key from the page.
+        a.handle_key(key('e'));
+        a.handle_key(key('/'));
+        a.handle_key(key('x'));
+        press(&mut a, KeyCode::Enter);
+        a.state.events_ui.log = false;
+        a.handle_key(key('7'));
+        assert_eq!(a.state.open, Some(7));
+        a.handle_key(key('8'));
+        a.state.events_ui.search = None;
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.state.open, None);
+
+        // A page longer than the panel scrolls, and starts at its top again.
+        a.state = fifty_open();
+        a.state.open = Some(7);
+        a.handle_key(key('8'));
+        let top = render_to_string(&a, 80, 20);
+        assert!(
+            top.contains("j/k scroll") && !top.contains("Next:"),
+            "{top}"
+        );
+        for _ in 0..40 {
+            a.handle_key(key('j'));
+        }
+        let end = render_to_string(&a, 80, 20);
+        assert!(end.contains("Next: ask Claude"), "{end}");
+        for k in ['e', '7', '8'] {
+            a.handle_key(key(k));
+        }
+        assert_eq!(render_to_string(&a, 80, 20), top);
+
+        // What is open has a prompt of its own; without it the log is asked
+        // about, as before.
+        a.state = one();
+        a.state.open = Some(8);
+        a.handle_key(key('a'));
+        let (_, asked) = a.state.ask.take().unwrap();
+        assert!(!asked.starts_with("cctop recent"), "{asked}");
+        a.state = crate::events_page::tests_support::none();
+        a.state.open = Some(8);
+        a.handle_key(key('a'));
+        let (_, asked) = a.state.ask.take().unwrap();
+        assert!(asked.starts_with("cctop recent events"), "{asked}");
+
+        a.state = start();
+        a.state.open = Some(8);
+        let empty = render_to_string(&a, 80, 40);
+        assert!(empty.contains("turn 1 has not started yet"), "{empty}");
+        assert!(!empty.contains("e every event"), "{empty}");
+        a.handle_key(key('e'));
+        assert_eq!(render_to_string(&a, 80, 40), empty);
     }
 
     /// The Files panel opens on its page; `e` lists every file, `Esc` comes

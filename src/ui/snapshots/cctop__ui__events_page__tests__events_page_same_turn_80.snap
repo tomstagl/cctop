@@ -1,0 +1,19 @@
+---
+source: src/ui/events_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ Fine until turn 3; nothing is still open
+ Tool calls in each turn. ██ failed, solved
+
+         ███
+         ███
+         ███
+     ███ ███
+ ███ ███ ███     ███
+ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███
+  1   2   3   4   5
+          │
+          ╰ ✓ cargo test failed, then passed
+              10:03

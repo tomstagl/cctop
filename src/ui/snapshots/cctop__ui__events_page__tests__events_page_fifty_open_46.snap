@@ -1,0 +1,28 @@
+---
+source: src/ui/events_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ 50 things are still open
+ Tool calls, 3 turns to a bar. ██ open
+ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███ ▃▃▃
+ ███ ███ ███ ███ ███ ███ ███ ███ ███
+  1   4   7  10  13  16  19  22  25
+
+ ✗ make part-bw failed
+   10:24, still open, turn 24
+ ✗ make part-bx failed
+   10:25, still open, turn 25
+ ✗ make part-by failed
+   10:25, still open, turn 25
+
+ ✗ make part-bv failed  10:24, turn 24
+ ✗ make part-bu failed  10:23, turn 23
+ ✗ make part-bt failed  10:23, turn 23
+ ✗ make part-bs failed  10:22, turn 22
+ ✗ make part-br failed  10:22, turn 22
+   and 42 more still open
+
+ Next: ask Claude to run make part-by again
+ and fix what it reports.

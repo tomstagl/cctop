@@ -763,6 +763,12 @@ pub struct EventsUi {
     pub scroll: Option<usize>,
     pub search: Option<String>,
     pub editing: bool,
+    /// `e`: every event, behind the page (#92).
+    pub log: bool,
+    /// The page's first row on the screen, and how far it goes (what the last
+    /// frame found).
+    pub top: usize,
+    pub top_max: std::cell::Cell<usize>,
 }
 
 impl EventsUi {

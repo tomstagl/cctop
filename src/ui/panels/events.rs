@@ -1,4 +1,5 @@
-//! Events: the newest-last log, with a full-height searchable view.
+//! Events: the page of when trouble began and what is still open (#92), and
+//! behind `e` the newest-last log, with a full-height searchable view.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -57,6 +58,11 @@ fn line_for(
     Line::from(spans)
 }
 
+/// The log is on the screen, in the panel or full screen.
+fn is_log(state: &State) -> bool {
+    state.events_ui.log || state.overlay == Some(Events.id())
+}
+
 impl Panel for Events {
     fn id(&self) -> PanelId {
         8
@@ -66,19 +72,37 @@ impl Panel for Events {
     }
     fn summary(&self, state: &State) -> Option<String> {
         let ui = &state.events_ui;
-        match &ui.search {
+        match ui.search.as_ref().filter(|_| is_log(state)) {
             Some(q) => Some(format!("/{q}{}", if ui.editing { "▏" } else { "" })),
             None => Some(format!("{}", state.events.len())),
         }
     }
     fn captures_input(&self, state: &State) -> bool {
-        state.events_ui.editing || state.events_ui.search.is_some()
+        is_log(state) && (state.events_ui.editing || state.events_ui.search.is_some())
     }
 
     fn handle_key(&mut self, key: KeyEvent, state: &mut State) -> Handled {
         let total = state.events.len();
         let in_overlay = state.overlay == Some(self.id());
+        let is_log = is_log(state);
         let ui = &mut state.events_ui;
+        if !is_log {
+            match key.code {
+                KeyCode::Enter if total > 0 => {
+                    state.overlay = Some(self.id());
+                    ui.scroll = None;
+                }
+                KeyCode::Char('e') if total > 0 => ui.log = true,
+                KeyCode::Char('j') | KeyCode::Down if ui.top_max.get() > 0 => {
+                    ui.top = (ui.top + 1).min(ui.top_max.get())
+                }
+                KeyCode::Char('k') | KeyCode::Up if ui.top_max.get() > 0 => {
+                    ui.top = ui.top.min(ui.top_max.get()).saturating_sub(1)
+                }
+                _ => return Handled::No,
+            }
+            return Handled::Yes;
+        }
         if ui.editing {
             match key.code {
                 KeyCode::Esc => {
@@ -111,6 +135,7 @@ impl Panel for Events {
             KeyCode::Char('n') if ui.search.is_some() => ui.jump_to_match(&state.events, true),
             KeyCode::Char('N') if ui.search.is_some() => ui.jump_to_match(&state.events, false),
             KeyCode::Esc if ui.search.is_some() => ui.search = None,
+            KeyCode::Esc | KeyCode::Char('e') if !in_overlay => ui.log = false,
             KeyCode::Char('j') | KeyCode::Down => {
                 let cur = ui.scroll.unwrap_or(total.saturating_sub(1));
                 ui.scroll = Some((cur + 1).min(total.saturating_sub(1)));
@@ -127,7 +152,15 @@ impl Panel for Events {
     }
 
     fn render(&self, frame: &mut Frame, inner: Rect, state: &State) {
-        let n = inner.height as usize;
+        let (ui, n) = (&state.events_ui, inner.height as usize);
+        if !ui.log {
+            let page = crate::events_page::page(state);
+            let (rows, max) =
+                crate::ui::events_page::page_rows_at(&state.theme, &page, inner.width, n, ui.top);
+            ui.top_max.set(max);
+            frame.render_widget(Paragraph::new(rows), inner);
+            return;
+        }
         let lines: Vec<Line> = state
             .events
             .tail(n)
@@ -201,6 +234,7 @@ mod tests {
     fn events_panel_on_fixture() {
         let mut app = fixture_app();
         app.state.open = Some(8);
+        app.handle_key(key('e'));
         let out = render_to_string(&app, 60, 51);
         assert!(out.contains("8 Events ─ "), "{out}");
         // Newest at the bottom: the fixture's last line is the cost-state.
@@ -224,6 +258,7 @@ mod tests {
     fn overlay_scroll_and_search() {
         let mut app = fixture_app();
         app.state.open = Some(8);
+        app.handle_key(key('e'));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.state.overlay, Some(8));
         let out = render_to_string(&app, 80, 24);

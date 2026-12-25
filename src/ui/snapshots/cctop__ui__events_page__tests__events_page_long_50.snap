@@ -1,0 +1,21 @@
+---
+source: src/ui/events_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ Fine until turn 3; 2 things are still open
+ Tool calls, 10 turns to a bar. ██ solved ██ open
+ ███ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▇▇▇ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▇▇▇
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
+  1  11  21  31  41  51  61  71  81  91  101 111
+
+ ✓ cargo test passed
+   turn 4, 10:04, after it failed in turn 3
+ ✗ npm run build failed
+   11:00, still open, turn 60
+ ✗ git push denied
+   11:58, needs your approval, turn 118
+
+ Next: ask Claude to push again, and allow it
+ this time.

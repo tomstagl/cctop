@@ -1,0 +1,27 @@
+---
+source: src/ui/events_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ Fine until turn 2; 2 things are still open
+ Tool calls, 3 turns to a bar. ██ solved ██ open
+
+             ▅▅▅ ███                             ███
+ ▄▄▄     ▇▇▇ ███ ███ ▇▇▇     ▄▄▄ ▇▇▇         ▄▄▄ ███
+ ▅▅▅ ▅▅▅ ███ ▂▂▂ ▅▅▅ ███ ███ ▂▂▂ ▅▅▅ ▅▅▅ ███ ▅▅▅ ▅▅▅
+ ███ ▇▇▇ ▇▇▇ ███ ███ ▇▇▇ ▇▇▇ ███ ███ ▄▄▄ ▇▇▇ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ▁▁▁
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ▆▆▆
+  1   4   7  10  13  16  19  22  25  28  31  34  37  40
+                                              │   │   │
+ ✓ cargo test passed ─────────────────────────╯   │   │
+   10:36, after 28 failures, turn 36              │   │
+ ✗ npm install failed ────────────────────────────╯   │
+   3 times, last 10:39, still open, turn 39           │
+ ✗ git push denied ───────────────────────────────────╯
+   4 times, last 10:40, needs your approval, turn 40
+
+   and 2 more, all solved
+
+ Next: ask Claude to push again, and allow it this time.

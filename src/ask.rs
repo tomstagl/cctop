@@ -101,6 +101,10 @@ pub fn compose(state: &State, panel: u8) -> Option<String> {
                 if rereads.is_empty() { String::new() } else { format!(", re-read without edits: {}", rereads.join(", ")) }
             )
         }
+        // What is open has a prompt of its own: the page's.
+        8 if !crate::failures::open(state).is_empty() => {
+            crate::events_page::page(state).next?.button.text
+        }
         8 => {
             let recent: Vec<String> = state.events.tail(5).iter().map(|e| format!("{} {}", e.kind.label(), e.text)).collect();
             format!("cctop recent events: {}. Anything here I should act on?", recent.join(" | "))

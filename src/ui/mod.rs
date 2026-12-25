@@ -10,6 +10,7 @@ pub mod agents_view;
 pub mod coach_page;
 pub mod coach_view;
 pub mod dashboard;
+pub mod events_page;
 pub mod files_page;
 pub mod fmt;
 pub mod ledger_view;

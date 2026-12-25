@@ -1,0 +1,7 @@
+---
+source: src/ui/events_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ────────────────────────────────────────────────────────────
+ no tool calls yet
