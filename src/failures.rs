@@ -128,11 +128,11 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
         };
         let now = match solved {
             _ if refused(c) => Now::Over,
+            _ if c.denial.is_none() && looks_up(c) => Now::Over,
             Some(by) => Now::Solved {
                 turn: calls[by].turn,
             },
             None if c.denial.is_some() && new_task > c.turn => Now::Over,
-            None if c.denial.is_none() && looks_up(c) => Now::Over,
             None => Now::Open,
         };
         let solved = solved.filter(|_| matches!(now, Now::Solved { .. }));
@@ -2404,6 +2404,10 @@ mod tests {
                 r#","is_error":true,"toolDenialKind":"user-rejected""#,
             );
         s.turn(2, "implement the parser");
+        assert_eq!(s.now(), [Now::Over; 3]);
+        assert!(causes(&s.0).is_empty());
+        // Nor is a look-up trouble because the same one worked later.
+        s.ok("ls nowhere");
         assert_eq!(s.now(), [Now::Over; 3]);
         assert!(causes(&s.0).is_empty());
     }
