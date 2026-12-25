@@ -186,6 +186,11 @@ pub struct Words {
     pub variant: &'static str,
     /// The Coach page's band (#88): what to do, at most 40 cells.
     pub tip: &'static str,
+    /// The Advisor page's next step (#93): one sentence, `*…*` is bold.
+    pub next: &'static str,
+    /// When the saving comes, beside the page's large number: at most 23
+    /// cells, empty for a tip without a figure.
+    pub when: &'static str,
     /// Its three sentences: what happens, what that costs, what you gain.
     /// `*…*` is bold.
     pub why: [&'static str; 3],
@@ -206,6 +211,8 @@ pub struct Words {
 pub const PLAIN: Words = Words {
     variant: "",
     tip: "",
+    next: "",
+    when: "",
     why: [""; 3],
     before: "",
     then: "",
@@ -361,6 +368,9 @@ pub struct Advice {
     /// The Coach page's words ([`Words`]): the band's title, the sentences
     /// under it, the steps around the prompt.
     pub tip: &'static str,
+    /// The Advisor page's: the next step, and when the saving comes.
+    pub next: Vec<Run>,
+    pub when: &'static str,
     pub why: Vec<Run>,
     pub before: &'static str,
     pub then: &'static str,
@@ -403,6 +413,8 @@ impl Advice {
             self.fix_prompt = w.fix_prompt.map(|f| fill(f, &self.holes));
             self.foot = fill(w.foot, &self.holes);
             self.tip = w.tip;
+            self.next = sentences(&[w.next], &self.holes);
+            self.when = w.when;
             self.why = sentences(&w.why, &self.holes);
             self.before = w.before;
             self.then = w.then;
@@ -506,6 +518,8 @@ impl Advice {
             actions: Vec::new(),
             foot: String::new(),
             tip: "",
+            next: Vec::new(),
+            when: "",
             why: Vec::new(),
             before: "",
             then: "",

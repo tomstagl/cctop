@@ -59,6 +59,8 @@ impl Rule for CacheMiss {
             Words {
                 variant: "",
                 tip: "Avoid the next cache rebuild",
+                next: "{habit}",
+                when: "if the cache stays",
                 why: [
                     "In turn {turn} {cause}.",
                     "*{tokens}* tokens were written again{usd}.",
@@ -299,6 +301,8 @@ impl Rule for CacheExpiry {
             Words {
                 variant: "",
                 tip: "Reply before the cache expires",
+                next: "Answer before the cache expires, or start fresh.",
+                when: "if you reply in time",
                 why: [
                     "You were away for {gap} before turn {turn}, longer than the cache's {ttl} lifetime.",
                     "*{tokens}* tokens were written again{usd}.",
@@ -387,6 +391,8 @@ impl Rule for RunawayResult {
             Words {
                 variant: "",
                 tip: "Keep tool output small",
+                next: "Ask for short output, or let a helper read the long one.",
+                when: "next time, if small",
                 why: [
                     "{tool} results fill *{tokens}* tokens, {share} of the window.",
                     "Every later call re-reads them.",
@@ -552,6 +558,8 @@ impl Rule for Rereads {
             Words {
                 variant: "churn",
                 tip: "Stop re-reading after each edit",
+                next: "Ask Claude to trust the result of its edit.",
+                when: "for each read skipped",
                 why: [
                     "{file} was edited and read again *{n} times*.",
                     "Each read adds about {tokens} tokens.",
@@ -565,6 +573,8 @@ impl Rule for Rereads {
             Words {
                 variant: "",
                 tip: "Stop reading the same file again",
+                next: "Ask Claude to keep the lines it needs.",
+                when: "for each read skipped",
                 why: [
                     "{file} was read *{n} times* with no edit in between.",
                     "Each read adds about {tokens} tokens.",
@@ -675,6 +685,8 @@ impl Rule for ExploreRun {
             Words {
                 variant: "",
                 tip: "Let a helper agent search",
+                next: "Ask Claude to let an Explore agent do the rest.",
+                when: "if a helper searches",
                 why: [
                     "Claude made *{n}* read-only calls in a row in this chat.",
                     "They added {tokens} tokens that every later call re-reads.",
@@ -747,6 +759,8 @@ impl Rule for IdleMcp {
             Words {
                 variant: "",
                 tip: "Turn off an idle MCP server",
+                next: "Type */mcp* and turn it off for this project.",
+                when: "if you turn it off",
                 why: [
                     "{server} has been idle for {idle}.",
                     "Its {count} add about *{tokens}* tokens to every request.",
@@ -760,6 +774,8 @@ impl Rule for IdleMcp {
             Words {
                 variant: "plugin",
                 tip: "Turn off an unused plugin",
+                next: "Type */plugin* and turn it off for this project.",
+                when: "if you turn it off",
                 why: [
                     "{plugin} was not used in {startups} startups.",
                     "It adds about *{tokens}* tokens to every request.",
@@ -913,6 +929,8 @@ impl Rule for ThinkingShare {
             Words {
                 variant: "fable",
                 tip: "Use less thinking for routine edits",
+                next: "Type */effort medium*.",
+                when: "with less thinking",
                 why: [
                     "*{share}* of the output of the last five turns was thinking, mostly on edits.",
                     "Thinking is billed as output.",
@@ -926,6 +944,8 @@ impl Rule for ThinkingShare {
             Words {
                 variant: "",
                 tip: "Use less thinking for routine edits",
+                next: "Type */effort medium* right after the next /clear.",
+                when: "with less thinking",
                 why: [
                     "*{share}* of the output of the last five turns was thinking, mostly on edits.",
                     "Thinking is billed as output.",
@@ -1082,6 +1102,8 @@ impl Rule for FreshInputSpike {
             Words {
                 variant: "paste",
                 tip: "Give Claude the path, not the paste",
+                next: "Give the path next time, and let Claude read what it needs.",
+                when: "with a path instead",
                 why: [
                     "Turn {turn} carried a paste of {lines}.",
                     "That is about *{tokens}* tokens{usd}, and every call re-reads them.",
@@ -1095,6 +1117,8 @@ impl Rule for FreshInputSpike {
             Words {
                 variant: "",
                 tip: "Send less new text at once",
+                next: "Give the path next time, and let Claude read what it needs.",
+                when: "with a path instead",
                 why: [
                     "Turn {turn} sent about *{tokens}* tokens of new input{usd}.",
                     "They stay in context, and every call re-reads them.",
@@ -1191,6 +1215,8 @@ impl Rule for ChattyTurns {
             Words {
                 variant: "",
                 tip: "Put several requests in one message",
+                next: "Collect what you want to say, then send it once.",
+                when: "for each turn you save",
                 why: [
                     "You sent *{n}* prompts in the last hour, half of them {median} characters or less.",
                     "Every turn re-reads {ctx} tokens{usd}.",
@@ -1273,6 +1299,8 @@ impl Rule for SubagentModel {
             Words {
                 variant: "",
                 tip: "Use Sonnet for search agents",
+                next: "Ask for search helpers on Sonnet.",
+                when: "if it runs on Sonnet",
                 why: [
                     "The {agent} agent made {searches} searches and no edits on Opus.",
                     "That cost about *{opus}*; on Sonnet it is about {sonnet}.",
@@ -1374,6 +1402,8 @@ impl Rule for AgentsWaste {
             Words {
                 variant: "",
                 tip: "Look at why agents failed",
+                next: "Open the agents view and see which ones failed.",
+                when: "if they had paid off",
                 why: [
                     "Agents cost about {total} this session.",
                     "About *{waste}* of it, {share}, brought nothing back.",
@@ -1495,6 +1525,8 @@ impl Rule for BigPrefix {
             Words {
                 variant: "",
                 tip: "Trim what every request carries",
+                next: "Type */context* and see what takes the most room.",
+                when: "if you cut a fifth",
                 why: [
                     "Every request starts with the same *{prefix}* tokens.",
                     "{each}",
@@ -2831,6 +2863,8 @@ impl Rule for CacheCountdown {
             Words {
                 variant: "",
                 tip: "Reply before the cache expires",
+                next: "Reply now, even with one word.",
+                when: "if you reply in time",
                 why: [
                     "The cache of your {tokens}-token context expires in *{left}*.",
                     "After that your next message writes it all again.",
@@ -2948,6 +2982,8 @@ impl Rule for SwitchWindow {
             Words {
                 variant: "",
                 tip: "Switch back to the old model",
+                next: "Type */model* and pick the old one.",
+                when: "if you switch back",
                 why: [
                     "{what} while the cache was warm.",
                     "The next request writes all *{tokens}* tokens again{usd}.",
@@ -3104,6 +3140,8 @@ impl Rule for ColdSwitch {
             Words {
                 variant: "",
                 tip: "Switch models now if you want to",
+                next: "Type */model* now, and keep it until the next /clear.",
+                when: "if you switch now",
                 why: [
                     "The cache is cold.",
                     "The next request writes all *{ctx}* tokens again whatever you do.",
@@ -3168,6 +3206,8 @@ impl Rule for ContextCost {
             Words {
                 variant: "",
                 tip: "Start fresh after this task",
+                next: "Ask for a hand-off note, then type */clear*.",
+                when: "if you start fresh",
                 why: [
                     "Claude re-reads *{ctx} tokens* on every call.",
                     "{price}",
@@ -3349,6 +3389,8 @@ impl Rule for LoopArmed {
             Words {
                 variant: "",
                 tip: "Make the loop cheaper",
+                next: "Type */clear* before the loop goes on.",
+                when: "after a /clear",
                 why: [
                     "The loop wakes this session every {interval}.",
                     "Each time it re-reads {ctx} tokens, about *{per_hour} tokens* an hour.",
@@ -3451,6 +3493,8 @@ impl Rule for ColdResume {
             Words {
                 variant: "",
                 tip: "Start fresh if the task is done",
+                next: "Type */clear* if the task is done.",
+                when: "if you start fresh",
                 why: [
                     "No call for {idle}, so the cache is gone.",
                     "Your next message writes all *{tokens}* tokens again{usd}.",
@@ -3464,6 +3508,8 @@ impl Rule for ColdResume {
             Words {
                 variant: "resume",
                 tip: "Start fresh if the task is done",
+                next: "Type */clear* if the task is done.",
+                when: "if you start fresh",
                 why: [
                     "Claude Code says the cache has likely expired.",
                     "Your next message writes all *{tokens}* tokens again{usd}.",

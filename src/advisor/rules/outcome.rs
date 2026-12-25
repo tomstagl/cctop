@@ -334,6 +334,7 @@ impl Rule for VerifyGap {
             Words {
                 variant: "",
                 tip: "Run the tests now",
+                next: "Ask Claude to run the tests and fix what fails.",
                 why: [
                     "Claude edited {files} {ago} ago.",
                     "That is *{edits}* that no test has checked.",
@@ -450,6 +451,7 @@ impl Rule for CommitUnchecked {
             Words {
                 variant: "",
                 tip: "Test the commit before you push",
+                next: "Ask Claude to run the tests and fix what fails.",
                 why: [
                     "Commit {sha} has *{edits}* that no test checked.",
                     "If it breaks, the fix is a second commit or a force-push.",
@@ -463,6 +465,7 @@ impl Rule for CommitUnchecked {
             Words {
                 variant: "failed",
                 tip: "Test the commit before you push",
+                next: "Ask Claude to run the tests and fix what fails.",
                 why: [
                     "Commit {sha} went in right after a *failing test*.",
                     "If it breaks, the fix is a second commit or a force-push.",
@@ -569,6 +572,7 @@ impl Rule for PlanFirst {
             Words {
                 variant: "",
                 tip: "Ask for a plan first",
+                next: "Ask Claude for a plan before it edits.",
                 why: [
                     "Your last prompt is long ({chars} characters) and plan mode is off.",
                     "Claude acts on its first reading of it.",
@@ -654,6 +658,7 @@ impl Rule for CorrectionStreak {
             Words {
                 variant: "",
                 tip: "Rewind and say it again",
+                next: "Press *Esc* twice, then say the task again.",
                 why: [
                     "You corrected Claude *{n} times* in a row.",
                     "Each correction patches a wrong picture of the task.",
@@ -796,6 +801,7 @@ impl Rule for FailureCascade {
             Words {
                 variant: "",
                 tip: "Stop the retries",
+                next: "Press *Esc*, then say what is missing.",
                 why: [
                     "Claude keeps repeating calls that fail: {causes_short}.",
                     "Each retry re-sends *{ctx}* tokens{per_call}.",
@@ -943,6 +949,7 @@ impl Rule for ReviewBeforeMerge {
             Words {
                 variant: "",
                 tip: "Get a review before you merge",
+                next: "Type */code-review*.",
                 why: [
                     "PR #{pr} changes {files} (+{added}/−{removed}) and has *no review*.",
                     "The session that wrote it misses its own assumptions.",
@@ -1065,6 +1072,7 @@ impl Rule for WaitingOnYou {
         &[Words {
             variant: "",
             tip: "Answer Claude",
+            next: "Answer what Claude asked, above the prompt.",
             why: [
                 "{what} *{since}* ago.",
                 "Nothing moves until you answer.",
@@ -1193,6 +1201,8 @@ impl Rule for Checkpoint {
             Words {
                 variant: "",
                 tip: "Start fresh before the next task",
+                next: "Ask for a hand-off note, then type */clear*.",
+                when: "if you start fresh",
                 why: [
                     "{why}. Claude re-reads *{ctx} tokens* on every call.",
                     "{price}",
@@ -1316,6 +1326,7 @@ impl Rule for DestructiveGit {
             Words {
                 variant: "",
                 tip: "Check that nothing was lost",
+                next: "Ask Claude what can still be saved.",
                 why: [
                     "Claude ran *{what}* with uncommitted changes.",
                     "Rewind does not bring back what a shell command removed.",
@@ -1373,6 +1384,7 @@ impl Rule for StaleCollision {
             Words {
                 variant: "",
                 tip: "Say whose edit counts",
+                next: "Say which version of the file wins.",
                 why: [
                     "You and Claude both changed *{file}* this turn.",
                     "One of you works from an old copy, so a change can get lost.",
@@ -1463,6 +1475,7 @@ impl Rule for DenialStreak {
             Words {
                 variant: "deny",
                 tip: "Tell Claude another way",
+                next: "Tell Claude what you need instead.",
                 why: [
                     "Your settings deny *{shape}*.",
                     "Claude cannot run it, however it tries.",
@@ -1476,6 +1489,7 @@ impl Rule for DenialStreak {
             Words {
                 variant: "",
                 tip: "Allow the blocked command",
+                next: "Add the rule to your settings.",
                 why: [
                     "Auto mode blocked {shape} *{n} times*{when}.",
                     "Three blocks in a row pause it.",
@@ -1628,6 +1642,7 @@ impl Rule for LongContextDrift {
             Words {
                 variant: "",
                 tip: "Repeat your constraints",
+                next: "Repeat the three rules that matter most.",
                 why: [
                     "Your long prompt in turn {turn} is *{back}* tokens back.",
                     "At {ctx} tokens Claude pays less attention to it.",
@@ -1713,6 +1728,7 @@ impl Rule for TurnDied {
             Words {
                 variant: "rate_limit",
                 tip: "Wait for the reset",
+                next: "Wait for the reset, then send it again.",
                 why: [
                     "The turn ended on {limit}{resets}.",
                     "Sending again now hits *the same limit*.",
@@ -1726,6 +1742,7 @@ impl Rule for TurnDied {
             Words {
                 variant: "rate_limit_model",
                 tip: "Wait, or switch the model",
+                next: "Wait, or type */model* and pick another.",
                 why: [
                     "The turn ended on {limit}{resets}.",
                     "Sending again now hits *the same limit*.",
@@ -1739,6 +1756,7 @@ impl Rule for TurnDied {
             Words {
                 variant: "spend",
                 tip: "Raise the spend limit",
+                next: "Raise the limit, then send it again.",
                 why: [
                     "The spend limit is reached.",
                     "*Nothing runs* until it is raised or you switch account.",
@@ -1752,6 +1770,7 @@ impl Rule for TurnDied {
             Words {
                 variant: "auth",
                 tip: "Log in again",
+                next: "Type */login*.",
                 why: [
                     "Claude Code could not log in.",
                     "*Nothing runs* until that works.",
@@ -1765,6 +1784,7 @@ impl Rule for TurnDied {
             Words {
                 variant: "too_long",
                 tip: "Make the context smaller",
+                next: "Type */compact* or */clear*.",
                 why: [
                     "The context is bigger than the model's window.",
                     "The request was refused, and *the next one will be too*.",
@@ -1778,6 +1798,7 @@ impl Rule for TurnDied {
             Words {
                 variant: "",
                 tip: "Wait a minute, then send again",
+                next: "Wait a minute, then send it again.",
                 why: [
                     "The turn ended on an API error ({error}).",
                     "Your message got *no reply*.",

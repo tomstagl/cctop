@@ -961,32 +961,41 @@ pub(crate) fn also() -> Vec<(&'static str, State)> {
     ]
 }
 
+/// The fixture session `name` as it ended.
+#[cfg(test)]
+pub(crate) fn fixture_ended(name: &str) -> State {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("fixtures/session-{name}.jsonl"));
+    let info = crate::ui::state::SessionInfo::from_fixture(&path);
+    crate::load::state_from(&path, info)
+}
+
 /// Every fixture session as it ended, by name.
 #[cfg(test)]
 pub(crate) fn fixtures_ended() -> Vec<(String, State)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
     let names = ["a", "b", "c", "d", "e", "r", "s", "t", "w", "w-live"];
-    let of = |n: &&str| {
-        let path = root.join(format!("session-{n}.jsonl"));
-        let info = crate::ui::state::SessionInfo::from_fixture(&path);
-        (n.to_string(), crate::load::state_from(&path, info))
-    };
+    let of = |n: &&str| (n.to_string(), fixture_ended(n));
     names.iter().map(of).collect()
 }
 
-/// [`all`] at their clocks, those of [`also`] and the fixtures.
+/// [`all`] and [`also`], each at its own clock.
 #[cfg(test)]
-pub(crate) fn every_state() -> Vec<(String, State)> {
-    let mut every: Vec<(String, State)> = all()
-        .into_iter()
-        .chain(also())
+pub(crate) fn at_their_clocks() -> Vec<(&'static str, State)> {
+    let every = all().into_iter().chain(also());
+    every
         .map(|(name, mut s)| {
             s.clock_override = s.now_ms != 0;
-            (name.to_string(), s)
+            (name, s)
         })
-        .collect();
-    every.extend(fixtures_ended());
-    every
+        .collect()
+}
+
+/// Those and the fixtures.
+#[cfg(test)]
+pub(crate) fn every_state() -> Vec<(String, State)> {
+    let made = at_their_clocks().into_iter();
+    let made = made.map(|(name, s)| (name.to_string(), s));
+    made.chain(fixtures_ended()).collect()
 }
 
 /// The session on a model without a price.

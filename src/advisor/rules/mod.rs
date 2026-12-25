@@ -739,6 +739,62 @@ mod tests {
     }
 
     #[test]
+    fn every_tip_has_a_next_step() {
+        use crate::advisor::sentences;
+        for (rule, (_, kind, _)) in all().iter().zip(WORTH) {
+            for w in rule.words() {
+                let at = format!("{} {:?}: {}", rule.id(), w.variant, w.next);
+                assert_eq!(w.next.matches('*').count() % 2, 0, "{at}");
+                assert!(!has_rule_id(w.next), "{at}");
+                let holes: Vec<(&'static str, String)> = match w.next.contains("{habit}") {
+                    true => vec![("habit", widest(rule.id(), "habit"))],
+                    false => Vec::new(),
+                };
+                let next = said(&sentences(&[w.next], &holes));
+                assert!(next.ends_with('.') && !next.contains("  "), "{at}");
+                let rows = crate::verdict::words(&format!("Next: {next}"), 60).len();
+                assert!((1..=2).contains(&rows), "{at}: {rows} rows");
+                let cells = w.when.chars().count();
+                assert_eq!(cells > 0, kind == '$', "{at}: {}", w.when);
+                assert!(cells <= 23, "{at}: {}", w.when);
+            }
+        }
+    }
+
+    /// What the page says to do is what its button does.
+    #[test]
+    fn the_next_step_fits_its_button() {
+        use crate::advisor::ActionKind;
+        use crate::coach_page::Press;
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, s) in witness::every_state() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                let next = said(&a.next);
+                let at = format!("{} on {name}: {next}", a.rule);
+                let Some(b) = crate::coach_page::button(&a) else {
+                    continue;
+                };
+                match b.kind {
+                    Press::CopyRule | Press::CopySetting => {
+                        assert!(next.contains("settings"), "{at}");
+                        assert!(!next.contains("sk Claude"), "{at}");
+                    }
+                    Press::Agents => assert!(next.contains("agents view"), "{at}"),
+                    Press::Fill if a.fix_prompt.is_some() => {
+                        assert!(!next.contains("settings"), "{at}")
+                    }
+                    Press::Fill if a.action_kind == ActionKind::Slash => {
+                        assert!(next.contains(b.text.trim()), "{at}: {}", b.text)
+                    }
+                    Press::Fill => {}
+                }
+                seen.insert((a.rule, b.label));
+            }
+        }
+        assert!(seen.len() >= 25, "{}: {seen:?}", seen.len());
+    }
+
+    #[test]
     fn only_start_fresh_tips_are_fresh() {
         for rule in all() {
             let a = crate::advisor::Advice::new(rule.id(), rule.family(), rule.urgency());

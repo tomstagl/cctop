@@ -47,6 +47,7 @@ impl Rule for PostCompaction {
             Words {
                 variant: "retrigger",
                 tip: "Compact with a focus at the next stop",
+                next: "Type */compact* and name what must stay.",
                 why: [
                     "The last compaction left {after} tokens, close to the limit of {threshold}.",
                     "The chat is shortened again *within a few turns*, and detail is lost each time.",
@@ -60,6 +61,7 @@ impl Rule for PostCompaction {
             Words {
                 variant: "",
                 tip: "Compact with a focus at the next stop",
+                next: "Type */compact* and name what must stay.",
                 why: [
                     "This chat was shortened *{n} times*, last from {before} to {after} tokens.",
                     "Detail is lost each time, and Claude reads files again.",
@@ -176,6 +178,7 @@ impl Rule for PermissionWaits {
             Words {
                 variant: "",
                 tip: "Allow this command for good",
+                next: "Add the rule to your settings.",
                 why: [
                     "You approved {shape} {count}.",
                     "Claude waited *{wait}* in all.",
@@ -304,6 +307,7 @@ impl Rule for LongForeground {
             Words {
                 variant: "",
                 tip: "Run long commands in the background",
+                next: "Ask for long commands in the background.",
                 why: [
                     "{what} ran for *{duration}* in the foreground.",
                     "Claude waited and did nothing else.",
@@ -409,6 +413,7 @@ impl Rule for RateLimitPacing {
             Words {
                 variant: "",
                 tip: "Slow down before the 5-hour limit",
+                next: "Type */model sonnet* for the easy parts.",
                 why: [
                     "{used} of the 5-hour limit is used.",
                     "At this pace you reach it in *{left}*, {early} before it resets.",
@@ -422,6 +427,7 @@ impl Rule for RateLimitPacing {
             Words {
                 variant: "cheap",
                 tip: "Slow down before the 5-hour limit",
+                next: "Type */effort medium*.",
                 why: [
                     "{used} of the 5-hour limit is used.",
                     "At this pace you reach it in *{left}*, {early} before it resets.",
@@ -519,6 +525,7 @@ impl Rule for HookOverhead {
             Words {
                 variant: "",
                 tip: "Make the slowest hook asynchronous",
+                next: "Make that hook asynchronous in your settings.",
                 why: [
                     "Hooks add *{per_turn}* to every turn, {share} of its time.",
                     "The slowest is {hook}, {total} in all.",

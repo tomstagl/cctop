@@ -325,11 +325,7 @@ pub(crate) fn tip(advice: Option<&Advice>, exposed: bool) -> Tip {
         rule: Some(a.rule),
         class: Some(a.urgency),
         title: a.tip,
-        side: match a.urgency {
-            Urgency::Now => "now",
-            Urgency::Next => "",
-            Urgency::Later => "later",
-        },
+        side: side(a.urgency),
         why: a.why.clone(),
         before: a.before,
         prompt,
@@ -338,9 +334,18 @@ pub(crate) fn tip(advice: Option<&Advice>, exposed: bool) -> Tip {
     }
 }
 
+/// How soon to act, in a word; none at the one in between.
+pub(crate) fn side(class: Urgency) -> &'static str {
+    match class {
+        Urgency::Now => "now",
+        Urgency::Next => "",
+        Urgency::Later => "later",
+    }
+}
+
 /// The first of the nudge's actions a press can do; a key is the person's to
 /// press, and the rest is behind `Why?`.
-fn button(a: &Advice) -> Option<TipButton> {
+pub(crate) fn button(a: &Advice) -> Option<TipButton> {
     a.actions.iter().find_map(|x| {
         let (label, short, kind) = match x.kind {
             ActionKind::Prompt => (
