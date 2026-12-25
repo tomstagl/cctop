@@ -68,6 +68,8 @@ impl Pty {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
+        // As a pointer, which fits both of its types: see below.
+        let size: *mut libc::winsize = &mut ws;
         // SAFETY: openpty fills two descriptors we then own.
         let rc = unsafe {
             libc::openpty(
@@ -76,7 +78,7 @@ impl Pty {
                 std::ptr::null_mut(),
                 // `*const` on Linux, `*mut` on macOS: both coerce from this.
                 std::ptr::null_mut::<libc::termios>(),
-                &mut ws,
+                size,
             )
         };
         assert_eq!(rc, 0, "openpty: {}", std::io::Error::last_os_error());
