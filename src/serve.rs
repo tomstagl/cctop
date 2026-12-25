@@ -317,7 +317,7 @@ pub struct Answers {
     /// The charts' drawing, for the width, cell, frames and palette it was
     /// made for.
     draw: Option<((Draw, Palette), PaneDraw)>,
-    /// Each picture as last sent, compact.
+    /// Each picture as last sent, compact and without its frames.
     pictures_sent: HashMap<String, String>,
 }
 
@@ -333,11 +333,26 @@ impl Answers {
         }
     }
 
-    /// The drawing for `want`: kept while its width, cell, frames and palette
+    /// The drawing for `want`: kept while its width, cell, screen and palette
     /// hold; a new one forgets what was sent, so every picture comes again.
+    /// Another number of frames is none: nothing drawn so far depends on it.
     fn set_drawing(&mut self, want: Option<(Draw, Palette)>) {
         if self.draw.as_ref().map(|(d, _)| *d) == want {
             return;
+        }
+        if let (Some(((d, palette), draw)), Some((w, p))) = (&mut self.draw, want) {
+            if (
+                Draw {
+                    frames: w.frames,
+                    ..*d
+                },
+                *palette,
+            ) == (w, p)
+            {
+                draw.set_frames(w.frames);
+                *d = w;
+                return;
+            }
         }
         self.draw = want.map(|w| {
             let (d, palette) = w;
@@ -355,7 +370,9 @@ impl Answers {
 
     /// Takes the drawings out of the open screen's answer and keeps for
     /// `round.pictures` only those that changed since they were last sent,
-    /// with `null` for a box no longer drawn.
+    /// with `null` for a box no longer drawn. The in-between frames (#80) are
+    /// no part of that comparison, and go out only over a drawing the pane
+    /// already has: it moves from that one.
     fn pictures(&mut self, answer: &mut Value, round: &mut Round) {
         let mut now: HashMap<String, Value> = HashMap::new();
         let mut charts: Vec<&mut Value> = Vec::new();
@@ -386,10 +403,14 @@ impl Answers {
             }
             kept
         });
-        for (key, d) in now {
+        for (key, mut d) in now {
+            let frames = d.as_object_mut().and_then(|d| d.remove("frames"));
             let text = d.to_string();
             if self.pictures_sent.get(&key) != Some(&text) {
-                self.pictures_sent.insert(key.clone(), text);
+                let had = self.pictures_sent.insert(key.clone(), text).is_some();
+                if let Some(frames) = frames.filter(|_| had) {
+                    d["frames"] = frames;
+                }
                 round.pictures.insert(key, d);
             }
         }
@@ -1507,9 +1528,8 @@ mod tests {
         assert!(parse_control(line).is_err());
     }
 
-    /// #80's frames go out with the drawing they lead to, and only with it.
-    #[test]
-    fn frames_ride_with_the_final_cells() {
+    /// The page of fixture B, and the same with its context doubled.
+    fn page_and_moved() -> (crate::overview::Overview, crate::overview::Overview) {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-b.jsonl");
         let state =
@@ -1530,6 +1550,74 @@ mod tests {
             }
         }
         context.y.to *= 2.0;
+        (base, moved)
+    }
+
+    /// What a round of `o` drawn by `draw` sends.
+    fn sent_of(
+        a: &mut Answers,
+        draw: &mut PaneDraw,
+        o: &crate::overview::Overview,
+    ) -> Map<String, Value> {
+        let mut o = o.clone();
+        draw.draw(&mut o);
+        let mut round = Round::default();
+        a.pictures(&mut serde_json::to_value(&o).unwrap(), &mut round);
+        round.pictures
+    }
+
+    #[test]
+    fn frames_are_not_sent_again() {
+        let (base, moved) = page_and_moved();
+        let mut draw = PaneDraw::new(122, None, 5, Palette::Dark, Screen::Page);
+        let mut a = fixture("fixtures/session-b.jsonl");
+        sent_of(&mut a, &mut draw, &base);
+        let second = sent_of(&mut a, &mut draw, &moved);
+        assert_eq!(
+            second["page-context"]["frames"].as_array().unwrap().len(),
+            4
+        );
+        let same = sent_of(&mut a, &mut draw, &moved);
+        assert!(same.is_empty(), "sent again: {:?}", same.keys());
+        a.forget(None);
+        let again = sent_of(&mut a, &mut draw, &moved);
+        assert_eq!(again.len(), 4);
+        assert!(again.values().all(|p| p.get("frames").is_none()));
+        assert_eq!(
+            again["page-context"]["cells"],
+            second["page-context"]["cells"]
+        );
+        // A pane that lost what it had has nothing to move from.
+        a.forget(None);
+        let back = sent_of(&mut a, &mut draw, &base);
+        assert!(back.values().all(|p| p.get("frames").is_none()));
+    }
+
+    #[test]
+    fn a_want_that_only_changes_frames_sends_no_picture() {
+        let mut a = fixture("fixtures/session-b.jsonl");
+        let mut round = |frames| {
+            let draw = Draw {
+                frames,
+                ..cells(122).unwrap()
+            };
+            a.round(&overview_only(), 20, Some(draw), Palette::Dark)
+                .unwrap()
+        };
+        assert_eq!(round(0).pictures.len(), 4);
+        for frames in [5, 0] {
+            let r = round(frames);
+            assert!(r.pictures.is_empty(), "{:?}", r.pictures.keys());
+            assert!(r.drawn_for.is_some());
+        }
+        round(5);
+        assert_eq!(a.draw.as_ref().unwrap().1.frames(), 5);
+    }
+
+    /// #80's frames go out with the drawing they lead to, and only with it.
+    #[test]
+    fn frames_ride_with_the_final_cells() {
+        let (base, moved) = page_and_moved();
         let want = Want {
             verbs: vec!["overview".into()],
             max_turns: Some(20),

@@ -464,6 +464,11 @@ impl PaneDraw {
         self.cell
     }
 
+    /// How many in-between frames from the next change on; nothing is drawn again for it.
+    pub fn set_frames(&mut self, n: u8) {
+        self.frames = n;
+    }
+
     pub fn frames(&self) -> u8 {
         self.frames
     }
@@ -508,7 +513,7 @@ impl PaneDraw {
         for (b, spec) in boxes.iter().zip(specs) {
             let png = self.cell.filter(|_| planned.contains(&b.key));
             let before = self.memo.remove(&b.key);
-            let m = match before {
+            let mut m = match before {
                 Some(m)
                     if m.png == png && m.cols == b.cols && m.rows == b.rows && m.spec == **spec =>
                 {
@@ -533,6 +538,8 @@ impl PaneDraw {
                 }
             };
             out.push(m.drawn.clone());
+            // The frames lead to this drawing once: a resend has nothing to move from.
+            m.drawn.frames.clear();
             memo.insert(b.key.clone(), m);
         }
         self.memo = memo;
@@ -931,6 +938,46 @@ mod tests {
                 "unchanged: none"
             );
         }
+    }
+
+    /// The page's context chart drawn from `o`, and how many boxes were rendered.
+    fn context_of(d: &mut PaneDraw, o: &Overview) -> (Drawn, usize) {
+        let mut o = o.clone();
+        d.draw(&mut o);
+        (o.page.charts[0].drawn.clone().unwrap(), d.rendered())
+    }
+
+    /// A page, and the same with the last turn's context doubled.
+    fn moved_page() -> (Overview, Overview) {
+        let base = overview_at(122);
+        let mut moved = base.clone();
+        let p = &mut moved.page.charts[0].spec.series[0].points;
+        let last = p.len() - 1;
+        p[last].y *= 2.0;
+        (base, moved)
+    }
+
+    #[test]
+    fn frames_are_handed_out_once() {
+        let (a, b) = moved_page();
+        let mut d = PaneDraw::new(122, None, 5, Palette::Dark, Screen::Page);
+        context_of(&mut d, &a);
+        let (first, _) = context_of(&mut d, &b);
+        assert_eq!(first.frames.len(), 4);
+        let (again, rendered) = context_of(&mut d, &b);
+        assert_eq!(rendered, 0, "the drawing is kept");
+        assert_eq!(again.cells, first.cells);
+        assert!(again.frames.is_empty(), "an old motion would play again");
+    }
+
+    #[test]
+    fn another_number_of_frames_keeps_the_drawing() {
+        let (a, b) = moved_page();
+        let mut d = PaneDraw::new(122, None, 0, Palette::Dark, Screen::Page);
+        context_of(&mut d, &a);
+        d.set_frames(5);
+        assert_eq!(context_of(&mut d, &a).1, 0);
+        assert_eq!(context_of(&mut d, &b).0.frames.len(), 4);
     }
 
     #[test]
