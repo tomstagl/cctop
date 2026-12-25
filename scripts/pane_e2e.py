@@ -20,6 +20,10 @@
     scripts/pane_e2e.py events                      # the Events page at 62, 80 and 105 columns: the query's words, its presses, the log, a push that worked
     scripts/pane_e2e.py advisor                     # the Advisor page at 62, 80 and 105 columns: the query's words and digits, its presses, every tip
     scripts/pane_e2e.py append                      # a growing session: charts and figures are the answer's after each append, engine and polling; idle, no chart more than once a minute
+    scripts/pane_e2e.py append --motion on          # the same with moving charts: every burst ends on the answer's cells
+    scripts/pane_e2e.py quiet --motion on           # and an idle pane that may move sends no more, and no blit
+    scripts/pane_e2e.py hover                       # the pointer over a turn at 62, 80 and 105 columns: its column, number and words light, the plugin renders nothing
+    scripts/pane_e2e.py motion                      # Claude Code's CPU per burst: 25 appends, three runs without motion and three with it, one pane at a time
     scripts/pane_e2e.py pace                        # a 5-hour limit rising over real status lines: the Coach page says to slow down, engine and polling
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
@@ -30,7 +34,7 @@
     options (memory): --polls N (fresh polls, 30), --seconds N (shown and idle, 60), --rounds N (`query round` runs, 6)
     options: --tree DIR (another checkout), --bin FILE (another binary), --jobs N (panes at once, check, 2),
              --env K=V (into Claude Code's environment; repeatable), --feed engine|poll (check: the marker must say so),
-             --theme NAME (shot: Claude Code's theme, dark)
+             --theme NAME (shot: Claude Code's theme, dark), --motion on (append, quiet: CCTOP_PANE_MOTION)
 
 It needs `claude`, `tmux` and a release build (`cargo build --release`);
 `memory` needs the build alone. It needs no login and makes no model call: Claude Code runs in a private tmux
@@ -78,6 +82,8 @@ VIEWS = ["Coach", "Overview", "Tools", "Agents", "Files", "Events", "Advisor"]
 BROKEN = re.compile(r"render failed|a tree \w+ refuses|hook failed|cctop: .*failed: ")
 # The debug log's line for each render of the pane (Claude Code 2.1.354).
 RENDER = re.compile(r"^(\S+) .*hooks module cctop@\S+ ui\.render settled in .* key=cctop\b")
+# The trace's line for each burst of blits (#80): steps, blits, ms, how it ended.
+BURST = re.compile(r"cctop: burst (\d+) steps (\d+) blits (\d+)ms (\w+)")
 # The pane's idle poll (plugin/hooks/poller.ts IDLE_POLL_MS).
 IDLE_POLL_S = 10
 # Reads the terminal's output from `tmux pipe-pane -O` and keeps each chunk:
@@ -571,6 +577,19 @@ class Pane:
                 return True
         return False
 
+    def point(self, x, y):
+        """The pointer over cell `x`, `y` (from 1), no button down."""
+        self._tmux("send-keys", "-l", f"\x1b[<35;{x};{y}M")
+
+    def click_at(self, x, y):
+        """A left click on cell `x`, `y` (from 1)."""
+        self._tmux("send-keys", "-l", f"\x1b[<0;{x};{y}M")
+        self._tmux("send-keys", "-l", f"\x1b[<0;{x};{y}m")
+
+    def bursts(self):
+        """Every burst the trace names: `(steps, blits, ms, how it ended)`."""
+        return [(int(a), int(b), int(c), how) for a, b, c, how in BURST.findall(self._log())]
+
     def box(self):
         """What is in the prompt box: the rows below the last rule but one."""
         return " ".join(" ".join(re.split(r"\n─{20,}[^\n]*", self.text())[-2].split()).split("❯")[-1].split())
@@ -888,7 +907,11 @@ def cells_as_queried(pane, binary, detail=None, tries=5):
     return wrong
 
 
-def check_append(tree, binary, feed, steps=8, idle=145):
+MOTION_ENV = {False: {}, True: {"CCTOP_PANE_MOTION": "on"}}
+HOVER_LAYOUTS = [(62, 150, 60), (80, 185, 60), (105, 245, 60)]
+
+
+def check_append(tree, binary, feed, steps=8, idle=145, motion=False):
     """Charts and words of one answer (#108). Fixture B grows by 24 lines
     `steps` times in a pane on `feed`; as an ended session its clock stands,
     so no step redraws a chart that stayed behind. After each append, once the
@@ -896,9 +919,11 @@ def check_append(tree, binary, feed, steps=8, idle=145):
     `cctop query` answers, at the first look. Then a live, idle session with
     the charts behind the cost open, one of which ends on the minute: in
     `idle` seconds they are drawn when it steps, and at most once a minute (#72), and the
-    screen then shows what the query draws."""
+    screen then shows what the query draws. With `motion` charts may move
+    (#80): the same holds, each look being long after a burst, and on the
+    engine there were bursts; polling there is none."""
     problems, said = [], []
-    env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({"CCTOP_PANE_ENGINE": "off"} if feed == "poll" else {})}
+    env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **({"CCTOP_PANE_ENGINE": "off"} if feed == "poll" else {}), **MOTION_ENV[motion]}
     source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
     kind = lambda pane: ((pane.marker() or {}).get("feed") or {}).get("kind")
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
@@ -921,6 +946,15 @@ def check_append(tree, binary, feed, steps=8, idle=145):
             if drew <= steps // 2:
                 problems.append(f"only {drew} passes drew a chart: the check proves nothing")
             said.append(f"{len(behind)} of {steps} appends left the screen behind the answer")
+            if motion:
+                bursts = pane.bursts()
+                said.append(f"{len(bursts)} bursts, {sum(b[1] for b in bursts)} blits, {len([b for b in bursts if b[3] == 'denied'])} denied")
+                if not ((pane.marker() or {}).get("motion") or {}).get("on"):
+                    problems.append(f"the marker's motion is {(pane.marker() or {}).get('motion')}, expected on")
+                if feed == "engine" and not bursts:
+                    problems.append("no chart moved: the check proves nothing")
+                if feed == "poll" and bursts:
+                    problems.append(f"{len(bursts)} bursts while polling: there are no frames without the engine")
             problems += behind[:3]
             broken = pane.broken()
     with Pane(tree, binary, 180, 50, Path(tree) / "fixtures/session-a.jsonl", env, live=True) as pane:
@@ -945,6 +979,188 @@ def check_append(tree, binary, feed, steps=8, idle=145):
         broken += pane.broken()
     if broken:
         problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    return "; ".join(said), problems
+
+
+def lit(before, after, colours):
+    """The cells of two looks (`styled` rows) whose background became one of `colours`: `{row: [columns]}` from 0."""
+    out = {}
+    for y, (one, two) in enumerate(zip(before, after)):
+        # A row's trailing blanks are not captured until they have a colour.
+        xs = [x for x, cell in enumerate(two) if cell[2] in colours and (x >= len(one) or one[x][2] not in colours)]
+        if xs:
+            out[y] = xs
+    return out
+
+
+def tools_session(tree, folder):
+    """The session the Tools page was drawn for (scripts/tools-session.py), written into `folder`."""
+    path = Path(folder) / "session.jsonl"
+    subprocess.run([sys.executable, str(Path(tree) / "scripts/tools-session.py"), str(path)], check=True)
+    return path
+
+
+def check_hover(tree, binary, body, cols, rows):
+    """The pointer over a turn (#80): that turn's cells light in all four
+    charts and in the row of the numbers and nowhere else, the last line says
+    it, the characters of the charts stay, and the plugin renders nothing for
+    it. The pointer gone, the pane is what it was. A click on the number keeps
+    it, a second one lets go. On Tools a turn's bar lights with its note. A
+    click on a figure opens the charts behind it."""
+    problems, said = [], []
+    source = (Path(tree) / "plugin/hooks/views/overview-charts.tsx").read_text()
+    track = re.search(r"dark: \{[^}]*track: '(#\w+)'", source).group(1).lower()
+    # What reaches tmux is one of 256, for a Raster's cells by another formula than for a Text's.
+    colours = {track, as_256(track), text_256(track)}
+    turn, slot = 3, 4 if body >= 100 else 3
+    with Pane(tree, binary, cols, rows, None, {"CCTOP_PANE_CHARTS": "cells"}, body + 1) as pane:
+        pane.click("Overview")
+        if not pane.wait(lambda _: "1: Context" in pane.body(), 30):
+            return "", [f"a click on Overview does not open the page:\n{pane.body()}"]
+        pane._settle()
+        if pane.columns(body) != body:
+            problems.append(f"the body is {pane.columns(body)} columns wide, expected {body}: this proves nothing")
+        divider = pane.divider()[0]
+        # The pane alone: Claude Code's own side may change meanwhile.
+        look = lambda: [row[divider:] for row in styled(pane.ansi())]
+        words = lambda look: ["".join(cell[0] for cell in row).rstrip() for row in look]
+        away = lambda: (pane.point(3, 3), time.sleep(1))
+        away()
+        rest = look()
+        page = json.loads(pane.cctop("query", "overview", "--session", str(pane.session), "--max-turns", "20", "--columns", str(body)))["page"]
+        heights = {c["id"]: c["drawn"]["rows"] for c in page["charts"]}
+        left = 1 + 9 + (turn - 1) * slot
+        number = next((y for y, line in enumerate(words(rest)) if re.match(r"^\s+1\s+2\s+3\s", line)), None)
+        if number is None:
+            return "", [f"no row of turn numbers:\n{pane.body()}"]
+        context = number - heights["cost"] - 2
+        last = lambda look: next((line for line in words(look) if re.match(r"^ Turn \d+", line)), "")
+
+        def is_lit(now, what, kept=False):
+            cells = lit(rest, now, colours)
+            want = sum(heights.values()) + 1
+            wrong = {y: xs for y, xs in cells.items() if set(xs) - set(range(left, left + slot))}
+            if len(cells) != want or wrong:
+                problems.append(f"{what}: {len(cells)} rows of turn {turn} are lit, expected {want}; outside its cells {left}-{left + slot - 1}: {wrong}\n{pane.body()}")
+            moved = [y for y in cells if words(now)[y] != words(rest)[y]]
+            if moved:
+                problems.append(f"{what}: the characters of rows {moved} changed")
+            if not last(now).startswith(f" Turn {turn}:"):
+                problems.append(f"{what}: the last line is {last(now)!r}, expected turn {turn}")
+
+        before = int(time.time() * 1000)
+        # A chart, then the number: each lights all of them. The rows the context chart stands on differ by the form.
+        spots = [("the cost chart", number - 2), ("the context chart", context - (0 if body >= 100 else heights["context"] // 2)), ("the number", number)]
+        for what, y in spots:
+            pane.point(divider + left + 2, y + 1)
+            time.sleep(1.5)
+            is_lit(look(), f"the pointer over {what}")
+        # The log names the epoch of each render; the busy or idle clock may draw one of its own.
+        drew = pane.renders(before)
+        if drew:
+            problems.append(f"{len(drew)} renders of the plugin for the pointer alone")
+        if not pane.renders():
+            problems.append("no render of the pane in the debug log at all: the RENDER pattern no longer matches")
+        away()
+        if look() != rest:
+            changed = [y for y, (a, b) in enumerate(zip(rest, look())) if a != b]
+            problems.append(f"the pointer gone, rows {changed} are not what they were")
+        said.append(f"{sum(heights.values()) + 1} rows of a turn light with {len(drew)} renders")
+        # Pressed: kept without the pointer, until the second press.
+        pane.click_at(divider + left + 2, number + 1)
+        pane.wait(lambda _: last(look()).startswith(f" Turn {turn}:"), 10)
+        away()
+        is_lit(look(), "the number pressed", True)
+        time.sleep(1)
+        pane.click_at(divider + left + 2, number + 1)
+        time.sleep(1)
+        away()
+        if lit(rest, look(), colours) or last(look()) != last(rest):
+            problems.append(f"a second press does not let go: {last(look())!r}")
+        time.sleep(1)
+        figure = next(c for c in page["charts"] if c["id"] == "context")["figure_side" if body >= 100 else "figure"]
+        if not pane.click(figure) or not pane.wait(lambda _: "─ context ─" in pane.body(), 15):
+            problems.append(f"a click on the figure {figure!r} does not open its charts:\n{pane.body()}")
+        broken = pane.broken()
+    # Tools: the turn of a noted result, by the page's own words, on the drawing's session.
+    with tempfile.TemporaryDirectory(prefix="cctop-e2e-tools-") as folder, Pane(tree, binary, cols, rows, tools_session(tree, folder), {"CCTOP_PANE_CHARTS": "cells"}, body + 1) as pane:
+        divider = pane.divider()[0]
+        pane.click("Tools")
+        tools = json.loads(pane.cctop("query", "tools-page", "--session", str(pane.session)))
+        note = tools["large"][0]
+        # With its mark: beside the chart the advice names it too.
+        name = f"● {note['names'][0]}"[:14]
+        pane.wait(lambda _: name in pane.body(), 15)
+        pane._settle()
+        away()
+        rest = look()
+        at = next(((y, line.index(name)) for y, line in enumerate(words(rest)) if name in line), None)
+        if at is None:
+            problems.append(f"no note {name!r} on the Tools page:\n{pane.body()}")
+        else:
+            pane.point(divider + at[1] + 2, at[0] + 1)
+            time.sleep(1.5)
+            now = look()
+            cells = lit(rest, now, colours)
+            start = 1 + (note["turn"] - 1) * 4
+            bar = [y for y, xs in cells.items() if y < at[0] and start in xs]
+            if len(bar) < 5 or at[0] not in cells or at[0] + 1 not in cells:
+                problems.append(f"the pointer over a note lights rows {sorted(cells)}, of them its bar's {bar}: expected the bar, its number and both rows of the note\n{pane.body()}")
+            if words(now) != words(rest):
+                problems.append("the pointer over a note changes characters")
+            said.append(f"a note lights with {len(bar)} rows of its bar")
+        broken += pane.broken()
+    if broken:
+        problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    return "; ".join(said), problems
+
+
+def check_motion(tree, binary, runs=3, appends=25, gap=2.6, most=0.060):
+    """Claude Code's CPU per burst (#80): `appends` appends of 6 lines of
+    fixture B, `gap` s apart, in a pane on the Overview; `runs` runs without
+    motion and as many with it, in turns, one pane at a time. The difference
+    of the means over the bursts of a run is what one costs beyond the change
+    it shows. What the terminal itself pays is not in it."""
+    problems, said = [], []
+    source = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
+    cpu, bursts = {False: [], True: []}, []
+    for motion in [False, True] * runs:
+        env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1", **MOTION_ENV[motion]}
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
+            first.writelines(source[:560])
+            first.flush()
+            with Pane(tree, binary, 180, 50, first.name, env) as pane:
+                pane.click("Overview")
+                pane.wait(lambda _: "1: Context" in pane.body(), 30)
+                pane._settle()
+                time.sleep(5)
+                pid = pane.claude_pid()
+                had, before = len(pane.bursts()), cpu_seconds(pid)
+                for step in range(appends):
+                    with pane.session.open("a") as f:
+                        f.writelines(source[560 + step * 6:566 + step * 6])
+                    time.sleep(gap)
+                time.sleep(1)
+                cpu[motion].append(cpu_seconds(pid) - before)
+                mine = pane.bursts()[had:]
+                bursts.append(mine) if motion else problems.extend(["a burst with motion off"] * bool(mine))
+                if pane.broken():
+                    problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
+    mean = lambda xs: sum(xs) / len(xs)
+    said.append("off " + ", ".join(f"{x:.2f}" for x in cpu[False]) + " s; on " + ", ".join(f"{x:.2f}" for x in cpu[True]) + " s")
+    counts = [len(b) for b in bursts]
+    blits = sum(x[1] for b in bursts for x in b)
+    denied = len([x for b in bursts for x in b if x[3] == "denied"])
+    said.append(f"{counts} bursts, {blits} blits, {denied} denied")
+    if min(counts) < 15:
+        problems.append(f"only {min(counts)} bursts in a run of {appends} appends: the check proves too little")
+    if denied:
+        problems.append(f"{denied} bursts ended on a denied blit")
+    if min(counts) > 0:
+        extra = (mean(cpu[True]) - mean(cpu[False])) / mean(counts)
+        said.append(f"{extra * 1000:.0f} ms of CPU a burst beyond the change")
+        if extra > most:
+            problems.append(f"{extra * 1000:.0f} ms a burst, at most {most * 1000:.0f}")
     return "; ".join(said), problems
 
 
@@ -1030,13 +1246,18 @@ def check_steady(tree, binary, session, seconds):
     return f"{len(kept)} answers, {same} pairs inside a minute", across, problems
 
 
-def check_quiet(tree, binary, session, seconds):
+def check_quiet(tree, binary, session, seconds, motion=False):
     """One pane idle on a live fixture for `seconds` after the settle: no byte
     reaches the pane's side of the terminal outside `[step, step + IDLE_POLL_S + 5 s]` of a step
     of the shown clock (the poll after the step, plus a round), and the pane
-    renders at most once per step plus one probe."""
+    renders at most once per step plus one probe. With `motion` charts may
+    move (#80), and none does: no blit."""
     problems = []
-    with Pane(tree, binary, 140, 50, session, {"CCTOP_PANE_CHARTS": "cells"}, live=True, bytes=True) as pane:
+    env = {"CCTOP_PANE_CHARTS": "cells", **({"CCTOP_PANE_TRACE": "1", **MOTION_ENV[True]} if motion else {})}
+    with Pane(tree, binary, 140, 50, session, env, live=True, bytes=True) as pane:
+        if motion and not ((pane.marker() or {}).get("motion") or {}).get("on"):
+            problems.append(f"the marker's motion is {(pane.marker() or {}).get('motion')}, expected on")
+        burst = len(pane.bursts())
         began = int(time.time() * 1000)
         asked = len(pane.calls().splitlines())
         time.sleep(seconds)
@@ -1059,6 +1280,9 @@ def check_quiet(tree, binary, session, seconds):
             clock = json.loads(out)["clock"]
             steps = [t for t in range(clock["from_ms"], ended + 1, clock["step_ms"]) if t >= began - 60_000]
         broken = pane.broken()
+        burst = len(pane.bursts()) - burst
+    if burst:
+        problems.append(f"{burst} bursts of blits in an idle pane")
     steps = [t for t in steps if began - (IDLE_POLL_S + 5) * 1000 <= t <= ended]
     windows = [(t, t + (IDLE_POLL_S + 5) * 1000) for t in steps]
     outside = [(t, n) for t, n in chunks if not any(a <= t <= b for a, b in windows)]
@@ -2314,7 +2538,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "agents", "events", "advisor", "append", "pace", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "agents", "events", "advisor", "append", "hover", "motion", "pace", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -2334,6 +2558,7 @@ def main():
     p.add_argument("--agents", type=int, default=50, help="memory: fewest subagents the session must have")
     p.add_argument("--n", type=int, default=6, help="redraw: resizes per view")
     p.add_argument("--theme", default="dark", help="shot: Claude Code's theme")
+    p.add_argument("--motion", choices=["on", "off"], default="off", help="append, quiet: whether charts may move (#80)")
     a = p.parse_args()
     if a.seconds is None:
         a.seconds = 60 if a.what == "memory" else 80
@@ -2362,10 +2587,14 @@ def main():
         # One pane at a time.
         failed = False
         for feed in [a.feed] if a.feed else ["engine", "poll"]:
-            said, problems = check(a.tree, binary, feed)
+            said, problems = check(a.tree, binary, feed, **({"motion": True} if a.motion == "on" and a.what == "append" else {}))
             failed |= bool(problems)
             print(f"{'FAIL' if problems else 'ok  '} {a.what}, {feed}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
+    if a.what == "motion":
+        said, problems = check_motion(a.tree, binary)
+        print(f"{'FAIL' if problems else 'ok  '} motion: {said}" + "".join(f"\n       {x}" for x in problems))
+        sys.exit(1 if problems else 0)
     if a.what == "redraw":
         said, problems = check_redraw(a.tree, binary, a.charts, a.feed, a.n)
         print(f"{'FAIL' if problems else 'ok  '} {said}" + "".join(f"\n       {x}" for x in problems))
@@ -2388,8 +2617,8 @@ def main():
             failed |= bool(problems)
             print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
-    if a.what in ("coach", "files", "tools", "agents", "events", "advisor"):
-        check, sizes = {"coach": (check_coach, COACH_LAYOUTS), "files": (check_files, FILES_LAYOUTS), "tools": (check_tools, TOOLS_LAYOUTS), "agents": (check_agents, AGENTS_LAYOUTS), "events": (check_events, EVENTS_LAYOUTS), "advisor": (check_advisor, ADVISOR_LAYOUTS)}[a.what]
+    if a.what in ("coach", "files", "tools", "agents", "events", "advisor", "hover"):
+        check, sizes = {"hover": (check_hover, HOVER_LAYOUTS), "coach": (check_coach, COACH_LAYOUTS), "files": (check_files, FILES_LAYOUTS), "tools": (check_tools, TOOLS_LAYOUTS), "agents": (check_agents, AGENTS_LAYOUTS), "events": (check_events, EVENTS_LAYOUTS), "advisor": (check_advisor, ADVISOR_LAYOUTS)}[a.what]
         failed = False
         for body, cols, rows in sizes:
             name = f"{a.what}, {body} columns in {rows} rows"
@@ -2405,7 +2634,7 @@ def main():
     if a.what in ("quiet", "hidden"):
         session = a.session or Path(a.tree) / "fixtures/session-a.jsonl"
         check = check_quiet if a.what == "quiet" else check_hidden
-        said, problems = check(a.tree, binary, session, a.seconds)
+        said, problems = check(a.tree, binary, session, a.seconds, **({"motion": True} if a.motion == "on" and a.what == "quiet" else {}))
         print(f"{'FAIL' if problems else 'ok  '} {a.what}, {Path(session).name}: {said}" + "".join(f"\n       {x}" for x in problems))
         sys.exit(1 if problems else 0)
     if a.what == "engine":

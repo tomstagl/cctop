@@ -31,6 +31,9 @@ check-pane: build
 	python3 scripts/pane_e2e.py events
 	python3 scripts/pane_e2e.py advisor
 	python3 scripts/pane_e2e.py append
+	python3 scripts/pane_e2e.py append --motion on --feed engine
+	python3 scripts/pane_e2e.py hover
+	python3 scripts/pane_e2e.py motion
 	python3 scripts/pane_e2e.py pace
 
 # plugin/hooks/charts.wasm, the one build output under plugin/. Uses the
