@@ -406,7 +406,7 @@ impl App {
             });
         }
         self.advisor.save();
-        self.state.advice = self.advisor.current.clone();
+        self.set_tips(self.advisor.current.clone());
         self.state.advice_view = crate::ui::state::AdviceView {
             session_mode: Some(self.advisor.session_mode),
             has_occupant: self.advisor.occupant.is_some(),
@@ -417,10 +417,6 @@ impl App {
             suppressed: self.advisor.suppressed.clone(),
             recent: self.advisor.recent.clone(),
         };
-        if self.state.advice_index >= self.state.advice.len() {
-            self.state.advice_index = 0;
-        }
-        self.close_empty_list();
         changed
             || self.exposure_assigned != assigned_before
             || self.state.advice != advice_before
@@ -501,6 +497,21 @@ impl App {
     /// The SessionEnd tally: `(fired, acted, snoozed)`.
     pub fn advisor_tally(&self) -> (usize, usize, usize) {
         self.advisor.tally()
+    }
+
+    /// The ranked tips; the list's mark stays on its tip, wherever that goes.
+    fn set_tips(&mut self, tips: Vec<crate::advisor::Advice>) {
+        let s = &mut self.state;
+        let marked = s.advice.get(s.advice_index).map(|a| a.rule);
+        let is_list = s.advisor_ui.list || s.overlay == Some(9);
+        let at = tips.iter().position(|a| is_list && Some(a.rule) == marked);
+        let at = at.unwrap_or(0);
+        if at != s.advice_index {
+            s.advice_index = at;
+            s.advisor_ui.jump.set(true);
+        }
+        s.advice = tips;
+        self.close_empty_list();
     }
 
     /// Without a tip there is none to list: the next one opens on the page.
@@ -2605,6 +2616,24 @@ mod tests {
         assert_eq!(a.state.advice_snoozed, [("A23", false)]);
         let next = render_to_string(&a, 80, 40);
         assert!(next.contains("◆ Compact with a focus"), "{next}");
+
+        // The mark stays on its tip when another one goes before it, and goes
+        // to the first when its own is gone.
+        start(&mut a);
+        a.handle_key(key('e'));
+        a.handle_key(key('n'));
+        a.state.advisor_ui.jump.set(false);
+        let mut tips = a.state.advice.clone();
+        tips.insert(
+            0,
+            tip_of("A32", &crate::advisor_page::tests_support::named("a32")),
+        );
+        a.set_tips(tips.clone());
+        assert_eq!(a.state.advice[a.state.advice_index].rule, "A06");
+        assert!(a.state.advisor_ui.jump.get(), "the list follows it");
+        tips.retain(|t| t.rule != "A06");
+        a.set_tips(tips);
+        assert_eq!(a.state.advice_index, 0);
 
         // Without a tip there is no list, and the next tip opens on the page.
         for code in [KeyCode::Char('e'), KeyCode::Enter] {
