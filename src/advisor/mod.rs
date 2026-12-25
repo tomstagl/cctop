@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::ui::State;
+use crate::worth::Worth;
 
+/// What ranks the tips. What a surface prints is [`Advice::worth`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Saving {
     /// Tokens saved per remaining turn.
@@ -333,6 +335,8 @@ pub struct Advice {
     pub action_text: String,
     pub action_kind: ActionKind,
     pub saving: Saving,
+    /// What following it saves, as every surface says it.
+    pub worth: Worth,
     /// Key into the explanation text ([`rules::explain`]).
     pub doc_key: &'static str,
     /// Human turn the rule first fired in (filled by the engine).
@@ -497,6 +501,7 @@ impl Advice {
             action_text: String::new(),
             action_kind: ActionKind::Advice,
             saving: Saving::Tokens(0),
+            worth: Worth::Nothing,
             doc_key: rule,
             since_turn: 0,
             window_turns: 1,

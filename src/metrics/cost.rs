@@ -227,13 +227,33 @@ pub fn fresh_turn(
     last: f64,
     fresh_ctx: u64,
 ) -> Option<FreshTurn> {
+    let short = shortened(calls, fresh_ctx)?;
+    let own = p.estimate_all(calls, model)?;
+    let saving = (own - p.estimate_all(&short, model)?).max(0.0);
+    Some(FreshTurn {
+        turn,
+        last,
+        fresh: (last - saving).max(0.0),
+    })
+}
+
+/// Input tokens of a turn's calls, and of the same calls started at
+/// `fresh_ctx` ([`fresh_turn`]); `None` without a call.
+pub fn fresh_tokens(calls: &[Usage], fresh_ctx: u64) -> Option<(u64, u64)> {
+    let short = shortened(calls, fresh_ctx)?;
+    let sum = |calls: &[Usage]| calls.iter().map(Usage::total_input).sum();
+    Some((sum(calls), sum(&short)))
+}
+
+/// The calls of a turn that starts at `fresh_ctx` tokens of context.
+fn shortened(calls: &[Usage], fresh_ctx: u64) -> Option<Vec<Usage>> {
     // A call that names no input (a line without usage) says nothing.
     let start = calls.iter().map(Usage::total_input).find(|n| *n > 0);
     let less = match calls {
         [] => return None,
         _ => start.unwrap_or(0).saturating_sub(fresh_ctx),
     };
-    let short: Vec<Usage> = calls
+    let short = calls
         .iter()
         .map(|u| Usage {
             cache_read: u
@@ -243,13 +263,7 @@ pub fn fresh_turn(
             ..*u
         })
         .collect();
-    let own = p.estimate_all(calls, model)?;
-    let saving = (own - p.estimate_all(&short, model)?).max(0.0);
-    Some(FreshTurn {
-        turn,
-        last,
-        fresh: (last - saving).max(0.0),
-    })
+    Some(short)
 }
 
 /// Whether the row `id` is for `model`: the same id, or that id with a date
@@ -1677,6 +1691,38 @@ mod tests {
         assert_eq!((f.turn, f.last), (7, last));
         assert!((f.saving() - 0.38).abs() < 1e-9, "{f:?}");
         assert!(f.worth_showing());
+    }
+
+    #[test]
+    fn fresh_tokens_are_the_priced_calls() {
+        let p = Pricing::bundled();
+        let model = "claude-opus-5";
+        let of = |reads: &[u64]| -> Vec<Usage> {
+            let call = |cache_read: &u64| Usage {
+                input: 5,
+                output: 10,
+                cache_read: *cache_read,
+                ..Usage::default()
+            };
+            reads.iter().map(call).collect()
+        };
+        // In the last one the chat was compacted after its second call.
+        for reads in [
+            &[400_000, 401_000, 402_000][..],
+            &[30_000, 31_000],
+            &[10_000],
+            &[400_000, 410_000, 60_000, 61_000],
+        ] {
+            let calls = of(reads);
+            let (last, fresh) = fresh_tokens(&calls, 20_000).unwrap();
+            assert_eq!(last, reads.iter().map(|n| n + 5).sum::<u64>());
+            assert!(fresh <= last, "{reads:?}");
+            let read = p.price(model).unwrap().at(400_000).cache_read();
+            let usd = (last - fresh) as f64 * read / 1e6;
+            let f = fresh_turn(&p, model, 1, &calls, 10.0, 20_000).unwrap();
+            assert!((usd - f.saving()).abs() < 0.01, "{reads:?}: {usd} {f:?}");
+        }
+        assert_eq!(fresh_tokens(&[], 20_000), None);
     }
 
     #[test]

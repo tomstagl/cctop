@@ -7,6 +7,7 @@ use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, PLAIN};
 use crate::harness_facts::autocompact;
 use crate::ui::fmt;
 use crate::ui::State;
+use crate::worth::{Per, Worth};
 
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
@@ -16,6 +17,18 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(RateLimitPacing),
         Box::new(HookOverhead),
     ]
+}
+
+/// A measured time that stands still; none of it is nothing to save.
+fn time(ms: i64, per: Per) -> Worth {
+    match ms {
+        ..=0 => Worth::Nothing,
+        ms => Worth::Time {
+            ms,
+            per,
+            minutes: false,
+        },
+    }
 }
 
 /// A06 — a compaction happened (exact `compact_boundary`; inferred from the
@@ -97,6 +110,7 @@ impl Rule for PostCompaction {
         a.action_text = "/compact ".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a /compact or /clear";
         a.mark = boundaries_and_compacts(state);
         if retrigger {
@@ -227,6 +241,7 @@ impl Rule for PermissionWaits {
         if state.allow_rules.iter().any(|r| r == &rule) {
             return None;
         }
+        let per_turn = wait_ms.max(0) as u64 / state.agg.human_turns().max(1) as u64;
         let per_turn_s = wait_ms as u64 / 1000 / state.agg.human_turns().max(1) as u64;
         let mut a = Advice::new("A09", "permission-wait", Urgency::Next);
         a.headline = format!(
@@ -265,6 +280,7 @@ impl Rule for PermissionWaits {
         a.action_text = rule;
         a.action_kind = ActionKind::AllowRule;
         a.saving = Saving::Seconds(per_turn_s.max(1));
+        a.worth = time(per_turn as i64, Per::Turn);
         a.retires_on = "the rule appearing in permissions.allow";
         Some(a)
     }
@@ -346,6 +362,11 @@ impl Rule for LongForeground {
                 .into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Seconds((ms / 1000) as u64);
+        a.worth = Worth::Time {
+            ms,
+            per: Per::Once,
+            minutes: state.ages().minutes,
+        };
         a.window_turns = 5;
         a.mark = background_calls(state);
         a.hole(
@@ -459,6 +480,7 @@ impl Rule for RateLimitPacing {
         a.action_text = lever.0.into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a cheaper model or effort";
         if lever.0 == "/model sonnet" {
             a.actions.push(crate::advisor::Action::new(
@@ -562,6 +584,7 @@ impl Rule for HookOverhead {
         a.action_text = "\"async\": true".into();
         a.action_kind = ActionKind::Setting;
         a.saving = Saving::Seconds((per_turn / 1000).max(1));
+        a.worth = time(per_turn as i64, Per::Turn);
         a.window_turns = turns.len();
         a.hole("per_turn", fmt::short_ms(per_turn));
         a.hole("share", percent(hook as f64 / total as f64 * 100.0));

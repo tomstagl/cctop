@@ -3082,6 +3082,14 @@ impl State {
         )
     }
 
+    /// Input tokens of the newest turn that made a call, and of one like it
+    /// after `/clear`: [`State::fresh_turn`] where the model has no price.
+    pub fn fresh_tokens(&self) -> Option<(u64, u64)> {
+        let t = self.agg.turns.iter().rev().find(|t| t.api_calls > 0)?;
+        let calls: Vec<_> = self.agg.usages_of(t.number).copied().collect();
+        crate::metrics::cost::fresh_tokens(&calls, self.fresh_context())
+    }
+
     /// Where the tokens went: the top `n` owners (skills, plugins, agents,
     /// MCP servers, idle turns) by share of all input tokens, including the
     /// subagents' own usage under `agents`.

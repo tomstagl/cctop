@@ -5,8 +5,8 @@
 //! miss) is A01's trigger; A22 folded into it.
 
 use super::{
-    about_usd, calls_per_turn, count, human_turns_since, model_short, money, percent, phrase,
-    recent_turns, spoken, usd_label, PriceKind,
+    about, calls_per_turn, count, human_turns_since, miss_usd, model_short, money, percent, phrase,
+    recent_turns, spoken, usd, usd_label, worth_per_turn, PriceKind,
 };
 use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, HANDOFF, PLAIN};
 use crate::harness_facts::context_suggestions as ctx_rules;
@@ -15,6 +15,7 @@ use crate::phase::ToolClass;
 use crate::requests::LocatedCause;
 use crate::ui::fmt;
 use crate::ui::State;
+use crate::worth::{Per, Worth};
 
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
@@ -84,11 +85,13 @@ impl Rule for CacheMiss {
             .rev()
             .find(|m| m.tokens >= MISS_TOKENS && human_turns_since(state, m.turn) < 3)?;
         let model = model_short(state);
-        let price = usd_label(state, miss.tokens, PriceKind::CacheWrite);
-        let located = state
-            .requests
-            .miss_for(&miss.message_id)
-            .filter(|m| !matches!(m.cause, LocatedCause::Unlocated));
+        let written = state.requests.miss_for(&miss.message_id);
+        // At the price of what wrote it, as the Coach's cache line has it.
+        let paid = written
+            .and_then(|m| miss_usd(state, m))
+            .or_else(|| usd(state, miss.tokens, PriceKind::CacheWrite));
+        let price = usd_label(paid);
+        let located = written.filter(|m| !matches!(m.cause, LocatedCause::Unlocated));
         let old_cli =
             !crate::harness_facts::first_seen::RENDERED.at_most(state.agg.version.as_deref());
         let tools_action = if old_cli {
@@ -184,13 +187,14 @@ impl Rule for CacheMiss {
         a.action = action;
         a.action_text = action_text;
         a.saving = Saving::OneOff(miss.tokens);
+        a.worth = Worth::of(paid, miss.tokens, Per::Once);
         a.window_turns = 3;
         let (cause, habit) = miss_words(&miss.kind, located.map(|l| &l.cause), old_cli);
         a.hole("turn", miss.turn.to_string());
         a.hole("cause", cause);
         a.hole("habit", habit);
         a.hole("tokens", fmt::tokens(miss.tokens));
-        a.hole("usd", about_usd(state, miss.tokens, PriceKind::CacheWrite));
+        a.hole("usd", about(paid));
         Some(a)
     }
 }
@@ -336,18 +340,20 @@ impl Rule for CacheExpiry {
         if human_turns_since(state, turn) >= 3 {
             return None;
         }
+        let paid = usd(state, write, PriceKind::CacheWrite);
         let ttl_label = if ttl_ms >= 3_600_000 { "1 h" } else { "5 min" };
         let mut a = Advice::new("A02", "cache-expiry", Urgency::Later);
         a.headline = format!(
             "Cache expired before turn {turn} · {} re-written{}",
             fmt::tokens(write),
-            usd_label(state, write, PriceKind::CacheWrite)
+            usd_label(paid)
         );
         a.evidence = format!("{} idle > {ttl_label} TTL", fmt::duration_ms(gap));
         a.action = format!(
             "batch your questions or answer within the TTL ({ttl_label} on this session); done? hand-off note + /clear"
         );
         a.saving = Saving::OneOff(write);
+        a.worth = Worth::of(paid, write, Per::Once);
         a.window_turns = 3;
         a.hole("gap", spoken(gap));
         a.hole("turn", turn.to_string());
@@ -360,7 +366,7 @@ impl Rule for CacheExpiry {
             },
         );
         a.hole("tokens", fmt::tokens(write));
-        a.hole("usd", about_usd(state, write, PriceKind::CacheWrite));
+        a.hole("usd", about(paid));
         Some(a)
     }
 }
@@ -486,6 +492,7 @@ impl Rule for RunawayResult {
         } else {
             biggest.result_tokens_est
         };
+        a.worth = worth_per_turn(state, shown);
         a.hole("tool", super::ident(&name));
         a.hole("tokens", fmt::tokens(shown));
         a.hole("share", percent(shown as f64 / window as f64 * 100.0));
@@ -583,7 +590,7 @@ impl Rule for Rereads {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| p.to_string())
         };
-        let per_read = |path: &str| -> u64 {
+        let per_read = |path: &str| -> Option<u64> {
             let tail = short(path);
             state
                 .tools
@@ -592,12 +599,19 @@ impl Rule for Rereads {
                 .filter(|c| c.name == "Read" && c.paths.contains(&tail))
                 .map(|c| c.result_tokens_est)
                 .max()
-                .unwrap_or(1_000)
+        };
+        // What one read put into the context; nothing where none was seen.
+        let worth = |read: Option<u64>| {
+            let tokens = read.unwrap_or(0);
+            let paid = usd(state, tokens, PriceKind::CacheWrite);
+            Worth::of(paid, tokens, Per::Once)
         };
         let mut a = Advice::new("A04", "reread", Urgency::Later);
         let (f, why) = reread(&state.files)?;
         if why == Reread::Churn {
-            let tokens = per_read(&f.path);
+            let read = per_read(&f.path);
+            a.worth = worth(read);
+            let tokens = read.unwrap_or(1_000);
             a.headline = format!(
                 "{}: edit → re-read → edit ×{}",
                 short(&f.path),
@@ -619,7 +633,9 @@ impl Rule for Rereads {
             a.hole("tokens", fmt::tokens(tokens));
             return Some(a);
         }
-        let tokens = per_read(&f.path);
+        let read = per_read(&f.path);
+        a.worth = worth(read);
+        let tokens = read.unwrap_or(1_000);
         a.headline = format!(
             "{} was read {}× with no edit in between",
             short(&f.path),
@@ -694,6 +710,7 @@ impl Rule for ExploreRun {
                 .into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Tokens(tokens);
+        a.worth = worth_per_turn(state, tokens);
         a.retires_on = "the run ending or an Agent spawn";
         a.mark = agent_calls(state);
         a.hole("n", n.to_string());
@@ -818,6 +835,7 @@ impl Rule for IdleMcp {
                 a.action_text = "/mcp".into();
                 a.action_kind = ActionKind::Slash;
                 a.saving = Saving::Tokens(tokens);
+                a.worth = worth_per_turn(state, tokens);
                 a.hole("server", super::ident(&server));
                 a.hole("idle", state.ages().spoken(idle_ms));
                 a.hole("count", super::count(count, "tool schema", "tool schemas"));
@@ -845,6 +863,7 @@ impl Rule for IdleMcp {
                 a.action_text = "/plugin".into();
                 a.action_kind = ActionKind::Slash;
                 a.saving = Saving::Tokens(tokens);
+                a.worth = worth_per_turn(state, tokens);
                 a.variant = "plugin";
                 a.hole("plugin", super::ident(&name));
                 a.hole("tokens", fmt::tokens(tokens));
@@ -960,10 +979,11 @@ impl Rule for ThinkingShare {
         let model = state.model().unwrap_or("");
         let idx = crate::harness_facts::effort_cost_index(model, &effort);
         let idx_medium = crate::harness_facts::effort_cost_index(model, "medium");
-        let share = match (idx, idx_medium) {
-            (Some(i), Some(m)) if i > 0.0 => (i - m).max(0.0) / i,
-            _ => 0.3,
+        let known = match (idx, idx_medium) {
+            (Some(i), Some(m)) if i > 0.0 => Some((i - m).max(0.0) / i),
+            _ => None,
         };
+        let share = known.unwrap_or(0.3);
         let per_turn = (out as f64 / 5.0 * share) as u64;
         let mut a = Advice::new("A08", "thinking", Urgency::Later);
         a.headline = format!(
@@ -983,6 +1003,11 @@ impl Rule for ThinkingShare {
         a.action_text = "/effort medium".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Tokens(per_turn.max(1));
+        // Without the model's own index the share is a guess: it ranks only.
+        if known.is_some() {
+            let paid = usd(state, per_turn, PriceKind::Output);
+            a.worth = Worth::of(paid, per_turn, Per::Turn);
+        }
         a.window_turns = 5;
         a.mark = effort_rank(&effort);
         if model.contains("fable") {
@@ -1107,7 +1132,9 @@ impl Rule for FreshInputSpike {
                 spike.then_some((t, fresh, approx && pasted > t.first_call_input, paste))
             })
             .max_by_key(|(_, fresh, _, _)| *fresh)?;
+        let paid = usd(state, fresh, PriceKind::Input);
         let mut a = Advice::new("A11", "fresh-input", Urgency::Later);
+        a.worth = Worth::of(paid, fresh, Per::Once);
         a.headline = match paste {
             Some(p) => format!(
                 "Turn {} pasted {}{} tokens ({} lines){}",
@@ -1115,13 +1142,13 @@ impl Rule for FreshInputSpike {
                 if approx { "≈" } else { "~" },
                 fmt::tokens(fresh),
                 p.lines,
-                usd_label(state, fresh, PriceKind::Input)
+                usd_label(paid)
             ),
             None => format!(
                 "Turn {} sent ~{} tokens of uncached input{}",
                 t.number,
                 fmt::tokens(fresh),
-                usd_label(state, fresh, PriceKind::Input)
+                usd_label(paid)
             ),
         };
         a.evidence = match paste {
@@ -1145,7 +1172,7 @@ impl Rule for FreshInputSpike {
         }
         a.hole("turn", t.number.to_string());
         a.hole("tokens", fmt::tokens(fresh));
-        a.hole("usd", about_usd(state, fresh, PriceKind::Input));
+        a.hole("usd", about(paid));
         Some(a)
     }
 }
@@ -1207,7 +1234,9 @@ impl Rule for ChattyTurns {
             return None;
         }
         let ctx = state.context().size;
+        let paid = usd(state, ctx, PriceKind::CacheRead);
         let mut a = Advice::new("A12", "chatty", Urgency::Later);
+        a.worth = Worth::of(paid, ctx, Per::Once);
         a.headline = format!(
             "{} prompts in the last hour, median {median} chars",
             recent.len()
@@ -1215,7 +1244,7 @@ impl Rule for ChattyTurns {
         a.evidence = format!(
             "each turn re-sends the full context ({}{})",
             fmt::tokens(ctx),
-            usd_label(state, ctx, PriceKind::CacheRead)
+            usd_label(paid)
         );
         a.action =
             "batch related instructions into one prompt; queue follow-ups while a turn runs".into();
@@ -1224,7 +1253,7 @@ impl Rule for ChattyTurns {
         a.hole("n", recent.len().to_string());
         a.hole("median", median.to_string());
         a.hole("ctx", fmt::tokens(ctx));
-        a.hole("usd", about_usd(state, ctx, PriceKind::CacheRead));
+        a.hole("usd", about(paid));
         Some(a)
     }
 }
@@ -1269,10 +1298,9 @@ impl Rule for SubagentModel {
             .filter(|a| a.model.contains("opus") && a.edits() == 0 && a.search_calls() >= 5)
             .max_by_key(|a| a.usage.total())?;
         let pricing = state.cost.pricing();
-        let opus = pricing.estimate_all(ag.usages(), &ag.model).unwrap_or(0.0);
-        let sonnet = pricing
-            .estimate_all(ag.usages(), "claude-sonnet-5")
-            .unwrap_or(0.0);
+        let paid = pricing.estimate_all(ag.usages(), &ag.model);
+        let cheaper = pricing.estimate_all(ag.usages(), "claude-sonnet-5");
+        let (opus, sonnet) = (paid.unwrap_or(0.0), cheaper.unwrap_or(0.0));
         // At $5/MTok input-equivalent.
         let saved_tokens = ((opus - sonnet).max(0.0) / 5.0 * 1e6) as u64;
         let mut a = Advice::new("A14", "subagent-model", Urgency::Later);
@@ -1292,6 +1320,8 @@ impl Rule for SubagentModel {
         a.action_text = "Run search and summary subagents on sonnet (model: \"sonnet\"), keep opus for the main thread.".into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Tokens(saved_tokens.max(1));
+        let less = paid.zip(cheaper).map(|(paid, less)| paid - less);
+        a.worth = Worth::of(less, 0, Per::Once);
         a.hole("agent", super::ident(&ag.agent_type));
         a.hole("searches", ag.search_calls().to_string());
         a.hole("opus", money(opus));
@@ -1406,6 +1436,7 @@ impl Rule for AgentsWaste {
             .map(|r| r.tokens)
             .sum();
         a.saving = Saving::OneOff(wasted_tokens.max(1));
+        a.worth = Worth::of(Some(t.waste_usd), wasted_tokens, Per::Once);
         a.retires_on = "the view opened or the waste share under 10 %";
         a.mark = state.agents_view_opens;
         let why = match top {
@@ -1490,7 +1521,7 @@ impl Rule for BigPrefix {
         }
         let cpt = calls_per_turn(state);
         let per_turn_tokens = (prefix as f64 * cpt) as u64;
-        let per_turn_usd = super::usd(state, per_turn_tokens, PriceKind::CacheRead);
+        let per_turn_usd = usd(state, per_turn_tokens, PriceKind::CacheRead);
         let calibrated = matches!(r.mode, Mode::Calibrated { .. });
         if per_turn_usd.is_none_or(|u| u < 0.25) && !(calibrated && prefix >= PREFIX_TOKENS) {
             return None;
@@ -1521,6 +1552,8 @@ impl Rule for BigPrefix {
         a.action_kind = ActionKind::Slash;
         // Assumes a fifth of the prefix is trimmable.
         a.saving = Saving::Tokens(per_turn_tokens / 5);
+        let fifth = per_turn_usd.map(|usd| usd / 5.0);
+        a.worth = Worth::of(fifth, per_turn_tokens / 5, Per::Turn);
         a.retires_on = "an inspector opened (i or m on Context)";
         a.mark = state.inspector_opens;
         a.hole("prefix", fmt::tokens(prefix));
@@ -2856,8 +2889,8 @@ impl Rule for CacheCountdown {
             return None;
         }
         let left = state.ages().short(clock.remaining_ms);
-        let warm = super::usd(state, rewrite, super::PriceKind::CacheRead);
-        let cold = super::usd(state, rewrite, super::PriceKind::CacheWrite);
+        let warm = usd(state, rewrite, PriceKind::CacheRead);
+        let cold = usd(state, rewrite, PriceKind::CacheWrite);
         let mut a = Advice::new("A19", "cache-countdown", Urgency::Now);
         a.headline = if one_hour {
             format!(
@@ -2881,16 +2914,13 @@ impl Rule for CacheCountdown {
         a.action = "reply now to keep the cache · done? /clear + hand-off note".into();
         a.action_kind = ActionKind::Advice;
         a.saving = Saving::OneOff(rewrite);
+        a.worth = Worth::of(cold, rewrite, Per::Once);
         a.retires_on = "the next API call";
         a.mark = state.agg.api_calls() as u64;
-        let clause = |v: Option<f64>| {
-            v.map(|v| format!(", about {}", money(v)))
-                .unwrap_or_default()
-        };
         a.hole("tokens", fmt::tokens(rewrite));
         a.hole("left", state.ages().spoken(clock.remaining_ms));
-        a.hole("warm", clause(warm));
-        a.hole("cold", clause(cold));
+        a.hole("warm", about(warm));
+        a.hole("cold", about(cold));
         Some(a)
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
@@ -2983,7 +3013,7 @@ impl Rule for SwitchWindow {
         let tokens = hook.and_then(|s| s.context_tokens).unwrap_or(ctx);
         let price = hook
             .and_then(|s| s.estimated_cache_write_usd)
-            .or_else(|| super::usd(state, tokens, super::PriceKind::CacheWrite));
+            .or_else(|| usd(state, tokens, PriceKind::CacheWrite));
         let left = state
             .cache_clock()
             .filter(|c| c.remaining_ms > 0)
@@ -3009,6 +3039,7 @@ impl Rule for SwitchWindow {
         a.action_text = "/model".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::OneOff(tokens);
+        a.worth = Worth::of(price, tokens, Per::Once);
         a.retires_on = "a /model back or a /clear";
         a.mark = at as u64;
         a.hole(
@@ -3023,12 +3054,7 @@ impl Rule for SwitchWindow {
             },
         );
         a.hole("tokens", fmt::tokens(tokens));
-        a.hole(
-            "usd",
-            price
-                .map(|p| format!(", about {}", money(p)))
-                .unwrap_or_default(),
-        );
+        a.hole("usd", about(price));
         a.hole(
             "left",
             state
@@ -3112,6 +3138,9 @@ impl Rule for ColdSwitch {
         a.action_text = "/model".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::OneOff(state.context().size);
+        let ctx = state.context().size;
+        let paid = usd(state, ctx, PriceKind::CacheWrite);
+        a.worth = Worth::of(paid, ctx, Per::Once);
         a.retires_on = "the next API call";
         a.mark = state.agg.api_calls() as u64;
         a.hole("ctx", fmt::tokens(state.context().size));
@@ -3195,6 +3224,7 @@ impl Rule for ContextCost {
         a.action_kind = ActionKind::Slash;
         a.saving =
             Saving::Tokens((v.size.saturating_sub(100_000) as f64 * g.calls_per_turn) as u64);
+        a.worth = Worth::fresh(state);
         a.next_row_only = !(big && clean);
         a.retires_on = "a /compact or /clear";
         a.mark = boundaries_and_compacts(state);
@@ -3250,11 +3280,12 @@ pub(crate) fn fresh_sentences(state: &State) -> (String, String) {
         ),
         _ => format!("Your last turn cost *{}*.", money(f.last)),
     };
-    let gain = if f.worth_showing() {
-        let usd = money(f.saving());
-        format!("A fresh start would save *about {usd} per turn*.")
-    } else {
-        tokens()
+    let worth = Worth::fresh(state);
+    let gain = match worth.figure() {
+        Some(usd) if matches!(worth, Worth::Usd { .. }) => {
+            format!("A fresh start would save *about {usd} per turn*.")
+        }
+        _ => tokens(),
     };
     (price, gain)
 }
@@ -3286,6 +3317,21 @@ fn boundaries_and_compacts(state: &State) -> u64 {
             .filter(|r| r.command.as_deref() == Some("/compact"))
             .count();
     (clears + compacts) as u64
+}
+
+/// The minutes between two wake-ups of `/loop 90s`, `5m`, `1h`, `1d`, at
+/// least one.
+fn loop_minutes(arg: &str) -> Option<f64> {
+    let (n, unit) = arg.split_at_checked(arg.len().checked_sub(1)?)?;
+    let minutes = match unit {
+        "s" => 1.0 / 60.0,
+        "m" => 1.0,
+        "h" => 60.0,
+        "d" => 24.0 * 60.0,
+        _ => return None,
+    };
+    let n: u32 = n.parse().ok().filter(|n| *n > 0)?;
+    Some((f64::from(n) * minutes).max(1.0))
 }
 
 /// A27 — a `/loop` or `/goal` is armed on a large context: every wake-up
@@ -3333,15 +3379,14 @@ impl Rule for LoopArmed {
             return None;
         }
         let loop_row = state.history.last("/loop");
-        let interval = loop_row
+        // Another first word is part of the prompt, and none is no interval.
+        let known = loop_row
             .and_then(|r| r.arg.clone())
-            .unwrap_or_else(|| "5m".into());
-        let minutes: f64 = interval
-            .trim_end_matches('m')
-            .parse::<f64>()
-            .unwrap_or(5.0)
-            .max(1.0);
-        let per_hour = (60.0 / minutes) as u64 * ctx;
+            .and_then(|a| loop_minutes(&a).map(|m| (a, m)));
+        let has_interval = known.is_some();
+        let (interval, minutes) = known.unwrap_or_else(|| ("5m".into(), 5.0));
+        let hourly = |tokens: u64| (60.0 / minutes * tokens as f64) as u64;
+        let per_hour = hourly(ctx);
         let mut a = Advice::new("A27", "loop-armed", Urgency::Next);
         a.headline = format!(
             "/loop {interval} on {} ctx ≈ {} cache-read tok/h idle",
@@ -3360,6 +3405,11 @@ impl Rule for LoopArmed {
         a.action_text = "/clear".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Tokens(ctx);
+        if has_interval {
+            let less = hourly(ctx.saturating_sub(state.fresh_context()));
+            let paid = usd(state, less, PriceKind::CacheRead);
+            a.worth = Worth::of(paid, less, Per::Hour);
+        }
         a.retires_on = "a /clear";
         a.mark = state
             .agg
@@ -3464,6 +3514,9 @@ impl Rule for ColdResume {
             return None;
         }
         let rewrite = secondary.and_then(|r| r.context_tokens).unwrap_or(ctx);
+        let paid = secondary
+            .and_then(|r| r.estimated_cache_write_usd)
+            .or_else(|| usd(state, rewrite, PriceKind::CacheWrite));
         let mut a = Advice::new("A30", "cold-resume", Urgency::Next);
         a.headline = format!(
             "Idle {} · cache cold · next msg re-writes {}",
@@ -3484,16 +3537,14 @@ impl Rule for ColdResume {
             } else {
                 "Claude Code's resume says the cache likely expired".into()
             },
-            secondary
-                .and_then(|r| r.estimated_cache_write_usd)
-                .or_else(|| super::usd(state, rewrite, super::PriceKind::CacheWrite))
-                .map(|u| format!(" · ≈{}", crate::coach::usd_short(u)))
+            paid.map(|u| format!(" · ≈{}", crate::coach::usd_short(u)))
                 .unwrap_or_default()
         );
         a.action = "Done? /clear + hand-off note · else /compact (½)".into();
         a.action_text = "/clear".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::OneOff(rewrite / 2);
+        a.worth = Worth::fresh(state);
         a.retires_on = "the next API call or a /clear";
         a.mark = state.agg.api_calls() as u64;
         if !primary {
@@ -3509,14 +3560,7 @@ impl Rule for ColdResume {
             },
         );
         a.hole("tokens", fmt::tokens(rewrite));
-        a.hole(
-            "usd",
-            secondary
-                .and_then(|r| r.estimated_cache_write_usd)
-                .or_else(|| super::usd(state, rewrite, super::PriceKind::CacheWrite))
-                .map(|u| format!(", about {}", money(u)))
-                .unwrap_or_default(),
-        );
+        a.hole("usd", about(paid));
         a.hole(
             "after",
             match known_fresh(state) {

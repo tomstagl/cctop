@@ -71,6 +71,7 @@ pub mod ui;
 pub mod verdict;
 pub mod workflow_runs;
 pub mod workflow_script;
+pub mod worth;
 
 /// `~/.claude/projects/<cwd-slug>/<sessionId>.jsonl` for a registry session.
 /// Claude Code derives the slug by replacing every non-alphanumeric byte of

@@ -15,6 +15,7 @@ use crate::tools::Call;
 use crate::transcript::DenialKind;
 use crate::ui::fmt;
 use crate::ui::state::{State, WaitingKind};
+use crate::worth::Worth;
 
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
@@ -404,6 +405,7 @@ impl Rule for VerifyGap {
         a.action_text = RUN_TESTS_PROMPT.replace("{test}", &test);
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a test run or a read of an edited file";
         a.mark = state.tools.calls.len() as u64;
         a.hole(
@@ -533,6 +535,7 @@ impl Rule for CommitUnchecked {
             format!("Run {test}; if anything fails, fix it and amend the commit before pushing.");
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "the next commit";
         a.mark = commits.len() as u64;
         if failed {
@@ -621,6 +624,7 @@ impl Rule for PlanFirst {
             "Plan first: list the steps and the files you will touch, then wait for my go.".into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.next_row_only = true;
         a.retires_on = "an AskUserQuestion, a plan mode entry or an edit";
         a.hole("chars", s.chars.to_string());
@@ -750,6 +754,7 @@ impl Rule for CorrectionStreak {
         a.action_kind = ActionKind::Key;
         a.action_text = "Esc Esc".into();
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a /rewind";
         a.mark = state.clock_ms() as u64;
         a.hole("n", corrections.to_string());
@@ -871,6 +876,7 @@ impl Rule for FailureCascade {
         a.action_kind = ActionKind::Key;
         a.action_text = "Esc".into();
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a successful call of the failing command";
         a.mark = state.tools.calls.len() as u64;
         // Fixed words per error class, never the output: one evidence row
@@ -1016,6 +1022,7 @@ impl Rule for ReviewBeforeMerge {
         a.action_text = "/code-review".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a review marker or the merge";
         a.mark = pr;
         a.hole("pr", pr.to_string());
@@ -1111,6 +1118,7 @@ impl Rule for WaitingOnYou {
         } else {
             "or /btw <question> if you need a detail first".into()
         };
+        // How long Claude has waited is not what an answer saves: no worth.
         a.saving = if ages.minutes {
             Saving::Minutes((since / 60_000) as u64)
         } else {
@@ -1253,6 +1261,7 @@ impl Rule for Checkpoint {
         a.action_text = "/clear".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Tokens(ctx.saturating_sub(fresh));
+        a.worth = Worth::fresh(state);
         a.retires_on = "a /clear";
         a.hole(
             "why",
@@ -1344,6 +1353,7 @@ impl Rule for DestructiveGit {
         a.action_kind = ActionKind::Advice;
         a.hole("what", what.clone());
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "turn end";
         Some(a)
     }
@@ -1415,6 +1425,7 @@ impl Rule for StaleCollision {
         a.action_text = format!("The file {name} was also changed in my editor — re-read it and keep my version where they differ.");
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a re-read or a further edit of the file";
         a.hole("file", super::ident(name));
         a.hole("ide", count(f.ide_edits, "edit", "edits"));
@@ -1508,6 +1519,7 @@ impl Rule for DenialStreak {
             a.action_text = DENIED_PROMPT.replace("{shape}", &call_shape(c));
             a.action_kind = ActionKind::Prompt;
             a.saving = Saving::Avoids;
+            a.worth = Worth::Avoids;
             a.retires_on = "turn end";
             a.mark = state.tools.calls.len() as u64;
             a.variant = "deny";
@@ -1569,6 +1581,7 @@ impl Rule for DenialStreak {
         a.action_text = rule;
         a.action_kind = ActionKind::AllowRule;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a successful call of the shape or the rule in permissions.allow";
         a.mark = state.tools.calls.len() as u64;
         Some(a)
@@ -1673,6 +1686,7 @@ impl Rule for LongContextDrift {
             "Before continuing, restate the constraints I gave earlier and keep to them.".into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.next_row_only = true;
         a.retires_on = "a restated prompt or an instructions attachment";
         a.hole("ctx", fmt::tokens(v.size));
@@ -1919,6 +1933,7 @@ impl Rule for TurnDied {
         };
         a.action_text = text;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "the next successful API call";
         a.mark = state.agg.api_calls() as u64;
         Some(a)

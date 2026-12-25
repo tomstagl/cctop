@@ -803,3 +803,160 @@ pub fn all() -> Vec<(&'static str, State)> {
         ("a48", a48()),
     ]
 }
+
+/// A context that grew to 412k when the person typed `command`.
+#[cfg(test)]
+pub(crate) fn loops(command: &str) -> State {
+    let mut s = crate::coach_page::tests_support::session(8, 412_000, |_, _| {});
+    s.session.session_id = "s1".into();
+    let row = format!(
+        r#"{{"display":"{command}","pastedContents":{{}},"timestamp":1,"project":"/p","sessionId":"s1"}}"#
+    );
+    let row = crate::history::parse_row(&row).unwrap();
+    let project = std::path::Path::new("/p");
+    s.history.absorb(&[row], "s1", project);
+    s
+}
+
+/// States of the rules [`all`] has none for, or none with their figure.
+#[cfg(test)]
+pub(crate) fn also() -> Vec<(&'static str, State)> {
+    let line = |s: &mut State, text: &str| s.apply(&Line::parse(text).unwrap());
+    let typed = |s: &mut State, text: &str| {
+        line(
+            s,
+            &format!(
+                r#"{{"type":"user","timestamp":"2026-01-01T10:00:00Z","promptSource":"typed","message":{{"role":"user","content":"{text}"}}}}"#
+            ),
+        );
+    };
+    let new = || State::new(Pricing::bundled());
+
+    let mut a01 = new();
+    a01.apply(&prompt("2026-01-01T00:00:00Z"));
+    line(
+        &mut a01,
+        r#"{"type":"assistant","timestamp":"2026-01-01T00:00:03Z","message":{"id":"c","model":"claude-opus-5","content":[],"usage":{"input_tokens":2,"cache_creation_input_tokens":427000},"diagnostics":{"cache_miss_reason":{"type":"model_changed","cache_missed_input_tokens":427000}}}}"#,
+    );
+    // Twelve minutes between two turns of a 5-minute cache.
+    let mut a02 = new();
+    for (id, m) in [("m1", "00"), ("m2", "12")] {
+        a02.apply(&prompt(&format!("2026-01-01T00:{m}:00Z")));
+        a02.apply(&response(
+            id,
+            &format!("2026-01-01T00:{m}:05Z"),
+            10,
+            100_000,
+            0,
+        ));
+    }
+    let mut a03 = fresh();
+    for l in tool(
+        "big",
+        "2026-01-01T10:00:10Z",
+        "Bash",
+        "find / -name x",
+        80_000,
+    ) {
+        a03.apply(&l);
+    }
+    // Fifteen calls that each re-read a prefix of 60k.
+    let mut a17 = new();
+    a17.apply(&prompt("2026-01-01T00:00:00Z"));
+    for i in 0..15 {
+        a17.apply(&response(
+            &format!("c{i}"),
+            &format!("2026-01-01T00:00:{i:02}Z"),
+            10,
+            0,
+            60_000,
+        ));
+    }
+    let mut a23 = big(420_000);
+    line(
+        &mut a23,
+        r#"{"type":"system","subtype":"turn_duration","timestamp":"2026-01-01T10:59:59Z","durationMs":6000}"#,
+    );
+    let grown = || crate::coach_page::tests_support::session(8, 412_000, |_, _| {});
+    let mut a07_grown = grown();
+    a07_grown.prefix = a07_plugin().prefix;
+    let mut a30_grown = grown();
+    a30_grown.now_ms += 3 * 3_600_000;
+    let mut a42_grown = grown();
+    task_done(&mut a42_grown, 412_000);
+    let mut a32 = fresh();
+    let passed = "test result: ok. 3 passed; 0 failed";
+    let at = "2026-01-01T10:00:30Z";
+    bash(&mut a32, "t0", at, "cargo test", passed, "");
+    edit(&mut a32, "e1", "2026-01-01T10:01:00Z", "/p/src/lib.rs");
+    line(
+        &mut a32,
+        r#"{"type":"system","subtype":"turn_duration","timestamp":"2026-01-01T10:12:00Z","durationMs":60000}"#,
+    );
+    a32.now_ms = t("2026-01-01T10:12:00Z");
+    let mut a34 = new();
+    a34.session.alive = true;
+    typed(
+        &mut a34,
+        "implement it in src/a.rs and wire it into src/b.rs",
+    );
+    a34.apply(&response("m0", "2026-01-01T10:00:01Z", 2, 50_000, 0));
+    a34.now_ms = t("2026-01-01T10:00:02Z");
+    let rejected = r#","is_error":true,"toolDenialKind":"user-rejected""#;
+    let mut a36 = fresh();
+    for (id, m) in [("r1", "01"), ("r2", "02")] {
+        let at = format!("2026-01-01T10:{m}:00Z");
+        call(
+            &mut a36,
+            id,
+            &at,
+            "Bash",
+            r#"{"command":"ls"}"#,
+            "no",
+            rejected,
+        );
+    }
+    a36.now_ms = t("2026-01-01T10:03:01Z");
+    let mut a44 = fresh();
+    edit(&mut a44, "e1", "2026-01-01T10:01:00Z", "/p/src/x.rs");
+    line(
+        &mut a44,
+        r#"{"type":"attachment","timestamp":"2026-01-01T10:01:30Z","attachment":{"type":"edited_text_file","filename":"/p/src/x.rs","snippet":""}}"#,
+    );
+    let mut a45_deny = fresh();
+    let denied = r#","is_error":true,"toolDenialKind":"permission-rule""#;
+    let at = "2026-01-01T10:01:00Z";
+    call(
+        &mut a45_deny,
+        "d",
+        at,
+        "Bash",
+        r#"{"command":"gh api x"}"#,
+        "no",
+        denied,
+    );
+    let mut a46 = new();
+    a46.session.alive = true;
+    typed(&mut a46, &"keep it documented ".repeat(40));
+    a46.apply(&response("m0", "2026-01-01T10:00:01Z", 2, 40_000, 0));
+    a46.apply(&prompt("2026-01-01T11:00:00Z"));
+    a46.apply(&response("m1", "2026-01-01T11:00:01Z", 2, 0, 312_000));
+    a46.now_ms = t("2026-01-01T11:00:02Z");
+    vec![
+        ("a01", a01),
+        ("a02", a02),
+        ("a03", a03),
+        ("a17", a17),
+        ("a23", a23),
+        ("a27_loop", loops("/loop 5m look at the build")),
+        ("a07_grown", a07_grown),
+        ("a30_grown", a30_grown),
+        ("a42_grown", a42_grown),
+        ("a32", a32),
+        ("a34", a34),
+        ("a36", a36),
+        ("a44", a44),
+        ("a45_deny", a45_deny),
+        ("a46", a46),
+    ]
+}

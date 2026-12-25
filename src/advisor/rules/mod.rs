@@ -12,6 +12,7 @@ pub mod witness;
 use super::Rule;
 use crate::metrics::Turn;
 use crate::ui::State;
+use crate::worth::{is_shown, Per, Worth};
 
 /// Every rule, in id order.
 pub fn all() -> Vec<Box<dyn Rule>> {
@@ -187,6 +188,7 @@ pub(crate) fn usd(state: &State, tokens: u64, kind: PriceKind) -> Option<f64> {
             _ => p.cache_write_5m(),
         },
         PriceKind::Input => p.input,
+        PriceKind::Output => p.output,
     };
     Some(tokens as f64 * per_m / 1e6)
 }
@@ -218,13 +220,19 @@ pub(crate) enum PriceKind {
     CacheRead,
     CacheWrite,
     Input,
+    Output,
 }
 
-/// `≈$4.7` or nothing when the model has no price.
-pub(crate) fn usd_label(state: &State, tokens: u64, kind: PriceKind) -> String {
-    usd(state, tokens, kind)
-        .map(|v| format!(" ≈{}", crate::ui::fmt::usd(v)))
-        .unwrap_or_default()
+/// ` ≈$4.70`, or nothing without a price.
+pub(crate) fn usd_label(usd: Option<f64>) -> String {
+    usd.map(|v| format!(" ≈{}", money(v))).unwrap_or_default()
+}
+
+/// What `tokens` in every request cost in a turn of the session's usual
+/// length, read from the cache.
+pub(crate) fn worth_per_turn(state: &State, tokens: u64) -> Worth {
+    let read = (tokens as f64 * calls_per_turn(state)) as u64;
+    Worth::of(usd(state, read, PriceKind::CacheRead), read, Per::Turn)
 }
 
 /// The model's short name (`opus-5`).
@@ -240,15 +248,19 @@ pub(crate) fn calls_per_turn(state: &State) -> f64 {
     crate::metrics::cost::p50_calls_per_turn(&state.agg).max(1.0)
 }
 
-/// `$0.70` (the words' money form).
+/// `$0.70`: the digits of every other surface, and those of `$0.003` that
+/// would read as none.
 pub(crate) fn money(v: f64) -> String {
-    crate::ui::fmt::usd(v)
+    match is_shown(v) {
+        true => crate::verdict::money(v),
+        false => crate::ui::fmt::usd(v),
+    }
 }
 
-/// `, about $0.70` at the current model's price of `kind`, or nothing:
-/// the words' optional price clause.
-pub(crate) fn about_usd(state: &State, tokens: u64, kind: PriceKind) -> String {
-    usd(state, tokens, kind)
+/// `, about $0.70`, or nothing without a price or under a cent: the words'
+/// optional price clause, of the figure the tip's [`Worth`] has.
+pub(crate) fn about(usd: Option<f64>) -> String {
+    usd.filter(|v| is_shown(*v))
         .map(|v| format!(", about {}", money(v)))
         .unwrap_or_default()
 }
@@ -804,5 +816,238 @@ mod tests {
             run(". Rule Bash(gh pr:*).", false),
         ];
         assert_eq!(runs, want);
+    }
+
+    /// Every fixture session as it ended, by name.
+    fn fixtures_ended() -> Vec<(String, State)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        let names = ["a", "b", "c", "d", "e", "r", "s", "t", "w", "w-live"];
+        let of = |n: &&str| {
+            let path = root.join(format!("session-{n}.jsonl"));
+            let info = crate::ui::state::SessionInfo::from_fixture(&path);
+            (n.to_string(), crate::load::state_from(&path, info))
+        };
+        names.iter().map(of).collect()
+    }
+
+    /// What a tip says it saves is not what ranks it: the order stays.
+    #[test]
+    fn the_rank_is_as_before() {
+        let mut all = fixtures_ended();
+        all.extend(witnesses().into_iter().map(|(n, s)| (n.to_string(), s)));
+        let order = |(name, s): &(String, State)| {
+            let e = crate::advisor::Engine::for_state(s);
+            let rules: Vec<&str> = e.current.iter().map(|a| a.rule).collect();
+            (!rules.is_empty()).then(|| format!("{name}: {}", rules.join(" ")))
+        };
+        let got: Vec<String> = all.iter().filter_map(order).collect();
+        let want = [
+            "a: A32 A23 A03",
+            "b: A10",
+            "d: A32 A01 A10",
+            "r: A02",
+            "a08_sonnet: A08",
+            "a08_fable: A08",
+            "a12: A30 A12",
+            "a16: A16",
+            "a19: A41 A19",
+            "a21: A41 A21",
+            "a21b: A41",
+            "a33: A33",
+            "a33_failed: A33",
+            "a38: A38",
+            "a43: A43",
+            "a45: A45",
+            "a47_five_hour: A47",
+            "a47_model_limit: A47",
+            "a47_spend: A47",
+            "a47_auth: A47",
+            "a47_too_long: A47",
+            "a47_server: A47",
+        ];
+        assert_eq!(got, want);
+    }
+
+    /// The witnesses, those of [`witness::also`] and the fixtures.
+    fn every_state() -> Vec<(String, State)> {
+        let mut all: Vec<(String, State)> = witnesses()
+            .into_iter()
+            .chain(witness::also().into_iter().map(|(n, mut s)| {
+                s.clock_override = s.now_ms != 0;
+                (n, s)
+            }))
+            .map(|(n, s)| (n.to_string(), s))
+            .collect();
+        all.extend(fixtures_ended());
+        all
+    }
+
+    fn unpriced(s: &mut State) {
+        s.agg.model = Some("no-such-model".into());
+        for t in &mut s.agg.turns {
+            t.models = vec!["no-such-model".into()];
+        }
+        for m in s.requests.misses_mut() {
+            m.model = "no-such-model".into();
+        }
+    }
+
+    /// What each rule's figure is: dollars (`$`), a time (`t`), a hard stop
+    /// (`!`) or none (`-`), and how often it is saved.
+    const WORTH: [(&str, char, Option<Per>); 36] = {
+        use Per::*;
+        [
+            ("A01", '$', Some(Once)),
+            ("A02", '$', Some(Once)),
+            ("A03", '$', Some(Turn)),
+            ("A04", '$', Some(Once)),
+            ("A06", '!', None),
+            ("A07", '$', Some(Turn)),
+            ("A08", '$', Some(Turn)),
+            ("A09", 't', Some(Turn)),
+            ("A10", 't', Some(Once)),
+            ("A11", '$', Some(Once)),
+            ("A12", '$', Some(Once)),
+            ("A13", '!', None),
+            ("A14", '$', Some(Once)),
+            ("A16", 't', Some(Turn)),
+            ("A17", '$', Some(Turn)),
+            ("A19", '$', Some(Once)),
+            ("A21", '$', Some(Once)),
+            ("A21b", '$', Some(Once)),
+            ("A23", '$', Some(Turn)),
+            ("A25", '$', Some(Turn)),
+            ("A27", '$', Some(Hour)),
+            ("A30", '$', Some(Turn)),
+            ("A32", '!', None),
+            ("A33", '!', None),
+            ("A34", '!', None),
+            ("A36", '!', None),
+            ("A38", '!', None),
+            ("A40", '!', None),
+            ("A41", '-', None),
+            ("A42", '$', Some(Turn)),
+            ("A43", '!', None),
+            ("A44", '!', None),
+            ("A45", '!', None),
+            ("A46", '!', None),
+            ("A47", '!', None),
+            ("A48", '$', Some(Once)),
+        ]
+    };
+
+    #[test]
+    fn every_rule_is_worth_what_the_table_says() {
+        let rules = all();
+        let ids: Vec<&str> = rules.iter().map(|r| r.id()).collect();
+        assert_eq!(WORTH.map(|w| w.0).to_vec(), ids);
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, s) in every_state() {
+            for (r, (id, kind, per)) in rules.iter().zip(WORTH) {
+                let Some(a) = r.evaluate(&s) else { continue };
+                let at = format!("{id} on {name}: {:?}", a.worth);
+                let got = match a.worth {
+                    Worth::Usd { .. } => '$',
+                    // Less than a cent, or an interval nobody named.
+                    Worth::Tokens { .. } if kind == '$' => continue,
+                    Worth::Nothing if kind == '$' => continue,
+                    Worth::Tokens { .. } => '#',
+                    Worth::Time { .. } => 't',
+                    Worth::Avoids => '!',
+                    Worth::Nothing => '-',
+                };
+                assert_eq!((got, a.worth.per()), (kind, per), "{at}");
+                seen.insert(id);
+            }
+        }
+        let missing: Vec<&&str> = ids.iter().filter(|id| !seen.contains(**id)).collect();
+        assert!(missing.is_empty(), "never seen: {missing:?}");
+    }
+
+    /// The figure a tip shows is the one its own words name.
+    #[test]
+    fn the_worth_is_the_figure_the_words_name() {
+        use std::collections::BTreeMap;
+        let mut named: BTreeMap<&str, usize> = BTreeMap::new();
+        for (name, s) in every_state() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                let Worth::Usd { usd, .. } = a.worth else {
+                    continue;
+                };
+                let figure = a.worth.figure().unwrap();
+                let hole = |k: &str| {
+                    let found = a.holes.iter().find(|(h, _)| *h == k);
+                    found.map(|(_, v)| v.clone()).unwrap_or_default()
+                };
+                let at = format!("{} on {name}: {figure}", a.rule);
+                match a.rule {
+                    "A01" | "A02" | "A11" | "A12" | "A21" => {
+                        assert_eq!(hole("usd"), format!(", about {figure}"), "{at}")
+                    }
+                    "A19" => assert_eq!(hole("cold"), format!(", about {figure}"), "{at}"),
+                    "A48" => assert_eq!(hole("waste"), figure, "{at}"),
+                    "A14" => {
+                        let of = |k| hole(k)[1..].parse::<f64>().unwrap();
+                        let less = of("opus") - of("sonnet");
+                        assert!((less - usd).abs() < 0.0101, "{at}: {less}");
+                    }
+                    "A23" | "A42" => {
+                        let said = format!("save *about {figure} per turn*");
+                        assert!(hole("gain").contains(&said), "{at}: {}", hole("gain"));
+                    }
+                    _ => continue,
+                }
+                *named.entry(a.rule).or_default() += 1;
+            }
+        }
+        let of: Vec<&str> = named.keys().copied().collect();
+        let want = [
+            "A01", "A02", "A11", "A12", "A14", "A19", "A21", "A23", "A42", "A48",
+        ];
+        assert_eq!(of, want);
+    }
+
+    #[test]
+    fn a_loop_of_an_unknown_length_has_no_figure() {
+        let of = |command: &str| {
+            let s = witness::loops(command);
+            let rule = all().into_iter().find(|r| r.id() == "A27").unwrap();
+            let a = rule.evaluate(&s).unwrap();
+            (a, s.context().size - s.fresh_context(), s)
+        };
+        for (command, times) in [
+            ("/loop 5m", 12),
+            ("/loop 90s", 40),
+            ("/loop 1h", 1),
+            ("/loop 5s", 60),
+        ] {
+            let (a, less, s) = of(command);
+            let usd = usd(&s, less * times, PriceKind::CacheRead);
+            let want = Worth::of(usd, less * times, Per::Hour);
+            assert_eq!(a.worth, want, "{command}");
+            assert!(matches!(want, Worth::Usd { .. }), "{command}");
+        }
+        for command in ["/loop check it", "/loop 0m", "/loop é", "/goal ship 5m"] {
+            let (a, ..) = of(command);
+            assert_eq!(a.worth, Worth::Nothing, "{command}");
+            // No word of the prompt.
+            assert!(a.headline.starts_with("/loop 5m on "), "{}", a.headline);
+        }
+    }
+
+    #[test]
+    fn without_a_price_no_tip_names_dollars() {
+        for (name, mut s) in every_state() {
+            unpriced(&mut s);
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                // Its price comes from Claude Code's hook, or from agents
+                // on a model that has one.
+                if a.rule == "A48" || a.rule == "A14" || (a.rule, &*name) == ("A21", "a21") {
+                    continue;
+                }
+                let short = a.worth.short();
+                assert!(!short.contains('$'), "{} on {name}: {short}", a.rule);
+            }
+        }
     }
 }
