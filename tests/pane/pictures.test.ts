@@ -4,6 +4,7 @@ import type { CommandRunResult, ProcessRunResult, RenderElement, RenderNode } fr
 import { fakeEngine, fakeOn, paneRender, type FakeEngine, type ProcessScript } from './harness';
 import { RESIZE_SETTLE_MS, chartsRenderer, register } from '../../plugin/hooks/pane';
 import { fixture, older } from './fixture';
+import { whole } from './slices';
 import { maxTurnsFor, overviewOf, pictureJobs, type Overview } from '../../plugin/hooks/views/overview-charts';
 
 // What the overview's pictures cost on the way out (#74): the pixels they are
@@ -168,7 +169,7 @@ function sends($: FakeEngine, render: () => Promise<RenderElement | undefined>) 
     for (const b of $.ui.blits.slice(seen) as { key: string; source?: { png: string }; cells?: string }[]) add(b.key, b.source?.png ?? String(b.cells));
     seen = $.ui.blits.length;
     const tree = await render();
-    for (const n of [...all(tree, 'Image'), ...all(tree, 'Raster')]) {
+    for (const n of [...all(tree, 'Image'), ...all(whole(tree), 'Raster')]) {
       const source = sourceOf(n);
       if (carried.get(String(n.props?.key)) !== source) add(String(n.props?.key), source);
     }
@@ -180,7 +181,7 @@ test('one data change: every changed picture leaves the pane once, by blit or by
   const { $, advance, render } = await bootPane({ columns: CROWDED, overview: crowded() });
   const step = sends($, render);
   const { tree } = await step();
-  assert.ok(all(tree, 'Image').length > 0 && all(tree, 'Raster').length > 0, 'some of each');
+  assert.ok(all(tree, 'Image').length > 0 && all(whole(tree), 'Raster').length > 0, 'some of each');
   for (let i = 1; i <= 5; i++) {
     await answer($, advance, crowded(i), CROWDED);
     await advance(300);
@@ -452,7 +453,7 @@ test('CCTOP_PANE_TRACE=1 logs every send once, with its size and hash', async ()
 
 test('CCTOP_PANE_TRACE=1 with cells: cells are no picture, nothing is traced', async () => {
   const { $, advance, render } = await bootPane({ env: { CCTOP_PANE_CHARTS: 'cells', CCTOP_PANE_TRACE: '1' } });
-  const cells = (tree: RenderElement | undefined) => all(tree, 'Raster').map((n) => n.props?.cells);
+  const cells = (tree: RenderElement | undefined) => all(whole(tree), 'Raster').map((n) => n.props?.cells);
   const before = cells(await render());
   await answer($, advance, nudged(2));
   assert.notEqual(JSON.stringify(cells(await render())), JSON.stringify(before), 'the change went out as cells');

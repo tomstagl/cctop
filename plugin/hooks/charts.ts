@@ -315,6 +315,9 @@ export function chartCells(
 /** A chart as the pane draws it: a PNG for an `Image`, or the cells of a `Raster`, and the box of cells it fills. */
 export type Picture = { kind: 'image'; png: string; cols: number; rows: number } | { kind: 'raster'; cells: string; cols: number; rows: number };
 
+/** The cells `x0..x1` of a chart that stand for turn `x`. */
+export type Span = { x: number; x0: number; x1: number };
+
 /** One picture the overview draws: its key, its spec, the box it fills, and the query's cells for it. */
 export type PictureJob = {
   /** The `Image` / `Raster` key, and the picture cache's. */
@@ -330,6 +333,8 @@ export type PictureJob = {
   fallback?: RasterCells;
   /** The chart as `cctop` drew it (`query --columns`, the engine's pictures, #77): taken without a wasm call when it is for this box. */
   native?: Drawn;
+  /** The chart's turns, where it has some: they meet and cover `0..cols`. Its cells are drawn one Raster a turn (#80). */
+  spans?: readonly Span[];
 };
 
 /**
@@ -510,6 +515,23 @@ export function clipCells(cells: RasterCells, cols: number): RasterCells | null 
   }
   return { cols, rows: cells.rows, cells: toBase64(out) };
 }
+
+/** The base64 of one cell: three u32s are 12 bytes, 16 characters, no padding. */
+const CELL_CHARS = 16;
+
+/** The cells of one turn, cut out of a chart's text row by row: no decoding, which would loop over every byte. */
+export function sliceCells(cells: string, cols: number, rows: number, span: Span): string {
+  let out = '';
+  for (let r = 0; r < rows; r++) out += cells.slice((r * cols + span.x0) * CELL_CHARS, (r * cols + span.x1) * CELL_CHARS);
+  return out;
+}
+
+/** The key of a turn's Raster, and of the Box it is in. */
+export const sliceKey = (key: string, x: number): string => `${key}:${x}`;
+
+/** Whether a raster can be cut at `spans`: they end where it does, and it has all its cells. */
+export const canSlice = (p: { cells: string; cols: number; rows: number }, spans: readonly Span[]): boolean =>
+  spans.at(-1)?.x1 === p.cols && p.cells.length === p.cols * p.rows * CELL_CHARS;
 
 /**
  * What a picture is drawn from, as text: the spec, the box, the mode, the

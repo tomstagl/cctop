@@ -5,13 +5,13 @@
 // band and its buttons are the pane's alone. Under 60 columns every chart is
 // one row, up to 99 the words stand above each chart, from 100 beside it.
 import type { RenderElement } from 'claude-code';
-import type { Drawn, Palette, PictureJob } from '../charts';
+import type { Drawn, Palette, PictureJob, Span } from '../charts';
 import { bandRows, buttonRows, type BandButton } from './band';
 import { fillTexts, type Coach } from './coach';
 import type { CoachPage, TipButton } from './coach-page';
 import { at, stringAt } from './format';
 import { ACCENT, dim, fit, seg, textRow, width, type Line, type Seg } from './frame';
-import { LEVEL, PALETTES, clipChars, drawnOf, pictureEl, roleStyle, specOf, turnScope, type ChartElements, type ChartSpec, type Dims, type Level, type Pictures } from './overview-charts';
+import { LEVEL, PALETTES, clipChars, drawnOf, litBox, pictureEl, roleStyle, specOf, turnScope, type ChartElements, type ChartSpec, type Dims, type Level, type Pictures } from './overview-charts';
 
 // ------------------------------------------------------------------ the object
 
@@ -119,6 +119,18 @@ export function pageDims(p: Page, c: PageChart, columns: number): Dims {
   return { gutter: GUTTER, cols: Math.min(l.slots, Math.max(1, p.slots.length)) * l.turn, rows };
 }
 
+/** The page with the newest turns that fit `columns`: one read at a wider body has more until the next answer. */
+const cutPage = (p: Page, columns: number): Page => {
+  const { slots } = pageLayout(columns);
+  return p.slots.length > slots ? { ...p, slots: p.slots.slice(-slots) } : p;
+};
+
+/** The cells of each slot in every chart of the page. */
+export function pageSpans(p: Page, columns: number): Span[] {
+  const { turn } = pageLayout(columns);
+  return cutPage(p, columns).slots.map((s, i) => ({ x: s.x, x0: i * turn, x1: (i + 1) * turn }));
+}
+
 /** The picture key of a page's chart. */
 export const pageKey = (id: string): string => `page-${id}`;
 /** Which charts are pictures first when not all fit (`imagePlan`). */
@@ -126,10 +138,11 @@ const PICTURE_ORDER = ['context', 'cost', 'tools', 'cache'];
 
 /** Every picture the page draws at `columns`: what pane.tsx renders off the render hook, each with `cctop`'s own drawing of it when there is one (the engine's before the answer's). */
 export function pageJobs(p: Page, columns: number, engine?: ReadonlyMap<string, Drawn>): PictureJob[] {
+  const spans = pageSpans(p, columns);
   const jobs = p.charts.map((c) => {
     const d = pageDims(p, c, columns);
     const native = engine?.get(pageKey(c.id)) ?? c.drawn;
-    return { key: pageKey(c.id), spec: c.spec, cols: d.cols, rows: d.rows, cells: pageLayout(columns).form === 'narrow', ...(native ? { native } : {}) };
+    return { key: pageKey(c.id), spec: c.spec, cols: d.cols, rows: d.rows, cells: pageLayout(columns).form === 'narrow', spans, ...(native ? { native } : {}) };
   });
   const rank = (key: string): number => PICTURE_ORDER.findIndex((id) => pageKey(id) === key);
   return jobs.sort((a, b) => rank(a.key) - rank(b.key));
@@ -342,7 +355,12 @@ function band(d: Draw, c: PageChart, before: Placed[][], after: Placed[][]): Ren
   const start = GUTTER + dims.cols;
   // Drawn where the picture cannot be, and on its first row alone: a second would lie over the rows below.
   const alt = clipChars(`${c.title} ${c.figure}`, dims.cols);
-  const pic = pictureEl(pageKey(c.id), dims.cols, dims.rows, alt, { el: d.input.el, pictures: d.input.pictures });
+  const pic = pictureEl(pageKey(c.id), dims.cols, dims.rows, alt, { el: d.input.el, pictures: d.input.pictures }, {
+    spans: pageSpans(d.p, d.columns),
+    scope: slotScope,
+    lit: PALETTES[d.palette].track,
+    ...(d.input.picked === undefined ? {} : { picked: d.input.picked }),
+  });
   const side = (rows: Placed[][], x: number, w: number, key: string): RenderElement => (
     <Box key={key} flexDirection="column" width={w} flexShrink={0}>
       {Array.from({ length: dims.rows }, (_, i) => rowEl(d, place(w, (rows[i] ?? []).map(([at, parts]): Placed => [at - x, parts]))))}
@@ -376,7 +394,8 @@ export const slotScope = (x: number): string => turnScope('page', x);
 
 /**
  * The turn numbers, one keyed Box per slot in the flow: the pointer over one
- * shows that turn in the last line, a press keeps it there. The newest is
+ * lights the turn in every chart and shows it in the last line, a press keeps
+ * both. The newest is
  * bold. `after`: what else stands on the row.
  */
 function numbers(d: Draw, after: Placed[] = []): RenderElement {
@@ -396,7 +415,7 @@ function numbers(d: Draw, after: Placed[] = []): RenderElement {
       {cells.map(({ s, label }, i) => {
         const style = i === n - 1 ? { bold: true } : { dimColor: true };
         return (
-          <Box key={`page-hover-${s.x}`} width={width(label)} flexShrink={0} hover={{ scope: slotScope(s.x) }}>
+          <Box key={`page-hover-${s.x}`} width={width(label)} flexShrink={0} {...litBox(slotScope(s.x), PALETTES[d.palette].track, s.x === d.input.picked)}>
             {actions === undefined ? (
               <Text wrap="truncate" {...style}>
                 {label}
@@ -599,9 +618,7 @@ function nudgeButtons(d: Draw, b: Band): RenderElement[] {
 export function renderPage(p: Page, columns: number, input: PageInput): RenderElement {
   const { Box } = input.el;
   const l = pageLayout(columns);
-  // A page read at a wider body shows its newest turns until the next answer.
-  const cut = p.slots.length > l.slots ? { ...p, slots: p.slots.slice(-l.slots) } : p;
-  const d: Draw = { p: cut, l, columns, input, palette: input.palette ?? 'dark' };
+  const d: Draw = { p: cutPage(p, columns), l, columns, input, palette: input.palette ?? 'dark' };
   const out: RenderElement[] = [];
   // The strip as Console draws it brings its own margin.
   const run = input.strip === null ? [] : [textRow(fit(input.strip.map((s, i) => (i === 0 ? { ...s, text: s.text.replace(/^ /, '') } : s)), l.inner), input.el, 'workflow_failed')];

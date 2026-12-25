@@ -13,6 +13,7 @@ import { NEEDS_BINARY, renderOverview, type OverviewActions } from '../../plugin
 import { LEVEL, PALETTES, overviewOf, pictureJobs, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
 import { bandOf, pageJobs, pageLayout, pageOf, pageTurns, renderPage, slotScope, type Page, type PageActions } from '../../plugin/hooks/views/overview-page';
 import { renderToText } from './render';
+import { whole } from './slices';
 import { fixture, older } from './fixture';
 
 // The Overview page (#79): the pages the TUI drew (page-rows.json, written by
@@ -176,7 +177,7 @@ test('every chart shows the same turns: one left edge, one width', async () => {
     const p = pageOf(fixture(name))!;
     for (const columns of WIDTHS) {
       const { tree } = await draw(p, columns);
-      const rasters = all(tree, 'Raster');
+      const rasters = all(whole(tree), 'Raster');
       assert.equal(rasters.length, 4, `${name} at ${columns}`);
       assert.equal(new Set(rasters.map((r) => r.props?.columns)).size, 1, `${name} at ${columns}`);
       // What stands left of each is as wide.
@@ -215,7 +216,7 @@ test('more turns than fit: the newest ones and one grey column, the same in ever
     const numbers = lines.find((l) => l.includes(`‹${301 - n}`))!;
     assert.ok(/ 300( |$)/.test(numbers), numbers);
     const turn = pageLayout(columns).turn;
-    for (const r of all(tree, 'Raster')) {
+    for (const r of all(whole(tree), 'Raster')) {
       assert.deepEqual([...colours(r, 0, turn)], ['#888899'], `${String(r.props?.key)} at ${columns}`);
       assert.ok(!colours(r, turn, 99).has('#888899'), `${String(r.props?.key)}: only the fold is grey`);
     }
@@ -362,8 +363,8 @@ test('the last line says the newest turn, the one pressed, or the one under the 
     assert.match(await last(2), /^ Turn 2: \$5\.95/);
     const { tree } = await draw(p, columns);
     for (const s of p.slots) {
-      const boxes = all(tree, 'Box').filter((b) => (b.props?.hover as { scope?: string } | undefined)?.scope === slotScope(s.x));
-      // Its number, always there, and its words, only under the pointer.
+      const boxes = all(tree, 'Box').filter((b) => (b.props?.hover as { scope?: string } | undefined)?.scope === slotScope(s.x) && !String(b.props?.key).includes(':'));
+      // Beside its columns in the charts (hover.test.ts): its number, always there, and its words, only under the pointer.
       assert.deepEqual(boxes.map((b) => b.props?.display ?? 'shown'), ['shown', 'none'], `${s.label} at ${columns}`);
     }
   }
@@ -463,7 +464,7 @@ test('polling, a press on a number asks for that body\'s charts, draws only them
     $.clock.tick(ms);
     for (let i = 0; i < 8; i++) await settle();
   };
-  const keys = async (): Promise<string[]> => all((await dispatch<RenderElement>('ui.render', paneRender('cctop', 200, { bodyColumns: 105 })))!, 'Raster').map((r) => String(r.props?.key)).sort();
+  const keys = async (): Promise<string[]> => all(whole((await dispatch<RenderElement>('ui.render', paneRender('cctop', 200, { bodyColumns: 105 })))!), 'Raster').map((r) => String(r.props?.key)).sort();
   await dispatch('session.start', { cwd: '/p', surface: 'terminal', isInteractive: false }, () => ({ cwd: '/p' }));
   await step(0);
   await dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: { kind: 'composer' } });

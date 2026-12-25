@@ -23,7 +23,7 @@
 // hover), and the Button inside pins it for a terminal that reports no
 // pointer.
 import type { ElementTable, RenderElement } from 'claude-code';
-import type { CellPx, Drawn, Palette, Picture, PictureJob, RasterCells } from '../charts';
+import { canSlice, sliceCells, sliceKey, type CellPx, type Drawn, type Palette, type Picture, type PictureJob, type RasterCells, type Span } from '../charts';
 import { at, formatTokensTui, rustFixed, stringAt } from './format';
 import { ACCENT, THEME, dim, seg, textRow, width, type Line, type Seg } from './frame';
 
@@ -335,6 +335,9 @@ function pictureRank(key: string): number {
   return i < 0 ? PICTURE_ORDER.length : i;
 }
 
+/** The charts with turn numbers under them: the pointer over a turn lights its column. */
+const TURN_CHARTS = ['cost_per_turn', 'cache', 'tool_calls'];
+
 /** `stays warm` and how long, apart: the countdown row's two styles. */
 function countdownParts(note: string): [string, string] {
   return note.startsWith('stays warm ') ? ['stays warm ', note.slice('stays warm '.length)] : ['', note];
@@ -365,7 +368,7 @@ export function pictureJobs(o: Overview, columns: number, engine?: ReadonlyMap<s
     const w = sectionWidth(l, c.id);
     const d = dims(c, w, l.sparkline);
     const key = chartKey(c.id);
-    jobs.push({ key, spec: c.spec, cols: d.cols, widest: widestCols(c, w, d), rows: d.rows, cells: l.sparkline, ...(c.fallback ? { fallback: c.fallback } : {}), ...nativeOf(key, c.drawn) });
+    jobs.push({ key, spec: c.spec, cols: d.cols, widest: widestCols(c, w, d), rows: d.rows, cells: l.sparkline, ...(TURN_CHARTS.includes(c.id) ? { spans: turnSpans(c.spec, d.cols) } : {}), ...(c.fallback ? { fallback: c.fallback } : {}), ...nativeOf(key, c.drawn) });
     if (c.bar === null) continue;
     const bar = barKey(c.id);
     const extra = { ...(c.barFallback ? { fallback: c.barFallback } : {}), ...nativeOf(bar, c.barDrawn) };
@@ -620,6 +623,9 @@ export function turnAreas(spec: ChartSpec, cols: number): TurnArea[] {
   return out;
 }
 
+/** The areas as the cells of a chart, each under its first turn. */
+export const turnSpans = (spec: ChartSpec, cols: number): Span[] => turnAreas(spec, cols).map(({ turn, x0, x1 }) => ({ x: turn, x0, x1 }));
+
 /** The hover scope a turn column and its readout share. */
 export const turnScope = (chart: string, turn: number): string => `cctop-${chart}-turn-${turn}`;
 
@@ -630,6 +636,8 @@ export const turnScope = (chart: string, turn: number): string => `cctop-${chart
  * the numbers as a plain Button that pins that turn's readout.
  */
 function numbersRow(c: Chart, indent: number, cols: number, ctx: Ctx): Block {
+  const lit = PALETTES[ctx.palette].track;
+  const picked = ctx.readouts[c.id];
   const { Box, Button, Text } = ctx.el;
   let text = '';
   for (const p of turnNumbers(c.spec, cols)) text += ' '.repeat(p.at - text.length) + p.label;
@@ -640,7 +648,7 @@ function numbersRow(c: Chart, indent: number, cols: number, ctx: Ctx): Block {
   for (const a of turnAreas(c.spec, cols)) {
     const label = text.slice(a.x0, a.x1);
     parts.push(
-      <Box key={`hover-${c.id}-${a.turn}`} width={a.x1 - a.x0} flexShrink={0} hover={{ scope: turnScope(c.id, a.turn) }}>
+      <Box key={`hover-${c.id}-${a.turn}`} width={a.x1 - a.x0} flexShrink={0} {...litBox(turnScope(c.id, a.turn), lit, picked !== undefined && a.turns.includes(picked))}>
         {actions === undefined ? (
           <Text wrap="truncate" dimColor>
             {label}
@@ -654,20 +662,52 @@ function numbersRow(c: Chart, indent: number, cols: number, ctx: Ctx): Block {
   return { el: <Box flexDirection="row">{parts}</Box>, rows: 1 };
 }
 
-/** A picture placed on whole cells, or a blank box its size until it is drawn. */
-export function pictureEl(key: string, cols: number, rows: number, alt: string, ctx: Pick<Ctx, 'el' | 'pictures'>): { el: RenderElement; cols: number; rows: number } {
+/** How a chart's cells are cut: its turns, the scope of each, the colour that lights one, the turn that stays lit. */
+export type SliceOptions = { spans: readonly Span[]; scope: (x: number) => string; lit: string; picked?: number };
+
+/** The props of a Box that is lit under its turn's scope, and stays so while its turn is the pressed one. */
+export const litBox = (scope: string, lit: string, isPicked: boolean): { hover: { scope: string; backgroundColor: string }; backgroundColor?: string } => ({
+  hover: { scope, backgroundColor: lit },
+  ...(isPicked ? { backgroundColor: lit } : {}),
+});
+
+/**
+ * A picture placed on whole cells, or a blank box its size until it is drawn.
+ * With `slices` a Raster is cut into one a turn, each in a Box of the turn's
+ * scope: the Box's background shows through the empty cells (one under the
+ * whole Raster, or over it, does not). An Image cannot be cut.
+ */
+export function pictureEl(key: string, cols: number, rows: number, alt: string, ctx: Pick<Ctx, 'el' | 'pictures'>, slices?: SliceOptions): { el: RenderElement; cols: number; rows: number } {
   const { Box, Raster, Image } = ctx.el;
   const p = ctx.pictures?.get(key);
   if (p === undefined) return { el: <Box width={cols} height={rows} flexShrink={0} />, cols, rows };
   if (p.kind === 'image') return { el: <Image key={key} source={{ png: p.png }} columns={p.cols} rows={p.rows} alt={alt} />, cols: p.cols, rows: p.rows };
-  return { el: <Raster key={key} columns={p.cols} rows={p.rows} cells={p.cells} />, cols: p.cols, rows: p.rows };
+  if (slices === undefined || !canSlice(p, slices.spans)) return { el: <Raster key={key} columns={p.cols} rows={p.rows} cells={p.cells} />, cols: p.cols, rows: p.rows };
+  const cut = slices.spans.map((s) => {
+    const w = s.x1 - s.x0;
+    const k = sliceKey(key, s.x);
+    return (
+      <Box key={k} width={w} height={p.rows} flexShrink={0} {...litBox(slices.scope(s.x), slices.lit, s.x === slices.picked)}>
+        <Raster key={k} columns={w} rows={p.rows} cells={sliceCells(p.cells, p.cols, p.rows, s)} />
+      </Box>
+    );
+  });
+  return { el: <Box flexDirection="row">{cut}</Box>, cols: p.cols, rows: p.rows };
 }
 
 /** The chart's cells beside its label column, and what follows them on each row (the heat map's totals). */
 function chartBand(c: Chart, d: Dims, labels: string[], ctx: Ctx, after: string[] = []): { block: Block; cols: number } {
   const { Box, Text } = ctx.el;
   const alt = c.readouts.at(-1)?.text ?? `${c.title} ${c.figure}`;
-  const pic = pictureEl(chartKey(c.id), d.cols, d.rows, alt, ctx);
+  const areas = TURN_CHARTS.includes(c.id) ? turnAreas(c.spec, d.cols) : [];
+  const picked = areas.find((a) => a.turns.includes(ctx.readouts[c.id] ?? NaN))?.turn;
+  const slices: SliceOptions = {
+    spans: turnSpans(c.spec, d.cols),
+    scope: (x) => turnScope(c.id, x),
+    lit: PALETTES[ctx.palette].track,
+    ...(picked === undefined ? {} : { picked }),
+  };
+  const pic = pictureEl(chartKey(c.id), d.cols, d.rows, alt, ctx, areas.length > 0 ? slices : undefined);
   const column = (lines: string[], w: number, key: string): RenderElement => (
     <Box key={key} flexDirection="column" width={w} flexShrink={0}>
       {Array.from({ length: pic.rows }, (_, i) => (

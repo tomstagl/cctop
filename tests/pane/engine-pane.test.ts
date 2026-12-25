@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { ProcessRunResult, RenderElement } from 'claude-code';
 import { fakeEngine, fakeOn, hostReload, paneRender, type FakeChild, type FakeEngine, type ProcessScript } from './harness';
 import { renderToText } from './render';
+import { whole } from './slices';
 import { QUERY_FIXTURES, fixture } from './fixture';
 import { chartsRenderer, probeCharts, register } from '../../plugin/hooks/pane';
 import { imagePlan, instantiateCharts, type ChartRenderer, type Drawn } from '../../plugin/hooks/charts';
@@ -351,7 +352,7 @@ const chartNodes = (tree: unknown, type: string): { props?: Record<string, unkno
     walk(node.children);
     walk(node.props?.children);
   };
-  walk(tree);
+  walk(whole(tree as RenderElement));
   return out;
 };
 

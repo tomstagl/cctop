@@ -7,6 +7,7 @@ import { fakeElements, fakeEngine, fakeOn, imageBytes, paneRender, textOf, type 
 import { RESIZE_SETTLE_MS, chartsRenderer, register } from '../../plugin/hooks/pane';
 import { initialModel, reduce } from '../../plugin/hooks/model';
 import { renderToText } from './render';
+import { whole } from './slices';
 import { fixture, older } from './fixture';
 import { pageJobs, pageOf } from '../../plugin/hooks/views/overview-page';
 import { IMAGE_MAX_CELLS, PROBE_KEY, PROBE_PNG, clipCells, drawPicture, fromBase64, imagePlan, toBase64, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture } from '../../plugin/hooks/charts';
@@ -27,6 +28,7 @@ import {
   sectionWidth,
   turnAreas,
   turnNumbers,
+  PALETTES,
   turnScope,
   turnsIn,
   type ChartElements,
@@ -104,7 +106,7 @@ function all(tree: RenderElement, type: string): Node[] {
 }
 
 const pictureOf = (tree: RenderElement, key: string): Node | undefined =>
-  [...all(tree, 'Raster'), ...all(tree, 'Image')].find((n) => n.props?.key === key);
+  [...all(whole(tree), 'Raster'), ...all(tree, 'Image')].find((n) => n.props?.key === key);
 
 function fits(lines: string[], columns: number): void {
   for (const row of lines) assert.ok([...row].length <= columns, `row wider than ${columns}: ${JSON.stringify(row)}`);
@@ -193,7 +195,7 @@ test('width forms: two columns at 105, stacked at 99, one row of cells at 59; no
   const imaged = await draw(o, 59, { mode: 'image' });
   for (const d of [at59, imaged]) {
     assert.equal(all(d.tree, 'Image').length, 0, 'cells below 60');
-    const rasters = all(d.tree, 'Raster');
+    const rasters = all(whole(d.tree), 'Raster');
     assert.ok(rasters.length >= 5);
     for (const r of rasters) assert.equal(r.props?.rows, 1, String(r.props?.key));
   }
@@ -212,7 +214,7 @@ test('pictures where the terminal draws them: one keyed Image per chart, at its 
     assert.deepEqual([...Buffer.from(source.png ?? '', 'base64').slice(0, 4)], [0x89, 0x50, 0x4e, 0x47], String(i.props?.key));
     assert.ok(typeof i.props?.alt === 'string' && (i.props.alt as string).length > 0, String(i.props?.key));
   }
-  assert.equal(all(tree, 'Raster').length, 0);
+  assert.equal(all(whole(tree), 'Raster').length, 0);
   // The labels stay text beside the picture: the axis and the title are drawn as rows.
   assert.ok(lines.some((l) => l.startsWith(' Context window  142k of 1M')));
   assert.ok(lines.some((l) => /^ 1M\s+▒+$/.test(l)), JSON.stringify(lines.slice(0, 14)));
@@ -269,7 +271,7 @@ test('no wasm: the query\'s cells are cut to a narrower box, row by row, never d
 test('before the pictures are drawn: blank boxes of their size, the labels already there', () => {
   const o = B();
   const tree = renderOverviewCharts(o, 122, { el });
-  assert.equal(all(tree, 'Raster').length + all(tree, 'Image').length, 0);
+  assert.equal(all(whole(tree), 'Raster').length + all(tree, 'Image').length, 0);
   const lines = renderToText(tree, 122);
   assert.ok(lines.some((l) => l.startsWith(' 1M')));
   assert.ok(lines.some((l) => /^ Spend +\$18\.75 · /.test(l)), JSON.stringify(lines));
@@ -296,7 +298,7 @@ test('hover: each turn column has an in-flow keyed Box that reveals its readout;
       const turn = c.spec.x.from + i;
       assert.notEqual(a.props?.position, 'absolute', `${id} turn ${turn}: in the flow`);
       assert.ok((a.props?.width as number) >= 2, `${id}: two cells a turn at least`);
-      assert.deepEqual(a.props?.hover, { scope: turnScope(id, turn) });
+      assert.deepEqual(a.props?.hover, { scope: turnScope(id, turn), backgroundColor: PALETTES.dark.track });
       const button = (a.children ?? []).find((ch) => typeof ch === 'object' && ch.type === 'Button') as Node | undefined;
       assert.equal(button?.props?.key, `turn-${id}-${turn}`, `${id} turn ${turn}: a Button inside`);
       assert.equal((button?.props?.label as string).length, a.props?.width);
@@ -646,7 +648,7 @@ test('a denied probe turns the session to cells: every picture drawn again as a 
   await advance(1);
   const tree = await render();
   assert.equal(all(tree, 'Image').length, 0);
-  assert.equal(all(tree, 'Raster').length, pictureJobs(B(), 122).length);
+  assert.equal(all(whole(tree), 'Raster').length, pictureJobs(B(), 122).length);
 });
 
 test('a large session in a wide picture terminal: the pane is drawn, under the limit, and nothing is logged', async () => {
@@ -659,7 +661,7 @@ test('a large session in a wide picture terminal: the pane is drawn, under the l
     assert.ok(tree !== undefined, `${columns}: refused, ${JSON.stringify($.ui.logs)}`);
     assert.ok(renderToText(tree, columns).some((l) => l.includes('142k of 1M')), `${columns}: blank`);
     assert.ok(imageBytes(tree) > 0 && imageBytes(tree) <= 2097152, `${columns}: ${imageBytes(tree)}`);
-    assert.equal(all(tree, 'Image').length + all(tree, 'Raster').length, pictureJobs(B(), columns).length, `${columns}: every chart is drawn`);
+    assert.equal(all(tree, 'Image').length + all(whole(tree), 'Raster').length, pictureJobs(B(), columns).length, `${columns}: every chart is drawn`);
     assert.equal($.ui.logs.length, before, JSON.stringify($.ui.logs));
     assert.ok(!$.ui.logs.some((l) => l.includes('failed')), JSON.stringify($.ui.logs));
   }
@@ -686,9 +688,9 @@ test('an update with the same boxes keeps every chart what it was, and draws the
   await advance(1);
   await advance(1);
   const kinds = (tree: RenderElement): [string, string][] =>
-    [...all(tree, 'Image'), ...all(tree, 'Raster')].map((n): [string, string] => [String(n.props?.key), n.type]).sort();
+    [...all(tree, 'Image'), ...all(whole(tree), 'Raster')].map((n): [string, string] => [String(n.props?.key), n.type]).sort();
   const sources = (tree: RenderElement): Map<string, string> =>
-    new Map([...all(tree, 'Image'), ...all(tree, 'Raster')].map((n) => [String(n.props?.key), JSON.stringify(n.props?.source ?? n.props?.cells)]));
+    new Map([...all(tree, 'Image'), ...all(whole(tree), 'Raster')].map((n) => [String(n.props?.key), JSON.stringify(n.props?.source ?? n.props?.cells)]));
   let shown = await render();
   const first = kinds(shown);
   assert.deepEqual(new Set(first.map(([, kind]) => kind)), new Set(['Image', 'Raster']), 'some of each');
@@ -904,7 +906,7 @@ test('a pane that opens on the Overview with a binary that lists --columns: no w
   }
   assert.deepEqual(overviewQueries($).at(-1), COLUMNS_ARGV(105).split(' '));
   assert.equal(chartsRenderer()?.renders, 0, 'no wasm call');
-  assert.equal(all(await render(), 'Raster').length, 4);
+  assert.equal(all(whole(await render()), 'Raster').length, 4);
 });
 
 test('polling, a light theme reads the overview again in its palette and draws it with no wasm call', async () => {
@@ -923,7 +925,7 @@ test('polling, a light theme reads the overview again in its palette and draws i
   await advance(1);
   assert.deepEqual(overviewQueries($).slice(before).map((a) => a.join(' ')), [argv]);
   assert.equal(chartsRenderer()!.renders, 0, 'no wasm call');
-  assert.equal(all(await render(), 'Raster').length, 4);
+  assert.equal(all(whole(await render()), 'Raster').length, 4);
   // The key's swatches and the limit's label follow.
   const colours = new Set(all(await render(), 'Text').map((t) => t.props?.color));
   assert.ok(colours.has('#774400') && !colours.has('#DDAA44'), [...colours].join(' '));
