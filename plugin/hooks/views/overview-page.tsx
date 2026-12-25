@@ -156,13 +156,17 @@ const LEVEL_CELLS = 7;
 const FIGURE = 12;
 const TALLER = 'taller = more calls';
 
-/** A run of text, or a press: a Button drawn `1: Context` with the digit the engine's own chrome. */
-type Part = Seg & { press?: { hotkey: string; onPress: () => void } };
+/** A run of text, or a press: a Button drawn `1: Context` with the digit the engine's own chrome, and `rest` (a metric's number) in it after the name. */
+type Part = Seg & { press?: { key: string; hotkey?: string; rest?: Seg[]; onPress: () => void } };
 /** What stands on a row, each run at its column. */
 type Placed = [number, Part[]];
 
-const partWidth = (p: Part): number => width(p.text) + (p.press === undefined ? 0 : p.press.hotkey.length + 2);
+const chrome = (p: Part): string => (p.press?.hotkey === undefined ? '' : `${p.press.hotkey}: `);
+const partWidth = (p: Part): number => width(chrome(p)) + width(p.text) + (p.press?.rest ?? []).reduce((n, s) => n + width(s.text), 0);
 const partsWidth = (ps: Part[]): number => ps.reduce((n, p) => n + partWidth(p), 0);
+
+/** A press with more than its name, as the press of its name and the rest beside it: the form that can be cut. */
+const loose = (p: Part): Part[] => (p.press?.rest === undefined ? [p] : [{ ...p, press: { ...p.press, rest: undefined } }, ...p.press.rest]);
 
 /** Runs placed on a row `w` cells wide; what would lie over an earlier one starts after it (the TUI's `place`). */
 function place(w: number, parts: Placed[]): Part[] {
@@ -173,13 +177,15 @@ function place(w: number, parts: Placed[]): Part[] {
       out.push(seg(' '.repeat(x - used)));
       used = x;
     }
-    for (const run of runs) {
+    // A name and its number that do not fit are cut like any text; the name stays a press while it fits.
+    const cut = partsWidth(runs) > w - used ? runs.flatMap(loose) : runs;
+    for (const run of cut) {
       const room = w - used;
       const n = partWidth(run);
       if (room <= 0 || n === 0) continue;
       used += Math.min(n, room);
       // A press that does not fit is its text alone, cut.
-      out.push(n > room ? { ...run, text: clipChars(run.press === undefined ? run.text : `${run.press.hotkey}: ${run.text}`, room), press: undefined } : run);
+      out.push(n > room ? { ...run, text: clipChars(`${chrome(run)}${run.text}`, room), press: undefined } : run);
     }
   }
   return out;
@@ -285,14 +291,14 @@ type Draw = { p: Page; l: PageLayout; columns: number; input: PageInput; palette
 
 const bold = (text: string): Part => seg(text, { bold: true });
 
-/** `1: Context`: a Button where the pane can act, its text otherwise. */
-function viewParts(d: Draw, hotkey: string, name: string, id: string): Part[] {
+/** `1: Context`, and `rest` in the same press: a Button where the pane can act, its text otherwise. */
+function viewParts(d: Draw, hotkey: string, name: string, id: string, rest?: Seg[]): Part[] {
   const actions = d.input.actions;
-  if (actions === undefined) return [seg(`${hotkey}: `, { color: ACCENT, bold: true }), bold(name)];
-  return [{ ...bold(name), press: { hotkey, onPress: () => actions.open(id) } }];
+  if (actions === undefined) return [seg(`${hotkey}: `, { color: ACCENT, bold: true }), bold(name), ...(rest ?? [])];
+  return [{ ...bold(name), press: { key: `page-open-${hotkey}`, hotkey, ...(rest === undefined ? {} : { rest }), onPress: () => actions.open(id) } }];
 }
 
-const chartView = (d: Draw, c: PageChart): Part[] => viewParts(d, c.key, c.title, c.id);
+const chartView = (d: Draw, c: PageChart, rest?: Seg[]): Part[] => viewParts(d, c.key, c.title, c.id, rest);
 
 /** One row as an element: a Text, or a Box of Texts and Buttons when something on it is pressed. */
 function rowEl(d: Draw, parts: Part[], key?: string): RenderElement {
@@ -311,8 +317,12 @@ function rowEl(d: Draw, parts: Part[], key?: string): RenderElement {
     }
     flush();
     out.push(
-      <Button key={`page-open-${p.press.hotkey}`} label={p.text} hotkey={p.press.hotkey} plain onPress={p.press.onPress}>
-        <Text bold>{p.text}</Text>
+      <Button key={p.press.key} label={p.text} {...(p.press.hotkey === undefined ? {} : { hotkey: p.press.hotkey })} plain onPress={p.press.onPress}>
+        {[p, ...(p.press.rest ?? [])].map((s) => (
+          <Text color={s.color} dimColor={s.dim} bold={s.bold}>
+            {s.text}
+          </Text>
+        ))}
       </Button>,
     );
   }
@@ -343,7 +353,8 @@ const sentence = (b: Brief, rows: BriefRow[], x: number): Placed[][] => rows.map
 function titleRow(d: Draw, c: PageChart): RenderElement {
   const used = FIGURE + width(c.figure);
   const aside: Placed[] = c.aside !== '' && used + 2 + width(c.aside) <= d.l.inner ? [rightAt(d.l.inner, [dim(c.aside)])] : [];
-  return row(d, [[0, chartView(d, c)], [FIGURE, [seg(c.figure)]], ...aside], c.brief.metricId ?? undefined);
+  const gap = FIGURE - partsWidth(chartView(d, c));
+  return row(d, [[0, chartView(d, c, [seg(' '.repeat(Math.max(0, gap))), seg(c.figure)])], ...aside], c.brief.metricId ?? undefined);
 }
 
 const brief = (d: Draw, c: PageChart): RenderElement[] => sentence(c.brief, briefRows(c.brief, Math.max(1, d.l.inner - LEVEL_CELLS)), 0).map((r) => row(d, r));
@@ -454,7 +465,10 @@ function keyRows(d: Draw, w: number, short: boolean): Part[][] {
 /** The cache's strip with its share right of it, ending at column `end`. */
 function strip(d: Draw, end: number, said: Placed[] = []): RenderElement {
   const c = chart(d, 'cache');
-  return band(d, c, [[[0, chartView(d, c)]]], [[rightAt(end, [seg(c.figure)]), ...said]]);
+  const actions = d.input.actions;
+  // The chart stands between the name and the number: a press each.
+  const share: Part = { ...seg(c.figure), ...(actions === undefined ? {} : { press: { key: `page-figure-${c.key}`, onPress: () => actions.open(c.id) } }) };
+  return band(d, c, [[[0, chartView(d, c)]]], [[rightAt(end, [share]), ...said]]);
 }
 
 /** The tools' rows: name, cells, the calls of the whole session. */
@@ -498,7 +512,7 @@ function turnBox(d: Draw, w: number): RenderElement {
 /** The limits: quiet, or from Watch on with their level's word and colour. */
 const limitsParts = (d: Draw, said: string): Part[] => {
   const level = d.p.limitsLevel;
-  return [...viewParts(d, '2', 'Limits', 'limits'), seg('  '), level === 'good' ? dim(said) : seg(`${LEVEL[level].label} ${said}`, { color: LEVEL[level].color, bold: true })];
+  return viewParts(d, '2', 'Limits', 'limits', [seg('  '), level === 'good' ? dim(said) : seg(`${LEVEL[level].label} ${said}`, { color: LEVEL[level].color, bold: true })]);
 };
 const workParts = (d: Draw): Part[] => viewParts(d, '5', 'Work', 'work');
 
@@ -563,7 +577,7 @@ function besideRows(d: Draw): RenderElement[] {
   const end = GUTTER + pageDims(d.p, chart(d, 'cache'), d.columns).cols + RIGHT - 1;
   const x = end + 2;
   const room = d.l.words - LEVEL_CELLS;
-  const title = (c: PageChart): Placed[] => [[x, [...chartView(d, c), seg('  '), seg(c.figureSide)]]];
+  const title = (c: PageChart): Placed[] => [[x, chartView(d, c, [seg('  '), seg(c.figureSide)])]];
   const said = (c: PageChart): Placed[][] => sentence(c.brief, sideRows(c.brief, room), x);
   // `rows` words, the last ones at the bottom.
   const spread = (top: Placed[][], bottom: Placed[][], from: number): Placed[][] => [...top, ...Array.from({ length: Math.max(0, from - top.length) }, (): Placed[] => []), ...bottom];

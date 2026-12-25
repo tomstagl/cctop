@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RenderElement, RenderNode } from 'claude-code';
-import { fakeElements, fakeEngine, fakeOn, paneRender, type ProcessScript } from './harness';
+import { fakeElements, fakeEngine, fakeOn, paneRender, textOf, type ProcessScript } from './harness';
 import { register } from '../../plugin/hooks/pane';
 import { drawPicture, imagePlan, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture } from '../../plugin/hooks/charts';
 import { DETAILS, initialModel, reduce, type Action, type Model } from '../../plugin/hooks/model';
@@ -343,6 +343,55 @@ test('everything of the old overview is one press away, and 0 comes back', async
   const warm = modelOf(fixture('overview-cols105-b'), [{ type: 'overview.body', id: 'cache' }]);
   const cache = overviewOf(fixture('overview-cols105-b'))!.charts.find((c) => c.id === 'cache')!;
   assert.equal((await view(warm, 105)).lines.some((l) => l.includes('stays warm')), cache.note !== null);
+});
+
+test('a metric\'s name and number are one press', async () => {
+  const query = TUI().page_b_105;
+  const p = pageOf(query)!;
+  const chart = (id: string) => p.charts.find((c) => c.id === id)!;
+  for (const columns of WIDTHS) {
+    const { tree, did } = await view(modelOf(query), columns);
+    const said = (key: string): string | undefined => {
+      const b = all(tree, 'Button').find((n) => n.props?.key === key);
+      return b === undefined ? undefined : textOf(b as RenderNode);
+    };
+    const figure = (id: string): string => (columns < 100 ? chart(id).figure : chart(id).figureSide);
+    for (const [key, id] of [['page-open-1', 'context'], ['page-open-4', 'cost']] as const) {
+      assert.match(said(key)!, new RegExp(`^${chart(id).title} +`), `at ${columns}`);
+      assert.ok(said(key)!.endsWith(` ${figure(id)}`), `at ${columns}: ${said(key)}`);
+    }
+    assert.match(said('page-open-2')!, columns < 62 ? /^Limits/ : /^Limits {2}\S+/, `at ${columns}`);
+    // The cache's share stands right of its chart: a press of its own, without a letter.
+    const share = all(tree, 'Button').find((n) => n.props?.key === 'page-figure-3');
+    assert.equal(textOf(share as RenderNode), chart('cache').figure);
+    assert.equal(share?.props?.hotkey, undefined);
+    assert.equal(said('page-open-6'), chart('tools').title);
+    for (const k of ['page-open-1', 'page-figure-3']) presses.get(k)!();
+    assert.deepEqual(did, ['open context', 'open cache']);
+  }
+  // Where the pane cannot act the words are the same, and nothing is pressed.
+  for (const columns of WIDTHS) {
+    const plain = renderPage(p, columns, { el, band: null, strip: null });
+    assert.equal(all(plain, 'Button').length, 0);
+    const pressed = renderPage(p, columns, { el, band: null, strip: null, actions: quiet });
+    assert.deepEqual(renderToText(plain, columns), renderToText(pressed, columns), `at ${columns}`);
+  }
+});
+
+test('a card holds only text', async () => {
+  // Claude Code 2.1.332 refuses the tree for a Box or a chart in a Button; the fake elements do too.
+  const { Box, Raster, Button, Text } = el;
+  const make = Button as unknown as (props: object) => RenderElement;
+  const node = (f: unknown, props: object): RenderElement => (f as (props: object) => RenderElement)(props);
+  assert.throws(() => make({ label: 'x', children: [node(Box, { children: [] })] }), /more than text/);
+  assert.throws(() => make({ label: 'x', children: [node(Text, { children: [node(Raster, {})] })] }), /more than text/);
+  const bodies = ['overview', ...Object.keys(DETAILS), 'limits', 'work'];
+  let seen = 0;
+  for (const id of bodies) {
+    const model = modelOf(fixture('overview-b'), [{ type: 'query', verb: 'coach', data: fixture('coach-b') }, { type: 'overview.body', id }]);
+    for (const columns of WIDTHS) seen += all((await view(model, columns)).tree, 'Button').length;
+  }
+  assert.ok(seen > 200, String(seen));
 });
 
 test('the first twelve rows make sense alone', async () => {

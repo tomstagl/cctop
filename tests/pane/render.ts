@@ -129,7 +129,8 @@ function layout(node: RenderNode | null | undefined, width: number): string[] {
     case 'Text':
       return layoutText(textOf(el.children), p.wrap, width);
     case 'Button': {
-      const label = typeof p.label === 'string' ? p.label : textOf(el.children);
+      // Its children are drawn in the label's place.
+      const label = (el.children ?? []).length > 0 ? textOf(el.children) : typeof p.label === 'string' ? p.label : '';
       // `plain`: the engine draws `1: label` (the hotkey in the accent, a
       // colon, the label), or the label alone without a hotkey.
       if (p.plain === true) return [truncate(typeof p.hotkey === 'string' ? `${p.hotkey}: ${label}` : label, width, 'end')];

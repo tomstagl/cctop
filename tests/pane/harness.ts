@@ -131,7 +131,11 @@ export function fakeElements(presses: Map<string, () => void>): ElementTable<'te
     const p: Props = { key, label };
     if (props.hotkey !== undefined) p.hotkey = props.hotkey;
     if (props.plain) p.plain = true;
-    return { type: 'Button', props: p, press: { plugin: 'cctop', handle: ++handle } } as unknown as RenderElement;
+    // Drawn in the label's place. Claude Code refuses the tree for any other element in it.
+    const children = ((props.children as RenderNode[] | undefined) ?? []).filter((c) => c !== null && c !== undefined);
+    const onlyText = (n: RenderNode): boolean => typeof n === 'string' || (n.type === 'Text' && ((n as { children?: RenderNode[] }).children ?? []).every(onlyText));
+    if (!children.every(onlyText)) throw new Error(`fakeEngine: the Button ${key} holds more than text`);
+    return { type: 'Button', props: p, ...(children.length === 0 ? {} : { children }), press: { plugin: 'cctop', handle: ++handle } } as unknown as RenderElement;
   };
   const Code = (props: Props): RenderElement => {
     const { children: _children, ...rest } = props;
