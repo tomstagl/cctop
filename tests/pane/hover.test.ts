@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RenderElement, RenderNode } from 'claude-code';
-import { fakeElements } from './harness';
+import { fakeElements, textOf } from './harness';
 import { drawPicture, imagePlan, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture, type PictureJob } from '../../plugin/hooks/charts';
 import { DETAILS } from '../../plugin/hooks/model';
 import { PALETTES, overviewOf, pictureJobs, renderOverviewCharts, turnScope, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
@@ -152,6 +152,29 @@ test('the pointer over a turn lights its column, its number and its readout', as
         const lit = members(tree, turnScope(chart, s.x)).filter((n) => hoverOf(n)?.backgroundColor === TRACK);
         assert.deepEqual(lit.map((n) => n.props?.key), [`${j.key}:${s.x}`, `hover-${chart}-${s.x}`], `${id} ${j.key} ${s.x}`);
       }
+    }
+  }
+});
+
+test('hover shows nothing a press does not', async () => {
+  const words = (s: string): string => s.replace(/\s+/g, ' ').trim();
+  const query = fixture('overview-b');
+  const p = pageOf(query)!;
+  const views: [string, (o: Opts) => Promise<Drawing>][] = [['page', (o) => page(p, 105, o)], ...BODIES.map((id): [string, (o: Opts) => Promise<Drawing>] => [id, (o) => body(query, id, 105, o)])];
+  for (const [name, view] of views) {
+    const { tree } = await view({});
+    const hidden = all(tree, 'Box').filter((b) => b.props?.display === 'none');
+    assert.ok(hidden.length > 0, name);
+    for (const b of hidden) {
+      // The Button that stands in the same scope pins it.
+      const number = members(tree, hoverOf(b)!.scope!).find((n) => (n.children ?? []).some((c) => typeof c === 'object' && c.type === 'Button'));
+      const button = (number?.children ?? []).find((c) => typeof c === 'object' && c.type === 'Button') as Node | undefined;
+      const did: string[] = [];
+      await view({ did });
+      presses.get(String(button?.props?.key))!();
+      const pressed = await view({ picked: Number(did[0]!.split(' ')[1]) });
+      const shown = words(pressed.lines.join(' '));
+      assert.ok(shown.includes(words(textOf(b.children))), `${name} ${String(b.props?.key)}: ${words(textOf(b.children))}`);
     }
   }
 });

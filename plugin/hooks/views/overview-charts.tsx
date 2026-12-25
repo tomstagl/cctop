@@ -914,8 +914,10 @@ function toolsBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const band = chartBand(c, d, labels, ctx, totals);
   const key = keyLines(shownKey(c, c.legend, ctx), w, 3, ctx.palette);
   const out = [band.block, numbersRow(c, d.gutter, band.cols, ctx)];
-  // Over the key's own rows: the pair does not grow under the pointer.
-  if (key.length > 0) out.push(overlaid(c, key, w, ctx, `readout-${c.id}`, key.length));
+  // Over the key's own rows: the pair does not grow under the pointer, nor for a turn that was pressed.
+  const picked = c.readouts.find((r) => r.x === ctx.readouts[c.id]);
+  const base = picked === undefined ? key : readoutLines(picked.text, w);
+  if (key.length > 0) out.push(overlaid(c, base, w, ctx, `readout-${c.id}`, key.length));
   return out;
 }
 
