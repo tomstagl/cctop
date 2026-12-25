@@ -1,0 +1,43 @@
+{
+  "also": [],
+  "caption": {
+    "keys": [],
+    "one": [
+      "Tool calls in each turn.",
+      "Calls in each turn."
+    ],
+    "shared": [
+      "Tool calls, {n} turns to a bar.",
+      "Calls, {n} turns a bar."
+    ]
+  },
+  "headline": "Nothing is still open",
+  "log": [
+    "All 107 events",
+    "107 events"
+  ],
+  "notes": [],
+  "turns": [
+    {
+      "calls": 25
+    },
+    {
+      "calls": 2
+    },
+    {
+      "calls": 1
+    },
+    {
+      "calls": 3
+    },
+    {
+      "calls": 0
+    },
+    {
+      "calls": 2
+    },
+    {
+      "calls": 1
+    }
+  ]
+}

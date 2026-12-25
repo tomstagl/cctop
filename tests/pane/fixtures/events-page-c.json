@@ -1,0 +1,95 @@
+{
+  "also": [],
+  "caption": {
+    "keys": [
+      {
+        "paint": "solved",
+        "words": [
+          "failed, solved",
+          "solved"
+        ]
+      },
+      {
+        "paint": "open",
+        "words": [
+          "failed, open",
+          "open"
+        ]
+      }
+    ],
+    "one": [
+      "Tool calls in each turn.",
+      "Calls in each turn."
+    ],
+    "shared": [
+      "Tool calls, {n} turns to a bar.",
+      "Calls, {n} turns a bar."
+    ]
+  },
+  "headline": "Fine until turn 6; one thing is still open: git branch",
+  "log": [
+    "All 86 events",
+    "86 events"
+  ],
+  "next": {
+    "button": {
+      "kind": "fill",
+      "label": "Put the prompt in the box",
+      "short": "Put in the box",
+      "text": "Run the `git branch` command from turn 6 again and fix what it reports."
+    },
+    "text": "ask Claude to run git branch again and fix what it reports."
+  },
+  "notes": [
+    {
+      "names": [
+        "git branch failed"
+      ],
+      "said": [
+        "19:09, still open",
+        "19:09"
+      ],
+      "state": "open",
+      "turn": 6
+    },
+    {
+      "names": [
+        "git push failed, then worked"
+      ],
+      "said": [
+        "19:09 and 19:10",
+        "19:10"
+      ],
+      "state": "fixed",
+      "turn": 6
+    }
+  ],
+  "turns": [
+    {
+      "calls": 4
+    },
+    {
+      "calls": 1
+    },
+    {
+      "calls": 0
+    },
+    {
+      "calls": 1
+    },
+    {
+      "calls": 10
+    },
+    {
+      "calls": 5,
+      "open": 1,
+      "solved": 1
+    },
+    {
+      "calls": 13
+    },
+    {
+      "calls": 0
+    }
+  ]
+}

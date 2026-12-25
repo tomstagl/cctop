@@ -26,7 +26,7 @@ export function bandRows(b: BandText, w: number, tall: boolean, palette: Palette
 }
 
 /** One button of a band; `short`: its label where the row is short; `mark`: a coloured character after it. It names no key: a docked pane reads none. */
-export type BandButton = { id: 'do' | 'snooze' | 'why' | 'fix'; label: string; short?: string; mark?: { glyph: string; role: 'warn' | 'crit' }; press: () => void };
+export type BandButton = { id: 'do' | 'snooze' | 'why' | 'fix' | 'log'; label: string; short?: string; mark?: { glyph: string; role: 'warn' | 'crit' }; press: () => void };
 
 const buttonCells = (label: string): number => 2 + width(label);
 

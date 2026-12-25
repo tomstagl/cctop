@@ -1,0 +1,89 @@
+{
+  "also": [],
+  "caption": {
+    "keys": [
+      {
+        "paint": "solved",
+        "words": [
+          "failed, solved",
+          "solved"
+        ]
+      }
+    ],
+    "one": [
+      "Tool calls in each turn.",
+      "Calls in each turn."
+    ],
+    "shared": [
+      "Tool calls, {n} turns to a bar.",
+      "Calls, {n} turns a bar."
+    ]
+  },
+  "headline": "Nothing is still open",
+  "log": [
+    "All 541 events",
+    "541 events"
+  ],
+  "more": "and 2 more, all solved",
+  "notes": [
+    {
+      "names": [
+        "make check failed, then worked"
+      ],
+      "said": [
+        "3 times, last 09:57, solved 09:58",
+        "3 times, solved 09:58"
+      ],
+      "state": "fixed",
+      "turn": 14
+    }
+  ],
+  "turns": [
+    {
+      "calls": 2,
+      "solved": 1
+    },
+    {
+      "calls": 23
+    },
+    {
+      "calls": 7,
+      "solved": 1
+    },
+    {
+      "calls": 0
+    },
+    {
+      "calls": 0
+    },
+    {
+      "calls": 3
+    },
+    {
+      "calls": 0
+    },
+    {
+      "calls": 0
+    },
+    {
+      "calls": 0
+    },
+    {
+      "calls": 0
+    },
+    {
+      "calls": 3
+    },
+    {
+      "calls": 66,
+      "solved": 2
+    },
+    {
+      "calls": 28
+    },
+    {
+      "calls": 125,
+      "solved": 1
+    }
+  ]
+}

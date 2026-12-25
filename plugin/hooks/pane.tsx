@@ -6,6 +6,7 @@
 // the model; the Overview is the default.
 import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, RenderNode, SessionMeasureInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
 import {
+  EVENT_ROWS,
   BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
   HIDDEN_STATUS,
@@ -40,6 +41,7 @@ import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, s
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows, type AgentsActions } from './views/agents';
+import type { EventsActions } from './views/events';
 import { renderView } from './views/index';
 import { barFacts, type OverviewActions } from './views/overview';
 import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
@@ -737,6 +739,15 @@ function toolsActions($: EngineInterface): ToolsActions {
     fill: (text) => fillPrompt($, text),
     table: () => apply($, { type: 'tools.body', body: 'table' }),
     page: () => apply($, { type: 'tools.body', body: 'page' }),
+  };
+}
+
+// The Events page's, and those of the log behind it.
+function eventsActions($: EngineInterface): EventsActions {
+  return {
+    fill: (text) => fillPrompt($, text),
+    show: (body) => apply($, { type: 'events.body', body }),
+    earlier: () => apply($, { type: 'events.earlier' }),
   };
 }
 
@@ -1711,12 +1722,13 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     ...model,
     open: true,
     view: view ?? model.view,
-    // Opened, or asked for by name, the Overview, the Coach, the Files, the Tools and the Agents are their page, never what is behind it.
+    // Opened, or asked for by name, the Overview, the Coach, the Files, the Tools, the Agents and the Events are their page, never what is behind it.
     ...(!opened || view === 'overview' ? { body: 'overview' } : {}),
     ...(!opened || view === 'coach' ? { coachBody: 'page' as const } : {}),
     ...(!opened || view === 'files' ? { filesBody: 'page' as const } : {}),
     ...(!opened || view === 'tools' ? { toolsBody: 'page' as const } : {}),
     ...(!opened || view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}),
+    ...(!opened || view === 'events' ? { eventsBody: 'page' as const, eventRows: EVENT_ROWS } : {}),
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
   };
@@ -1779,7 +1791,7 @@ async function closePane($: EngineInterface): Promise<void> {
 // redraws. The Overview, the Coach, the Files, the Tools and the Agents open on their page, also from what is behind it.
 function selectView($: EngineInterface, view: View): void {
   const before = model;
-  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}), ...(view === 'tools' ? { toolsBody: 'page' as const } : {}), ...(view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}) };
+  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}), ...(view === 'tools' ? { toolsBody: 'page' as const } : {}), ...(view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}), ...(view === 'events' ? { eventsBody: 'page' as const, eventRows: EVENT_ROWS } : {}) };
   chartsChanged($, before);
   if (view === 'agents') void readAgents($);
   persistPane($);
@@ -1812,7 +1824,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   return (
     <Box flexDirection="column">
       {bar.el}
-      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), tools: toolsActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
+      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), tools: toolsActions($), events: eventsActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
       {model.binary === 'missing' && <Text wrap="truncate">{INSTALL_HINT}</Text>}
       {model.stale && <Text wrap="truncate">cctop query stale</Text>}
       {failedVerbs(model).map(({ verb, error }) => (

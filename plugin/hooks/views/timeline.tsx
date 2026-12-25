@@ -1,8 +1,8 @@
 // Bars over turns, and lines from a turn down to what happened in it: the part
 // the Tools page (#89) shares with the pages of the agents and the events. It
 // knows none of them. A turn has a slot of four cells, a bar of three and a
-// gap; in a session longer than the slots the first one is the grey average of
-// all older turns. The twin of src/ui/timeline.rs, row for row.
+// gap. In a session longer than the slots the first one is the grey average of
+// all older turns, or several turns share each bar: the page's choice. The twin of src/ui/timeline.rs, row for row.
 import type { Palette } from '../charts';
 import { fileName } from './files-page';
 import { clip, dim, width, type Line, type Seg } from './frame';
@@ -16,33 +16,42 @@ const MARK = 2;
 /** The most notes a chart has lines for. */
 const NOTES = 3;
 
-/** `rest`: what is there without being worth a word; `strong`: what the notes are about; `older`: the average of the older turns; `plain`: what is there beside the news, where the news has two colours; `failed`: what failed. */
-export type Paint = 'rest' | 'strong' | 'older' | 'plain' | 'failed';
+/** `rest`: what is there without being worth a word; `strong`: what the notes are about; `older`: the average of the older turns; `plain`: what is there beside the news, where the news has two colours; `failed`: what failed; `solved`, `open`: a call that failed and was made good, and one that is still open, on top of a bar in whole rows. */
+export type Paint = 'rest' | 'strong' | 'older' | 'plain' | 'failed' | 'solved' | 'open';
 /** A part of a bar, from the bottom up. */
 export type Part = { value: number; paint: Paint };
 /** `isMono`: no colours (`NO_COLOR`). */
 export type Look = { palette: Palette; isMono: boolean };
 
-const COLOURS = { rest: 'sand', strong: 'strong', older: 'dim', plain: 'plain', failed: 'crit' } as const;
+const COLOURS = { rest: 'sand', strong: 'strong', older: 'dim', plain: 'plain', failed: 'crit', solved: 'strong', open: 'crit' } as const;
 export const paintColor = (p: Paint, palette: Palette): string => PALETTES[palette][COLOURS[p]];
 
 /** The character a part is drawn with where a cell is all of one: without colours it tells the parts apart. */
-export const fill = (p: Paint, isMono: boolean): string => (!isMono || p === 'strong' ? '█' : p === 'failed' ? '▚' : '▒');
+export const fill = (p: Paint, isMono: boolean): string => (!isMono || p === 'strong' || p === 'solved' ? '█' : p === 'failed' || p === 'open' ? '▚' : '▒');
 
-/** `older`: how many of the oldest turns share the first slot. */
-export type Scale = { slots: number; older: number };
+/** `older`: how many of the oldest turns share the first slot; `per`: how many share each, 1 where it is left out. */
+export type Scale = { slots: number; older: number; per?: number };
 
+/** `turns` turns in `w` cells where several share a bar in a long session. */
+export function shared(turns: number, w: number): Scale {
+  const per = Math.max(1, Math.ceil(turns / Math.max(1, Math.floor((w + 1) / SLOT))));
+  return { slots: Math.ceil(turns / per), older: 0, per };
+}
+
+/** The older ones averaged in a long session. */
 export function scale(turns: number, w: number): Scale {
   const most = Math.max(1, Math.floor((w + 1) / SLOT));
   return turns <= most ? { slots: turns, older: 0 } : { slots: most, older: turns - (most - 1) };
 }
 
+/** How many turns share a bar. */
+export const perOf = (s: Scale): number => s.per ?? 1;
 /** The slot of turn `n`, counted from 1. */
-const slotOf = (s: Scale, n: number): number => (s.older === 0 ? Math.max(1, n) - 1 : Math.max(0, n - s.older));
+const slotOf = (s: Scale, n: number): number => (s.older === 0 ? Math.floor((Math.max(1, n) - 1) / perOf(s)) : Math.max(0, n - s.older));
 /** Under the middle of turn `n`'s bar. */
 const lineAt = (s: Scale, n: number): number => slotOf(s, n) * SLOT + Math.floor(BAR / 2);
-/** What stands under slot `i`: its turn, `‹47` for 47 older ones. */
-const labelOf = (s: Scale, i: number): string => (s.older === 0 ? String(i + 1) : i === 0 ? `‹${s.older}` : String(s.older + i));
+/** What stands under slot `i`: its turn, `‹47` for 47 older ones, the first of those that share it. */
+const labelOf = (s: Scale, i: number): string => (s.older === 0 ? String(i * perOf(s) + 1) : i === 0 ? `‹${s.older}` : String(s.older + i));
 
 // ------------------------------------------------------------------- the cells
 
@@ -86,8 +95,22 @@ class Cells {
 
 const sum = (parts: Part[]): number => parts.reduce((n, p) => n + p.value, 0);
 
+/** The parts of the turns that share a bar: one of each paint, what failed on top. */
+function summed(turns: Part[][]): Part[] {
+  const out: Part[] = [];
+  for (const p of turns.flat()) {
+    const same = out.find((o) => o.paint === p.paint);
+    if (same === undefined) out.push({ ...p });
+    else same.value += p.value;
+  }
+  const rank = (p: Part): number => (p.paint === 'open' ? 2 : p.paint === 'solved' ? 1 : 0);
+  return out.sort((a, b) => rank(a) - rank(b));
+}
+
 /** The parts of every slot: the average has one, over all the older turns. */
 function stacked(turns: Part[][], s: Scale): Part[][] {
+  const per = perOf(s);
+  if (per > 1) return Array.from({ length: s.slots }, (_, i) => summed(turns.slice(i * per, (i + 1) * per)));
   const old = turns.slice(0, s.older);
   const mean: Part[][] = old.length === 0 ? [] : [[{ value: old.reduce((n, p) => n + sum(p), 0) / old.length, paint: 'older' }]];
   return [...mean, ...turns.slice(s.older)];
@@ -98,6 +121,16 @@ const eighths = (value: number, largest: number, rows: number): number => (value
 
 /** `n` eighths of a cell from below. */
 const eighth = (n: number): string => [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][Math.min(8, n)]!;
+
+/** A failed part on top of another takes whole rows, whatever its share, and the ones below give way: the bar's height stays true. */
+function raised(tops: { top: number; paint: Paint }[]): void {
+  for (let i = tops.length - 1; i > 0; i--) {
+    const { top, paint } = tops[i]!;
+    if (paint !== 'solved' && paint !== 'open') continue;
+    const below = tops[i - 1]!;
+    below.top = Math.min(below.top, Math.floor(Math.max(0, top - 1) / 8) * 8);
+  }
+}
 
 /** One cell of a bar whose parts end at `tops` (in eighths, from below). */
 function cellOf(tops: { top: number; paint: Paint }[], row: number, look: Look): Cell | null {
@@ -123,9 +156,8 @@ function cellOf(tops: { top: number; paint: Paint }[], row: number, look: Look):
 }
 
 /** `rows` rows of bars and the one of their turns; those in `bold` stand out (the TUI's `bars`). */
-export function barRows(turns: Part[][], bold: number[], w: number, rows: number, look: Look): Line[] {
+export function barRows(turns: Part[][], bold: number[], w: number, rows: number, look: Look, s: Scale = scale(turns.length, w)): Line[] {
   const c = new Cells(w);
-  const s = scale(turns.length, w);
   const stacks = stacked(turns, s);
   const largest = Math.max(0, ...stacks.map(sum));
   for (let i = 0; i <= rows; i++) c.row();
@@ -136,6 +168,7 @@ export function barRows(turns: Part[][], bold: number[], w: number, rows: number
       below += p.value;
       return { top: n === parts.length - 1 ? total : Math.min(total, eighths(below, largest, rows)), paint: p.paint };
     });
+    raised(tops);
     for (let row = 0; row < rows; row++) {
       const cell = cellOf(tops, row, look);
       if (cell !== null) c.put(rows - 1 - row, i * SLOT, cell.ch.repeat(BAR), cell.style);
@@ -187,8 +220,8 @@ export function captionRows(said: [string, string], keys: CaptionKey[], w: numbe
 
 // ------------------------------------------------------------------- the notes
 
-/** What happened in a turn: its name, longest first; what stands under it, longest first (a leading `≈` hangs in the cell before); its mark. */
-export type Note = { turn: number; names: string[]; said: string[]; mark: { glyph: string; style: Style } };
+/** What happened in a turn: its name, longest first; what stands under it, longest first (a leading `≈` hangs in the cell before); its mark; the colour of its line, none for a grey one. */
+export type Note = { turn: number; names: string[]; said: string[]; mark: { glyph: string; style: Style }; line?: string };
 
 /** Where a note's text goes, and the cells free there for its name and for what stands under it. */
 type Place = { note: number; at: number; isLeft: boolean; name: number; said: number };
@@ -245,23 +278,29 @@ export function noteRows(notes: Note[], s: Scale, w: number): Line[] {
   const order = placed(notes, s, w);
   if (order.length === 0) return [];
   const DIM: Style = { dim: true };
-  const lines = order.map(({ i }) => lineAt(s, notes[i]!.turn)).sort((a, b) => a - b);
-  const draw = (row: number): void => lines.forEach((x) => c.put(row, x, '│', DIM));
+  const styleOf = (color: string | undefined): Style => (color === undefined ? DIM : { color });
+  // In the order `placed` counts them.
+  const lines = notes.slice(0, NOTES).map((n) => ({ x: lineAt(s, n.turn), color: n.line })).sort((a, b) => a.x - b.x);
+  // Of the lines in one cell the coloured one is seen.
+  const styleAt = (x: number): Style => styleOf(lines.find((l) => l.x === x && l.color !== undefined)?.color);
+  const draw = (row: number): void => lines.forEach(({ x }) => c.put(row, x, '│', styleAt(x)));
   draw(c.row());
   for (const { i, p } of order) {
     const note = notes[i]!;
-    const x = lines.splice(p.note, 1)[0]!;
+    const corner = styleAt(lineAt(s, note.turn));
+    const { x, color } = lines.splice(p.note, 1)[0]!;
     const [row, under] = [c.row(), c.row()];
     draw(row);
     draw(under);
-    const goesOn = lines.includes(x);
+    const goesOn = lines.some((l) => l.x === x);
     const name = fileName(note.names, p.name);
     c.put(row, p.at, note.mark.glyph, note.mark.style);
     c.put(row, p.at + MARK, name, { bold: true });
     if (p.isLeft) {
       const from = p.at + MARK + width(name) + 1;
-      c.put(row, Math.min(from, x), `${'─'.repeat(Math.max(0, x - from))}${goesOn ? '┤' : '╯'}`, DIM);
-    } else c.put(row, x, goesOn ? '├' : '╰', DIM);
+      c.put(row, Math.min(from, x), '─'.repeat(Math.max(0, x - from)), styleOf(color));
+      c.put(row, x, goesOn ? '┤' : '╯', corner);
+    } else c.put(row, x, goesOn ? '├' : '╰', corner);
     const whole = note.said.find((t) => width(t) - hangs(t) <= p.said) ?? note.said.at(-1);
     if (whole === undefined) continue;
     const said = clip(whole, p.said + hangs(whole));

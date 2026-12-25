@@ -41,7 +41,7 @@ open(dst, "w").write(re.sub(r'"version":"[^"]*"', f'"version":"{version}"', text
 EOF
   session="$at/$(basename "$session")"
 fi
-for verb in summary dashboard overview tools-page tools files-page files agents-page agents advice coach events; do
+for verb in summary dashboard overview tools-page tools files-page files agents-page agents advice coach events-page events; do
   cargo run -q -- query "$verb" --session "$session" > "$out/$verb$suffix.json"
   echo "$out/$verb$suffix.json"
 done
