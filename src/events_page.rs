@@ -301,14 +301,22 @@ impl Words<'_> {
         ms.map(|ms| clock_from(ms, self.newest)).unwrap_or_default()
     }
 
+    /// `14:04 and 14:05`: the second with its day only where that is another.
+    fn both(&self, first: Option<i64>, second: Option<i64>) -> String {
+        let (a, b) = (self.clock(first), self.clock(second));
+        match first.zip(second) {
+            Some(_) if a == b => a,
+            Some((first, second)) => format!("{a} and {}", clock_from(second, first)),
+            None => format!("{a}{b}"),
+        }
+    }
+
     /// `14:04`, `14:04 and 14:05`, `28 times, last 14:04`.
     fn times(&self, times: &[Option<i64>]) -> String {
         let last = self.clock(times.last().copied().flatten());
         match times {
             [_] => last,
-            [first, _] if self.clock(*first) != last => {
-                format!("{} and {last}", self.clock(*first))
-            }
+            [first, second] if self.clock(*first) != last => self.both(*first, *second),
             _ => format!("{} times, last {last}", times.len()),
         }
     }
@@ -412,9 +420,9 @@ impl Words<'_> {
         let at = self.clock(f.by_ms);
         let commit = self.commit(f);
         let then = commit.map_or("", |_| ", then a commit");
-        let when = match commit.map(|ms| self.clock(Some(ms))) {
-            Some(c) if c != at => format!("{at} and {c}"),
-            _ => at.clone(),
+        let when = match commit {
+            Some(_) => self.both(f.by_ms, commit),
+            None => at,
         };
         let failed: usize = f.causes.iter().map(|c| c.calls.len()).sum();
         let first = newest(f.causes[0]);
@@ -457,8 +465,7 @@ impl Words<'_> {
         times.sort_unstable();
         let at = self.clock(f.by_ms);
         let said = match times.len() {
-            1 if self.clock(times[0]) == at => [at.clone(), at],
-            1 => [format!("{} and {at}", self.clock(times[0])), at],
+            1 => [self.both(times[0], f.by_ms), at],
             n => {
                 let last = self.clock(times[n - 1]);
                 [
@@ -1129,6 +1136,41 @@ mod tests {
         bash(&mut s, "z", late, "npm install", "Exit code 1", error);
         let said: Vec<String> = page(&s).notes.iter().map(|n| n.said[1].clone()).collect();
         assert_eq!(said, ["1 Jan 10:02", "12:09"]);
+    }
+
+    #[test]
+    fn two_times_of_one_day_name_it_once() {
+        let error = r#","is_error":true"#;
+        let of = |second: &str| {
+            let mut s = session(2, |_, _| {});
+            fails(&mut s, 2, "make site", "Exit code 2");
+            bash(&mut s, "a", second, "make site", "Exit code 2", error);
+            let late = "2026-01-03T12:09:00.000Z";
+            bash(&mut s, "b", late, "make site", "fine", "");
+            page(&s).notes[0].said[0].clone()
+        };
+        let same = of("2026-01-01T11:30:00.000Z");
+        assert_eq!(same, "2 times, last 1 Jan 11:30, solved 12:09");
+        let fix = |ts: &str| {
+            let mut s = session(3, |_, _| {});
+            fails(&mut s, 1, "make site", "Exit code 2");
+            fails(&mut s, 1, "make site", "Exit code 2");
+            s.tools.calls[1].finished_at = crate::metrics::cost::parse_ts_ms(ts);
+            for c in &mut s.tools.calls {
+                c.turn = 1;
+            }
+            let late = "2026-01-03T12:09:00.000Z";
+            bash(&mut s, "b", late, "make site", "fine", "");
+            page(&s).notes[0].said[1].clone()
+        };
+        assert_eq!(
+            fix("2026-01-01T11:30:00.000Z"),
+            "1 Jan 10:01 and 11:30, solved"
+        );
+        assert_eq!(
+            fix("2026-01-03T11:30:00.000Z"),
+            "1 Jan 10:01 and 3 Jan 11:30, solved"
+        );
     }
 
     #[test]
