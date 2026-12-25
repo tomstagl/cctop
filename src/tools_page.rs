@@ -245,9 +245,9 @@ fn advised(large: &[Large]) -> Option<Advised> {
 }
 
 fn broken(state: &State, files: &HashMap<&str, Vec<String>>) -> Option<Broken> {
-    let open = failures::open(state);
-    let c = *open.first()?;
-    let named = named(state, files, c);
+    let open = failures::open_causes(state);
+    let (c, left) = open.first().and_then(|o| Some((o.open?, &o.left)))?;
+    let named = named(state, files, c, left);
     let more = match open.len() - 1 {
         0 => String::new(),
         n => format!(", {n} more open"),
@@ -256,7 +256,7 @@ fn broken(state: &State, files: &HashMap<&str, Vec<String>>) -> Option<Broken> {
         what: format!("{} {}", named.what, named.how),
         said: format!(", in turn {}{more}", c.turn),
         turn: c.turn,
-        button: open_failure::fix(state, files, c),
+        button: open_failure::fix(state, files, c, left),
     })
 }
 

@@ -162,7 +162,7 @@ pub fn page(state: &State) -> EventsPage {
     let fix = latest(&causes).filter(|_| notes.len() < NOTES);
     let told = fix.as_ref().map_or(0, |f| f.causes.len());
     if let Some(f) = &fix {
-        if f.causes[0].calls.last().map(|c| c.turn) == Some(f.by.turn) {
+        if f.causes.iter().all(|c| newest(c).turn == f.by.turn) {
             notes.push((f.causes[0].by_at, w.at_once(f)));
         } else {
             let has_room = notes.len() + 1 < NOTES;
@@ -179,14 +179,16 @@ pub fn page(state: &State) -> EventsPage {
         headline: headline(&all, &w, &open),
         caption: Some(caption(&turns)),
         more: more(open.len().saturating_sub(NOTES), solved - told),
-        next: open.first().and_then(|c| c.open).map(|c| Next {
-            text: open_failure::next(state, &w.files, c),
-            button: TipButton {
-                label: "Put the prompt in the box".into(),
-                short: "Put in the box",
-                ..open_failure::fix(state, &w.files, c)
-            },
-        }),
+        next: { open.first() }
+            .and_then(|o| Some((o.open?, &o.left)))
+            .map(|(c, left)| Next {
+                text: open_failure::next(state, &w.files, c, left),
+                button: TipButton {
+                    label: "Put the prompt in the box".into(),
+                    short: "Put in the box",
+                    ..open_failure::fix(state, &w.files, c, left)
+                },
+            }),
         turns,
         notes,
         log,
@@ -236,7 +238,7 @@ fn headline(all: &[failures::Failed], w: &Words, open: &[&Cause]) -> String {
     match open {
         [] => of("nothing is still open"),
         [one] => {
-            let what = one.open.map(|c| w.named(c).what).unwrap_or_default();
+            let what = w.of(one).what;
             let what = inside(&what);
             let long = of(&format!("one thing is still open: {what}"));
             // Its own line has the whole name.
@@ -286,8 +288,10 @@ fn newest<'a>(c: &Cause<'a>) -> &'a Call {
 }
 
 impl Words<'_> {
-    fn named(&self, c: &Call) -> Named {
-        named(self.state, &self.files, c)
+    /// What is open of it, or was made good last.
+    fn of(&self, cause: &Cause) -> Named {
+        let c = cause.open.unwrap_or(newest(cause));
+        named(self.state, &self.files, c, &cause.left)
     }
 
     fn clock(&self, ms: Option<i64>) -> String {
@@ -316,15 +320,11 @@ impl Words<'_> {
 
     fn open(&self, cause: &Cause) -> Happened {
         let c = cause.open.unwrap_or(newest(cause));
-        // A denied call has not failed, and what failed later was made good.
         let i = cause.calls.iter().position(|o| o.id == c.id);
-        let i = i.unwrap_or(cause.calls.len() - 1);
-        let is_alike = |o: &&&Call| o.denial.is_some() == c.denial.is_some();
-        let times = cause.calls[..=i].iter().filter(is_alike).count();
-        let at = self.clock(cause.times[i]);
-        let n = self.named(c);
+        let at = self.clock(i.and_then(|i| cause.times[i]));
+        let n = self.of(cause);
         let why = open_failure::why(c);
-        let when = match times {
+        let when = match cause.open_times {
             1 => at,
             n => format!("{n} times, last {at}"),
         };
@@ -338,7 +338,7 @@ impl Words<'_> {
 
     /// `cargo test and a helper failed`, longest first.
     fn failed(&self, f: &Fix) -> Vec<String> {
-        let all: Vec<Named> = f.causes.iter().map(|c| self.named(newest(c))).collect();
+        let all: Vec<Named> = f.causes.iter().map(|c| self.of(c)).collect();
         let first = &all[0];
         let is_alike = all.iter().all(|n| n.how == first.how);
         match &all[..] {
@@ -363,21 +363,21 @@ impl Words<'_> {
     fn worked(&self, f: &Fix) -> (String, &'static str) {
         let is_helper = |c: &Call| c.name == "Agent";
         // A helper is made good by something else than itself.
-        let own = f.causes.iter().map(|c| newest(c));
-        let own = own.filter(|c| is_helper(c) == is_helper(f.by));
-        let own: Vec<&Call> = own.collect();
+        let own = f.causes.iter().copied();
+        let own = own.filter(|c| is_helper(newest(c)) == is_helper(f.by));
+        let own: Vec<&Cause> = own.collect();
         let what = match own[..] {
-            [] => self.named(f.by).what,
-            [one] => self.named(one).what,
+            [] => named(self.state, &self.files, f.by, &[]).what,
+            [one] => self.of(one).what,
             [one, two] => {
-                let two = self.named(two).what;
-                format!("{} and {}", self.named(one).what, inside(&two))
+                let two = self.of(two).what;
+                format!("{} and {}", self.of(one).what, inside(&two))
             }
-            [one, ..] => format!("{} and {} more", self.named(one).what, own.len() - 1),
+            [one, ..] => format!("{} and {} more", self.of(one).what, own.len() - 1),
         };
         let has_passed = f.by.is_confirmed_test() && f.by.test_marker == TestMarker::Passed;
-        let is_test = own.iter().all(|c| self.named(c).is_test);
-        let is_denied = !own.is_empty() && own.iter().all(|c| c.denial.is_some());
+        let is_test = own.iter().all(|c| self.of(c).is_test);
+        let is_denied = !own.is_empty() && own.iter().all(|c| newest(c).denial.is_some());
         let how = match () {
             _ if is_denied => "went through",
             _ if has_passed && is_test => "passed",
@@ -400,8 +400,11 @@ impl Words<'_> {
         let mut times: Vec<Option<i64>> = f.causes.iter().flat_map(|c| c.times.clone()).collect();
         times.sort_unstable();
         let when = self.times(&times);
+        // The last turn before it was made good, where there is one.
+        let turns = f.causes.iter().map(|c| newest(c).turn);
+        let turn = turns.filter(|t| *t < f.by.turn).max();
         Happened {
-            turn: newest(f.causes[0]).turn,
+            turn: turn.unwrap_or(f.by.turn),
             state: Stand::Solved,
             names: self.failed(f),
             said: [
@@ -426,7 +429,7 @@ impl Words<'_> {
         let after = match failed {
             _ if is_told => String::new(),
             1 => {
-                let n = self.named(first);
+                let n = self.of(f.causes[0]);
                 let it = if n.what == what {
                     "it"
                 } else {
@@ -452,7 +455,7 @@ impl Words<'_> {
     /// What failed and was made good in one turn is one thing to say.
     fn at_once(&self, f: &Fix) -> Happened {
         let (what, how) = self.worked(f);
-        let is_own = f.causes.len() == 1 && self.named(newest(f.causes[0])).what == what;
+        let is_own = f.causes.len() == 1 && self.of(f.causes[0]).what == what;
         let failed = self.failed(f);
         let names = failed.iter().map(|n| match is_own {
             true => format!("{n}, then {how}"),
@@ -614,7 +617,7 @@ pub(crate) mod tests_support {
             reads(s, t);
             if t == 3 {
                 fails(s, t, "cargo test", FAILED);
-                tests_ran(s, t, 10);
+                bash(s, "ok", &at(t, 50), "cargo test", PASSED, "");
             }
         })
     }
@@ -1001,6 +1004,24 @@ mod tests {
                 "cargo build failed: 10:03, still open"
             )]
         );
+    }
+
+    /// The first of them failed long before the turn that made both good.
+    #[test]
+    fn one_fix_for_two_turns_names_the_earlier_one() {
+        let s = session(9, |s, t| match t {
+            1 => fails(s, t, "cargo build", "Exit code 1"),
+            9 => {
+                fails(s, t, "cargo clippy", "Exit code 1");
+                let both = "cargo clippy && cargo build";
+                bash(s, "ok", &at(t, 55), both, "fine", "");
+            }
+            _ => {}
+        });
+        let notes = page(&s).notes;
+        let turns: Vec<_> = notes.iter().map(|n| (n.turn, n.state)).collect();
+        assert_eq!(turns, [(1, Stand::Solved), (9, Stand::Fixed)]);
+        assert_eq!(notes[0].names[0], "cargo clippy and cargo build failed");
     }
 
     #[test]

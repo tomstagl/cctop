@@ -190,7 +190,8 @@ fn eighth(n: usize) -> char {
 }
 
 /// A failed part on top of another takes whole rows, whatever its share, and
-/// the ones below give way: the bar's height stays true.
+/// the ones below give way: the bar does not grow for it. In a bar of one row
+/// the open part has it all.
 fn raised(tops: &mut [(usize, Paint)]) {
     for i in (1..tops.len()).rev() {
         let (top, paint) = tops[i];

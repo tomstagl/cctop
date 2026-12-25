@@ -77,8 +77,10 @@ fn file_names_of(
     Some(names(state, files, c)).filter(|n| !n.is_empty())
 }
 
-fn shape_of(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> Shape {
-    let mut shape = failures::shape_of(c);
+type Files<'a> = HashMap<&'a str, Vec<String>>;
+
+fn shape_of(state: &State, files: &Files, c: &Call, left: &[String]) -> Shape {
+    let mut shape = failures::shape_of(c, left);
     if c.name.starts_with("mcp:") && file_names_of(state, files, c).is_none() {
         shape.name = names(state, files, c).swap_remove(0);
     }
@@ -89,11 +91,12 @@ fn is_helper(c: &Call) -> bool {
     c.name == "Agent"
 }
 
-pub fn named(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> Named {
+/// `left`: what of a line it is about ([`failures::Cause::left`]); none is all.
+pub fn named(state: &State, files: &Files, c: &Call, left: &[String]) -> Named {
     // The shortest for the line; the prompt has room to say which file it is.
     let file = file_names_of(state, files, c);
     let file = file.map(|n| shortened(&n[n.len() - 1..], LINE_NAME));
-    let shape = shape_of(state, files, c);
+    let shape = shape_of(state, files, c, left);
     let name = &shape.name;
     let what = match (&file, name.as_str()) {
         (Some(file), _) => format!("{name} of {file}"),
@@ -125,9 +128,9 @@ pub(crate) fn button(label: &str, short: &'static str, text: String) -> TipButto
 
 /// What to ask Claude for about an open failure: the advisor's own words
 /// where it has some.
-pub fn fix(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> TipButton {
+pub fn fix(state: &State, files: &Files, c: &Call, left: &[String]) -> TipButton {
     let on = file_names_of(state, files, c).map(|n| shortened(&n, PROMPT_NAME));
-    let (named, file) = (shape_of(state, files, c), on.as_deref());
+    let (named, file) = (shape_of(state, files, c, left), on.as_deref());
     let shape = named.name.as_str();
     // `Run` a command, `Use` a tool; the call itself when its name is not all
     // of it: `npm run` alone does something else.
@@ -206,9 +209,9 @@ pub fn why(c: &Call) -> &'static str {
 }
 
 /// What [`fix`] asks for, in one sentence for the person.
-pub fn next(state: &State, files: &HashMap<&str, Vec<String>>, c: &Call) -> String {
-    let shape = shape_of(state, files, c);
-    let what = named(state, files, c).what;
+pub fn next(state: &State, files: &Files, c: &Call, left: &[String]) -> String {
+    let shape = shape_of(state, files, c, left);
+    let what = named(state, files, c, left).what;
     // `git push`, `Edit on state.rs`, `the python3 script`.
     let (it, again) = match shape.name.as_str() {
         _ if is_helper(c) => ("a helper".into(), "start the helper again".to_string()),
@@ -276,9 +279,9 @@ mod tests {
     /// What it is called, the sentence and the prompt.
     fn said(s: &State) -> [String; 3] {
         let (files, c) = (file_names(s), &s.tools.calls[0]);
-        let n = named(s, &files, c);
+        let n = named(s, &files, c, &[]);
         let what = format!("{} {}", n.what, n.how);
-        [what, next(s, &files, c), fix(s, &files, c).text]
+        [what, next(s, &files, c, &[]), fix(s, &files, c, &[]).text]
     }
 
     const BLOCKED: &str = "automode-blocked";

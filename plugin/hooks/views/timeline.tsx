@@ -122,7 +122,7 @@ const eighths = (value: number, largest: number, rows: number): number => (value
 /** `n` eighths of a cell from below. */
 const eighth = (n: number): string => [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][Math.min(8, n)]!;
 
-/** A failed part on top of another takes whole rows, whatever its share, and the ones below give way: the bar's height stays true. */
+/** A failed part on top of another takes whole rows, whatever its share, and the ones below give way: the bar does not grow for it. In a bar of one row the open part has it all. */
 function raised(tops: { top: number; paint: Paint }[]): void {
   for (let i = tops.length - 1; i > 0; i--) {
     const { top, paint } = tops[i]!;

@@ -40,6 +40,9 @@ pub struct Failed<'a> {
     /// Its index among the session's calls.
     at: usize,
     keys: Vec<String>,
+    /// Those of `keys` that nothing made good yet, or that `by` made good;
+    /// empty when that tells nothing.
+    left: Vec<String>,
 }
 
 /// The same action, however often it failed.
@@ -54,6 +57,12 @@ pub struct Cause<'a> {
     pub by: Option<&'a Call>,
     /// When that had worked, epoch ms.
     pub by_ms: Option<i64>,
+    /// Of the line of `open`, or of the newest failure, what is still missing
+    /// or what `by` made good: [`shape_of`] names it by that.
+    pub left: Vec<String>,
+    /// How often it failed since something last made it good, in the way
+    /// `open` did: a denied call has not failed.
+    pub open_times: usize,
     /// Among the session's calls.
     pub(crate) open_at: usize,
     pub(crate) by_at: usize,
@@ -78,10 +87,10 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
         .map(|(at, _)| *at)
         .collect();
     let helpers = Helpers::of(state);
-    // By key, the nearest call after the one looked at that was allowed to
-    // run, and the nearest that is known to have worked.
-    let mut ran: HashMap<String, usize> = HashMap::new();
-    let mut worked: HashMap<String, usize> = HashMap::new();
+    // By key, the calls after the one looked at that were allowed to run, and
+    // those that are known to have worked: the nearest is last.
+    let mut ran: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut worked: HashMap<String, Vec<usize>> = HashMap::new();
     // Helpers that finished and test runs that passed: the nearest is last.
     let mut redone: Vec<usize> = Vec::new();
     let mut let_through: Vec<(String, usize)> = Vec::new();
@@ -98,9 +107,9 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
             }
             for (key, is_proven) in done(c, &pushed) {
                 if is_proven {
-                    worked.insert(key.clone(), i);
+                    worked.entry(key.clone()).or_default().push(i);
                 }
-                ran.insert(key, i);
+                ran.entry(key).or_default().push(i);
             }
             continue;
         }
@@ -114,16 +123,20 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
         // A helper fails long after the call that started it.
         let at_ms = word.unwrap_or(c.finished_at);
         let keys = keys(c);
+        // Not by one that began beside it: that is no second try.
+        let is_later = |i: &&usize| at_ms.is_none_or(|at| calls[**i].started_at > Some(at));
+        let nearest = |of: &Vec<usize>| of.iter().rev().find(is_later).copied();
+        let mut each: Vec<Option<usize>> = Vec::new();
         let solved = if c.name == "Agent" && c.denial.is_none() {
-            // Not by one that worked beside it.
-            let is_later = |i: &&usize| at_ms.is_none_or(|at| calls[**i].started_at > Some(at));
-            redone.iter().rev().find(is_later).copied()
+            nearest(&redone)
         } else {
             // A denied call has only to be let through.
             let later = if c.denial.is_some() { &ran } else { &worked };
-            let each: Option<Vec<usize>> = keys.iter().map(|k| later.get(k).copied()).collect();
-            let by_line = is_told_by_line(c).then(|| later.get(&c.line_key).copied());
-            let by_keys = each.and_then(|t| t.into_iter().max());
+            let after = |k: &String| later.get(k).and_then(nearest);
+            each = keys.iter().map(after).collect();
+            let all: Option<Vec<usize>> = each.iter().copied().collect();
+            let by_line = is_told_by_line(c).then(|| after(&c.line_key));
+            let by_keys = all.and_then(|t| t.into_iter().max());
             by_keys.into_iter().chain(by_line.flatten()).min()
         };
         let now = match solved {
@@ -136,6 +149,9 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
             None => Now::Open,
         };
         let solved = solved.filter(|_| matches!(now, Now::Solved { .. }));
+        let is_left = |(k, by): &(&String, &Option<usize>)| **by == solved && !k.is_empty();
+        let left = keys.iter().zip(&each).filter(is_left);
+        let left = left.map(|(k, _)| k.clone()).collect();
         out.push(Failed {
             call: c,
             now,
@@ -144,8 +160,11 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
             at_ms,
             at: i,
             keys,
+            left,
         });
-        ran.extend(let_through.drain(..));
+        for (key, i) in let_through.drain(..) {
+            ran.entry(key).or_default().push(i);
+        }
     }
     out.reverse();
     out
@@ -174,6 +193,8 @@ pub fn grouped<'a>(all: &[Failed<'a>]) -> Vec<Cause<'a>> {
                 open: None,
                 by: f.by,
                 by_ms: f.made_good.and_then(|(_, ms)| ms),
+                left: f.left.clone(),
+                open_times: 0,
                 open_at: 0,
                 by_at: f.made_good.map_or(0, |(i, _)| i),
             });
@@ -185,7 +206,10 @@ pub fn grouped<'a>(all: &[Failed<'a>]) -> Vec<Cause<'a>> {
         if f.now == Now::Open && cause.open.is_none() {
             (cause.open, cause.open_at) = (Some(f.call), f.at);
             (cause.by, cause.by_ms) = (None, None);
+            cause.left.clone_from(&f.left);
         }
+        let is_alike = |c: &Call| c.denial.is_some() == f.call.denial.is_some();
+        cause.open_times += usize::from(f.now == Now::Open && cause.open.is_some_and(is_alike));
     }
     for c in &mut out {
         c.calls.reverse();
@@ -195,10 +219,17 @@ pub fn grouped<'a>(all: &[Failed<'a>]) -> Vec<Cause<'a>> {
 }
 
 /// The open ones, newest first; the same action once, its newest.
-pub fn open(state: &State) -> Vec<&Call> {
+pub fn open_causes(state: &State) -> Vec<Cause<'_>> {
     let mut open = causes(state);
+    open.retain(|c| c.open.is_some());
     open.sort_by_key(|c| std::cmp::Reverse(c.open_at));
-    open.into_iter().filter_map(|c| c.open).collect()
+    open
+}
+
+/// The calls of [`open_causes`].
+pub fn open(state: &State) -> Vec<&Call> {
+    let all = open_causes(state).into_iter();
+    all.filter_map(|c| c.open).collect()
 }
 
 /// How the helpers ended, by the `Agent` call that started each: that call's
@@ -1294,8 +1325,9 @@ fn blamed(c: &Call) -> Vec<&Act> {
 }
 
 /// What a failed call is called: the first command it may have failed by that
-/// does more than look something up. May be empty.
-pub fn shape_of(c: &Call) -> Shape {
+/// does more than look something up, of those in `left` where it has any
+/// ([`Cause::left`]). May be empty.
+pub fn shape_of(c: &Call, left: &[String]) -> Shape {
     if c.name != "Bash" {
         return Shape {
             name: call_shape(c),
@@ -1303,7 +1335,10 @@ pub fn shape_of(c: &Call) -> Shape {
             ..Shape::default()
         };
     }
-    let acts = blamed(c);
+    let mut acts = blamed(c);
+    if acts.iter().any(|a| left.contains(&a.key)) {
+        acts.retain(|a| left.contains(&a.key));
+    }
     let first = |is_it: fn(&Act) -> bool| {
         let mut found = acts.iter().filter(|a| is_it(a)).peekable();
         let any = found.peek().map(|a| a.shape.clone());
@@ -1795,7 +1830,7 @@ mod tests {
         ] {
             let mut s = Told::new();
             s.turn(1, "go").sh(cmd, out, exit);
-            let open: Vec<String> = open(&s.0).iter().map(|c| shape_of(c).name).collect();
+            let open: Vec<String> = open(&s.0).iter().map(|c| shape_of(c, &[]).name).collect();
             assert_eq!(open, [name], "{cmd}");
             s.turn(3, "go").sh(retry, said, 0);
             assert_eq!(s.now(), [Now::Solved { turn: 3 }], "{cmd}, {retry}");
@@ -1915,7 +1950,7 @@ mod tests {
             s.turn(1, "go").fails(cmd);
             let c = &s.0.tools.calls[0];
             for name in [
-                shape_of(c).name,
+                shape_of(c, &[]).name,
                 output_of(c),
                 call_shape(c),
                 command_shape(cmd),
@@ -2206,7 +2241,7 @@ mod tests {
             let mut s = Told::new();
             s.turn(1, "go").fails(cmd);
             let c = &s.0.tools.calls[0];
-            (shape_of(c).name, output_of(c))
+            (shape_of(c, &[]).name, output_of(c))
         };
         let both = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(of("cd /p\ngit push origin x"), both("git push", "git push"));
@@ -2236,7 +2271,8 @@ mod tests {
         let mut s = Told::new();
         s.turn(1, "go").fails(cmd);
         let open = open(&s.0);
-        open.first().map_or("nothing".into(), |c| shape_of(c).name)
+        open.first()
+            .map_or("nothing".into(), |c| shape_of(c, &[]).name)
     }
 
     #[test]
@@ -2390,6 +2426,84 @@ mod tests {
         let now = s.now();
         assert_eq!(now[..28], [Now::Solved { turn: 29 }; 28]);
         assert_eq!(now[28], Now::Open);
+    }
+
+    /// Two calls of one message, `b` ending `b_ms` after they began, `a` 20.
+    fn beside(s: &mut Told, a: (&str, bool), b: (&str, bool), b_ms: usize) {
+        let turn = s.0.agg.turns.len();
+        let of = |id: &str, cmd: &str| {
+            let input = serde_json::json!({ "command": cmd });
+            serde_json::json!({"type": "tool_use", "id": id, "name": "Bash", "input": input})
+        };
+        let both = [of("a", a.0), of("b", b.0)];
+        let line = serde_json::json!({"type": "assistant", "timestamp": at(turn, 100), "message": {"id": "m", "model": "claude-opus-5", "role": "assistant", "content": both, "usage": {"input_tokens": 1, "output_tokens": 1}}});
+        s.0.apply(&Line::parse(&line.to_string()).unwrap());
+        let mut ends = [("a", 20, a.1), ("b", b_ms, b.1)];
+        ends.sort_by_key(|e| e.1);
+        for (id, ms, is_error) in ends {
+            let out = if is_error { "Exit code 1" } else { "fine" };
+            let line = serde_json::json!({"type": "user", "timestamp": at(turn, 100 + ms), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": out, "is_error": is_error}]}});
+            s.0.apply(&Line::parse(&line.to_string()).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_call_beside_the_failed_one_is_no_second_try() {
+        for b_ms in [10, 30] {
+            let mut s = Told::new();
+            s.turn(2, "go");
+            beside(
+                &mut s,
+                ("cargo build -p a", true),
+                ("cargo build -p b", false),
+                b_ms,
+            );
+            assert_eq!(s.now(), [Now::Open], "{b_ms}");
+            s.turn(3, "go").ok("cargo build");
+            assert_eq!(s.now(), [Now::Solved { turn: 3 }], "{b_ms}");
+        }
+    }
+
+    #[test]
+    fn a_line_is_named_by_what_is_missing() {
+        let name = |s: &Told| {
+            let all = causes(&s.0);
+            let c = &all[0];
+            shape_of(c.open.unwrap_or(c.calls[c.calls.len() - 1]), &c.left).name
+        };
+        for is_denied in [true, false] {
+            let mut s = Told::new();
+            let line = "git add -A && git commit -m x && git push";
+            s.turn(1, "go");
+            match is_denied {
+                true => s.blocked(line),
+                false => s.fails(line),
+            };
+            assert_eq!(name(&s), "git add");
+            s.ok("git add -A").ok("git commit -m x");
+            assert_eq!(name(&s), "git push");
+            assert!(causes(&s.0)[0].open.is_some());
+            s.turn(2, "go").ok("git push");
+            assert_eq!(name(&s), "git push", "the one that made it good");
+            assert!(causes(&s.0)[0].open.is_none());
+        }
+        // The very same line made all of it good.
+        let mut s = Told::new();
+        let line = "make site && git push";
+        s.turn(1, "go").fails(line).ok(line);
+        assert_eq!(name(&s), "make site");
+    }
+
+    #[test]
+    fn what_was_made_good_is_not_open_again() {
+        let mut s = Told::new();
+        for t in 1..=9 {
+            s.turn(t, "go").fails("cargo test").ok("cargo test");
+        }
+        assert_eq!(causes(&s.0)[0].open_times, 0);
+        s.turn(10, "go").fails("cargo test").fails("cargo test");
+        let all = causes(&s.0);
+        assert_eq!((all[0].calls.len(), all[0].open_times), (11, 2));
     }
 
     #[test]

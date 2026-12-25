@@ -138,10 +138,11 @@ all, `0: agents` comes back. With a `cctop` before 0.12.0 the view is that list.
 
 **The Events page.** A bar a turn: its tool calls, those that failed on top, in
 one colour when something made them good later and in red when they are still
-open; one failed call is always seen, however many there were. In a long session
+open; one failed call is always seen, however many there were; a bar too short for
+both colours has the red. In a long session
 several turns share a bar. Lines lead from the bars to at most three things: what
 is open first, then the latest fix and what it made good. The same failure is one
-thing with a count, further open ones have a row each, and the rest is counted.
+thing with a count, and the rest is counted in one line.
 The sentence at the top counts only what is open; when in doubt that is a failure
 too many (`open_failures` in docs/metrics.md has the rule). While something is
 open the first button puts the prompt for the next step into an empty prompt box;
