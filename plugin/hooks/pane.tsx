@@ -31,10 +31,12 @@ import {
   type TurnState,
   type View,
   isSupported,
+  motionOf,
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
 import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, paletteOf, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Palette, type Picture } from './charts';
+import { MOTION_AFTER_MS, MOTION_STEP_MS, burstSteps, mayMove, type Blit, type Move, type MotionEnv } from './motion';
 import { createPoller, verbArgs, writeMarker, type Poller, type PollerEngine } from './poller';
 import type { Children } from './engine';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
@@ -148,6 +150,13 @@ let chartsTimer: Timer | null = null;
 let chartsBusy = false;
 let chartsAgain = false;
 let probeTimer: Timer | null = null;
+// One short run of blits after a change (#80). `pictures` holds the final cells
+// all along; `now` (a chart's whole cells, by key) lies over them only while
+// the burst lasts, so to end it any way at all is to drop it and ask for one
+// redraw. It waits for the render that mounts the new words (noteRender), and
+// `timer` or `isBusy` says that it runs.
+type Burst = { moves: Move[]; steps: Blit[][]; next: number; now: Map<string, string>; timer: Timer | null; isBusy: boolean; began: number; blits: number };
+let burst: Burst | null = null;
 // A new width waiting to hold for RESIZE_SETTLE_MS: while it is armed no
 // refresh runs, and every trigger folds into the one after it.
 let resizeTimer: Timer | null = null;
@@ -249,6 +258,7 @@ function stopHiddenTimer(): void {
 // none, the /diff wording being wrong there.
 function markHidden($: EngineInterface, by: 'render' | 'panes'): void {
   if (!model.open) return;
+  endBurst();
   if (model.visibility === 'hidden') {
     // `$.ui.panes()` saying so outranks a missing render: its "shown" again
     // resumes the pane even if Claude Code asks for no tree on the way back.
@@ -373,6 +383,7 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   renderWaiters = [];
   for (const resolve of waiters) resolve();
   if (wasHidden) unhide($);
+  startBurst($);
 }
 
 // Resolves on the next render of the pane, or after OPEN_SETTLE_MS without
@@ -445,6 +456,7 @@ function replaceModel($: EngineInterface, next: Model): void {
   if (model.query.coach !== before.query.coach || model.query.summary !== before.query.summary) placeNotes($, model.query.coach !== before.query.coach, model.query.summary !== before.query.summary);
   if (model.queryAt !== before.queryAt) checkFilled($);
   if (model.sessionId !== before.sessionId) {
+    endBurst();
     agentsAsked.clear();
     placedRows.clear();
     standing.clear();
@@ -526,13 +538,16 @@ function modeOf(m: Model): ChartsMode {
 // Answers whether that drawing comes at once: not after a read of its verb or a resize.
 function chartsChanged($: EngineInterface, before: Model): boolean {
   const screen = screenOf(model);
-  if (screen === null) return false;
   const opened = screenOf(before) !== screen;
+  // Another screen, or none: what moved is no longer on it, and the change redraws.
+  if (opened) endBurst();
+  if (screen === null) return false;
   const recoloured = model.palette !== before.palette;
   // Polled, the overview's cells come drawn in the palette: read again for another one.
   // So do those of another body (#79), which an engine draws once the want names it.
   const turned = screen === 'overview' && model.body !== before.body;
   if (opened || recoloured || turned) chartsQuery = true;
+  if (recoloured || turned) endBurst();
   // The engine's pictures (#77) are a change too, as is the engine starting or stopping to draw.
   const isMoved = opened || recoloured || turned || model.query[screen] !== before.query[screen] || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws;
   if (!isMoved) return false;
@@ -543,6 +558,7 @@ function chartsChanged($: EngineInterface, before: Model): boolean {
 // (Re)arms the resize settle: the refresh waits until the width has held
 // RESIZE_SETTLE_MS, and one armed before it is folded into it.
 function settleResize($: EngineInterface): void {
+  endBurst();
   resizeTimer?.cancel();
   chartsTimer?.cancel();
   chartsTimer = null;
@@ -573,10 +589,11 @@ function scheduleCharts($: EngineInterface): void {
 
 // Draws the overview's pictures that changed (spec §5.4): one wasm call per
 // picture whose spec, size, mode, palette or cell moved since it was last drawn, then
-// one redraw that carries them all with the words of the same answer. Never `$.ui.blit`:
-// the surface mounts a tree at its next frame, after the hook returned, so cells swapped
-// in meanwhile are painted over by the older ones of that tree and stay so until the
-// next redraw (#108). Pictures no longer drawn are dropped. `imagePlan` keeps the tree
+// one redraw that carries them all with the words of the same answer. Never `$.ui.blit`
+// for the final cells: the surface mounts a tree at its next frame, after the hook returned,
+// so cells swapped in meanwhile are painted over by the older ones of that tree and stay so
+// until the next redraw (#108). Where motion is on, that redraw has the old cells of the charts
+// that move, blits show the engine's frames, and a second redraw brings the final ones (#80). Pictures no longer drawn are dropped. `imagePlan` keeps the tree
 // under what Claude Code takes: the charts past it are cells. Every picture is
 // set before the next `await` after the cell's pixels are read, so a render never mixes two plans.
 async function refreshCharts($: EngineInterface): Promise<void> {
@@ -586,9 +603,15 @@ async function refreshCharts($: EngineInterface): Promise<void> {
   }
   chartsBusy = true;
   try {
+    // This pass has the last word on every chart. What a burst left on the way is redrawn, whatever else changed.
+    const cut = endBurst();
+    if (cut !== null) {
+      renderOwed = true;
+      traceBurst($, cut, 'cut');
+    }
     if (screenOf(model) === null) return;
     // The cell's pixels first: every picture of this pass is drawn at them.
-    const cell = await readCellPixels($);
+    const [cell, isMotion] = await Promise.all([readCellPixels($), motionAllowed($)]);
     // A resize began while the pixels were read: the settle draws, once.
     if (resizeTimer !== null) return;
     if (model.cellPx === null || model.cellPx.w !== cell.w || model.cellPx.h !== cell.h) {
@@ -627,6 +650,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
     let redraw = false;
+    const moves: Move[] = [];
     // The query's cells are drawn only until the wasm is there: its arrival is a change too.
     const fallback = chartRenderer === null ? 'query' : 'wasm';
     const began = traceOn ? Date.now() : 0;
@@ -652,7 +676,13 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       // picture, already where it goes. Nothing is sent.
       if (was !== undefined && samePicture(was, picture)) continue;
       redraw = true;
+      const frames = job.native?.frames ?? [];
+      if (isMotion && native?.kind === 'raster' && frames.length > 0 && was?.kind === 'raster' && was.cols === native.cols && was.rows === native.rows) {
+        moves.push({ key: job.key, cols: native.cols, rows: native.rows, ...(job.spans === undefined ? {} : { spans: job.spans }), from: was.cells, frames });
+      }
     }
+    const steps = burstSteps(moves);
+    if (steps !== null) burst = { moves, steps, next: 0, now: new Map(moves.map((m) => [m.key, m.from])), timer: null, isBusy: false, began: 0, blits: 0 };
     // Counts and time only, never chart data.
     if (traceOn) $.ui.log(`cctop: charts pass wasm=${count.wasm} native=${count.native} query=${count.query} ${Date.now() - began}ms`, { to: 'debug' });
     if (redraw) renderOwed = true;
@@ -667,6 +697,82 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       if (model.open || model.actOpen) await requestRender($);
     }
   }
+}
+
+// Whether the charts of this pass may move: asked only where motion is on, the
+// pane is shown and a chart came with frames for cells it does not show yet.
+// Then the person's setting and the window's focus, both of now. A setting
+// that cannot be read counts as reduced motion, a focus as focused. The casts
+// are for the 2.1.332 types.
+async function motionAllowed($: EngineInterface): Promise<boolean> {
+  if (!motionOf(model).on || !model.open || model.visibility === 'hidden') return false;
+  const isNews = Object.values(model.drawn).some((d) => {
+    const p = pictures.get(d.key)?.picture;
+    return (d.frames ?? []).length > 0 && p?.kind === 'raster' && p.cells !== d.cells;
+  });
+  if (!isNews) return false;
+  const [reduced, focus] = await Promise.all([
+    $.settings.read({ key: 'prefersReducedMotion' }).catch(() => true),
+    $.state.get({ plugin: "engine", key: "focus" } as never).then((read) => (read as unknown as { value?: unknown } | undefined)?.value, () => 'unknown'),
+  ]);
+  return mayMove(reduced, focus);
+}
+
+// Drops the burst: from here on every render draws the final cells. Answers
+// the one it dropped; whoever ends one that began sees to a redraw.
+function endBurst(): Burst | null {
+  const b = burst;
+  b?.timer?.cancel();
+  burst = null;
+  return b;
+}
+
+// After the render that has the new words over the old cells: the first step,
+// once the tree is mounted.
+function startBurst($: EngineInterface): void {
+  if (burst === null || burst.timer !== null || burst.isBusy || burst.next > 0) return;
+  burst.began = Date.now();
+  burst.timer = $.clock.after(MOTION_AFTER_MS, () => void stepBurst($));
+}
+
+// One step: its blits, then the next one's timer. After the last step, and at
+// once after a blit that was denied, the redraw that brings the final cells.
+// It is asked for only when the blits are answered, so none comes after it.
+async function stepBurst($: EngineInterface): Promise<void> {
+  const b = burst;
+  if (b === null) return;
+  b.timer = null;
+  const step = b.steps[b.next];
+  let isDenied = false;
+  if (step !== undefined) {
+    b.isBusy = true;
+    b.blits += step.length;
+    isDenied = await Promise.all(step.map((s) => $.ui.blit({ requestId: PANE_ID, ...s }))).then(
+      (answers) => answers.some((a) => a.deny !== undefined),
+      () => true,
+    );
+    b.isBusy = false;
+    // Ended meanwhile: whoever did has asked for the redraw.
+    if (burst !== b) return;
+    // A render from here on draws this step.
+    for (const m of b.moves) {
+      const cells = m.frames[b.next];
+      if (cells !== undefined) b.now.set(m.key, cells);
+    }
+    b.next += 1;
+  }
+  if (step !== undefined && !isDenied) {
+    b.timer = $.clock.after(MOTION_STEP_MS, () => void stepBurst($));
+    return;
+  }
+  endBurst();
+  traceBurst($, b, isDenied ? 'denied' : 'done');
+  await requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+}
+
+// One trace line a burst, to the debug log only: counts and time, never cells.
+function traceBurst($: EngineInterface, b: Burst, how: 'done' | 'denied' | 'cut'): void {
+  if (traceOn) $.ui.log(`cctop: burst ${b.next} steps ${b.blits} blits ${b.began === 0 ? 0 : Date.now() - b.began}ms ${how}`, { to: 'debug' });
 }
 
 // The pixels a PNG gives one cell, from the engine's `cellPixels` (the size
@@ -696,6 +802,7 @@ function samePicture(a: Picture, b: Picture): boolean {
 }
 
 function stopChartTimers(): void {
+  endBurst();
   chartsTimer?.cancel();
   chartsTimer = null;
   resizeTimer?.cancel();
@@ -704,8 +811,14 @@ function stopChartTimers(): void {
   probeTimer = null;
 }
 
-// The pictures a render draws.
-const picturesForRender: Pictures = { get: (key) => pictures.get(key)?.picture };
+// The pictures a render draws: the final ones, or while a chart moves the step that is on screen.
+const picturesForRender: Pictures = {
+  get: (key) => {
+    const picture = pictures.get(key)?.picture;
+    const cells = burst?.now.get(key);
+    return cells === undefined || picture?.kind !== 'raster' ? picture : { ...picture, cells };
+  },
+};
 
 // Whether the pane still asks the terminal (inside tmux only, #74): its
 // 1-cell probe Image is drawn at the bottom of the docked pane while the
@@ -905,17 +1018,34 @@ async function readChartsEnv($: EngineInterface, config: string | undefined): Pr
   return env;
 }
 
-// `[pane] charts` from `cctop query config`; undefined when the binary is
-// missing, older than the verb, or answers something else.
-function readChartsConfig($: EngineInterface): Promise<string | undefined> {
+// What decides about motion (#80): the terminal's own words, read beside
+// what `readChartsEnv` already knows.
+async function readMotionEnv($: EngineInterface, charts: ChartsEnv, config: string | undefined): Promise<MotionEnv> {
+  const [override, termVersion, lcTerminal] = await Promise.all([$.env.get("CCTOP_PANE_MOTION"), $.env.get("TERM_PROGRAM_VERSION"), $.env.get("LC_TERMINAL")]);
+  const { termProgram, tmux, zellij, screen } = charts;
+  return {
+    ...(override ? { override } : {}),
+    ...(config !== undefined ? { config } : {}),
+    ...(termProgram !== undefined ? { termProgram } : {}),
+    ...(termVersion ? { termVersion } : {}),
+    ...(lcTerminal ? { lcTerminal } : {}),
+    tmux: tmux === true,
+    zellij: zellij === true,
+    screen: screen === true,
+  };
+}
+
+// `[pane]` from `cctop query config`: `charts` and `motion`, each undefined
+// when the binary is missing, older than it, or answers something else.
+function readPaneConfig($: EngineInterface): Promise<{ charts?: string; motion?: string }> {
   return $.process
     .run(['cctop', 'query', 'config'], { timeoutMs: VERSION_TIMEOUT_MS })
     .then((result) => {
-      if (result.exitCode !== 0) return undefined;
-      const charts = (JSON.parse(result.stdout) as { pane?: { charts?: unknown } }).pane?.charts;
-      return typeof charts === 'string' ? charts : undefined;
+      if (result.exitCode !== 0) return {};
+      const { charts, motion } = (JSON.parse(result.stdout) as { pane?: { charts?: unknown; motion?: unknown } }).pane ?? {};
+      return { ...(typeof charts === 'string' ? { charts } : {}), ...(typeof motion === 'string' ? { motion } : {}) };
     })
-    .catch(() => undefined);
+    .catch(() => ({}));
 }
 
 // US-006: compile charts.wasm once (a literal path, here, for the validator),
@@ -931,9 +1061,12 @@ async function initCharts($: EngineInterface, detected: Promise<void>): Promise<
   chartRenderer = runtime.renderer;
   // The config is the binary's to say: only asked once it is known to be there.
   await detected;
-  const config = model.binary === 'present' ? await readChartsConfig($) : undefined;
-  const env = await readChartsEnv($, config);
+  const config = model.binary === 'present' ? await readPaneConfig($) : {};
+  const env = await readChartsEnv($, config.charts);
+  apply($, { type: 'motion.info', env: await readMotionEnv($, env, config.motion) });
   apply($, { type: 'charts.info', info: { env, probe: 'unknown', wasm: runtime.wasm } });
+  // The want asks for frames where charts may move.
+  if (motionOf(model).on) poller?.reschedule();
   updateMarker($);
 }
 

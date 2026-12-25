@@ -340,7 +340,7 @@ export type PictureJob = {
 /**
  * A chart `cctop` drew at the pane's box (#77): `cells` for a Raster, or a
  * `png` at `cell` pixels a cell for an Image; `frames` are the in-between
- * cells for #80, which the pane does not draw yet.
+ * cells of a change where charts may move (#80, motion.ts), sent once.
  */
 export type Drawn = { key: string; cols: number; rows: number; palette: Palette; cells?: string; png?: string; cell?: CellPx; frames?: string[] };
 

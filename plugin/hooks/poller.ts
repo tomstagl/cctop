@@ -21,7 +21,8 @@
 import type { EngineInterface, Timer } from 'claude-code';
 import { chartsDecision, chartsMarker, type ChartsMode } from './charts';
 import { createEngineLink, drawsCharts, LEASE_TEXT, pollText, wantText, type Children, type DownWhy, type EngineLink, type EngineMessage, type Want } from './engine';
-import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, detailOf, isSupported, overviewShown, reduce, screenOf, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
+import { IDLE_ONLY_VERBS, QUERY_VERBS, SHOWN_ONLY_VERBS, TESTED_WITH, detailOf, isSupported, motionOf, overviewShown, reduce, screenOf, turnRunning, type Action, type Feed, type Model, type QueryData, type QueryVerb } from './model';
+import { MOTION_STEPS } from './motion';
 import { maxTurnsFor } from './views/overview-charts';
 
 export type PollerEngine = {
@@ -213,6 +214,8 @@ export async function writeMarker($: PollerEngine, model: Model): Promise<void> 
     facts: markerFacts(model),
     // Pictures or cells, whether charts.wasm loaded (`cctop pane status` prints it), and the palette.
     charts: model.charts === null ? undefined : { ...chartsMarker(model.charts), palette: model.palette },
+    // Whether a changed chart eases to its new values, and which switch said so (#80).
+    motion: model.charts === null || model.motion === null ? undefined : motionOf(model),
     // One `cctop serve`, or polling and why (#76).
     feed: model.feed,
   };
@@ -578,7 +581,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       shown: !isPaused,
       columns: draws ? model.bodyColumns : null,
       cell: draws && chartsModeOf(model) === 'image' ? model.cellPx : null,
-      frames: 0,
+      // In-between cells for the charts that may move (#80).
+      frames: draws && motionOf(model).on ? MOTION_STEPS : 0,
       palette: model.palette,
       body: !draws ? null : screen === 'coach' ? 'coach' : detailOf(model),
     };

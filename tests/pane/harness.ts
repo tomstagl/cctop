@@ -314,6 +314,8 @@ export type FakeExtras = {
   state: { values: Map<string, unknown>; fail: boolean; gets: string[]; hold: Promise<void> | null };
   /** `$.config.list()`: the `theme` row holds `theme` (no such row when undefined); rejects while `fail`; `lists` counts the reads. */
   config: { theme: string | undefined; fail: boolean; lists: number };
+  /** `$.settings.read({ key })`: what it answers by key, whether it rejects, and every key read. */
+  settings: { values: Record<string, unknown>; fail: boolean; reads: string[] };
   /** The children `$.process.open` started, in order; undefined without `children` in the options. */
   children: { opened: FakeChild[] } | undefined;
 };
@@ -682,6 +684,16 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
         const row = (key: string, value: ConfigRow['value']): ConfigRow => ({ key, label: key, kind: 'choice', value, provider: { plugin: 'engine', tier: 'core' }, isLocked: false });
         return [row('verbose', false), ...(engine.config.theme === undefined ? [] : [row('theme', engine.config.theme)])];
       },
+    },
+    settings: {
+      values: {} as Record<string, unknown>,
+      fail: false,
+      reads: [] as string[],
+      read: (async (args?: { key?: string }) => {
+        engine.settings.reads.push(args?.key ?? '');
+        if (engine.settings.fail) throw new Error('fakeEngine: settings.read failed');
+        return args?.key === undefined ? { ...engine.settings.values } : engine.settings.values[args.key];
+      }) as unknown as EngineInterface['settings']['read'],
     },
     env: {
       values: env,

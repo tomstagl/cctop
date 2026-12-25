@@ -27,7 +27,7 @@ export type Children = {
  * What the pane wants answered, and how often (busy) and whether at all
  * (shown); for an engine that draws (#77), the body width its charts are
  * drawn at (null: none drawn), the cell's pixels for pictures (null: cells)
- * and the in-between frames a changed chart brings (#80; 0 until then); and
+ * and the in-between frames a changed chart brings (#80; 0 where no chart may move); and
  * the palette they are drawn in (#78); and the detail that is open (#79;
  * null: the page).
  */

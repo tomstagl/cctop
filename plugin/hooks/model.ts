@@ -3,7 +3,8 @@
 // views draw the model. Kept pure so it is testable from plain data.
 import type { RenderElement, SessionUsage } from 'claude-code';
 import type { LiveAgent } from './agentmap';
-import type { CellPx, ChartsInfo, Drawn, Palette, Probe } from './charts';
+import { chartsDecision, type CellPx, type ChartsInfo, type Drawn, type Palette, type Probe } from './charts';
+import { motionChoice, type MotionChoice, type MotionEnv } from './motion';
 
 export type TurnState = 'idle' | 'busy' | 'waiting';
 export type View = 'coach' | 'overview' | 'tools' | 'agents' | 'files' | 'events' | 'advisor';
@@ -124,6 +125,8 @@ export type Model = {
   palette: Palette;
   /** What the pane knows of picture-or-cells (charts.ts); null until `initCharts` has read the environment. */
   charts: ChartsInfo | null;
+  /** What decides whether a changed chart may ease to its new values (motion.ts, #80); null until `initCharts` has read it. */
+  motion: MotionEnv | null;
   /** The last `$.session.usage()` answer and when it was read. */
   usage: SessionUsage | null;
   usageAt: number | null;
@@ -263,6 +266,7 @@ export type Action =
   | { type: 'session.info'; facts: SessionFacts }
   | { type: 'agent.limits'; limits: AgentLimits }
   | { type: 'charts.info'; info: ChartsInfo }
+  | { type: 'motion.info'; env: MotionEnv }
   // A probe blit's answer; `fix` is `$.ui.blit`'s stable code when it was denied.
   | { type: 'charts.probe'; probe: Probe; fix?: string }
   // `verbs: null`: unknown again, `cctop query --help` is read at the next tick.
@@ -347,6 +351,7 @@ export function initialModel(): Model {
     cellPx: null,
     palette: 'dark',
     charts: null,
+    motion: null,
     usage: null,
     usageAt: null,
     lastBreakdownAt: null,
@@ -518,6 +523,8 @@ export function reduce(model: Model, action: Action): Model {
       return JSON.stringify(model.agentLimits) === JSON.stringify(action.limits) ? model : { ...model, agentLimits: action.limits };
     case 'charts.info':
       return { ...model, charts: action.info };
+    case 'motion.info':
+      return { ...model, motion: action.env };
     case 'charts.probe': {
       if (model.charts === null || model.charts.probe === action.probe) return model;
       const { fix: _old, ...rest } = model.charts;
@@ -672,6 +679,7 @@ export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
   cellPx: 'books',
   palette: 'drawn',
   charts: 'drawn',
+  motion: 'books',
   usage: 'drawn',
   usageAt: 'books',
   lastBreakdownAt: 'books',
@@ -779,6 +787,12 @@ export function outcomeText(model: Model, viewLabel?: string): string {
     return `${subject} drawn above the prompt: the terminal is ${columns} columns wide, ${MIN_DOCK_COLUMNS} or more dock it beside the transcript.`;
   }
   return `${subject} drawn above the prompt: /tui fullscreen docks it beside the transcript.`;
+}
+
+/** Whether a changed chart may move here, and why (motion.ts); not before both decisions are in. */
+export function motionOf(model: Model): MotionChoice {
+  if (model.charts === null || model.motion === null) return { on: false, why: 'unmeasured' };
+  return motionChoice(model.motion, chartsDecision(model.charts).mode);
 }
 
 /** Whether the pane shows the overview's charts: Console's body 1, docked. */
