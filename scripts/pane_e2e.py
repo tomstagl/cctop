@@ -1662,7 +1662,7 @@ def check_events(tree, binary, body, cols, rows):
 
 
 # `advisor`: the pane's body columns, and the terminal's columns and rows that give them.
-ADVISOR_LAYOUTS = [(62, 150, 40), (80, 185, 50), (105, 245, 50)]
+ADVISOR_LAYOUTS = [(62, 150, 30), (80, 185, 50), (105, 245, 50)]
 
 
 def check_advisor(tree, binary, body, cols, rows):
