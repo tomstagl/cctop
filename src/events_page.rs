@@ -320,11 +320,10 @@ impl Words<'_> {
 
     fn open(&self, cause: &Cause) -> Happened {
         let c = cause.open.unwrap_or(newest(cause));
-        let i = cause.calls.iter().position(|o| o.id == c.id);
-        let at = self.clock(i.and_then(|i| cause.times[i]));
+        let at = self.clock(cause.times.last().copied().flatten());
         let n = self.of(cause);
-        let why = open_failure::why(c);
-        let when = match cause.open_times {
+        let why = open_failure::why(c, &cause.left);
+        let when = match cause.times.len() {
             1 => at,
             n => format!("{n} times, last {at}"),
         };
@@ -424,7 +423,7 @@ impl Words<'_> {
             Some(_) => self.both(f.by_ms, commit),
             None => at,
         };
-        let failed: usize = f.causes.iter().map(|c| c.calls.len()).sum();
+        let failed: usize = f.causes.iter().map(|c| c.times.len()).sum();
         let first = newest(f.causes[0]);
         let after = match failed {
             _ if is_told => String::new(),

@@ -48,6 +48,12 @@ pub struct Call {
     pub path: Option<String>,
     /// What the output said about a test run.
     pub test_marker: TestMarker,
+    /// Which assistant message issued it, counted from 1: the calls of one
+    /// message were written before any of them had a result, whatever the
+    /// times of their lines say.
+    pub message: usize,
+    /// Claude Code saw a push that went through.
+    pub has_pushed: bool,
     /// Epoch ms of the assistant line that issued the call.
     pub started_at: Option<i64>,
     /// Epoch ms of the user line that carried the result.
@@ -511,6 +517,8 @@ pub struct Stats {
     pub workflow_launches: Vec<WorkflowLaunch>,
     /// `TaskUpdate` results that completed a task: `(epoch ms, turn)`.
     pub task_completions: Vec<(i64, usize)>,
+    /// The assistant messages with a call so far, and the newest one's id.
+    messages: (usize, String),
 }
 
 impl Stats {
@@ -576,6 +584,7 @@ impl Stats {
                                 if let Some((sha, _)) = &g.commit {
                                     self.commits.push((when, sha.clone(), c.turn));
                                 }
+                                c.has_pushed = g.push.is_some();
                                 if let Some(branch) = &g.push {
                                     self.git_events.push((when, format!("push {branch}")));
                                 }
@@ -656,6 +665,9 @@ impl Stats {
                         if self.index.contains_key(id) {
                             continue; // duplicate line of the same response
                         }
+                        if self.messages.0 == 0 || self.messages.1 != a.message.id {
+                            self.messages = (self.messages.0 + 1, a.message.id.clone());
+                        }
                         let (display, mcp_tool) = display_name(name);
                         let class = phase::classify_tool(name, input);
                         let command = input.get("command").and_then(Value::as_str);
@@ -705,6 +717,8 @@ impl Stats {
                                 _ => None,
                             },
                             test_marker: TestMarker::None,
+                            message: self.messages.0,
+                            has_pushed: false,
                             started_at: at,
                             finished_at: None,
                             duration_ms: None,

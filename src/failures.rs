@@ -49,8 +49,6 @@ pub struct Failed<'a> {
 pub struct Cause<'a> {
     /// Its failures that needed solving, oldest first; never empty.
     pub calls: Vec<&'a Call>,
-    /// When each of them failed, epoch ms.
-    pub times: Vec<Option<i64>>,
     /// The newest one that is open.
     pub open: Option<&'a Call>,
     /// What made the newest failure good, when nothing is open.
@@ -60,9 +58,10 @@ pub struct Cause<'a> {
     /// Of the line of `open`, or of the newest failure, what is still missing
     /// or what `by` made good: [`shape_of`] names it by that.
     pub left: Vec<String>,
-    /// How often it failed since something last made it good, in the way
-    /// `open` did: a denied call has not failed.
-    pub open_times: usize,
+    /// When it failed since something had last made it good, epoch ms, oldest
+    /// first: what is open, in the way `open` did (a denied call has not
+    /// failed), or what `by` made good.
+    pub times: Vec<Option<i64>>,
     /// Among the session's calls.
     pub(crate) open_at: usize,
     pub(crate) by_at: usize,
@@ -79,13 +78,6 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
         .rev()
         .find(|t| t.human && (t.prompt_shape.done_or_next || t.prompt_shape.implementation_verb))
         .map_or(0, |t| t.number);
-    let pushed: HashSet<i64> = state
-        .tools
-        .git_events
-        .iter()
-        .filter(|(_, what)| what.starts_with("push "))
-        .map(|(at, _)| *at)
-        .collect();
     let helpers = Helpers::of(state);
     // By key, the calls after the one looked at that were allowed to run, and
     // those that are known to have worked: the nearest is last.
@@ -105,7 +97,7 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
             if is_passed || helpers.has_finished(c) {
                 redone.push(i);
             }
-            for (key, is_proven) in done(c, &pushed) {
+            for (key, is_proven) in done(c) {
                 if is_proven {
                     worked.entry(key.clone()).or_default().push(i);
                 }
@@ -116,15 +108,19 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
         if !is_denied(c) {
             // It ran, whatever came of it.
             let line = Some(&c.line_key).filter(|k| !k.is_empty()).cloned();
-            for key in done(c, &pushed).into_iter().map(|(k, _)| k).chain(line) {
+            for key in done(c).into_iter().map(|(k, _)| k).chain(line) {
                 let_through.push((key, i));
             }
         }
         // A helper fails long after the call that started it.
         let at_ms = word.unwrap_or(c.finished_at);
         let keys = keys(c);
-        // Not by one that began beside it: that is no second try.
-        let is_later = |i: &&usize| at_ms.is_none_or(|at| calls[**i].started_at > Some(at));
+        // Not by one that Claude asked for in the same message, or that began
+        // beside it: that is no second try.
+        let is_later = |i: &&usize| {
+            let by = &calls[**i];
+            by.message != c.message && at_ms.is_none_or(|at| by.started_at > Some(at))
+        };
         let nearest = |of: &Vec<usize>| of.iter().rev().find(is_later).copied();
         let mut each: Vec<Option<usize>> = Vec::new();
         let solved = if c.name == "Agent" && c.denial.is_none() {
@@ -194,7 +190,6 @@ pub fn grouped<'a>(all: &[Failed<'a>]) -> Vec<Cause<'a>> {
                 by: f.by,
                 by_ms: f.made_good.and_then(|(_, ms)| ms),
                 left: f.left.clone(),
-                open_times: 0,
                 open_at: 0,
                 by_at: f.made_good.map_or(0, |(i, _)| i),
             });
@@ -202,14 +197,20 @@ pub fn grouped<'a>(all: &[Failed<'a>]) -> Vec<Cause<'a>> {
         });
         let cause = &mut out[i];
         cause.calls.push(f.call);
-        cause.times.push(f.at_ms);
         if f.now == Now::Open && cause.open.is_none() {
             (cause.open, cause.open_at) = (Some(f.call), f.at);
             (cause.by, cause.by_ms) = (None, None);
             cause.left.clone_from(&f.left);
+            cause.times.clear();
         }
         let is_alike = |c: &Call| c.denial.is_some() == f.call.denial.is_some();
-        cause.open_times += usize::from(f.now == Now::Open && cause.open.is_some_and(is_alike));
+        let is_counted = match cause.open {
+            Some(open) => f.now == Now::Open && is_alike(open),
+            None => f.made_good.is_some_and(|(i, _)| i == cause.by_at),
+        };
+        if is_counted {
+            cause.times.push(f.at_ms);
+        }
     }
     for c in &mut out {
         c.calls.reverse();
@@ -1351,6 +1352,13 @@ pub fn shape_of(c: &Call, left: &[String]) -> Shape {
     does.or_else(|| first(|_| true)).unwrap_or_default()
 }
 
+/// Whether something else of the line was made good since: how the line ended
+/// may have been about that.
+pub fn is_rest(c: &Call, left: &[String]) -> bool {
+    let is_gone = |a: &&Act| !a.is_reading && !left.contains(&a.key);
+    c.name == "Bash" && !left.is_empty() && blamed(c).iter().any(is_gone)
+}
+
 /// Commands that print nothing, or no more than their own words.
 const SILENT: &[&str] = &[
     "mkdir", "echo", "export", "sleep", "source", ".", "cp", "mv", "rm", "touch", "chmod", "ln",
@@ -1402,19 +1410,18 @@ fn keys(c: &Call) -> Vec<String> {
 
 /// The actions of a call that ended without an error, and whether each is
 /// known to have worked.
-fn done(c: &Call, pushed: &HashSet<i64>) -> Vec<(String, bool)> {
+fn done(c: &Call) -> Vec<(String, bool)> {
     if c.name != "Bash" {
         // Whether a helper did its work, `Helpers` knows.
         return vec![(tool_key(c), c.name != "Agent")];
     }
-    let is_pushed = c.finished_at.is_some_and(|at| pushed.contains(&at));
     let named = c.acts.iter().filter(|a| !a.key.is_empty());
     let line = (!c.line_key.is_empty()).then(|| (c.line_key.clone(), !c.background));
     named
         .map(|a| {
             // Its own output says so, whatever hid the exit status.
             let is_said = (c.test_marker == TestMarker::Passed && a.shape.is_test)
-                || (is_pushed && a.key == "git push");
+                || (c.has_pushed && a.key == "git push");
             // In the background it had only started.
             (a.key.clone(), is_said || (a.is_proven && !c.background))
         })
@@ -2464,6 +2471,50 @@ mod tests {
         }
     }
 
+    /// Claude Code writes a line a block, and the later one may have a later
+    /// time than the first one's result.
+    #[test]
+    fn a_later_line_of_one_message_is_no_second_try() {
+        let mut s = Told::new();
+        s.turn(1, "go");
+        let mut tell = |ms: usize, line: serde_json::Value| {
+            let mut line = line;
+            line["timestamp"] = at(1, ms).into();
+            s.0.apply(&Line::parse(&line.to_string()).unwrap());
+        };
+        for (id, ms, is_error) in [("a", 10, true), ("b", 30, false)] {
+            let block = serde_json::json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": format!("cargo build -p {id}")}});
+            tell(
+                ms,
+                serde_json::json!({"type": "assistant", "message": {"id": "m", "model": "claude-opus-5", "role": "assistant", "content": [block], "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+            );
+            let result = serde_json::json!({"type": "tool_result", "tool_use_id": id, "content": if is_error { "Exit code 1" } else { "fine" }, "is_error": is_error});
+            tell(
+                ms + 10,
+                serde_json::json!({"type": "user", "message": {"role": "user", "content": [result]}}),
+            );
+        }
+        assert_eq!(s.now(), [Now::Open]);
+        s.turn(2, "go").ok("cargo build");
+        assert_eq!(s.now(), [Now::Solved { turn: 2 }]);
+    }
+
+    /// The hooks' times replace the transcript's.
+    #[test]
+    fn a_push_that_went_through_is_known_whatever_its_time() {
+        let mut s = Told::new();
+        s.turn(1, "go").fails("git push");
+        let (id, ts) = s.id();
+        let pushed = r#","toolUseResult":{"stdout":"x","stderr":"","interrupted":false,"gitOperation":{"push":{"branch":"main"}}}"#;
+        let input = r#"{"command":"git push 2>&1 | tail -3"}"#;
+        call(&mut s.0, &id, &ts, "Bash", input, "x", pushed);
+        assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
+        let c = &s.0.tools.calls[1];
+        let (from, to) = (c.started_at.unwrap() + 1, c.finished_at.unwrap() + 7);
+        s.0.tools.set_exact_duration(&id, from, to);
+        assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
+    }
+
     #[test]
     fn a_line_is_named_by_what_is_missing() {
         let name = |s: &Told| {
@@ -2500,10 +2551,10 @@ mod tests {
         for t in 1..=9 {
             s.turn(t, "go").fails("cargo test").ok("cargo test");
         }
-        assert_eq!(causes(&s.0)[0].open_times, 0);
+        assert_eq!(causes(&s.0)[0].times.len(), 1, "of the last fix");
         s.turn(10, "go").fails("cargo test").fails("cargo test");
         let all = causes(&s.0);
-        assert_eq!((all[0].calls.len(), all[0].open_times), (11, 2));
+        assert_eq!((all[0].calls.len(), all[0].times.len()), (11, 2));
     }
 
     #[test]

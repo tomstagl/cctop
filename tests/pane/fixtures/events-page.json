@@ -30,8 +30,8 @@
         "make check failed, then worked"
       ],
       "said": [
-        "3 times, last 09:57, solved 09:58",
-        "3 times, solved 09:58"
+        "09:57 and 09:58",
+        "09:58"
       ],
       "state": "fixed",
       "turn": 14

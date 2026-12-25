@@ -6,12 +6,13 @@
 use std::collections::HashMap;
 
 use crate::advisor::rules::outcome::{
-    error_words, sentence, test_name, ErrorWords, DENIED_PROMPT, RUN_TESTS_PROMPT,
+    error_words, sentence, test_name, ErrorWords, DENIED_PROMPT, RUN_TESTS_PROMPT, THE_TESTS,
 };
 use crate::coach_page::{Press, TipButton};
 use crate::failures::{self, Shape};
 use crate::files_page;
-use crate::tools::Call;
+use crate::phase::{classify_bash, BashClass};
+use crate::tools::{call_shape, Call};
 use crate::transcript::DenialKind;
 use crate::ui::files_page::name as shortened;
 use crate::ui::State;
@@ -176,10 +177,10 @@ pub fn fix(state: &State, files: &Files, c: &Call, left: &[String]) -> TipButton
         }
         None => {}
     }
-    if let Some(test) = test_name(c).filter(|_| named.is_test) {
+    if let Some(test) = test_of(c, &named) {
         return ask(RUN_TESTS_PROMPT.replace("{test}", &test));
     }
-    let Some(words) = precise(c).filter(|_| !shape.is_empty()) else {
+    let Some(words) = precise(c, left).filter(|_| !shape.is_empty()) else {
         return ask(format!("{again} and fix what it reports."));
     };
     let on = file.map_or(String::new(), |f| format!(" on `{f}`"));
@@ -194,17 +195,31 @@ pub fn fix(state: &State, files: &Files, c: &Call, left: &[String]) -> TipButton
     ))
 }
 
-/// The advisor's words for an error that says what is wrong.
-fn precise(c: &Call) -> Option<ErrorWords> {
-    Some(error_words(c)).filter(|w| !matches!(w.id, "command_failed" | "other"))
+/// What a failed test run is called, `shape` being the part of the line that
+/// is still missing.
+fn test_of(c: &Call, shape: &Shape) -> Option<String> {
+    let name = test_name(c).filter(|_| shape.is_test)?;
+    Some(match &shape.name {
+        first if *first == call_shape(c) => name,
+        other if classify_bash(other) == BashClass::Test => other.clone(),
+        _ => THE_TESTS.into(),
+    })
+}
+
+/// The advisor's words for an error that says what is wrong; none when it may
+/// have been about a part of the line that works by now.
+fn precise(c: &Call, left: &[String]) -> Option<ErrorWords> {
+    Some(error_words(c))
+        .filter(|_| !failures::is_rest(c, left))
+        .filter(|w| !matches!(w.id, "command_failed" | "other"))
 }
 
 /// Why it is open.
-pub fn why(c: &Call) -> &'static str {
+pub fn why(c: &Call, left: &[String]) -> &'static str {
     match c.denial {
         Some(DenialKind::PermissionRule) => "denied by your settings",
         Some(_) => "needs your approval",
-        None => precise(c).map_or("still open", |w| w.label),
+        None => precise(c, left).map_or("still open", |w| w.label),
     }
 }
 
@@ -238,10 +253,10 @@ pub fn next(state: &State, files: &Files, c: &Call, left: &[String]) -> String {
         None if is_helper(c) => return "ask Claude to do the helper's work again.".into(),
         None => {}
     }
-    if let Some(test) = test_name(c).filter(|_| shape.is_test) {
+    if let Some(test) = test_of(c, &shape) {
         return format!("ask Claude to run {test} and fix any failures.");
     }
-    match precise(c).filter(|_| !shape.name.is_empty()) {
+    match precise(c, left).filter(|_| !shape.name.is_empty()) {
         Some(words) => format!("ask Claude about {it}: {}.", words.label),
         None if shape.name == "git push" => {
             "ask Claude to push again and fix what it reports.".into()
@@ -285,6 +300,43 @@ mod tests {
     }
 
     const BLOCKED: &str = "automode-blocked";
+
+    /// What is left of a line has neither the error nor the test's name of
+    /// what works by now.
+    #[test]
+    fn the_rest_of_a_line_has_its_own_words() {
+        for (line, out, works, want) in [
+            (
+                "foolint src && git push",
+                "Exit code 127 foolint: command not found",
+                "foolint src",
+                ["git push failed", "push again", "Run `git push` again"],
+            ),
+            (
+                "cargo test && npm test",
+                "Exit code 1",
+                "cargo test",
+                ["npm test failed", "run npm test", "Run npm test"],
+            ),
+        ] {
+            let mut s = sh(line, out, "");
+            let input = serde_json::json!({ "command": works }).to_string();
+            let later = at(4, 10);
+            call(&mut s, "ok", &later, "Bash", &input, "fine", "");
+            let open = failures::open_causes(&s);
+            let (c, left, files) = (open[0].open.unwrap(), &open[0].left, file_names(&s));
+            let n = named(&s, &files, c, left);
+            assert_eq!(format!("{} {}", n.what, n.how), want[0]);
+            assert_eq!(why(c, left), "still open");
+            let text = next(&s, &files, c, left);
+            assert!(text.contains(want[1]) && !text.contains(works), "{text}");
+            let text = fix(&s, &files, c, left).text;
+            assert!(text.contains(want[2]) && !text.contains(works), "{text}");
+            // Of the whole line its error says why.
+            let is_told = why(c, &[]) != "still open";
+            assert_eq!(is_told, out.contains("not found"));
+        }
+    }
 
     #[test]
     fn the_next_step_and_the_prompt_agree() {
@@ -428,7 +480,7 @@ mod tests {
             s.tools.calls[0].error_class = Some(class);
             let id = error_words(&s.tools.calls[0]).id;
             let label = ERROR_WORDS.iter().find(|w| w.id == id).unwrap().label;
-            let (why, next) = (why(&s.tools.calls[0]), &said(&s)[1]);
+            let (why, next) = (why(&s.tools.calls[0], &[]), &said(&s)[1]);
             seen += 1;
             if matches!(id, "command_failed" | "other") {
                 assert_eq!(why, "still open");
@@ -443,10 +495,10 @@ mod tests {
         }
         assert_eq!(seen, ERROR_WORDS.len());
         assert_eq!(
-            why(&sh("x", "no", BLOCKED).tools.calls[0]),
+            why(&sh("x", "no", BLOCKED).tools.calls[0], &[]),
             "needs your approval"
         );
         let rule = sh("x", "no", "permission-rule");
-        assert_eq!(why(&rule.tools.calls[0]), "denied by your settings");
+        assert_eq!(why(&rule.tools.calls[0], &[]), "denied by your settings");
     }
 }
