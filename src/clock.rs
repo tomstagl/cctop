@@ -128,6 +128,11 @@ pub const FIELDS: &[Field] = &[
     Field { verb: "advice", path: "items.*.action", step: Step::Clock },
     Field { verb: "advice", path: "next.headline", step: Step::Clock },
     Field { verb: "advice", path: "next.body", step: Step::Clock },
+    // advisor-page: the words, the facts and the time of those rules.
+    Field { verb: "advisor-page", path: "tip.why.**", step: Step::Clock },
+    Field { verb: "advisor-page", path: "tips.*.why.**", step: Step::Clock },
+    Field { verb: "advisor-page", path: "tips.*.evidence.*", step: Step::Clock },
+    Field { verb: "advisor-page", path: "tips.*.saving", step: Step::Clock },
     // agents: a running agent's or teammate's time, a live run's detail.
     Field { verb: "agents", path: "agents.*.elapsed.value", step: Step::Clock },
     Field { verb: "agents", path: "teammates.*.elapsed.value", step: Step::Clock },

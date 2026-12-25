@@ -699,6 +699,8 @@ pub struct AdviceView {
     pub session_mode: Option<crate::advisor::SessionMode>,
     /// `advice[0]` is the slot occupant (not merely the top of the queue).
     pub has_occupant: bool,
+    /// The arm of the session that shows no tip (`--coach off`).
+    pub is_off: bool,
     pub acting: bool,
     /// What promotes the queued nudge (`next prompt`, `when the slot frees`).
     pub next_condition: Option<&'static str>,

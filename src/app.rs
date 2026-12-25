@@ -410,6 +410,7 @@ impl App {
         self.state.advice_view = crate::ui::state::AdviceView {
             session_mode: Some(self.advisor.session_mode),
             has_occupant: self.advisor.occupant.is_some(),
+            is_off: !self.advisor.exposed,
             acting: self.advisor.occupant.as_ref().is_some_and(|o| o.acting),
             next_condition: self.advisor.next_up().map(|(_, c)| c),
             snoozed: self.advisor.snoozed(),

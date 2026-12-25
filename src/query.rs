@@ -734,6 +734,13 @@ pub fn advice(state: &State) -> Value {
     advice_of(&engine)
 }
 
+/// The Advisor page (`crate::advisor_page`), as `cctop run` and the pane draw it.
+pub fn advisor_page(state: &State) -> Value {
+    let engine = advisor::Engine::for_state(state);
+    let tips = crate::advisor_page::Tips::of_engine(&engine);
+    serde_json::to_value(crate::advisor_page::page(state, &tips)).unwrap_or(Value::Null)
+}
+
 /// `cctop query coach`: the coach object (state line, four lights, the
 /// nudge, next, snoozed, recent), every one-line form cut at 52 cells and
 /// the nudge's full words (name, body, evidence, fix prompt, actions,
@@ -877,7 +884,7 @@ pub fn take_advice(state: &mut State) {
 /// Every verb [`answer`] knows. A verb answers only when it is here, so the
 /// tests that read this list (`tests/clock_steps.rs` compares every verb 10 s
 /// apart, `clock::FIELDS` may name only these) cannot miss a new one.
-pub const VERBS: [&str; 18] = [
+pub const VERBS: [&str; 19] = [
     "summary",
     "ledger",
     "dashboard",
@@ -889,6 +896,7 @@ pub const VERBS: [&str; 18] = [
     "files-page",
     "agents-page",
     "agents",
+    "advisor-page",
     "advice",
     "events-page",
     "events",
@@ -925,6 +933,7 @@ pub fn answer_drawn(
         "files-page" => files_page(state),
         "agents-page" => agents_page(state),
         "agents" => agents(state),
+        "advisor-page" => advisor_page(state),
         "advice" => advice(state),
         "dashboard" => dashboard(state),
         "overview" => overview_drawn(state, max_turns, palette, draw),

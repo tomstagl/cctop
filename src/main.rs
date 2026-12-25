@@ -156,6 +156,9 @@ enum QueryWhat {
     AgentsPage,
     /// Subagents, MCP servers, background tasks.
     Agents,
+    /// The Advisor page: what the best tip saves, its next step, and every tip
+    /// with its evidence.
+    AdvisorPage,
     /// Ranked Advisor recommendations with explanations.
     Advice,
     /// The Console object: header, six cells, the act line, eight bodies.
@@ -836,6 +839,7 @@ fn query(q: QueryArgs) {
                 QueryWhat::FilesPage => qy::files_page(&state),
                 QueryWhat::AgentsPage => qy::agents_page(&state),
                 QueryWhat::Agents => qy::agents(&state),
+                QueryWhat::AdvisorPage => qy::advisor_page(&state),
                 QueryWhat::Advice => qy::advice(&state),
                 QueryWhat::Dashboard => qy::dashboard(&state),
                 QueryWhat::Overview { max_turns } => {
