@@ -110,7 +110,9 @@ pub fn compose(state: &State, panel: u8) -> Option<String> {
             format!("cctop recent events: {}. Anything here I should act on?", recent.join(" | "))
         }
         9 => {
-            let a = state.advice.get(state.advice_index.min(state.advice.len().saturating_sub(1)))?;
+            // The tip on the screen; the coach is off: none is.
+            let shown = Some(&state.advice).filter(|_| !state.advice_view.is_off)?;
+            let a = shown.get(state.advice_index.min(shown.len().saturating_sub(1)))?;
             match a.action_kind {
                 // The fix prompt, when the rule has one, is the draft.
                 _ if a.fix_prompt.is_some() => a.fix_prompt.clone().unwrap_or_default(),

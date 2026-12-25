@@ -2,22 +2,22 @@
 source: src/theme.rs
 expression: "render_to_string(&app, 80, 30)"
 ---
-┌ LATER A10 — `git lorem` blocked the turn for 9:09  (Esc back) ───────────────┐
-│ Evidence  a foreground Bash call longer than a minute; Claude waited for it  │
-│ Action    queue: 'run builds and test suites longer than a minute in the     │
-│background'                                                                   │
-│ prompt    Run builds and test suites longer than a minute in the background  │
-│and keep working meanwhile.                                                   │
-│ Saving    ~9:09 once                                                         │
-│ Retires   on 3 turns · since turn 6 · window 5 turns                         │
-│                                                                              │
-│ Why       A foreground Bash call blocks the turn until it exits. For builds  │
-│and test suites that take more than a minute, run them in the background      │
-│(`run_in_background`): Claude keeps working and is notified when the command  │
-│finishes. Calls Claude Code backgrounded itself do not count.                 │
-│                                                                              │
-│                                                                              │
-│                                                                              │
+┌ Every tip  (n next, x snooze, j/k scroll, Esc back) ─────────────────────────┐
+│ ▸ Run long commands in the background                     later · ~9:09 once │
+│   The command `git lorem` ran for 9 minutes in the foreground. Claude waited │
+│   and did nothing else. In the background it keeps working and hears when    │
+│   the command ends.                                                          │
+│   · `git lorem` blocked the turn for 9:09                                    │
+│   · a foreground Bash call longer than a minute; Claude waited for it        │
+│   Next: ask for long commands in the background.                             │
+│   ▎ Run builds and test suites longer than a minute in the background and    │
+│   ▎ keep working meanwhile.                                                  │
+│   since turn 6 · goes away when Claude backgrounds a command, or after three │
+│   turns                                                                      │
+│   A foreground Bash call blocks the turn until it exits. For builds and test │
+│   suites that take more than a minute, run them in the background            │
+│   (`run_in_background`): Claude keeps working and is notified when the       │
+│   command finishes. Calls Claude Code backgrounded itself do not count.      │
 │                                                                              │
 │                                                                              │
 │                                                                              │

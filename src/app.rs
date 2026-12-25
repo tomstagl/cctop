@@ -800,8 +800,8 @@ impl App {
         }
     }
 
-    /// A panel full-screen; the Tools, the Agents, the Files and the Events
-    /// panel start on their page.
+    /// A panel full-screen; the Tools, the Agents, the Files, the Events and
+    /// the Advisor panel start on their page.
     fn open_panel(&mut self, id: PanelId) {
         self.state.open = Some(id);
         self.state.overlay = None;
@@ -811,6 +811,8 @@ impl App {
         self.state.agents_ui.top = 0;
         self.state.events_ui.log = false;
         self.state.events_ui.top = 0;
+        self.state.advisor_ui = Default::default();
+        self.state.advice_index = 0;
     }
 
     /// The coach view's keys (§6.5); global keys fall through. What only the
@@ -1078,6 +1080,7 @@ impl App {
                         Some(5) => self.state.tools_ui.table,
                         Some(6) => self.state.agents_ui.list,
                         Some(8) => self.state.events_ui.log,
+                        Some(9) => self.state.advisor_ui.list,
                         _ => self.state.files_ui.every,
                     };
                     let first = match (self.state.open, is_behind) {
@@ -1102,6 +1105,17 @@ impl App {
                         }
                         (Some(8), false) => "e every event  Enter full screen  Esc back",
                         (Some(8), true) => "Esc events  / search",
+                        (Some(9), _) if self.state.overlay == Some(9) => "Esc back",
+                        (Some(9), _)
+                            if self.state.advice.is_empty() || self.state.advice_view.is_off =>
+                        {
+                            "Esc back"
+                        }
+                        (Some(9), false) if self.state.advisor_ui.top_max.get() > 0 => {
+                            "e every tip  x snooze  j/k scroll  Esc back"
+                        }
+                        (Some(9), false) => "e every tip  x snooze  Esc back",
+                        (Some(9), true) => "n next  x snooze  Esc advisor",
                         _ => "Esc back",
                     };
                     format!("{first}  a ask  c coach  t theme  L sessions  q")
@@ -2517,6 +2531,132 @@ mod tests {
         assert!(!empty.contains("e every event"), "{empty}");
         a.handle_key(key('e'));
         assert_eq!(render_to_string(&a, 80, 40), empty);
+    }
+
+    /// Panel 9 opens on its page; `e` has every tip with the keys for one of
+    /// them, `Enter` the same full screen, `Esc` comes back a step at a time
+    /// (#93).
+    #[test]
+    fn panel_9_has_a_page_and_a_list() {
+        use crate::advisor_page::tests_support::tip_of;
+        let mut a = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        let start = |a: &mut App| {
+            a.state = crate::coach_page::tests_support::fresh();
+            let compact = crate::advisor_page::tests_support::named("a06_two");
+            a.state.advice = vec![
+                tip_of("A23", &a.state),
+                tip_of("A06", &compact),
+                tip_of("A03", &crate::advisor_page::tests_support::named("a03")),
+            ];
+            a.state.advice_view.has_occupant = true;
+            a.state.open = Some(7);
+            a.handle_key(key('9'));
+        };
+        let press = |a: &mut App, code| a.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        start(&mut a);
+        let page = render_to_string(&a, 80, 40);
+        assert!(page.contains("less per turn"), "{page}");
+        assert!(page.contains("e every tip  x snooze  Esc back"), "{page}");
+        for k in ['n', 'N', 'j', 'k'] {
+            a.handle_key(key(k));
+            assert_eq!(render_to_string(&a, 80, 40), page, "{k}");
+        }
+        a.handle_key(key('a'));
+        assert_eq!(a.state.ask.take().unwrap().1, crate::advisor::HANDOFF);
+
+        a.handle_key(key('e'));
+        let list = render_to_string(&a, 80, 40);
+        assert!(list.contains("▸ Start fresh after this task"), "{list}");
+        assert!(list.contains("◆ Compact with a focus"), "{list}");
+        assert!(list.contains("n next  x snooze  Esc advisor"), "{list}");
+        // The list goes to the tip the keys are for, and scrolls.
+        a.handle_key(key('n'));
+        let second = render_to_string(&a, 80, 20);
+        assert!(second.contains("▸ Compact with a focus"), "{second}");
+        a.handle_key(key('k'));
+        assert_ne!(render_to_string(&a, 80, 20), second);
+        a.handle_key(key('x'));
+        assert_eq!(a.state.advice_snoozed, [("A06", false)]);
+        assert_eq!((a.state.advice.len(), a.state.advice_index), (2, 0));
+        press(&mut a, KeyCode::Esc);
+        let back = render_to_string(&a, 80, 40);
+        assert!(back.contains("Later: keep tool output small"), "{back}");
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.state.open, None);
+
+        // The page's tip goes and the next one takes its place.
+        start(&mut a);
+        a.handle_key(key('x'));
+        assert_eq!(a.state.advice_snoozed, [("A23", false)]);
+        let next = render_to_string(&a, 80, 40);
+        assert!(next.contains("◆ Compact with a focus"), "{next}");
+
+        start(&mut a);
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.state.overlay, Some(9));
+        assert!(a.state.advice_acting);
+        let full = render_to_string(&a, 80, 40);
+        assert!(
+            full.contains("Every tip") && full.contains("▸ Start fresh"),
+            "{full}"
+        );
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(render_to_string(&a, 80, 40), page);
+        for _ in 0..3 {
+            press(&mut a, KeyCode::Enter);
+            a.handle_key(key('X'));
+        }
+        assert_eq!((a.state.overlay, a.state.advice.len()), (None, 0));
+
+        // Nothing to save, and a session that shows no tip.
+        start(&mut a);
+        for is_off in [true, false] {
+            a.state.advice_view.is_off = is_off;
+            if !is_off {
+                a.state.advice.clear();
+            }
+            a.state.advice_snoozed.clear();
+            a.state.advice_acting = false;
+            let words = match is_off {
+                true => "The coach is off for this session",
+                false => "Nothing to save right now",
+            };
+            let page = render_to_string(&a, 80, 40);
+            assert!(
+                page.contains(words) && !page.contains("e every tip"),
+                "{page}"
+            );
+            for k in ['e', 'x', 'X', 'n'] {
+                a.handle_key(key(k));
+            }
+            press(&mut a, KeyCode::Enter);
+            assert_eq!(render_to_string(&a, 80, 40), page);
+            assert!(a.state.advice_snoozed.is_empty() && !a.state.advice_acting);
+            a.handle_key(key('a'));
+            assert_eq!(a.state.ask, None);
+            a.state.toast = None;
+        }
+    }
+
+    /// The page from the engine (`cctop query`) and from what `cctop run`
+    /// keeps of it is one page.
+    #[test]
+    fn the_two_ways_to_the_page_agree() {
+        use crate::advisor_page::{page, tests_support::sessions, Tips};
+        let mut with_tips = 0;
+        for (name, s) in sessions() {
+            let mut a = App::new(Vec::new(), Box::new(|l, s: &mut State| s.apply(l)));
+            a.state = s;
+            a.evaluate_alerts();
+            let of_state = page(&a.state, &Tips::of_state(&a.state));
+            let of_engine = page(&a.state, &Tips::of_engine(&a.advisor));
+            assert_eq!(of_state, of_engine, "{name}");
+            with_tips += usize::from(of_state.tip.is_some());
+        }
+        assert!(with_tips >= 20, "{with_tips}");
     }
 
     /// The Files panel opens on its page; `e` lists every file, `Esc` comes

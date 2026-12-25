@@ -1,19 +1,34 @@
-//! Advisor: one evidence-backed recommendation at a time — the coach's
-//! slot occupant first, then the ranked queue. `x` snoozes a rule for five
-//! human turns (the third time for the session), `X` for the session;
-//! `Enter` opens the explanation and marks the occupant as being acted on.
+//! Advisor: the page of what the best tip saves (#93), and behind `e` every tip
+//! with its evidence, the coach's slot occupant first. `x` snoozes a rule for
+//! five human turns (the third time for the session), `X` for the session: the
+//! page's tip, or the one marked in the list. `Enter` opens the list full
+//! screen and marks the occupant as being acted on.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
-use crate::ui::fmt;
+use crate::advisor_page::{page, Tips};
+use crate::ui::advisor_page::{list_rows, list_rows_at, page_rows_at};
 use crate::ui::panel::{Handled, Panel, PanelId};
 use crate::ui::state::State;
 
 pub struct AdvisorPanel;
+
+/// The tips there are to show: none with the coach off.
+fn count(state: &State) -> usize {
+    match state.advice_view.is_off {
+        true => 0,
+        false => state.advice.len(),
+    }
+}
+
+/// Every tip is on the screen, in the panel or full screen.
+fn is_list(state: &State) -> bool {
+    let is_open = state.advisor_ui.list || state.overlay == Some(AdvisorPanel.id());
+    is_open && count(state) > 0
+}
 
 impl Panel for AdvisorPanel {
     fn id(&self) -> PanelId {
@@ -23,7 +38,7 @@ impl Panel for AdvisorPanel {
         "Advisor".into()
     }
     fn summary(&self, state: &State) -> Option<String> {
-        let n = state.advice.len();
+        let n = count(state);
         let snoozed = state.advice_view.snoozed.len();
         let tail = if snoozed > 0 {
             format!(" · {snoozed} snoozed")
@@ -38,26 +53,60 @@ impl Panel for AdvisorPanel {
     }
 
     fn handle_key(&mut self, key: KeyEvent, state: &mut State) -> Handled {
-        let n = state.advice.len();
+        let n = count(state);
+        let in_overlay = state.overlay == Some(self.id());
+        let is_list = is_list(state);
+        let ui = &mut state.advisor_ui;
         match key.code {
-            KeyCode::Char('n') if n > 0 => state.advice_index = (state.advice_index + 1) % n,
-            KeyCode::Char('N') if n > 0 => state.advice_index = (state.advice_index + n - 1) % n,
+            KeyCode::Char('n') if is_list => {
+                state.advice_index = (state.advice_index + 1) % n;
+                ui.jump.set(true);
+            }
+            KeyCode::Char('N') if is_list => {
+                state.advice_index = (state.advice_index + n - 1) % n;
+                ui.jump.set(true);
+            }
+            KeyCode::Esc | KeyCode::Char('e') if is_list && !in_overlay => {
+                *ui = Default::default();
+                state.advice_index = 0;
+            }
+            KeyCode::Char('e') if n > 0 && !in_overlay => {
+                *ui = Default::default();
+                ui.list = true;
+            }
+            KeyCode::Char('j') | KeyCode::Down if ui.top_max.get() > 0 => {
+                ui.top.set((ui.top.get() + 1).min(ui.top_max.get()))
+            }
+            KeyCode::Char('k') | KeyCode::Up if ui.top_max.get() > 0 => {
+                let top = ui.top.get().min(ui.top_max.get());
+                ui.top.set(top.saturating_sub(1))
+            }
             KeyCode::Char(c @ ('x' | 'X')) if n > 0 => {
                 let i = state.advice_index.min(n - 1);
                 let rule = state.advice[i].rule;
                 state.advice_snoozed.push((rule, c == 'X'));
                 state.advice.remove(i);
                 state.advice_index = 0;
+                ui.top.set(0);
+                if n == 1 {
+                    // Nothing is left to list.
+                    ui.list = false;
+                    state.overlay = None;
+                }
                 state.set_toast(if c == 'X' {
                     format!("{rule} snoozed for the session")
                 } else {
                     format!("{rule} snoozed for 5 turns")
                 });
             }
-            KeyCode::Enter if n > 0 && state.overlay.is_none() => {
+            // Not the nudge that a page without a tip does not show.
+            KeyCode::Enter if n == 0 => {}
+            KeyCode::Enter if state.overlay.is_none() => {
                 if state.advice_index == 0 && state.advice_view.has_occupant {
                     state.advice_acting = true;
                 }
+                ui.top.set(0);
+                ui.jump.set(true);
                 state.overlay = Some(self.id());
             }
             _ => return Handled::No,
@@ -66,54 +115,15 @@ impl Panel for AdvisorPanel {
     }
 
     fn render(&self, frame: &mut Frame, inner: Rect, state: &State) {
-        let dim = state.theme.dim();
-        let amber = state.theme.warn();
-        let accent = state.theme.accent();
-        let Some(a) = state
-            .advice
-            .get(state.advice_index.min(state.advice.len().saturating_sub(1)))
-        else {
-            frame.render_widget(
-                Paragraph::new(Line::from(Span::styled(
-                    " no recommendation right now — the session looks efficient",
-                    dim,
-                ))),
-                inner,
-            );
-            return;
-        };
-        let w = inner.width.saturating_sub(4) as usize;
-        let is_slot = state.advice_index == 0 && state.advice_view.has_occupant;
-        let class = format!(
-            "{} {}{} ",
-            a.urgency.label(),
-            a.rule,
-            if is_slot && state.advice_view.acting {
-                " acting…"
-            } else {
-                ""
-            }
-        );
-        let l1 = Line::from(vec![
-            Span::styled(if is_slot { " ▸ " } else { " · " }, amber),
-            Span::styled(class.clone(), dim),
-            Span::raw(fmt::clip(
-                &a.headline,
-                w.saturating_sub(class.chars().count()),
-            )),
-        ]);
-        let saving = match a.worth.short() {
-            s if s.is_empty() => s,
-            s => state.theme.coach_text(&format!("{s} · ")),
-        };
-        let tail = format!("  {saving}n next · x snooze");
-        let action_w = w.saturating_sub(tail.chars().count());
-        let l2 = Line::from(vec![
-            Span::raw("   "),
-            Span::styled(fmt::clip(&a.action, action_w), accent),
-            Span::styled(tail, dim),
-        ]);
-        frame.render_widget(Paragraph::new(vec![l1, l2]), inner);
+        if is_list(state) {
+            return render_list(frame, inner, state);
+        }
+        let ui = &state.advisor_ui;
+        let page = page(state, &Tips::of_state(state));
+        let height = inner.height as usize;
+        let (rows, max) = page_rows_at(&state.theme, &page, inner.width, height, ui.top.get());
+        ui.top_max.set(max);
+        frame.render_widget(Paragraph::new(rows), inner);
     }
 
     fn has_overlay(&self) -> bool {
@@ -121,88 +131,27 @@ impl Panel for AdvisorPanel {
     }
 
     fn render_overlay(&self, frame: &mut Frame, area: Rect, state: &State) {
-        let Some(a) = state
-            .advice
-            .get(state.advice_index.min(state.advice.len().saturating_sub(1)))
-        else {
-            return;
-        };
-        let block = Block::default().borders(Borders::ALL).title(format!(
-            " {} {} — {}  (Esc back) ",
-            a.urgency.label(),
-            a.rule,
-            fmt::clip(&a.headline, 60)
-        ));
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(" Every tip  (n next, x snooze, j/k scroll, Esc back) ");
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let dim = state.theme.dim();
-        let mut lines = vec![
-            Line::from(vec![
-                Span::styled(" Evidence  ", dim),
-                Span::raw(a.evidence.clone()),
-            ]),
-            Line::from(vec![
-                Span::styled(" Action    ", dim),
-                Span::raw(a.action.clone()),
-            ]),
-        ];
-        if !a.action_text.is_empty() {
-            lines.push(Line::from(vec![
-                Span::styled(format!(" {:<10}", a.action_kind.label()), dim),
-                Span::raw(a.action_text.clone()),
-            ]));
-        }
-        let saving = a.worth.short();
-        if !saving.is_empty() {
-            lines.push(Line::from(vec![
-                Span::styled(" Saving    ", dim),
-                Span::raw(state.theme.coach_text(&saving)),
-            ]));
-        }
-        lines.push(Line::from(vec![
-            Span::styled(" Retires   ", dim),
-            Span::raw(format!(
-                "on {} · since turn {} · window {} turn{}",
-                a.retires_on,
-                a.since_turn,
-                a.window_turns,
-                if a.window_turns == 1 { "" } else { "s" }
-            )),
-        ]));
-        let v = &state.advice_view;
-        if !v.snoozed.is_empty() {
-            let parts: Vec<String> = v
-                .snoozed
-                .iter()
-                .map(|(r, until)| match until {
-                    Some(t) => format!("{r} until turn {t}"),
-                    None => format!("{r} this session"),
-                })
-                .collect();
-            lines.push(Line::from(vec![
-                Span::styled(" Snoozed   ", dim),
-                Span::raw(parts.join(" · ")),
-            ]));
-        }
-        if !v.recent.is_empty() {
-            let parts: Vec<String> = v
-                .recent
-                .iter()
-                .take(3)
-                .map(|l| format!("{} {}", l.rule, l.what))
-                .collect();
-            lines.push(Line::from(vec![
-                Span::styled(" Recent    ", dim),
-                Span::raw(parts.join(" · ")),
-            ]));
-        }
-        lines.push(Line::from(""));
-        lines.push(Line::from(vec![
-            Span::styled(" Why       ", dim),
-            Span::raw(crate::advisor::rules::explain(a.doc_key)),
-        ]));
-        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+        render_list(frame, inner, state);
     }
+}
+
+fn render_list(frame: &mut Frame, inner: Rect, state: &State) {
+    let ui = &state.advisor_ui;
+    let page = page(state, &Tips::of_state(state));
+    let (t, at) = (&state.theme, state.advice_index);
+    if ui.jump.take() {
+        let starts = list_rows(t, &page, inner.width, None).1;
+        ui.top.set(starts.get(at).copied().unwrap_or(0));
+    }
+    let height = inner.height as usize;
+    let (rows, max) = list_rows_at(t, &page, inner.width, height, ui.top.get(), at);
+    ui.top_max.set(max);
+    frame.render_widget(Paragraph::new(rows), inner);
 }
 
 #[cfg(test)]
@@ -237,20 +186,21 @@ mod tests {
         let out = render_to_string(&app, 60, 60);
         // The fixture has a 214-call chrome session: A03 (runaway result) or A05 may fire.
         assert!(out.contains("9 Advisor ─ "), "{out}");
-        if app.state.advice.is_empty() {
-            assert!(out.contains("no recommendation right now"), "{out}");
-            return;
-        }
+        assert!(out.contains("◆ Run the tests now"), "{out}");
+        assert!(out.contains("e every tip"), "{out}");
+        let n = app.state.advice.len();
+        app.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        let out = render_to_string(&app, 60, 60);
         assert!(out.contains("▸ "), "{out}");
         assert!(out.contains("n next"), "{out}");
-        let n = app.state.advice.len();
-        app.state.open = Some(9);
         app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
         assert_eq!(app.state.advice_index, 1 % n);
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.state.overlay, Some(9));
         let out = render_to_string(&app, 80, 24);
-        assert!(out.contains("Evidence") && out.contains("Why"), "{out}");
+        let tip = &app.state.advice[1];
+        assert!(out.contains(&format!("▸ {}", tip.tip)), "{out}");
+        assert!(out.contains("· ctx 396k → ≈$"), "{out}");
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         let rule = app.state.advice[app.state.advice_index].rule;
         app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));

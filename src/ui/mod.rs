@@ -5,6 +5,7 @@ pub mod state;
 
 pub use panel::{Handled, Panel, PanelId};
 pub use state::State;
+pub mod advisor_page;
 pub mod agents_page;
 pub mod agents_view;
 pub mod coach_page;

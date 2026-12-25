@@ -1,0 +1,13 @@
+---
+source: src/ui/advisor_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ about $2.17 less per hour after a /clear
+
+ Your last turn                         $2.09
+ ████████████████████████████████████████████
+
+ ◆ Make the loop cheaper
+ Next: type /clear before the loop goes on.
+
+ What this is based on

@@ -691,6 +691,20 @@ pub struct State {
     pub advice_acting: bool,
     /// What the engine says beside the list.
     pub advice_view: AdviceView,
+    pub advisor_ui: AdvisorUi,
+}
+
+/// The Advisor panel's own state (#93).
+#[derive(Debug, Clone, Default)]
+pub struct AdvisorUi {
+    /// `e`: every tip with its evidence, behind the page.
+    pub list: bool,
+    /// The first row on the screen, and how far it goes (what the last frame
+    /// found).
+    pub top: std::cell::Cell<usize>,
+    pub top_max: std::cell::Cell<usize>,
+    /// The next frame starts at the selected tip.
+    pub jump: std::cell::Cell<bool>,
 }
 
 /// The engine's state beside the advice list, for the panel and the query.

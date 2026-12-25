@@ -1,0 +1,14 @@
+---
+source: src/ui/advisor_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ ◆ Reply before the cache expires                                                 later · ≈$0.37 once
+   You were away for 28 minutes before turn 7, longer than the cache's 5-minute lifetime. 147k tokens
+   were written again, about $0.37. A reply in time only re-reads them.
+   · Cache expired before turn 7 · 147k re-written ≈$0.37
+   · 27:40 idle > 5 min TTL
+   Next: answer before the cache expires, or start fresh.
+   since turn 3 · a tip, nothing to type · goes away after three turns
+   A cache entry lives 5 minutes (or 1 hour, as the API reports for this session). After that, the
+   next request re-writes the entire context. Batching questions or answering within the TTL avoids
+   the cold write; a cold turn on a 400k context costs as much as ~20 warm ones.

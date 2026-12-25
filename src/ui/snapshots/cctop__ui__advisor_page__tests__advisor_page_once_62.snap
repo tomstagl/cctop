@@ -1,0 +1,21 @@
+---
+source: src/ui/advisor_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ about
+ ▄▄██▄▄  ██████      ██████  ██████
+ ██▀▀▀▀  ██  ██          ██      ██
+ ██████  ██  ██      ██████      ██
+ ▄▄▄▄██  ██  ██          ██      ██   less, once
+ ▀▀██▀▀  ██████  ██  ██████      ██   if you reply in time
+
+ Your last turn                                         $0.40
+ ████████████████████████████████████████████████████████████
+ ████████████████████████████████████████████████████████████
+ ████████████████████████████████████████████████████████████
+
+ ◆ Reply before the cache expires                       later
+ Next: answer before the cache expires, or start fresh.
+
+ What this is based on

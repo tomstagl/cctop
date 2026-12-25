@@ -1,0 +1,11 @@
+---
+source: src/ui/advisor_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ◆ Answer Claude                                                                                     now
+ Claude asked a question 3 minutes ago. Nothing moves until you answer. A one-word reply is enough; /btw
+ asks a side question first if you need a detail.
+ Next: answer what Claude asked, above the prompt.
+
+ What this is based on
