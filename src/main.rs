@@ -211,7 +211,7 @@ enum QueryWhat {
     },
     /// Definition of a metric id (see docs/metrics.md).
     Explain { metric_id: String },
-    /// The settings the pane reads from config.toml (`[pane] charts`).
+    /// The settings the pane reads from config.toml (`[pane] charts` and `motion`).
     Config,
     /// Medians over your last 7 days of sessions.
     Baseline,

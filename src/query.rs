@@ -1159,9 +1159,9 @@ pub fn baseline(b: Option<&crate::baseline::Baseline>) -> Value {
     }
 }
 
-/// `cctop query config`: the config the pane reads (`[pane] charts`).
+/// `cctop query config`: the config the pane reads (`[pane] charts` and `motion`).
 pub fn config(config: &crate::config::Config) -> Value {
-    json!({"schema": 1, "pane": {"charts": config.pane.charts}})
+    json!({"schema": 1, "pane": {"charts": config.pane.charts, "motion": config.pane.motion}})
 }
 
 pub fn explain(metric_id: &str) -> Value {
@@ -1197,6 +1197,16 @@ pub fn tokens_label(v: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_names_the_panes_motion() {
+        let mut c = crate::config::Config::default();
+        c.pane.motion = "off".into();
+        assert_eq!(
+            config(&c),
+            json!({"schema": 1, "pane": {"charts": "auto", "motion": "off"}})
+        );
+    }
     use crate::ui::state::tests_support::fixture_state;
 
     fn state() -> State {
