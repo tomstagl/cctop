@@ -559,13 +559,13 @@ impl Rule for Rereads {
                 variant: "churn",
                 tip: "Stop re-reading after each edit",
                 next: "Ask Claude to trust the result of its edit.",
-                when: "for each read skipped",
+                when: "if one read is skipped",
                 why: [
                     "{file} was edited and read again *{n} times*.",
-                    "Each read adds about {tokens} tokens.",
+                    "Each read adds {size}.",
                     "The edit's own result already shows the new text.",
                 ],
-                body: "{file} went through edit, re-read, edit {n} times. The Edit result already shows the new text, so each re-read puts about {tokens} tokens into the context again.",
+                body: "{file} went through edit, re-read, edit {n} times. The Edit result already shows the new text, so each re-read puts {size} into the context again.",
                 fix_prompt: Some(CHURN_PROMPT),
                 foot: "goes away after three turns",
                 ..PLAIN
@@ -574,13 +574,13 @@ impl Rule for Rereads {
                 variant: "",
                 tip: "Stop reading the same file again",
                 next: "Ask Claude to keep the lines it needs.",
-                when: "for each read skipped",
+                when: "if one read is skipped",
                 why: [
                     "{file} was read *{n} times* with no edit in between.",
-                    "Each read adds about {tokens} tokens.",
+                    "Each read adds {size}.",
                     "Reading only the lines needed costs a fraction.",
                 ],
-                body: "{file} was read {n} times with no edit in between, and each read puts about {tokens} tokens into the context again. A ranged read (offset and limit) costs a fraction; better, Claude keeps the lines it needs in its own notes.",
+                body: "{file} was read {n} times with no edit in between, and each read puts {size} into the context again. A ranged read (offset and limit) costs a fraction; better, Claude keeps the lines it needs in its own notes.",
                 fix_prompt: Some(REREAD_PROMPT),
                 foot: "goes away after three turns",
                 ..PLAIN
@@ -610,6 +610,15 @@ impl Rule for Rereads {
                 .map(|c| c.result_tokens_est)
                 .max()
         };
+        // Not a guess where no read was seen.
+        let size = |read: Option<u64>| match read {
+            Some(n) => format!("about {} tokens", fmt::tokens(n)),
+            None => "the whole file".into(),
+        };
+        let brief = |read: Option<u64>| match read {
+            Some(n) => format!("~{} tokens", fmt::tokens(n)),
+            None => "the whole file".into(),
+        };
         // What one read put into the context; nothing where none was seen.
         let worth = |read: Option<u64>| {
             let tokens = read.unwrap_or(0);
@@ -628,8 +637,8 @@ impl Rule for Rereads {
                 f.edit_reread_edit
             );
             a.evidence = format!(
-                "each re-read re-injects ~{} tokens the Edit result already showed",
-                fmt::tokens(tokens)
+                "each re-read re-injects {} the Edit result already showed",
+                brief(read)
             );
             a.action =
                 "queue: 'after an Edit, trust the result — don't re-read before the next edit'"
@@ -640,7 +649,7 @@ impl Rule for Rereads {
             a.variant = "churn";
             a.hole("file", super::ident(&short(&f.path)));
             a.hole("n", f.edit_reread_edit.to_string());
-            a.hole("tokens", fmt::tokens(tokens));
+            a.hole("size", size(read));
             return Some(a);
         }
         let read = per_read(&f.path);
@@ -652,8 +661,8 @@ impl Rule for Rereads {
             f.reads_since_edit
         );
         a.evidence = format!(
-            "each read re-injects ~{} tokens{}",
-            fmt::tokens(tokens),
+            "each read re-injects {}{}",
+            brief(read),
             if f.bash_reads > 0 {
                 format!(" · {} via Bash", f.bash_reads)
             } else {
@@ -664,7 +673,7 @@ impl Rule for Rereads {
         a.saving = Saving::Tokens(tokens);
         a.hole("file", super::ident(&short(&f.path)));
         a.hole("n", f.reads_since_edit.to_string());
-        a.hole("tokens", fmt::tokens(tokens));
+        a.hole("size", size(read));
         Some(a)
     }
 }
@@ -1216,7 +1225,7 @@ impl Rule for ChattyTurns {
                 variant: "",
                 tip: "Put several requests in one message",
                 next: "Collect what you want to say, then send it once.",
-                when: "for each turn you save",
+                when: "if you save one turn",
                 why: [
                     "You sent *{n}* prompts in the last hour, half of them {median} characters or less.",
                     "Every turn re-reads {ctx} tokens{usd}.",
@@ -3141,7 +3150,7 @@ impl Rule for ColdSwitch {
                 variant: "",
                 tip: "Switch models now if you want to",
                 next: "Type */model* now, and keep it until the next /clear.",
-                when: "if you switch now",
+                when: "than switching later",
                 why: [
                     "The cache is cold.",
                     "The next request writes all *{ctx}* tokens again whatever you do.",
@@ -3250,8 +3259,13 @@ impl Rule for ContextCost {
             crate::coach::usd_short(g.per_turn)
         );
         a.evidence = format!(
-            "{:.0} calls a turn, ≈{} at 100k · next 30 calls ≈{}",
+            "{:.0} call{} a turn, ≈{} at 100k · next 30 calls ≈{}",
             g.calls_per_turn,
+            if g.calls_per_turn.round() == 1.0 {
+                ""
+            } else {
+                "s"
+            },
             crate::coach::usd_short(at_100k),
             crate::coach::usd_short(g.next_30_calls)
         );
@@ -3393,10 +3407,25 @@ impl Rule for LoopArmed {
                 when: "after a /clear",
                 why: [
                     "The loop wakes this session every {interval}.",
-                    "Each time it re-reads {ctx} tokens, about *{per_hour} tokens* an hour.",
+                    "Each time it {reads}, about *{per_hour} tokens* an hour.",
                     "A /clear first, or a longer interval, cuts that.",
                 ],
-                body: "A /loop or /goal wakes this session on a timer, and every wake-up re-reads the whole {ctx}-token context even when nothing changed: about {per_hour} tokens an hour at one wake-up every {interval}. /clear before arming the loop, widen the interval, or narrow it to the check it needs.",
+                body: "A /loop or /goal wakes this session on a timer, and every wake-up re-reads the whole {ctx}-token context even when nothing changed: about {per_hour} tokens an hour at one wake-up every {interval}{cold}. /clear before arming the loop, widen the interval, or narrow it to the check it needs.",
+                fix_prompt: None,
+                foot: "goes away after a /clear",
+                ..PLAIN
+            },
+            Words {
+                variant: "unknown",
+                tip: "Make the loop cheaper",
+                next: "Type */clear* before the loop goes on.",
+                when: "after a /clear",
+                why: [
+                    "A loop or a goal wakes this session on its own.",
+                    "Each time it re-reads *{ctx} tokens*, even when nothing changed.",
+                    "A /clear first, or fewer wake-ups, cuts that.",
+                ],
+                body: "A /loop or /goal wakes this session on its own, and every wake-up re-reads the whole {ctx}-token context even when nothing changed. /clear before arming the loop, let it wake less often, or narrow it to the check it needs.",
                 fix_prompt: None,
                 foot: "goes away after a /clear",
                 ..PLAIN
@@ -3425,16 +3454,45 @@ impl Rule for LoopArmed {
         let known = loop_row
             .and_then(|r| r.arg.clone())
             .and_then(|a| loop_minutes(&a).map(|m| (a, m)));
-        let has_interval = known.is_some();
-        let (interval, minutes) = known.unwrap_or_else(|| ("5m".into(), 5.0));
-        let hourly = |tokens: u64| (60.0 / minutes * tokens as f64) as u64;
-        let per_hour = hourly(ctx);
         let mut a = Advice::new("A27", "loop-armed", Urgency::Next);
-        a.headline = format!(
-            "/loop {interval} on {} ctx ≈ {} cache-read tok/h idle",
-            fmt::tokens(ctx),
-            fmt::tokens(per_hour)
-        );
+        a.hole("ctx", fmt::tokens(ctx));
+        if let Some((interval, minutes)) = known {
+            let hourly = |tokens: u64| (60.0 / minutes * tokens as f64) as u64;
+            let per_hour = fmt::tokens(hourly(ctx));
+            // By then the cache is gone, and all of it is written again.
+            let is_cold = minutes * 60_000.0 > state.cache_ttl_ms() as f64;
+            let kind = match is_cold {
+                true => PriceKind::CacheWrite,
+                false => PriceKind::CacheRead,
+            };
+            let less = hourly(ctx.saturating_sub(state.fresh_context()));
+            a.worth = Worth::of(usd(state, less, kind), less, Per::Hour);
+            let tokens = fmt::tokens(ctx);
+            a.headline = format!("/loop {interval} on {tokens} ctx ≈ {per_hour} tok/h idle");
+            a.hole(
+                "reads",
+                match is_cold {
+                    true => format!("writes {tokens} tokens again"),
+                    false => format!("re-reads {tokens} tokens"),
+                },
+            );
+            a.hole(
+                "cold",
+                match is_cold {
+                    true => ", at the price of writing them, because the cache has expired by then"
+                        .into(),
+                    false => String::new(),
+                },
+            );
+            a.hole("per_hour", per_hour);
+            a.hole("interval", spoken((minutes * 60_000.0) as i64));
+        } else {
+            a.variant = "unknown";
+            a.headline = format!(
+                "/loop or /goal on {} ctx, interval not known",
+                fmt::tokens(ctx)
+            );
+        }
         a.evidence = format!(
             "{} · each wake-up re-reads the whole context",
             if state.session.session_crons > 0 {
@@ -3447,11 +3505,6 @@ impl Rule for LoopArmed {
         a.action_text = "/clear".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Tokens(ctx);
-        if has_interval {
-            let less = hourly(ctx.saturating_sub(state.fresh_context()));
-            let paid = usd(state, less, PriceKind::CacheRead);
-            a.worth = Worth::of(paid, less, Per::Hour);
-        }
         a.retires_on = "a /clear";
         a.mark = state
             .agg
@@ -3459,9 +3512,6 @@ impl Rule for LoopArmed {
             .iter()
             .filter(|b| b.kind == crate::metrics::usage::BoundaryKind::Clear)
             .count() as u64;
-        a.hole("ctx", fmt::tokens(ctx));
-        a.hole("per_hour", fmt::tokens(per_hour));
-        a.hole("interval", spoken((minutes * 60_000.0) as i64));
         Some(a)
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
@@ -3784,10 +3834,7 @@ mod phase5_tests {
         assert!(LoopArmed.evaluate(&s).is_none(), "nothing armed");
         let s = a27();
         let a = LoopArmed.evaluate(&s).expect("fires");
-        assert_eq!(
-            a.headline,
-            "/loop 5m on 180k ctx ≈ 2.16M cache-read tok/h idle"
-        );
+        assert_eq!(a.headline, "/loop or /goal on 180k ctx, interval not known");
         assert_eq!(a.action_text, "/clear");
         assert!(LoopArmed.cooldown_turns() > 1_000, "once per session");
         // From history with an interval.

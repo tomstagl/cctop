@@ -672,6 +672,8 @@ mod tests {
             ("A30", "after") => "After /clear it is about 1.24M.".into(),
             ("A17", "each") => "That costs about $125.00 per turn.".into(),
             ("A27", "interval") => "59 minutes".into(),
+            ("A27", "reads") => "writes 1.24M tokens again".into(),
+            ("A04", "size") => "about 12.4k tokens".into(),
             (_, "tool" | "file" | "server" | "plugin" | "agent" | "hook") => name,
             (_, "shape") => format!("cargo {}", "s".repeat(24)),
             (_, "rule") => format!("Bash(cargo {}:*)", "s".repeat(24)),
@@ -1042,7 +1044,16 @@ mod tests {
             ("/loop 5s", 60),
         ] {
             let (a, less, s) = of(command);
-            let usd = usd(&s, less * times, PriceKind::CacheRead);
+            // The cache lives five minutes here: after an hour it is written again.
+            let is_cold = command == "/loop 1h";
+            let kind = match is_cold {
+                true => PriceKind::CacheWrite,
+                false => PriceKind::CacheRead,
+            };
+            let why: String = a.why.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(why.contains("writes 412k tokens again"), is_cold, "{why}");
+            assert!(!a.headline.contains("cache-read"), "{}", a.headline);
+            let usd = usd(&s, less * times, kind);
             let want = Worth::of(usd, less * times, Per::Hour);
             assert_eq!(a.worth, want, "{command}");
             assert!(matches!(want, Worth::Usd { .. }), "{command}");
@@ -1050,8 +1061,48 @@ mod tests {
         for command in ["/loop check it", "/loop 0m", "/loop é", "/goal ship 5m"] {
             let (a, ..) = of(command);
             assert_eq!(a.worth, Worth::Nothing, "{command}");
-            // No word of the prompt.
-            assert!(a.headline.starts_with("/loop 5m on "), "{}", a.headline);
+            // No word of the prompt, and no interval that nobody set.
+            let why: String = a.why.iter().map(|r| r.text.as_str()).collect();
+            for said in [&a.headline, &a.evidence, &why, &a.body] {
+                assert!(!said.contains("5m") && !said.contains("minute"), "{said}");
+                assert!(!said.contains("an hour"), "{said}");
+            }
+        }
+    }
+
+    /// A size is what a read showed; none is made up.
+    #[test]
+    fn a_file_read_again_has_no_made_up_size() {
+        let rule = || all().into_iter().find(|r| r.id() == "A04").unwrap();
+        for name in ["a04_reads", "a04_churn"] {
+            let mut s = crate::advisor_page::tests_support::named(name);
+            let known = rule().evaluate(&s).unwrap();
+            assert!(known.body.contains(" tokens"), "{}", known.body);
+            for c in &mut s.tools.calls {
+                c.paths.clear();
+            }
+            let a = rule().evaluate(&s).unwrap();
+            let why: String = a.why.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(a.worth, Worth::Nothing, "{name}");
+            for said in [&a.evidence, &why, &a.body] {
+                assert!(
+                    !said.contains("1.0k") && said.contains("whole file"),
+                    "{said}"
+                );
+            }
+        }
+    }
+
+    /// `once` and `each` in one line are two answers to one question.
+    #[test]
+    fn a_label_says_how_often_once() {
+        for (name, s) in witness::every_state() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                if a.worth.per() == Some(Per::Once) {
+                    assert!(!a.when.contains("each"), "{} on {name}: {}", a.rule, a.when);
+                }
+                assert!(!a.evidence.starts_with("1 calls"), "{} on {name}", a.rule);
+            }
         }
     }
 
