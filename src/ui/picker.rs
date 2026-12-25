@@ -39,9 +39,9 @@ impl PickerUi {
                     .and_then(|l| l.model.display_name.clone().or(l.model.id.clone()));
                 let context_pct = status.latest.as_ref().and_then(|l| {
                     let cw = &l.context_window;
-                    (cw.context_window_size > 0).then(|| {
-                        cw.total_input_tokens as f64 / cw.context_window_size as f64 * 100.0
-                    })
+                    (cw.context_window_size > 0).then_some(
+                        cw.total_input_tokens as f64 / cw.context_window_size as f64 * 100.0,
+                    )
                 });
                 Row {
                     alive: s.is_alive(),

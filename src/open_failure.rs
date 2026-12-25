@@ -209,8 +209,8 @@ fn test_of(c: &Call, shape: &Shape) -> Option<String> {
 /// The advisor's words for an error that says what is wrong; none when it may
 /// have been about a part of the line that works by now.
 fn precise(c: &Call, left: &[String]) -> Option<ErrorWords> {
-    Some(error_words(c))
-        .filter(|_| !failures::is_rest(c, left))
+    (!failures::is_rest(c, left))
+        .then(|| error_words(c))
         .filter(|w| !matches!(w.id, "command_failed" | "other"))
 }
 

@@ -488,7 +488,7 @@ pub fn verdict(
             results: p.results,
             failed: p.failed,
             failed_usd: usd_sum(failed.iter().map(|id| cost_of(id))),
-            waste_pct: (cost > 0.0).then(|| waste / cost),
+            waste_pct: (cost > 0.0).then_some(waste / cost),
             causes,
             pointer,
             pointer_stale,
@@ -497,7 +497,7 @@ pub fn verdict(
 
     // The run's figures.
     let run_usd = usd_sum(member_rows.iter().map(|r| r.cost.usd));
-    let share = |x: f64| (run_usd > 0.0).then(|| x / run_usd);
+    let share = |x: f64| (run_usd > 0.0).then_some(x / run_usd);
     let waste_usd = usd_sum(member_rows.iter().map(|r| r.waste.map_or(0.0, |w| w.usd)));
     // As `agent_ledger::totals` sums `Totals.cold_start_usd`.
     let cold_start_usd = usd_sum(
@@ -517,7 +517,7 @@ pub fn verdict(
                 .filter(|c| c.at_ms.is_some_and(|t| t >= start && t <= end))
                 .filter_map(|c| pricing.estimate(&c.usage, &c.model)),
         );
-        (main >= 0.01).then(|| run_usd / main)
+        (main >= 0.01).then_some(run_usd / main)
     });
 
     // The fix lines: the two causes with the most agents.

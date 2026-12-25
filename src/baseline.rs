@@ -141,7 +141,7 @@ fn figures(path: &Path) -> Option<SessionFigures> {
         cost: ledger.usd(),
         tokens: agg.total.total(),
         cache_hit: agg.total.cache_hit_ratio(),
-        error_rate: (calls > 0).then(|| errors as f64 / calls as f64),
+        error_rate: (calls > 0).then_some(errors as f64 / calls as f64),
         cost_by_family: by_family,
         interrupts: agg.interrupts.len(),
         errors_by_class,
@@ -271,7 +271,7 @@ pub fn compute_with(
                 .collect(),
         ),
         error_categories: classes,
-        commit_without_check_ratio: (commits > 0).then(|| unchecked as f64 / commits as f64),
+        commit_without_check_ratio: (commits > 0).then_some(unchecked as f64 / commits as f64),
         active_hours: insights
             .map(|i| i.hour_histogram().to_vec())
             .unwrap_or_default(),

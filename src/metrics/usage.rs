@@ -65,7 +65,7 @@ impl Usage {
     /// Share of input served from cache; `None` when nothing was sent.
     pub fn cache_hit_ratio(&self) -> Option<f64> {
         let denom = self.total_input();
-        (denom > 0).then(|| self.cache_read as f64 / denom as f64)
+        (denom > 0).then_some(self.cache_read as f64 / denom as f64)
     }
 
     pub fn add(&mut self, o: &Usage) {

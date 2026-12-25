@@ -355,11 +355,7 @@ mod tests {
             b.atan2(a).to_degrees()
         };
         for (name, t) in [("dark", Theme::DARK), ("light", Theme::LIGHT)] {
-            let shown: Vec<f64> = t
-                .warm_ramp
-                .iter()
-                .map(|c| hue(xterm256(*c).1) as f64)
-                .collect();
+            let shown: Vec<f64> = t.warm_ramp.iter().map(|c| hue(xterm256(*c).1)).collect();
             // The steps between wobble with the palette's cubes; the end must not.
             // Red lies below 35 degrees, orange above.
             assert!(shown[STEPS - 1] < 35.0, "{name}: {shown:.0?}");

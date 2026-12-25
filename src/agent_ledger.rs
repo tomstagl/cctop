@@ -529,7 +529,7 @@ pub fn totals(rows: &[AgentRow]) -> Totals {
         classified,
         cold_starts,
         cold_start_usd,
-        returned_ratio: (output > 0).then(|| returned as f64 / output as f64),
+        returned_ratio: (output > 0).then_some(returned as f64 / output as f64),
     }
 }
 

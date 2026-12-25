@@ -240,7 +240,7 @@ pub fn stats(sessions: &[SessionRecords]) -> Vec<RuleStats> {
             control_acted,
             false_positive_rate,
             causal_lift: (!exposed.is_empty() && !control.is_empty())
-                .then(|| acted as f64 / exposed.len() as f64 - anyway),
+                .then_some(acted as f64 / exposed.len() as f64 - anyway),
             newest_version,
             newest_version_exposed: on_newest.len(),
             newest_version_fp_rate: newest_fp,

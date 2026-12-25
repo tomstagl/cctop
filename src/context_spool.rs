@@ -100,7 +100,7 @@ pub fn parse(text: &str) -> Option<SpoolCapture> {
         model: s.model.clone(),
         used_tokens: s.tokens,
         window_tokens: s.window,
-        used_pct: (s.window > 0).then(|| s.tokens as f64 / s.window as f64 * 100.0),
+        used_pct: (s.window > 0).then_some(s.tokens as f64 / s.window as f64 * 100.0),
         categories: s
             .categories
             .iter()
