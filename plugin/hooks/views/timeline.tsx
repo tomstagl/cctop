@@ -2,11 +2,15 @@
 // the Tools page (#89) shares with the pages of the agents and the events. It
 // knows none of them. A turn has a slot of four cells, a bar of three and a
 // gap. In a session longer than the slots the first one is the grey average of
-// all older turns, or several turns share each bar: the page's choice. The twin of src/ui/timeline.rs, row for row.
+// all older turns, or several turns share each bar: the page's choice. The twin
+// of src/ui/timeline.rs, row for row; what lights under the pointer (`litRow`,
+// #80) is the pane's alone.
+import type { RenderElement } from 'claude-code';
 import type { Palette } from '../charts';
 import { fileName } from './files-page';
-import { clip, dim, width, type Line, type Seg } from './frame';
-import { PALETTES } from './overview-charts';
+import { clip, dim, textRow, width, type Line, type Seg } from './frame';
+import type { ViewElements } from './overview';
+import { PALETTES, litBox, turnScope } from './overview-charts';
 
 /** The cells of a turn, and of its bar. */
 const SLOT = 4;
@@ -274,9 +278,10 @@ export function firstCut(notes: Note[], s: Scale, w: number): number {
   return cut?.i ?? -1;
 }
 
-/** Lines from the notes' turns down to the notes: one row of lines, then two rows a note (the TUI's `notes`). */
-export function noteRows(notes: Note[], s: Scale, w: number): Line[] {
+/** The rows of `noteRows` with the cells of each note's name and words. */
+export function noteLines(notes: Note[], s: Scale, w: number): { line: Line; marks: Mark[] }[] {
   const c = new Cells(w);
+  const marks: Mark[][] = [];
   const order = placed(notes, s, w);
   if (order.length === 0) return [];
   const DIM: Style = { dim: true };
@@ -298,6 +303,8 @@ export function noteRows(notes: Note[], s: Scale, w: number): Line[] {
     const name = fileName(note.names, p.name);
     c.put(row, p.at, note.mark.glyph, note.mark.style);
     c.put(row, p.at + MARK, name, { bold: true });
+    const mark = (at: number, from: number, to: number): void => void (marks[at] = [{ slot: slotOf(s, note.turn), x0: Math.max(0, from), x1: Math.min(w, to) }]);
+    mark(row, p.at, p.at + MARK + width(name));
     if (p.isLeft) {
       const from = p.at + MARK + width(name) + 1;
       c.put(row, Math.min(from, x), '─'.repeat(Math.max(0, x - from)), styleOf(color));
@@ -307,6 +314,64 @@ export function noteRows(notes: Note[], s: Scale, w: number): Line[] {
     if (whole === undefined) continue;
     const said = clip(whole, p.said + hangs(whole));
     c.put(under, p.at + MARK - hangs(said), said, DIM);
+    mark(under, p.at + MARK - hangs(said), p.at + MARK - hangs(said) + width(said));
   }
-  return c.lines();
+  return c.lines().map((line, i) => ({ line, marks: marks[i] ?? [] }));
+}
+
+/** Lines from the notes' turns down to the notes: one row of lines, then two rows a note (the TUI's `notes`). */
+export const noteRows = (notes: Note[], s: Scale, w: number): Line[] => noteLines(notes, s, w).map((x) => x.line);
+
+// ----------------------------------------------------------- under the pointer
+
+/** What of a row belongs to a turn: its slot (from 0; turns that share a bar light together), its cells. */
+export type Mark = { slot: number; x0: number; x1: number };
+
+/** The marks of the rows `barRows` draws: each slot's four cells, the last one without its gap. */
+export const barMarks = (s: Scale, w: number): Mark[] => Array.from({ length: s.slots }, (_, slot) => ({ slot, x0: slot * SLOT, x1: Math.min(w, slot * SLOT + (slot === s.slots - 1 ? BAR : SLOT)) }));
+
+/** The cells `from..to` of a line, blanks where it has none. */
+function cutLine(line: Line, from: number, to: number): Line {
+  const out: Line = [];
+  let at = 0;
+  for (const x of line) {
+    const chars = [...x.text];
+    const text = chars.slice(Math.max(0, from - at), Math.max(0, to - at)).join('');
+    if (text !== '') out.push({ ...x, text });
+    at += chars.length;
+  }
+  return at >= to ? out : [...out, { text: ' '.repeat(to - Math.max(from, at)) }];
+}
+
+/** A row cut at its marks: each a Box of its slot's scope on `page`, the rest plain Texts. The pointer over one lights all of its turn. */
+export function litRow(line: Line, marks: readonly Mark[], page: string, palette: Palette, el: ViewElements, key?: string): RenderElement {
+  if (marks.length === 0) return textRow(line, el, key);
+  const { Box, Text } = el;
+  const texts = (part: Line): RenderElement => (
+    <Text wrap="truncate">
+      {part.map((s) => (
+        <Text color={s.color} dimColor={s.dim} bold={s.bold} {...(s.bg === undefined ? {} : { backgroundColor: s.bg })}>
+          {s.text}
+        </Text>
+      ))}
+    </Text>
+  );
+  const end = line.reduce((n, s) => n + [...s.text].length, 0);
+  const out: RenderElement[] = [];
+  let at = 0;
+  for (const m of [...marks].sort((a, b) => a.x0 - b.x0)) {
+    if (m.x0 > at) out.push(<Box width={m.x0 - at} flexShrink={0}>{texts(cutLine(line, at, m.x0))}</Box>);
+    out.push(
+      <Box width={m.x1 - m.x0} flexShrink={0} {...litBox(turnScope(page, m.slot), PALETTES[palette].track, false)}>
+        {texts(cutLine(line, m.x0, m.x1))}
+      </Box>,
+    );
+    at = m.x1;
+  }
+  if (end > at) out.push(<Box width={end - at} flexShrink={0}>{texts(cutLine(line, at, end))}</Box>);
+  return (
+    <Box {...(key === undefined ? {} : { key })} flexDirection="row">
+      {out}
+    </Box>
+  );
 }

@@ -14,7 +14,7 @@ import { at, stringAt } from './format';
 import { OK, clip, dim, seg, textRow, width, type Line, type Seg } from './frame';
 import type { ViewElements } from './overview';
 import { PALETTES } from './overview-charts';
-import { barRows, captionRows, firstCut, noteRows, perOf, shared, type CaptionKey, type Look, type Note, type Part } from './timeline';
+import { barMarks, barRows, captionRows, firstCut, litRow, noteLines, perOf, shared, type CaptionKey, type Look, type Mark, type Note, type Part } from './timeline';
 
 // ------------------------------------------------------------------ the object
 
@@ -139,6 +139,8 @@ export function renderEventsPage(p: EventsPage, columns: number, input: EventsPa
   const colours = PALETTES[input.palette];
   const none = seg(' '.repeat(MARK));
   const row = (line: Line, key?: string): Item => ({ el: textRow(line, el, key) });
+  /** A row whose turns light under the pointer; a background is a colour, so not without colours. */
+  const lit = (line: Line, marks: readonly Mark[], key: string): Item => (look.isMono ? row(line, key) : { el: litRow(line, marks, 'events', input.palette, el, key) });
   const blank = (): Item => ({ ...row([seg(' ')]), isBlank: true });
   const bold = (x: string): Seg => seg(x, { bold: true });
 
@@ -179,9 +181,9 @@ export function renderEventsPage(p: EventsPage, columns: number, input: EventsPa
       ...wrapped(p.headline, l.t).map((x) => row([bold(x)], 'open_failures')),
       ...caption().map((x) => row(x, 'tool_calls')),
       ...(isNarrow ? [] : [blank()]),
-      ...barRows(partsOf(p.turns), p.notes.map((h) => h.turn), l.t, l.rows, look, s).map((x) => row(x, 'tool_calls')),
+      ...barRows(partsOf(p.turns), p.notes.map((h) => h.turn), l.t, l.rows, look, s).map((x) => lit(x, barMarks(s, l.t), 'tool_calls')),
       ...(lined.length === 0 && others.length > 0 ? [blank()] : []),
-      ...noteRows(lined.map(noteOf), s, l.t).map((x) => row(x, 'open_failures')),
+      ...noteLines(lined.map(noteOf), s, l.t).map((x) => lit(x.line, x.marks, 'open_failures')),
       ...others.flatMap((h) => below(h, l.t)),
     ];
   };

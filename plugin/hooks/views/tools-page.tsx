@@ -15,7 +15,7 @@ import { at, stringAt } from './format';
 import { OK, clip, dim, lineWidth, seg, textRow, width, type Line } from './frame';
 import type { ViewElements } from './overview';
 import { PALETTES } from './overview-charts';
-import { barRows, captionRows, noteRows, scale, type Look, type Part } from './timeline';
+import { barMarks, barRows, captionRows, litRow, noteLines, scale, type Look, type Mark, type Part } from './timeline';
 
 // ------------------------------------------------------------------ the object
 
@@ -139,6 +139,8 @@ export function renderToolsPage(p: ToolsPage, columns: number, input: ToolsPageI
   const colours = PALETTES[input.palette];
   const none = seg(' '.repeat(MARK));
   const row = (line: Line, key?: string): Item => ({ el: textRow(line, el, key) });
+  /** A row whose turns light under the pointer; a background is a colour, so not without colours. */
+  const lit = (line: Line, marks: readonly Mark[], key: string): Item => (look.isMono ? row(line, key) : { el: litRow(line, marks, 'tools', input.palette, el, key) });
   const blank = (): Item => ({ ...row([seg(' ')]), isBlank: true });
 
   /** What the bars are, and what the strong colour is where one is drawn. */
@@ -173,13 +175,13 @@ export function renderToolsPage(p: ToolsPage, columns: number, input: ToolsPageI
     const head = wrapped(p.headline, l.t).map((x) => row([seg(x, { bold: true })], 'top_ctx'));
     if (p.caption === null) return head;
     const bars = barRows(partsOf(p), p.large.map((x) => x.turn), l.t, l.rows, look);
-    const notes = noteRows(p.large.map((x) => ({ turn: x.turn, names: x.names, said: saidOf(x), mark: { glyph: '●', style: { dim: true } } })), s, l.t);
+    const notes = noteLines(p.large.map((x) => ({ turn: x.turn, names: x.names, said: saidOf(x), mark: { glyph: '●', style: { dim: true } } })), s, l.t);
     return [
       ...head,
       ...caption().map((x) => row(x, 'tokens_to_ctx')),
       ...(l.form === 'narrow' ? [] : [blank()]),
-      ...bars.map((x) => row(x, 'tokens_to_ctx')),
-      ...(l.form === 'narrow' ? listed() : notes.map((x) => row(x, 'top_ctx'))),
+      ...bars.map((x) => lit(x, barMarks(s, l.t), 'tokens_to_ctx')),
+      ...(l.form === 'narrow' ? listed() : notes.map((x) => lit(x.line, x.marks, 'top_ctx'))),
     ];
   };
 

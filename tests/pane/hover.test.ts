@@ -8,6 +8,11 @@ import { drawPicture, imagePlan, instantiateCharts, type ChartRenderer, type Cha
 import { DETAILS } from '../../plugin/hooks/model';
 import { PALETTES, overviewOf, pictureJobs, renderOverviewCharts, turnScope, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
 import { pageJobs, pageLayout, pageOf, renderPage, slotScope, type Page, type PageActions } from '../../plugin/hooks/views/overview-page';
+import { renderAgentsPage, agentsPageOf } from '../../plugin/hooks/views/agents-page';
+import { renderEventsPage, eventsPageOf } from '../../plugin/hooks/views/events-page';
+import { textRow, type Line } from '../../plugin/hooks/views/frame';
+import { barMarks, barRows, litRow, noteLines, noteRows, scale, shared, type Mark, type Note, type Part } from '../../plugin/hooks/views/timeline';
+import { renderToolsPage, toolsPageOf } from '../../plugin/hooks/views/tools-page';
 import { renderToText } from './render';
 import { fixture } from './fixture';
 import { joined, whole, type Node } from './slices';
@@ -229,6 +234,96 @@ test('a lit bar can still be read', () => {
       const [a, b] = [light(colour), light(palette.track)].sort((x, y) => y - x);
       const contrast = (a! + 0.05) / (b! + 0.05);
       assert.ok(contrast >= 2.2, `${name} ${role}: ${contrast.toFixed(2)}`);
+    }
+  }
+});
+
+// -- the pages with bars over turns and lines down to what happened in them ---
+
+/** Every cell a tree of Texts draws, with its style. */
+function painted(tree: RenderElement): string[] {
+  const out: string[] = [];
+  const walk = (n: RenderNode, style: Record<string, unknown>): void => {
+    if (typeof n === 'string') out.push(...[...n].map((ch) => JSON.stringify([ch, style.color ?? null, style.dimColor ?? null, style.bold ?? null, style.backgroundColor ?? null])));
+    else if (n.type !== 'engine') for (const c of (n as Node).children ?? []) walk(c, (n as Node).type === 'Text' ? { ...style, ...(n as Node).props } : {});
+  };
+  walk(tree, {});
+  const blank = JSON.stringify([' ', null, null, null, null]);
+  while (out.at(-1) === blank) out.pop();
+  return out;
+}
+
+type Paged = { name: string; scope: string; answers: Record<string, unknown>; render: (query: unknown, columns: number, isMono: boolean) => RenderElement };
+const input = (isMono: boolean) => ({ el, palette: 'dark' as const, isMono });
+const PAGED: Paged[] = [
+  { name: 'tools', scope: 'tools', answers: fixture('tools-rows'), render: (q, c, m) => renderToolsPage(toolsPageOf(q)!, c, input(m)) },
+  { name: 'agents', scope: 'agents', answers: fixture('agents-rows'), render: (q, c, m) => renderAgentsPage(agentsPageOf(q)!, c, input(m)) },
+  { name: 'events', scope: 'events', answers: fixture('events-rows'), render: (q, c, m) => renderEventsPage(eventsPageOf(q)!, c, input(m)) },
+];
+
+test('a lit row has the same characters', () => {
+  const look = { palette: 'dark' as const, isMono: false };
+  const note = (turn: number, name: string, said: string): Note => ({ turn, names: [name], said: [said], mark: { glyph: '✗', style: { color: '#EE4444', bold: true } }, ...(turn % 2 === 0 ? { line: '#EE4444' } : {}) });
+  const turns = (n: number): Part[][] => Array.from({ length: n }, (_, i): Part[] => [{ value: 1 + ((i * 7) % 11), paint: 'rest' }, { value: i % 3, paint: 'strong' }]);
+  const same = (line: Line, marks: readonly Mark[], w: number, what: string): void => {
+    const lit = litRow(line, marks, 'tools', 'dark', el);
+    assert.deepEqual(painted(lit), painted(textRow(line, el)), what);
+    assert.deepEqual(renderToText(lit, w), renderToText(textRow(line, el), w), what);
+  };
+  for (const w of [30, 48, 60, 130]) {
+    for (const n of [1, 5, 14, 120]) {
+      for (const s of [scale(n, w), shared(n, w)]) {
+        const marks = barMarks(s, w);
+        assert.equal(marks.length, s.slots);
+        for (const line of barRows(turns(n), [n], w, 6, look, s)) same(line, marks, w, `bars, ${n} in ${w}`);
+        const notes = [note(1, 'one.rs', '≈22k in one read'), note(Math.ceil(n / 2), 'src/two.rs', 'said'), note(n, 'three.rs', 'said')];
+        const lines = noteLines(notes, s, w);
+        assert.deepEqual(lines.map((x) => x.line), noteRows(notes, s, w));
+        for (const x of lines) same(x.line, x.marks, w, `notes, ${n} in ${w}`);
+      }
+    }
+  }
+});
+
+test('a turn\'s bar, its number and its note light together', () => {
+  const drawn = PAGED[0]!.render(PAGED[0]!.answers.drawing, 105, false);
+  const large = toolsPageOf(PAGED[0]!.answers.drawing)!.large;
+  assert.ok(large.length > 0);
+  const noted = new Set(large.map((x) => x.turn - 1));
+  const turns = toolsPageOf(PAGED[0]!.answers.drawing)!.turns.length;
+  for (let slot = 0; slot < turns; slot++) {
+    const lit = members(drawn, turnScope('tools', slot));
+    const mine = large.filter((x) => x.turn - 1 === slot);
+    // Six rows of the bar, its number, and two rows for each note of the turn.
+    assert.equal(lit.length, 7 + 2 * mine.length, `turn ${slot + 1}`);
+    for (const n of lit) assert.equal(hoverOf(n)?.backgroundColor, TRACK);
+    const words = lit.map((n) => textOf(n.children)).join('|');
+    for (const x of mine) assert.ok(x.names.some((name) => words.includes(name.split('/').at(-1)!)), `${words}: ${x.names[0]}`);
+  }
+  assert.ok(noted.size > 0 && noted.size < turns);
+  for (const { name, scope, answers, render } of PAGED.slice(1)) {
+    const tree = render(answers.drawing, 105, false);
+    const lit = members(tree, turnScope(scope, 0));
+    assert.ok(lit.length >= 7, `${name}: ${lit.length}`);
+    assert.ok(all(tree, 'Box').every((b) => b.props?.display !== 'none'), `${name}: a hover here reveals nothing`);
+  }
+});
+
+test('without colours nothing lights', () => {
+  for (const { name, answers, render } of PAGED) {
+    for (const [key, query] of Object.entries(answers)) {
+      for (const columns of WIDTHS) assert.ok(all(render(query, columns, true)).every((n) => n.props?.hover === undefined), `${name} ${key} at ${columns}`);
+    }
+  }
+});
+
+test('the pages with bars stay small', () => {
+  for (const { name, answers, render } of PAGED) {
+    for (const [key, query] of Object.entries(answers)) {
+      for (const columns of WIDTHS) {
+        const n = all(render(query, columns, false)).length;
+        assert.ok(n < 2000, `${name} ${key} at ${columns}: ${n} nodes`);
+      }
     }
   }
 });

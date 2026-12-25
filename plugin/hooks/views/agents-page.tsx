@@ -15,7 +15,7 @@ import { at, stringAt } from './format';
 import { OK, clip, dim, lineWidth, seg, textRow, width, type Line, type Seg } from './frame';
 import type { ViewElements } from './overview';
 import { PALETTES } from './overview-charts';
-import { barRows, captionRows, firstCut, noteRows, scale, type CaptionKey, type Look, type Note, type Part } from './timeline';
+import { barMarks, barRows, captionRows, firstCut, litRow, noteLines, scale, type CaptionKey, type Look, type Mark, type Note, type Part } from './timeline';
 
 // ------------------------------------------------------------------ the object
 
@@ -181,6 +181,8 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
   const none = seg(' '.repeat(MARK));
   const bold = (x: string): Seg => seg(x, { bold: true });
   const row = (line: Line, key?: string): Item => ({ el: textRow(line, el, key) });
+  /** A row whose turns light under the pointer; a background is a colour, so not without colours. */
+  const lit = (line: Line, marks: readonly Mark[], key: string): Item => (look.isMono ? row(line, key) : { el: litRow(line, marks, 'agents', input.palette, el, key) });
   const blank = (): Item => ({ ...row([seg(' ')]), isBlank: true });
   const coloured = (glyph: string, color: string): Seg => seg(`${glyph} `, { color, bold: true });
   /** `line`, and `end` where every sum of `w` cells ends. */
@@ -229,11 +231,11 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
     return [
       ...(p.headline === null ? [] : wrapped(p.headline, l.t).map((x) => row([bold(x)], 'agent_state'))),
       ...caption().map((x) => row(x, 'cost_per_turn')),
-      ...(p.turns.length === 0 ? [] : [...(isNarrow ? [] : [blank()]), ...barRows(partsOf(p.turns), turns, l.t, l.rows, look).map((x) => row(x, 'cost_per_turn'))]),
+      ...(p.turns.length === 0 ? [] : [...(isNarrow ? [] : [blank()]), ...barRows(partsOf(p.turns), turns, l.t, l.rows, look).map((x) => lit(x, barMarks(s, l.t), 'cost_per_turn'))]),
       ...(p.none === null ? [] : [...(p.caption !== null && !isNarrow ? [blank()] : []), ...wrapped(p.none, l.t).map((x) => row([dim(x)]))]),
       // The lines' first row stands between them and the chart, else a blank.
       ...(lined.length === 0 && others.length > 0 ? [blank()] : []),
-      ...noteRows(lined.map(noteOf), s, l.t).map((x) => row(x, 'agent_state')),
+      ...noteLines(lined.map(noteOf), s, l.t).map((x) => lit(x.line, x.marks, 'agent_state')),
       ...others.flatMap(helper),
       ...(p.more === null ? [] : wrapped(p.more, Math.max(0, l.t - MARK)).map((x) => row([none, dim(x)]))),
     ];
