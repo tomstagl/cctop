@@ -774,6 +774,29 @@ mod tests {
         assert_eq!((side(true), side(false)), ("", "later"));
     }
 
+    /// The page's `Snooze` is the coach's: the next tip takes the place.
+    #[test]
+    fn a_snoozed_tip_leaves_the_page() {
+        let s = crate::coach_page::tests_support::fresh();
+        let mut engine = Engine::for_state(&s);
+        let rules = |p: &AdvisorPage| p.tips.iter().map(|t| t.tip.rule).collect::<Vec<_>>();
+        let before = page(&s, &Tips::of_engine(&engine));
+        assert_eq!(rules(&before), ["A23", "A06"]);
+        engine.snooze("A23", s.agg.human_turns(), s.now_ms);
+        engine.evaluate(&s);
+        let after = page(&s, &Tips::of_engine(&engine));
+        assert_eq!(rules(&after), ["A06"]);
+        let tip = after.tip.unwrap();
+        assert_eq!(tip.title, "Compact with a focus at the next stop");
+        assert!(after.notes[0].starts_with("Snoozed until turn 19: "));
+        engine.snooze("A06", s.agg.human_turns(), s.now_ms);
+        engine.evaluate(&s);
+        let last = page(&s, &Tips::of_engine(&engine));
+        assert_eq!(last.quiet, Some("Nothing to save right now"));
+        assert_eq!(last.snoozed.as_deref(), Some("2 tips are snoozed."));
+        assert_eq!(last.bars.len(), 1);
+    }
+
     /// Command shapes, file names, counts and fixed words only.
     #[test]
     fn no_prompt_no_output_no_argument() {

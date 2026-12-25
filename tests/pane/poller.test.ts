@@ -36,6 +36,7 @@ Commands:
   agents-page  The Agents page: what each turn's helpers cost, the team, workflow runs,
                  what runs in the background, servers that need you
   agents    Subagents, MCP servers, background tasks
+  advisor-page  The Advisor page: what the best tip saves, its next step, and every tip
   advice    Ranked Advisor recommendations with explanations
   prefix    What rides on every request
   events-page  The Events page: when trouble began, what made it good, what is still open
@@ -108,8 +109,8 @@ function bootPoller(process: Record<string, ProcessScript> = binaryScripts(), fr
 }
 
 test('parseQueryVerbs keeps the known verbs of the Commands block', () => {
-  assert.deepEqual(parseQueryVerbs(HELP), ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'advice', 'events-page', 'events']);
-  assert.deepEqual(parseQueryVerbs(HELP.replace(/^  advice .*\n/m, '')), ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'events-page', 'events']);
+  assert.deepEqual(parseQueryVerbs(HELP), ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'advisor-page', 'advice', 'events-page', 'events']);
+  assert.deepEqual(parseQueryVerbs(HELP.replace(/^  advice .*\n/m, '')), ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'advisor-page', 'events-page', 'events']);
   assert.deepEqual(parseQueryVerbs('nothing here'), []);
   // Nothing after the block counts, and unknown verbs are dropped.
   assert.deepEqual(parseQueryVerbs('Commands:\n  events  x\n  pane  y\n\nOptions:\n  summary\n'), ['events']);
@@ -424,7 +425,7 @@ test('a failed or non-JSON call keeps the previous data; stale after 30 s of fai
 test('an unsupported verb is never called', async () => {
   const { $, poller, model } = bootPoller(binaryScripts(HELP.replace(/^  advice .*\n/m, '')));
   await poller.tick();
-  assert.deepEqual(model().verbs, ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'events-page', 'events']);
+  assert.deepEqual(model().verbs, ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'advisor-page', 'events-page', 'events']);
   assert.equal(queries($, 'advice').length, 0);
   assert.equal(model().query.advice, undefined);
   assert.equal(model().stale, false);

@@ -1,0 +1,174 @@
+{
+  "bars": [
+    {
+      "name": "Your last turn",
+      "share": 1.0,
+      "value": "$2.09"
+    },
+    {
+      "inside": "≈$1.81 saved",
+      "name": "A turn after /clear",
+      "share": 0.13577738199117842,
+      "value": "≈$0.28"
+    }
+  ],
+  "notes": [],
+  "number": {
+    "art": [
+      "▄▄██▄▄  ████        ██████  ████  ",
+      "██▀▀▀▀    ██        ██  ██    ██  ",
+      "██████    ██        ██████    ██  ",
+      "▄▄▄▄██    ██        ██  ██    ██  ",
+      "▀▀██▀▀  ██████  ██  ██████  ██████"
+    ],
+    "label": [
+      "less per turn",
+      "if you start fresh"
+    ],
+    "line": "about $1.81 less per turn if you start fresh"
+  },
+  "rest": [
+    "Later: compact with a focus at the next stop",
+    "1 more tip"
+  ],
+  "tip": {
+    "button": {
+      "kind": "fill",
+      "label": "Put the prompt in the box",
+      "short": "Put in the box",
+      "text": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
+    },
+    "class": "NEXT",
+    "next": [
+      {
+        "bold": false,
+        "text": "ask for a hand-off note, then type "
+      },
+      {
+        "bold": true,
+        "text": "/clear"
+      },
+      {
+        "bold": false,
+        "text": "."
+      }
+    ],
+    "rule": "A23",
+    "side": "",
+    "title": "Start fresh after this task",
+    "why": []
+  },
+  "tips": [
+    {
+      "about": "Every API call re-reads the whole context at the cache-read price, and a turn is many calls. Past 300 k on a 1M window each call costs several times what it did at 100 k, so a clean stop (end_turn, nothing in the background) is the moment to /compact with a focus or to write a hand-off note and /clear. The projection uses this session's own calls per turn, never a constant.",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
+      },
+      "class": "NEXT",
+      "evidence": [
+        "ctx 412k → ≈$.21/call, ≈$2.1/turn (was ≈$.50)",
+        "10 calls per turn on this session · next 30 calls ≈$6.2"
+      ],
+      "foot": "since turn 14 · goes away after a /compact or /clear",
+      "next": [
+        {
+          "bold": false,
+          "text": "ask for a hand-off note, then type "
+        },
+        {
+          "bold": true,
+          "text": "/clear"
+        },
+        {
+          "bold": false,
+          "text": "."
+        }
+      ],
+      "prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
+      "rule": "A23",
+      "saving": "≈$1.81/turn",
+      "side": "",
+      "title": "Start fresh after this task",
+      "why": [
+        {
+          "bold": false,
+          "text": "Claude re-reads "
+        },
+        {
+          "bold": true,
+          "text": "412k tokens"
+        },
+        {
+          "bold": false,
+          "text": " on every call. Your last turn cost "
+        },
+        {
+          "bold": true,
+          "text": "$2.09"
+        },
+        {
+          "bold": false,
+          "text": ", the first one $0.28. A fresh start would save "
+        },
+        {
+          "bold": true,
+          "text": "about $1.81 per turn"
+        },
+        {
+          "bold": false,
+          "text": "."
+        }
+      ]
+    },
+    {
+      "button": {
+        "kind": "fill",
+        "label": "Put /compact in the box",
+        "short": "Put in the box",
+        "text": "/compact "
+      },
+      "class": "NEXT",
+      "evidence": [
+        "3 compactions this session (309k → 0 last) ≈",
+        "each one spends output on a summary and loses detail the model re-reads; ctx now 412k"
+      ],
+      "foot": "since turn 14 · goes away after a /compact or /clear",
+      "next": [
+        {
+          "bold": false,
+          "text": "type "
+        },
+        {
+          "bold": true,
+          "text": "/compact"
+        },
+        {
+          "bold": false,
+          "text": " and name what must stay."
+        }
+      ],
+      "prompt": "/compact",
+      "rule": "A06",
+      "saving": "avoids a hard stop",
+      "side": "",
+      "title": "Compact with a focus at the next stop",
+      "why": [
+        {
+          "bold": false,
+          "text": "This chat was shortened "
+        },
+        {
+          "bold": true,
+          "text": "3 times"
+        },
+        {
+          "bold": false,
+          "text": ", last from 309k to 0 tokens. Detail is lost each time, and Claude reads files again. Naming a focus keeps what matters."
+        }
+      ]
+    }
+  ]
+}

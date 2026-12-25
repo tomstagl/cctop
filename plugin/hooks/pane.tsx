@@ -30,6 +30,7 @@ import {
   type SessionFacts,
   type TurnState,
   type View,
+  isSupported,
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
@@ -37,10 +38,11 @@ import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture
 import { createPoller, verbArgs, writeMarker, type Poller, type PollerEngine } from './poller';
 import type { Children } from './engine';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
-import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
+import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, pressTip, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
 import { agentRows, type AgentsActions } from './views/agents';
+import type { AdvisorActions } from './views/advisor-page';
 import type { EventsActions } from './views/events';
 import { renderView } from './views/index';
 import { barFacts, type OverviewActions } from './views/overview';
@@ -751,6 +753,17 @@ function eventsActions($: EngineInterface): EventsActions {
   };
 }
 
+// What the Advisor view's Buttons do: the tip's own press and its snooze are
+// the coach's; `show` is view state.
+function advisorActions($: EngineInterface): AdvisorActions {
+  const coach = coachActions($);
+  return {
+    press: (b) => pressTip(b, coach),
+    snooze: coach.snooze,
+    show: (body) => apply($, { type: 'advisor.body', body }),
+  };
+}
+
 // What the agents view's Buttons do: a run's row opens its detail, `back` where
 // it was opened (view state); an agent's row puts its transcript in the main
 // view. The page's prompt goes to the box as the coach's do.
@@ -1359,7 +1372,10 @@ function snoozeRule($: EngineInterface, rule: string, flag: '--snooze' | '--snoo
       if (typeof answer.snooze === 'string') notice($, `cctop: ${answer.snooze}`);
       apply($, { type: 'query', verb: 'coach', data: answer });
       // The engine last sent the coach before the snooze: the next comes in full.
-      poller?.fresh(['coach']);
+      const has = isSupported(model, 'advisor-page');
+      poller?.fresh(has ? ['coach', 'advisor-page'] : ['coach']);
+      // The Advisor page names the tip too: without an engine it is asked for here.
+      if (has) void poller?.queryNow('advisor-page');
     })
     .catch((err: unknown) => $.ui.log(`cctop: snooze failed: ${String(err)}`));
 }
@@ -1722,13 +1738,14 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     ...model,
     open: true,
     view: view ?? model.view,
-    // Opened, or asked for by name, the Overview, the Coach, the Files, the Tools, the Agents and the Events are their page, never what is behind it.
+    // Opened, or asked for by name, the Overview, the Coach, the Files, the Tools, the Agents, the Events and the Advisor are their page, never what is behind it.
     ...(!opened || view === 'overview' ? { body: 'overview' } : {}),
     ...(!opened || view === 'coach' ? { coachBody: 'page' as const } : {}),
     ...(!opened || view === 'files' ? { filesBody: 'page' as const } : {}),
     ...(!opened || view === 'tools' ? { toolsBody: 'page' as const } : {}),
     ...(!opened || view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}),
     ...(!opened || view === 'events' ? { eventsBody: 'page' as const, eventRows: EVENT_ROWS } : {}),
+    ...(!opened || view === 'advisor' ? { advisorBody: 'page' as const } : {}),
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
   };
@@ -1788,10 +1805,10 @@ async function closePane($: EngineInterface): Promise<void> {
 }
 
 // A view-bar press: the view changes, the choice is remembered, the pane
-// redraws. The Overview, the Coach, the Files, the Tools and the Agents open on their page, also from what is behind it.
+// redraws. Every view opens on its page, also from what is behind it.
 function selectView($: EngineInterface, view: View): void {
   const before = model;
-  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}), ...(view === 'tools' ? { toolsBody: 'page' as const } : {}), ...(view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}), ...(view === 'events' ? { eventsBody: 'page' as const, eventRows: EVENT_ROWS } : {}) };
+  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}), ...(view === 'tools' ? { toolsBody: 'page' as const } : {}), ...(view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}), ...(view === 'events' ? { eventsBody: 'page' as const, eventRows: EVENT_ROWS } : {}), ...(view === 'advisor' ? { advisorBody: 'page' as const } : {}) };
   chartsChanged($, before);
   if (view === 'agents') void readAgents($);
   persistPane($);
@@ -1824,7 +1841,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   return (
     <Box flexDirection="column">
       {bar.el}
-      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), tools: toolsActions($), events: eventsActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
+      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), tools: toolsActions($), events: eventsActions($), advisor: advisorActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
       {model.binary === 'missing' && <Text wrap="truncate">{INSTALL_HINT}</Text>}
       {model.stale && <Text wrap="truncate">cctop query stale</Text>}
       {failedVerbs(model).map(({ verb, error }) => (

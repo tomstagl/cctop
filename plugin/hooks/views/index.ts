@@ -4,6 +4,7 @@
 import type { RenderElement } from 'claude-code';
 import type { Model, Placement } from '../model';
 import { renderAdvisor } from './advisor';
+import type { AdvisorActions } from './advisor-page';
 import { renderCoach, type CoachActions, type CoachElements } from './coach';
 import { renderAgents, type AgentsActions } from './agents';
 import { renderEvents, type EventsActions } from './events';
@@ -14,7 +15,7 @@ import { renderTools } from './tools';
 import type { ToolsActions } from './tools-page';
 
 /** What the pane hands the views that press: the Button element and the closures over `$`. */
-export type ViewActions = { el: CoachElements; coach: CoachActions; overview: OverviewActions; agents: Omit<AgentsActions, 'el' | 'height'>; files: FilesActions; tools: ToolsActions; events: EventsActions; charts?: OverviewCharts; height?: number };
+export type ViewActions = { el: CoachElements; coach: CoachActions; overview: OverviewActions; agents: Omit<AgentsActions, 'el' | 'height'>; files: FilesActions; tools: ToolsActions; events: EventsActions; advisor: AdvisorActions; charts?: OverviewCharts; height?: number };
 
 export function renderView(
   model: Model,
@@ -37,7 +38,7 @@ export function renderView(
     case 'events':
       return renderEvents(model, el, columns, actions === undefined ? undefined : { el: actions.el, actions: actions.events, ...(actions.height === undefined ? {} : { height: actions.height }) });
     case 'advisor':
-      return renderAdvisor(model, el, columns);
+      return renderAdvisor(model, el, columns, actions === undefined ? undefined : { el: actions.el, actions: actions.advisor, ...(actions.height === undefined ? {} : { height: actions.height }) });
     case 'overview':
       return renderOverview(model, el, columns, placement, now, actions === undefined ? undefined : { el: actions.el, actions: actions.overview, ...(actions.charts ? { charts: actions.charts } : {}) });
   }

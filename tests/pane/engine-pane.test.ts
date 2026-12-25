@@ -26,11 +26,11 @@ const MANIFEST = '/plugins/cctop/.claude-plugin/plugin.json';
 const manifest = readFileSync(join(__dirname, '..', '..', '..', 'plugin', '.claude-plugin', 'plugin.json'), 'utf8');
 
 const VERBS = ['summary', 'coach', 'tools', 'files', 'agents', 'advice', 'events'];
-const HELP = `Commands:\n${VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n`;
+const help = (verbs: readonly string[]): string => `Commands:\n${verbs.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n`;
 const ok = (stdout: string): ProcessRunResult => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false });
 
-function binaryScripts(): Record<string, ProcessScript> {
-  const scripts: Record<string, ProcessScript> = { 'cctop --version': ok('cctop 0.12.0\n'), 'cctop query --help': ok(HELP) };
+function binaryScripts(verbs: readonly string[] = VERBS): Record<string, ProcessScript> {
+  const scripts: Record<string, ProcessScript> = { 'cctop --version': ok('cctop 0.12.0\n'), 'cctop query --help': ok(help(verbs)) };
   for (const verb of QUERY_FIXTURES) scripts[`cctop query ${verb} --session ${SESSION} --surface pane`] = ok(JSON.stringify(fixture(verb)));
   scripts[`cctop query coach --snooze A23 --session ${SESSION} --surface pane`] = ok(JSON.stringify({ ...fixture<Record<string, unknown>>('coach'), next: null, snooze: 'A23 snoozed for 5 turns' }));
   return scripts;
@@ -39,13 +39,14 @@ function binaryScripts(): Record<string, ProcessScript> {
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 // The engine's hello and a first round from the fixtures, of the verbs the pane asks.
-function serve(child: FakeChild): void {
-  child.out(`${JSON.stringify({ kind: 'hello', schema: 1, version: '0.12.0', verbs: VERBS })}\n`);
-  const answers = Object.fromEntries(VERBS.map((v) => [v, fixture(v as (typeof QUERY_FIXTURES)[number])]));
-  child.out(`${JSON.stringify({ kind: 'round', seq: 1, ms: 30, answers, errors: {}, answered: VERBS })}\n`);
+function serve(child: FakeChild, verbs: readonly string[] = VERBS): void {
+  child.out(`${JSON.stringify({ kind: 'hello', schema: 1, version: '0.12.0', verbs })}\n`);
+  const answers = Object.fromEntries(verbs.map((v) => [v, fixture(v as (typeof QUERY_FIXTURES)[number])]));
+  child.out(`${JSON.stringify({ kind: 'round', seq: 1, ms: 30, answers, errors: {}, answered: verbs })}\n`);
 }
 
 type Boot = {
+  verbs?: readonly string[];
   children?: ((argv: string[]) => 'accept' | Error) | null;
   env?: Record<string, string>;
   store?: Record<string, unknown>;
@@ -58,7 +59,7 @@ function boot(opts: Boot = {}) {
     fakeEngine({
       now: T0,
       env: { HOME: '/home/user', ...opts.env },
-      process: binaryScripts(),
+      process: binaryScripts(opts.verbs),
       store: opts.store,
       files: { [MANIFEST]: manifest },
       children: opts.children === null ? undefined : (opts.children ?? (() => 'accept')),
@@ -214,6 +215,23 @@ test('the lease goes out every heartbeat while open, hidden too, and stops when 
   before = leases();
   await minute();
   assert.equal(leases() - before, 0, 'closed');
+});
+
+test('a snooze on the Advisor page asks the engine for that page too (#93)', async () => {
+  const verbs = [...VERBS, 'advisor-page'];
+  const b = boot({ verbs });
+  b.$.process.script[`cctop query coach --snooze A32 --session ${SESSION} --surface pane`] = ok(JSON.stringify({ ...fixture<Record<string, unknown>>('coach'), snooze: 'A32 snoozed for 5 turns' }));
+  await openPane(b);
+  const child = b.opened()[0] as FakeChild;
+  serve(child, verbs);
+  await settle();
+  await b.command('advisor');
+  await settle();
+  await b.render();
+  b.$.ui.press('advisor-page-snooze');
+  await settle();
+  await settle();
+  assert.ok(child.sent.includes(pollText(['coach', 'advisor-page'], true)), child.sent.join(''));
 });
 
 test('a snooze asks the engine for the coach afresh', async () => {

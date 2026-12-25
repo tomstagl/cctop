@@ -32,9 +32,9 @@ export const TESTED_WITH = '2.1.353';
 export const MIN_DOCK_COLUMNS = 110;
 
 /** The `cctop query` verbs the pane polls, in the order one tick runs them. */
-export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'advice', 'events-page', 'events'] as const;
+export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'advisor-page', 'advice', 'events-page', 'events'] as const;
 /** Verbs an older `cctop` lacks with nothing lost but a page: the view draws what it drew before, and says nothing. */
-export const OPTIONAL_VERBS: readonly QueryVerb[] = ['tools-page', 'files-page', 'agents-page', 'events-page'];
+export const OPTIONAL_VERBS: readonly QueryVerb[] = ['tools-page', 'files-page', 'agents-page', 'advisor-page', 'events-page'];
 /** The newest events the log behind the Events page starts with, and how many more a press adds. */
 export const EVENT_ROWS = 50;
 /** Verbs a tick skips while a turn runs: they change at turn boundaries, the ticks between turns read them. */
@@ -208,6 +208,8 @@ export type Model = {
   /** What the Events view shows: its page (#92), or the log behind it; and how many of the newest events that has. */
   eventsBody: 'page' | 'log';
   eventRows: number;
+  /** What the Advisor view shows: its page (#93), or every tip with its evidence behind it. */
+  advisorBody: 'page' | 'list';
   /** The text the coach last put in the prompt box (`$.prompt.fill` said it took): the card's "nothing has been sent" line. Cleared by the next turn. */
   coachFilled: string | null;
   /** `id:fired_at_ms` of the nudge last toasted, and the turn it was toasted in (one toast per turn). */
@@ -296,6 +298,7 @@ export type Action =
   | { type: 'tools.body'; body: 'page' | 'table' }
   | { type: 'agents.body'; body: 'page' | 'list' }
   | { type: 'events.body'; body: 'page' | 'log' }
+  | { type: 'advisor.body'; body: 'page' | 'list' }
   | { type: 'events.earlier' }
   | { type: 'coach.toasted'; key: string; turn: number }
   | { type: 'act.open'; id: string | null }
@@ -394,6 +397,7 @@ export function initialModel(): Model {
     toolsBody: 'page',
     agentsBody: 'page',
     eventsBody: 'page',
+    advisorBody: 'page',
     eventRows: EVENT_ROWS,
     coachFilled: null,
     coachToasted: null,
@@ -547,6 +551,7 @@ export function reduce(model: Model, action: Action): Model {
         toolsBody: 'page',
         agentsBody: 'page',
         eventsBody: 'page',
+        advisorBody: 'page',
         eventRows: EVENT_ROWS,
         coachFilled: null,
         actSel: null,
@@ -611,6 +616,8 @@ export function reduce(model: Model, action: Action): Model {
     // The log starts with the newest ones each time.
     case 'events.body':
       return model.eventsBody === action.body ? model : { ...model, eventsBody: action.body, eventRows: EVENT_ROWS };
+    case 'advisor.body':
+      return model.advisorBody === action.body ? model : { ...model, advisorBody: action.body };
     case 'events.earlier':
       return { ...model, eventRows: model.eventRows + EVENT_ROWS };
     case 'coach.filled':
@@ -697,6 +704,7 @@ export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
   toolsBody: 'drawn',
   agentsBody: 'drawn',
   eventsBody: 'drawn',
+  advisorBody: 'drawn',
   eventRows: 'drawn',
   coachFilled: 'drawn',
   coachToasted: 'books',

@@ -1,0 +1,81 @@
+{
+  "bars": [],
+  "notes": [],
+  "rest": [
+    "What this is based on"
+  ],
+  "tip": {
+    "button": {
+      "kind": "fill",
+      "label": "Put the prompt in the box",
+      "short": "Put in the box",
+      "text": "Run builds and test suites longer than a minute in the background and keep working meanwhile."
+    },
+    "class": "LATER",
+    "next": [
+      {
+        "bold": false,
+        "text": "ask for long commands in the background."
+      }
+    ],
+    "rule": "A10",
+    "side": "later",
+    "title": "Run long commands in the background",
+    "why": [
+      {
+        "bold": false,
+        "text": "The command `git lorem` ran for "
+      },
+      {
+        "bold": true,
+        "text": "9 minutes"
+      },
+      {
+        "bold": false,
+        "text": " in the foreground. Claude waited and did nothing else. In the background it keeps working and hears when the command ends."
+      }
+    ]
+  },
+  "tips": [
+    {
+      "about": "A foreground Bash call blocks the turn until it exits. For builds and test suites that take more than a minute, run them in the background (`run_in_background`): Claude keeps working and is notified when the command finishes. Calls Claude Code backgrounded itself do not count.",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Run builds and test suites longer than a minute in the background and keep working meanwhile."
+      },
+      "class": "LATER",
+      "evidence": [
+        "`git lorem` blocked the turn for 9:09",
+        "a foreground Bash call longer than a minute; Claude waited for it"
+      ],
+      "foot": "since turn 6 · goes away when Claude backgrounds a command, or after three turns",
+      "next": [
+        {
+          "bold": false,
+          "text": "ask for long commands in the background."
+        }
+      ],
+      "prompt": "Run builds and test suites longer than a minute in the background and keep working meanwhile.",
+      "rule": "A10",
+      "saving": "~9:09 once",
+      "side": "later",
+      "title": "Run long commands in the background",
+      "why": [
+        {
+          "bold": false,
+          "text": "The command `git lorem` ran for "
+        },
+        {
+          "bold": true,
+          "text": "9 minutes"
+        },
+        {
+          "bold": false,
+          "text": " in the foreground. Claude waited and did nothing else. In the background it keeps working and hears when the command ends."
+        }
+      ]
+    }
+  ]
+}

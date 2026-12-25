@@ -15,7 +15,7 @@ import { PALETTES, drawnOf, pictureEl, roleStyle, specOf, type ChartElements, ty
 
 // ------------------------------------------------------------------ the object
 
-type Run = { text: string; bold: boolean };
+export type Run = { text: string; bold: boolean };
 type End = { value: string; name: string };
 export type TipButton = { label: string; short: string; kind: 'fill' | 'copy_rule' | 'copy_setting' | 'agents'; text: string };
 export type Lane = { name: string; marks: { x: number; glyph: string; role: string; word: string }[]; text: string; short: string[]; quiet: number; press: string | null };
@@ -44,7 +44,8 @@ const textAt = (v: unknown, key: string): string => {
 };
 const KINDS: readonly string[] = ['fill', 'copy_rule', 'copy_setting', 'agents'];
 
-function buttonOf(v: unknown): TipButton | null {
+/** What a press of a tip does, or null for a kind this version does not know. */
+export function buttonOf(v: unknown): TipButton | null {
   const kind = stringAt(v, 'kind');
   if (kind === null || !KINDS.includes(kind)) return null;
   return { label: textAt(v, 'label'), short: textAt(v, 'short'), kind: kind as TipButton['kind'], text: textAt(v, 'text') };

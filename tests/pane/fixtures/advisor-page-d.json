@@ -1,0 +1,149 @@
+{
+  "bars": [],
+  "notes": [],
+  "rest": [
+    "Later: avoid the next cache rebuild, and run long commands in the background",
+    "Later: avoid the next cache rebuild, and 1 more",
+    "2 more tips"
+  ],
+  "tip": {
+    "button": {
+      "kind": "fill",
+      "label": "Put the prompt in the box",
+      "short": "Put in the box",
+      "text": "Run cargo test and fix any failures before continuing."
+    },
+    "class": "NEXT",
+    "next": [
+      {
+        "bold": false,
+        "text": "ask Claude to run the tests and fix what fails."
+      }
+    ],
+    "rule": "A32",
+    "side": "",
+    "title": "Run the tests now",
+    "why": [
+      {
+        "bold": false,
+        "text": "Claude edited 1 source file 17 minutes ago. That is "
+      },
+      {
+        "bold": true,
+        "text": "1 edit"
+      },
+      {
+        "bold": false,
+        "text": " that no test has checked. A failure found now is cheap to fix: the files are still in context."
+      }
+    ]
+  },
+  "tips": [
+    {
+      "about": "Source edits with no test, build or type-check between them accumulate unverified assumptions; the later a failure surfaces, the more of the turn has to be redone. A test run right after the edit is cheap (its output is short) and lets the model fix the failure while the file is still in context. Reads of an edited file count as a check too — only when Claude re-reads the whole result. Documentation edits and sessions that have never run a test are exempt.",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Run cargo test and fix any failures before continuing."
+      },
+      "class": "NEXT",
+      "evidence": [
+        "Edited 1 src file, no test/build run yet",
+        "1 edits since the last check · 17:29 · 29 calls"
+      ],
+      "foot": "since turn 8 · goes away after a test run or a read of an edited file",
+      "next": [
+        {
+          "bold": false,
+          "text": "ask Claude to run the tests and fix what fails."
+        }
+      ],
+      "prompt": "Run cargo test and fix any failures before continuing.",
+      "rule": "A32",
+      "saving": "avoids a hard stop",
+      "side": "",
+      "title": "Run the tests now",
+      "why": [
+        {
+          "bold": false,
+          "text": "Claude edited 1 source file 17 minutes ago. That is "
+        },
+        {
+          "bold": true,
+          "text": "1 edit"
+        },
+        {
+          "bold": false,
+          "text": " that no test has checked. A failure found now is cheap to fix: the files are still in context."
+        }
+      ]
+    },
+    {
+      "class": "LATER",
+      "evidence": [
+        "cache miss: model → fable-5-1 · 111k re-written ≈$2.24",
+        "model_changed · turn 7 · 1 named misses this session"
+      ],
+      "foot": "since turn 8 · a tip, nothing to type · goes away after three turns",
+      "next": [],
+      "rule": "A01",
+      "saving": "≈$2.24 once",
+      "side": "later",
+      "title": "Avoid the next cache rebuild",
+      "why": [
+        {
+          "bold": false,
+          "text": "In turn 7 the model changed. "
+        },
+        {
+          "bold": true,
+          "text": "111k"
+        },
+        {
+          "bold": false,
+          "text": " tokens were written again, about $2.24. Pick the model at the start of a task, or switch right after /clear while the context is small."
+        }
+      ]
+    },
+    {
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Run builds and test suites longer than a minute in the background and keep working meanwhile."
+      },
+      "class": "LATER",
+      "evidence": [
+        "`lorem_ipsum_dolor_sit_a…` blocked the turn for 1:38",
+        "a foreground Bash call longer than a minute; Claude waited for it"
+      ],
+      "foot": "since turn 8 · goes away when Claude backgrounds a command, or after three turns",
+      "next": [
+        {
+          "bold": false,
+          "text": "ask for long commands in the background."
+        }
+      ],
+      "prompt": "Run builds and test suites longer than a minute in the background and keep working meanwhile.",
+      "rule": "A10",
+      "saving": "~1:38 once",
+      "side": "later",
+      "title": "Run long commands in the background",
+      "why": [
+        {
+          "bold": false,
+          "text": "The command `lorem_ipsum_dolor_sit_a…` ran for "
+        },
+        {
+          "bold": true,
+          "text": "2 minutes"
+        },
+        {
+          "bold": false,
+          "text": " in the foreground. Claude waited and did nothing else. In the background it keeps working and hears when the command ends."
+        }
+      ]
+    }
+  ]
+}

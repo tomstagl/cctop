@@ -41,7 +41,7 @@ open(dst, "w").write(re.sub(r'"version":"[^"]*"', f'"version":"{version}"', text
 EOF
   session="$at/$(basename "$session")"
 fi
-for verb in summary dashboard overview tools-page tools files-page files agents-page agents advice coach events-page events; do
+for verb in summary dashboard overview tools-page tools files-page files agents-page agents advisor-page advice coach events-page events; do
   cargo run -q -- query "$verb" --session "$session" > "$out/$verb$suffix.json"
   echo "$out/$verb$suffix.json"
 done
@@ -121,14 +121,18 @@ EOF
 fi
 
 # A made-up session whose tip is to start fresh (#88, scripts/coach-session.py):
-# the Coach page with the block after /clear, a failed and a passed test run.
+# the Coach page with the block after /clear, a failed and a passed test run,
+# and the Advisor page with the same saving (#93).
 if [[ "$session" == fixtures/session-b.jsonl ]]; then
   tmp=$(mktemp -d)
   scripts/coach-session.py "$tmp/session-fresh.jsonl"
-  cargo run -q -- query coach --session "$tmp/session-fresh.jsonl" > "$out/coach-fresh.json"
+  for verb in coach advisor-page; do
+    cargo run -q -- query "$verb" --session "$tmp/session-fresh.jsonl" > "$out/$verb-fresh.json"
+  done
   rm -f "$tmp/session-fresh.jsonl"
   rmdir "$tmp"
   echo "$out/coach-fresh.json"
+  echo "$out/advisor-page-fresh.json"
 fi
 
 # The six moments of fixture B: name, line count, seconds after that line.

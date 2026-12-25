@@ -1,11 +1,15 @@
-// The Advisor view: `cctop query advice` (schema 2) as it comes — the
+// The Advisor view: the page of advisor-page.tsx (#93), and behind a press of
+// it every tip with its evidence. From a `cctop` without the page (before
+// 0.12.0): `cctop query advice` (schema 2) as it comes — the
 // coach's slot occupant first (`▸ NOW A47 headline … saving`), then the
 // ranked queue one row per item, the occupant expanded beneath its row with
 // evidence, action, the exact text to fill, saving and the rule's
 // explanation, each wrapped by word into one truncating Text per line.
 // Snoozed rules and the engine's session mode close the frame.
 import type { RenderElement } from 'claude-code';
-import { failedBeforeAnswer, type Model } from '../model';
+import { failedBeforeAnswer, isSupported, type Model } from '../model';
+import { advisorPageOf, renderAdvisorPage, renderTips, type AdvisorActions } from './advisor-page';
+import type { CoachElements } from './coach';
 import { DASH, at, stringAt } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { bodyWidth, line, panel, row, wrapWords, type Cell, type FrameRow } from './table';
@@ -88,7 +92,22 @@ function detail(label: string, text: string, inner: number, color?: Color): Fram
   );
 }
 
-export function renderAdvisor(model: Model, el: ViewElements, columns: number): RenderElement {
+/** What the pane hands the view: the elements with a Button, what a press does, and the rows it has where it knows. */
+export type AdvisorRoom = { el: CoachElements; actions: AdvisorActions; height?: number };
+
+export function renderAdvisor(model: Model, el: ViewElements, columns: number, room?: AdvisorRoom): RenderElement {
+  // The answer of a `cctop` that has since been replaced by an older one is no page of it.
+  const page = model.binary !== 'missing' && isSupported(model, 'advisor-page') ? advisorPageOf(model.query['advisor-page']) : null;
+  if (page !== null) {
+    const input = {
+      el: room?.el ?? el,
+      palette: model.palette,
+      filled: model.coachFilled,
+      isMono: model.charts?.env.noColor === true,
+      ...(room === undefined ? {} : { actions: room.actions, ...(room.height === undefined ? {} : { height: room.height }) }),
+    };
+    return model.advisorBody === 'list' && page.tips.length > 0 ? renderTips(page, columns, input) : renderAdvisorPage(page, columns, input);
+  }
   const { items, primary, mode, snoozed } = advicePayload(model.query.advice);
   const snoozedTail = snoozed.length > 0 ? ` · ${snoozed.length} snoozed` : '';
   const p = {
