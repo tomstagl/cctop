@@ -43,7 +43,8 @@ pub enum Paint {
     /// What failed.
     Failed,
     /// A call that failed and was made good, and one that is still open. Both
-    /// stand on top of a bar, in whole rows: one of a hundred is seen too.
+    /// stand on top of a bar, in whole rows: one of a hundred is seen too. The
+    /// open one is hatched in colours too: no hue alone says what is open.
     Solved,
     Open,
 }
@@ -65,13 +66,13 @@ pub(super) fn color(t: &Theme, p: Paint) -> Color {
 
 /// The character a part is drawn with where a cell is all of one: without
 /// colours it is what tells the parts apart; a failed one is hatched, as a
-/// failed turn is on the Overview.
+/// failed turn is on the Overview, and what is still open always is.
 pub(super) fn fill(t: &Theme, p: Paint) -> char {
     match (p, t.ascii, t.is_mono()) {
         (Paint::Strong | Paint::Solved, true, _) => '#',
         (Paint::Failed | Paint::Open, true, _) => 'x',
         (_, true, _) => ':',
-        (Paint::Failed | Paint::Open, _, true) => '▚',
+        (Paint::Open, ..) | (Paint::Failed, _, true) => '▚',
         (Paint::Rest | Paint::Older | Paint::Plain, _, true) => '▒',
         _ => '█',
     }
@@ -249,7 +250,11 @@ pub(super) fn bars(
         b.row();
     }
     for (i, parts) in stacks.iter().enumerate() {
-        let total = eighths(sum(parts), largest, rows);
+        let mut total = eighths(sum(parts), largest, rows);
+        if parts.last().is_some_and(|p| p.paint == Paint::Open) {
+            // Only a whole cell can be hatched.
+            total = total.div_ceil(8) * 8;
+        }
         let mut below = 0.0;
         let last = parts.len().saturating_sub(1);
         let mut tops: Vec<(usize, Paint)> = Vec::new();
@@ -984,7 +989,11 @@ mod tests {
                             let top = |cells: &[(char, Style)]| {
                                 cells.iter().map(|c| c.0).find(|c| *c != ' ')
                             };
-                            assert_eq!(top(&bar), top(&plain), "1 of {of} at {rows}");
+                            let want = match paint {
+                                Paint::Open => Some('▚'),
+                                _ => top(&plain),
+                            };
+                            assert_eq!(top(&bar), want, "1 of {of} at {rows}");
                         }
                     }
                 }
@@ -1005,6 +1014,29 @@ mod tests {
         assert_eq!(drawn(4), ["▚▚▚", "███", "▒▒▒", "▒▒▒", " 1"]);
         assert_eq!(drawn(2), ["▚▚▚", "███", " 1"]);
         assert_eq!(drawn(1), ["▚▚▚", " 1"]);
+    }
+
+    /// Two hues of one brightness are no difference for everyone: what is open
+    /// is hatched in colours too, whole cells of it, in the bar and in its key.
+    #[test]
+    fn an_open_part_is_hatched_in_colours() {
+        let t = dark(Caps::full());
+        let drawn = |paint, other: f64| {
+            let turns = [
+                vec![part(5.0, Paint::Rest), part(1.0, paint)],
+                vec![part(other, Paint::Rest)],
+            ];
+            text(bars(&t, &turns, &[], shared(2, 8), 8, 7))
+        };
+        for other in 1..60 {
+            let of = |paint| {
+                let rows = drawn(paint, other as f64);
+                rows.iter().any(|r| r.starts_with("▚▚▚"))
+            };
+            assert!(of(Paint::Open) && !of(Paint::Solved), "{other}");
+        }
+        assert_eq!(fill(&t, Paint::Open), '▚');
+        assert_eq!(fill(&t, Paint::Solved), '█');
     }
 
     /// From the bar to the corner; where two lines share a cell the open one's

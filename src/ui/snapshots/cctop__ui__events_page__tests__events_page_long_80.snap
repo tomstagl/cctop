@@ -4,9 +4,9 @@ expression: "lines.join(\"\\n\")"
 ---
 
  Fine until turn 3; 2 things are still open
- Tool calls, 7 turns to a bar. ██ failed, solved ██ failed, open
+ Tool calls, 7 turns to a bar. ██ failed, solved ▚▚ failed, open
 
- ███         ▂▂▂ ▄▄▄         ▂▂▂ ▆▆▆         ▂▂▂ ▄▄▄         ▂▂▂ ▆▆▆
+ ███         ▂▂▂ ▄▄▄         ▂▂▂ ▚▚▚         ▂▂▂ ▄▄▄         ▂▂▂ ▚▚▚
  ███ ▆▆▆ ███ ███ ███ ▆▆▆ ███ ███ ███ ▆▆▆ ███ ███ ███ ▆▆▆ ███ ███ ███
  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███

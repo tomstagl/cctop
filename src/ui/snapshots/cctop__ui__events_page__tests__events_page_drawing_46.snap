@@ -4,8 +4,8 @@ expression: "lines.join(\"\\n\")"
 ---
  Fine until turn 11; one thing is still open:
  git push
- Calls, 2 turns a bar. ██ solved ██ open
-         ▁▁▁ ▁▁▁     ███ ▅▅▅
+ Calls, 2 turns a bar. ██ solved ▚▚ open
+         ▁▁▁ ▁▁▁     ███ ▚▚▚
      ▅▅▅ ███ ███ ███ ███ ███
  ▅▅▅ ███ ███ ███ ███ ███ ███
  ███ ███ ███ ███ ███ ███ ███

@@ -1,6 +1,6 @@
 //! The Events page's geometry and its rows (#92), from [`crate::events_page`]:
 //! the tool calls of each turn with the failed ones in colour, a line from a
-//! turn down to what happened in it ([`super::timeline`]), what else is open
+//! turn down to what happened in it ([`super::timeline`]), how many more are open
 //! and the next step. Under 60 columns there are no lines, up to 99 the next
 //! step stands under the chart, from 100 beside it; with nothing open the page
 //! is always stacked. In a long session several turns share a bar.
@@ -25,15 +25,13 @@ use crate::ui::overview_page::Form;
 const MARK: usize = 2;
 /// The cells between the two columns.
 const GAP: usize = 3;
-/// Between a name and what is said of it in the same row.
-const APART: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
     pub form: Form,
     /// The cells of the chart and its notes.
     pub t: usize,
-    /// Those of what else is open and of the next step.
+    /// Those of how many more are open and of the next step.
     pub words: usize,
     /// The rows of the bars.
     pub rows: usize,
@@ -209,22 +207,6 @@ impl Draw<'_> {
         self.put(b, row, 0, &glyph.to_string(), style);
     }
 
-    /// One of the further open ones: in one row where that has the room.
-    fn also(&self, b: &mut Block, h: &Happened) {
-        let name = &h.names[0];
-        let at = MARK + chars(name) + APART;
-        let said = h.said.iter().map(|s| with_turn(s, h.turn));
-        match { said }.find(|s| at + chars(s) <= self.l.words) {
-            Some(said) => {
-                let row = b.row();
-                self.mark(b, row, h.state);
-                self.put(b, row, MARK, name, self.bold());
-                self.put(b, row, at, &said, self.t.dim());
-            }
-            None => self.below(b, h, self.l.words),
-        }
-    }
-
     fn next(&self, b: &mut Block, next: &Next) {
         let run = |text: &str, bold| Run {
             text: text.into(),
@@ -244,17 +226,11 @@ impl Draw<'_> {
         }
     }
 
-    /// What else is open, how many have no row, and the next step; a blank row
-    /// before the first and the last.
+    /// How many have no line, and the next step; a blank row before each.
     fn rest(&self, b: &mut Block) {
         let (p, w) = (self.p, self.l.words);
-        if !p.also.is_empty() || p.more.is_some() {
-            b.row();
-        }
-        for h in &p.also {
-            self.also(b, h);
-        }
         if let Some(more) = &p.more {
+            b.row();
             self.words(b, MARK, w.saturating_sub(MARK), more, self.t.dim());
         }
         if let Some(next) = &p.next {
@@ -369,7 +345,7 @@ mod tests {
         assert_eq!(layout(&without, 100).form, Form::Stacked);
         assert_eq!(
             rows(&with, 62)[2],
-            " Tool calls in each turn. ██ failed, solved ██ failed, open"
+            " Tool calls in each turn. ██ failed, solved ▚▚ failed, open"
         );
     }
 
@@ -484,7 +460,7 @@ mod tests {
     #[test]
     fn the_drawing_fits_30_rows() {
         let t = dark(Caps::full());
-        for s in [drawing(), fifty()] {
+        for s in [drawing(), three(), fifty(), fifty_open(), long()] {
             let p = page(&s);
             for w in 60..=99u16 {
                 let n = page_rows(&t, &p, w).len();
@@ -500,7 +476,7 @@ mod tests {
             let p = page(&s);
             for w in 40..=200u16 {
                 let rows = rows(&p, w);
-                let shown = p.notes.iter().chain(&p.also);
+                let shown = p.notes.iter();
                 let marks: usize = rows.iter().map(|r| r.matches("✗ ").count()).sum();
                 assert_eq!(marks, shown.clone().count(), "{w}: {rows:#?}");
                 for n in shown {

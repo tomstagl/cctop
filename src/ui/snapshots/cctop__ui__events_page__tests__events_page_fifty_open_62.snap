@@ -4,15 +4,15 @@ expression: "lines.join(\"\\n\")"
 ---
 
  50 things are still open
- Tool calls, 2 turns to a bar. ██ failed, open
+ Tool calls, 2 turns to a bar. ▚▚ failed, open
 
- ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
- ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
- ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
- ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ▄▄▄
- ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
- ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
- ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
+ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚
+ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚
+ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚
+ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚
+ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚
+ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚
+ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚ ▚▚▚
   1   3   5   7   9  11  13  15  17  19  21  23  25
                                               │   │
  ✗ make part-bw failed ───────────────────────╯   │
@@ -22,12 +22,7 @@ expression: "lines.join(\"\\n\")"
  ✗ make part-by failed ───────────────────────────╯
    10:25, still open, turn 25
 
- ✗ make part-bv failed  10:24, still open, turn 24
- ✗ make part-bu failed  10:23, still open, turn 23
- ✗ make part-bt failed  10:23, still open, turn 23
- ✗ make part-bs failed  10:22, still open, turn 22
- ✗ make part-br failed  10:22, still open, turn 22
-   and 42 more still open
+   and 47 more still open
 
  Next: ask Claude to run make part-by again and fix what it
  reports.

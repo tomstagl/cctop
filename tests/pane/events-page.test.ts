@@ -87,7 +87,7 @@ test('the drawing at 62 columns', () => {
   const { lines, tree } = draw(p, 62);
   assert.equal(lines.length, 24, lines.join('\n'));
   assert.equal(lines[1], ' Fine until turn 11; one thing is still open: git push');
-  assert.equal(lines[2], ' Tool calls in each turn. ██ failed, solved ██ failed, open');
+  assert.equal(lines[2], ' Tool calls in each turn. ██ failed, solved ▚▚ failed, open');
   assert.equal(lines[20], ` ${NEXT}`);
   assert.match(lines[22]!, new RegExp(`Put the prompt in the box.*${p.log![0]}`));
   assert.deepEqual(all(tree, 'Button').map((b) => b.props?.key), ['events-page-do', 'events-page-log']);
@@ -240,6 +240,15 @@ test('one failed call among many is seen, and the bar keeps its height', () => {
       assert.deepEqual(bar.map((x) => x !== ''), plain.map((x) => x !== ''), `1 of ${of}`);
     }
   }
+});
+
+test('what is open is hatched in colours too, in whole cells and in its key', () => {
+  for (const other of [1, 7, 8, 13, 59]) {
+    const rows = (paint: 'solved' | 'open'): string =>
+      barRows([[{ value: 5, paint: 'rest' }, { value: 1, paint }], [{ value: other, paint: 'rest' }]], [], 8, 7, { palette: 'light', isMono: false }, shared(2, 8)).map((r) => r.map((x) => x.text).join('')).join('\n');
+    assert.ok(rows('open').includes('▚▚▚') && !rows('solved').includes('▚'), String(other));
+  }
+  assert.ok(draw(page('drawing'), 62).lines.join('\n').includes('██ failed, solved ▚▚ failed, open'));
 });
 
 test('an older cctop keeps its log, and nothing is said of the page', () => {

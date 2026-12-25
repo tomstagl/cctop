@@ -22,8 +22,6 @@ use crate::ui::State;
 
 /// The cells of the headline's one row in a pane of 62 columns.
 const HEADLINE: usize = 60;
-/// The most open ones with a row of their own behind the lines.
-const ALSO: usize = 5;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct EventsPage {
@@ -38,9 +36,7 @@ pub struct EventsPage {
     pub turns: Vec<Calls>,
     /// What a line leads to, at most [`NOTES`], by turn.
     pub notes: Vec<Happened>,
-    /// What else is open, the newest first.
-    pub also: Vec<Happened>,
-    /// Those that have neither.
+    /// How many have no line: one sentence, however many they are.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more: Option<String>,
     /// What to do about the newest that is open.
@@ -178,13 +174,11 @@ pub fn page(state: &State) -> EventsPage {
     }
     notes.sort_by_key(|(at, n)| (n.turn, *at));
     let notes = notes.into_iter().map(|(_, n)| n).collect();
-    let also = open.iter().skip(NOTES).take(ALSO);
-    let also: Vec<Happened> = also.map(|c| w.open(c)).collect();
     EventsPage {
         empty: None,
         headline: headline(&all, &w, &open),
         caption: Some(caption(&turns)),
-        more: more(open.len().saturating_sub(NOTES + ALSO), solved - told),
+        more: more(open.len().saturating_sub(NOTES), solved - told),
         next: open.first().and_then(|c| c.open).map(|c| Next {
             text: open_failure::next(state, &w.files, c),
             button: TipButton {
@@ -195,7 +189,6 @@ pub fn page(state: &State) -> EventsPage {
         }),
         turns,
         notes,
-        also,
         log,
     }
 }
@@ -207,7 +200,7 @@ fn log(events: usize) -> Option<[String; 2]> {
         // Older ones are gone.
         CAPACITY => [
             format!("The newest {CAPACITY} events"),
-            format!("{CAPACITY} events"),
+            format!("Newest {CAPACITY}"),
         ],
         n => [format!("All {n} events"), format!("{n} events")],
     })
@@ -323,11 +316,15 @@ impl Words<'_> {
 
     fn open(&self, cause: &Cause) -> Happened {
         let c = cause.open.unwrap_or(newest(cause));
-        let at = cause.calls.iter().position(|o| o.id == c.id);
-        let at = self.clock(at.and_then(|i| cause.times[i]));
+        // A denied call has not failed, and what failed later was made good.
+        let i = cause.calls.iter().position(|o| o.id == c.id);
+        let i = i.unwrap_or(cause.calls.len() - 1);
+        let is_alike = |o: &&&Call| o.denial.is_some() == c.denial.is_some();
+        let times = cause.calls[..=i].iter().filter(is_alike).count();
+        let at = self.clock(cause.times[i]);
         let n = self.named(c);
         let why = open_failure::why(c);
-        let when = match cause.calls.len() {
+        let when = match times {
             1 => at,
             n => format!("{n} times, last {at}"),
         };
@@ -788,7 +785,7 @@ mod tests {
                 ),
             ]
         );
-        assert!(p.also.is_empty() && p.more.is_none() && p.empty.is_none());
+        assert!(p.more.is_none() && p.empty.is_none());
         let next = p.next.unwrap();
         assert_eq!(
             next.text,
@@ -808,7 +805,7 @@ mod tests {
         let p = page(&none());
         assert_eq!(p.headline, "No tool call has failed");
         assert!(p.caption.unwrap().keys.is_empty());
-        assert!(p.notes.is_empty() && p.also.is_empty());
+        assert!(p.notes.is_empty());
         assert!(p.more.is_none() && p.next.is_none());
         assert_eq!(p.turns.len(), 5);
         assert!(p.log.is_some());
@@ -925,7 +922,7 @@ mod tests {
                 ),
             ]
         );
-        assert!(p.also.is_empty() && p.more.is_none());
+        assert!(p.more.is_none());
         let two = session(9, |s, t| match t {
             2 => fails(s, t, "npm run lint", "Exit code 1"),
             3 => bash(s, "ok", &at(t, 9), "npm run lint", "fine", ""),
@@ -976,11 +973,41 @@ mod tests {
         assert_eq!(p.more.as_deref(), Some("and 2 more, all solved"));
         let p = page(&fifty_open());
         assert_eq!(p.headline, "50 things are still open");
-        assert_eq!((p.notes.len(), p.also.len()), (3, 5));
-        assert!(p.also.iter().all(|n| n.state == Stand::Open));
-        assert_eq!(p.more.as_deref(), Some("and 42 more still open"));
-        let names: Vec<&str> = p.also.iter().map(|n| n.names[0].as_str()).collect();
-        assert_eq!(names[..2], ["make part-bv failed", "make part-bu failed"]);
+        assert_eq!(p.notes.len(), 3);
+        assert_eq!(p.more.as_deref(), Some("and 47 more still open"));
+    }
+
+    /// A denial is no failure of the command, and the time is the open one's.
+    #[test]
+    fn an_open_one_counts_its_own_kind_up_to_itself() {
+        let of = |cmd: &str, denied: usize, failed: usize| {
+            let s = session(4, |s, t| match t {
+                _ if t == denied => blocked(s, t, cmd),
+                _ if t == failed => fails(s, t, cmd, "Exit code 1"),
+                4 => bash(s, "p", &at(t, 9), &format!("{cmd} | tail -3"), "x", ""),
+                _ => {}
+            });
+            told(&page(&s).notes)
+        };
+        assert_eq!(
+            of("git push", 3, 2),
+            [note(2, Stand::Open, "git push failed: 10:02, still open")]
+        );
+        assert_eq!(
+            of("cargo build", 2, 3),
+            [note(
+                3,
+                Stand::Open,
+                "cargo build failed: 10:03, still open"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_full_log_is_not_all_there_was() {
+        let [long, short] = log(CAPACITY).unwrap();
+        assert_eq!(long, format!("The newest {CAPACITY} events"));
+        assert_eq!(short, format!("Newest {CAPACITY}"));
     }
 
     #[test]
@@ -1001,7 +1028,7 @@ mod tests {
                 });
                 let p = page(&s);
                 let name = format!("{open} open, {solved} solved");
-                assert!(p.notes.len() <= NOTES && p.also.len() <= ALSO, "{name}");
+                assert!(p.notes.len() <= NOTES, "{name}");
                 let more = p.more.clone().unwrap_or_default();
                 let n = |word: &str| -> usize {
                     let words: Vec<&str> = more.split([' ', ',']).collect();
@@ -1010,7 +1037,7 @@ mod tests {
                     at.and_then(|at| (0..at).rev().find_map(is_number))
                         .unwrap_or(0)
                 };
-                let shown = p.notes.iter().chain(&p.also);
+                let shown = p.notes.iter();
                 let shown_open = shown.filter(|n| n.state == Stand::Open).count();
                 assert_eq!(shown_open + n("open"), open, "{name}: {more}");
                 let fixed = p.notes.iter().filter(|n| n.state == Stand::Fixed).count();

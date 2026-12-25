@@ -4,12 +4,12 @@ expression: "lines.join(\"\\n\")"
 ---
 
  Fine until turn 2; 3 things are still open                                                                                         Next: ask Claude to push again, and allow it this time.
- Tool calls in each turn. ██ failed, open
+ Tool calls in each turn. ▚▚ failed, open
 
-     ███ ███             ███
-     ▅▅▅ ███     ▅▅▅ ▅▅▅ ███
- ▂▂▂ ███ ███     ▂▂▂ ███ ███ ▂▂▂ ▂▂▂
- ███ ███ ███     ███ ███ ███ ███ ███
+     ▚▚▚ ███             ███
+     ▅▅▅ ███     ▚▚▚ ▅▅▅ ███
+ ▂▂▂ ███ ███     ▂▂▂ ███ ███ ▚▚▚ ▂▂▂
+ ███ ███ ███     ███ ███ ███ ▚▚▚ ███
  ███ ███ ███ ▆▆▆ ███ ███ ███ ▆▆▆ ███
  ███ ███ ███ ███ ███ ███ ███ ███ ███
  ███ ███ ███ ███ ███ ███ ███ ███ ███

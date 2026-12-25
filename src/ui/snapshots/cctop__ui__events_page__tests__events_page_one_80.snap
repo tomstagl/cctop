@@ -4,9 +4,9 @@ expression: "lines.join(\"\\n\")"
 ---
 
  Fine until turn 2; one thing is still open: npm test
- Tool calls in each turn. ██ failed, open
+ Tool calls in each turn. ▚▚ failed, open
 
-     ███ ███
+     ▚▚▚ ███
      ▅▅▅ ███
  ▂▂▂ ███ ███     ▂▂▂
  ███ ███ ███     ███

@@ -1711,7 +1711,8 @@ hooks are off or before its module is accepted.
     later and a command that was denied, at about 62 and at about 105 pane
     columns, in a dark and a light theme.
     Expected: the bars have no seams; the calls that went well, those that failed
-    and were solved and those still open are told apart. Each line starts under
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
     its bar and ends at its name, and the open one is red. `Put the prompt in the
     box` fills an empty prompt box and sends nothing. `All … events` opens the
     log, the press on its first row shows earlier events, `0: events` comes back.
@@ -1730,7 +1731,8 @@ hooks are off or before its module is accepted.
     later and a command that was denied, at about 62 and at about 105 pane
     columns, in a dark and a light theme.
     Expected: the bars have no seams; the calls that went well, those that failed
-    and were solved and those still open are told apart. Each line starts under
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
     its bar and ends at its name, and the open one is red. `Put the prompt in the
     box` fills an empty prompt box and sends nothing. `All … events` opens the
     log, the press on its first row shows earlier events, `0: events` comes back.
@@ -1743,7 +1745,8 @@ hooks are off or before its module is accepted.
     later and a command that was denied, at about 62 and at about 105 pane
     columns, in a dark and a light theme.
     Expected: the bars have no seams; the calls that went well, those that failed
-    and were solved and those still open are told apart. Each line starts under
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
     its bar and ends at its name, and the open one is red. `Put the prompt in the
     box` fills an empty prompt box and sends nothing. `All … events` opens the
     log, the press on its first row shows earlier events, `0: events` comes back.
@@ -1756,7 +1759,8 @@ hooks are off or before its module is accepted.
     later and a command that was denied, at about 62 and at about 105 pane
     columns, in a dark and a light theme.
     Expected: the bars have no seams; the calls that went well, those that failed
-    and were solved and those still open are told apart. Each line starts under
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
     its bar and ends at its name, and the open one is red. `Put the prompt in the
     box` fills an empty prompt box and sends nothing. `All … events` opens the
     log, the press on its first row shows earlier events, `0: events` comes back.
@@ -1769,7 +1773,8 @@ hooks are off or before its module is accepted.
     later and a command that was denied, at about 62 and at about 105 pane
     columns, in a dark and a light theme.
     Expected: the bars have no seams; the calls that went well, those that failed
-    and were solved and those still open are told apart. Each line starts under
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
     its bar and ends at its name, and the open one is red. `Put the prompt in the
     box` fills an empty prompt box and sends nothing. `All … events` opens the
     log, the press on its first row shows earlier events, `0: events` comes back.
@@ -1782,7 +1787,8 @@ hooks are off or before its module is accepted.
     later and a command that was denied, at about 62 and at about 105 pane
     columns, in a dark and a light theme.
     Expected: the bars have no seams; the calls that went well, those that failed
-    and were solved and those still open are told apart. Each line starts under
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
     its bar and ends at its name, and the open one is red. `Put the prompt in the
     box` fills an empty prompt box and sends nothing. `All … events` opens the
     log, the press on its first row shows earlier events, `0: events` comes back.

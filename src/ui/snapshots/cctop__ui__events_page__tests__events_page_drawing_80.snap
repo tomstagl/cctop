@@ -4,9 +4,9 @@ expression: "lines.join(\"\\n\")"
 ---
 
  Fine until turn 11; one thing is still open: git push
- Tool calls in each turn. ██ failed, solved ██ failed, open
+ Tool calls in each turn. ██ failed, solved ▚▚ failed, open
 
-                                 ▄▄▄     ███     ▄▄▄
+                                 ▄▄▄     ███     ▚▚▚
                  ▇▇▇     ▃▃▃     ███     ▇▇▇ ▇▇▇ ▇▇▇ ▃▃▃
          ▇▇▇     ███ ▂▂▂ ███ ▇▇▇ ███     ███ ███ ███ ███
      ▂▂▂ ███ ▆▆▆ ███ ███ ███ ███ ███ ▂▂▂ ███ ███ ███ ███

@@ -3,8 +3,8 @@ source: src/ui/events_page.rs
 expression: "lines.join(\"\\n\")"
 ---
  Fine until turn 2; 2 things are still open
- Calls, 4 turns a bar. ██ solved ██ open
- ▁▁▁ ▄▄▄ ███ ███ ▅▅▅ ▂▂▂ ▂▂▂ ▂▂▂ ▂▂▂ ▇▇▇
+ Calls, 4 turns a bar. ██ solved ▚▚ open
+ ▁▁▁ ▄▄▄ ███ ███ ▅▅▅ ▂▂▂ ▂▂▂ ▂▂▂ ▂▂▂ ▚▚▚
  ▄▄▄ ▆▆▆ ▄▄▄ ▄▄▄ ▆▆▆ ▄▄▄ ▄▄▄ ▄▄▄ ▆▆▆ ▄▄▄
  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███

@@ -3,9 +3,9 @@ source: src/ui/events_page.rs
 expression: "lines.join(\"\\n\")"
 ---
  Fine until turn 2; 3 things are still open
- Tool calls in each turn. ██ failed, open
-     ███ ███     ▂▂▂ ▂▂▂ ███
- ▃▃▃ ███ ███     ▃▃▃ ███ ███ ▃▃▃ ▃▃▃
+ Tool calls in each turn. ▚▚ failed, open
+     ▚▚▚ ███     ▚▚▚ ▂▂▂ ███
+ ▃▃▃ ███ ███     ▃▃▃ ███ ███ ▚▚▚ ▃▃▃
  ███ ███ ███ ▅▅▅ ███ ███ ███ ▅▅▅ ███
  ███ ███ ███ ███ ███ ███ ███ ███ ███
   1   2   3   4   5   6   7   8   9

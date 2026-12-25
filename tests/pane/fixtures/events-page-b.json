@@ -1,50 +1,4 @@
 {
-  "also": [
-    {
-      "names": [
-        "cargo test failed"
-      ],
-      "said": [
-        "14:27, still open",
-        "14:27"
-      ],
-      "state": "open",
-      "turn": 4
-    },
-    {
-      "names": [
-        "A python3 script failed"
-      ],
-      "said": [
-        "14:26, still open",
-        "14:26"
-      ],
-      "state": "open",
-      "turn": 4
-    },
-    {
-      "names": [
-        "npm test failed"
-      ],
-      "said": [
-        "14:15, still open",
-        "14:15"
-      ],
-      "state": "open",
-      "turn": 2
-    },
-    {
-      "names": [
-        "lorem_ipsum_dolor_sit_a failed"
-      ],
-      "said": [
-        "14:03, still open",
-        "14:03"
-      ],
-      "state": "open",
-      "turn": 1
-    }
-  ],
   "caption": {
     "keys": [
       {
@@ -69,6 +23,7 @@
     "All 306 events",
     "306 events"
   ],
+  "more": "and 4 more still open",
   "next": {
     "button": {
       "kind": "fill",

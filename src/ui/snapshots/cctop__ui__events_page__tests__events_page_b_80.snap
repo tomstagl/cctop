@@ -4,15 +4,15 @@ expression: "lines.join(\"\\n\")"
 ---
 
  7 things are still open
- Tool calls in each turn. ██ failed, open
+ Tool calls in each turn. ▚▚ failed, open
 
-             ███
-     ▇▇▇     ███
+             ▚▚▚
+     ▚▚▚     ███
      ███     ███
      ███     ███
- ▄▄▄ ███     ███
+ ▚▚▚ ███     ███
  ███ ███     ███
- ███ ███ ▁▁▁ ███ ▆▆▆ ▄▄▄
+ ███ ███ ▁▁▁ ███ ▚▚▚ ▄▄▄
   1   2   3   4   5   6
                   │
                   ├ ✗ lorem_i denied
@@ -22,9 +22,6 @@ expression: "lines.join(\"\\n\")"
                   ╰ ✗ git lorem denied
                       14:45, needs your approval
 
- ✗ cargo test failed  14:27, still open, turn 4
- ✗ A python3 script failed  14:26, still open, turn 4
- ✗ npm test failed  14:15, still open, turn 2
- ✗ lorem_ipsum_dolor_sit_a failed  14:03, still open, turn 1
+   and 4 more still open
 
  Next: ask Claude to run git lorem again, and allow it this time.

@@ -30,8 +30,7 @@ export type EventsPage = {
   turns: { calls: number; solved: number; open: number }[];
   /** What a line leads to, by turn. */
   notes: Happened[];
-  /** What else is open. */
-  also: Happened[];
+  /** How many have no line. */
   more: string | null;
   next: { text: string; button: { label: string; short: string; text: string } } | null;
   /** The button that opens the log, long and short. */
@@ -69,7 +68,6 @@ export function eventsPageOf(answer: unknown): EventsPage | null {
       : null,
     turns: list(at(answer, 'turns')).map((t) => ({ calls: num(at(t, 'calls')), solved: num(at(t, 'solved')), open: num(at(t, 'open')) })),
     notes: list(at(answer, 'notes')).map(happened),
-    also: list(at(answer, 'also')).map(happened),
     more: stringAt(answer, 'more'),
     next: stringAt(next, 'text') === null ? null : { text: text(next, 'text'), button: { label: text(button, 'label'), short: text(button, 'short'), text: text(button, 'text') } },
     log: Array.isArray(log) ? pair(log) : null,
@@ -82,10 +80,8 @@ export function eventsPageOf(answer: unknown): EventsPage | null {
 const MARK = 2;
 /** The cells between the two columns. */
 const GAP = 3;
-/** Between a name and what is said of it in the same row. */
-const APART = 2;
 
-/** `t`: the cells of the chart and its notes; `words`: those of what else is open and of the next step; `rows`: of the bars. */
+/** `t`: the cells of the chart and its notes; `words`: those of how many more are open and of the next step; `rows`: of the bars. */
 export type EventsLayout = { form: 'narrow' | 'stacked' | 'beside'; t: number; words: number; rows: number };
 
 /** The TUI's `layout`. */
@@ -190,19 +186,10 @@ export function renderEventsPage(p: EventsPage, columns: number, input: EventsPa
     ];
   };
 
-  /** One of the further open ones: in one row where that has the room. */
-  const further = (h: Happened): Item[] => {
-    const name = h.names[0] ?? '';
-    const said = h.said.map((x) => withTurn(x, h.turn)).find((x) => MARK + width(name) + APART + width(x) <= l.words);
-    return said === undefined ? below(h, l.words) : [row([markSeg(h.state), bold(name), seg(' '.repeat(APART)), dim(said)], 'open_failures')];
-  };
-
-  /** What else is open, how many have no row, the next step and the buttons; a row before each of them. */
+  /** How many have no line, the next step and the buttons; a blank row before each of them. */
   const rest = (): Item[] => {
     const out: Item[] = [];
-    if (p.also.length > 0 || p.more !== null) out.push(blank());
-    out.push(...p.also.flatMap(further));
-    if (p.more !== null) out.push(...wrapped(p.more, Math.max(0, l.words - MARK)).map((x) => row([none, dim(x)], 'open_failures')));
+    if (p.more !== null) out.push(blank(), ...wrapped(p.more, Math.max(0, l.words - MARK)).map((x) => row([none, dim(x)], 'open_failures')));
     if (p.next !== null) {
       const runs = wrap([{ text: 'Next:', bold: true }, { text: ` ${p.next.text}`, bold: false }], Math.max(1, l.words));
       out.push(blank(), ...runs.map((r) => row(r.map((x) => (x.bold ? seg(x.text, { color: colours.accent, bold: true }) : seg(x.text))), 'open_failures')));

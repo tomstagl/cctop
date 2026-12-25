@@ -4,10 +4,10 @@ expression: "lines.join(\"\\n\")"
 ---
 
  Fine until turn 2; 2 things are still open                                                                                           and 2 more, all solved
- Tool calls, 2 turns to a bar. ██ failed, solved ██ failed, open
+ Tool calls, 2 turns to a bar. ██ failed, solved ▚▚ failed, open
                                                                                                                                     Next: ask Claude to push again, and allow it this time.
-             ▃▃▃ ███ ███ ███ ███ ███                                     ███ ▃▃▃
- ▁▁▁ ▆▆▆ ▆▆▆ ███ ███ ███ ███ ███ ▁▁▁ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ███ ███
+             ▃▃▃ ███ ███ ███ ███ ███                                     ▚▚▚ ▚▚▚
+ ▁▁▁ ▆▆▆ ▆▆▆ ███ ███ ███ ███ ███ ▁▁▁ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▆▆▆ ▚▚▚ ▚▚▚
  ▄▄▄ ▄▄▄ ███ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄ ███ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄ ███ ▄▄▄ ▄▄▄
  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███
  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███

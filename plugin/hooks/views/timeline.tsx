@@ -16,7 +16,7 @@ const MARK = 2;
 /** The most notes a chart has lines for. */
 const NOTES = 3;
 
-/** `rest`: what is there without being worth a word; `strong`: what the notes are about; `older`: the average of the older turns; `plain`: what is there beside the news, where the news has two colours; `failed`: what failed; `solved`, `open`: a call that failed and was made good, and one that is still open, on top of a bar in whole rows. */
+/** `rest`: what is there without being worth a word; `strong`: what the notes are about; `older`: the average of the older turns; `plain`: what is there beside the news, where the news has two colours; `failed`: what failed; `solved`, `open`: a call that failed and was made good, and one that is still open, on top of a bar in whole rows; the open one is hatched in colours too. */
 export type Paint = 'rest' | 'strong' | 'older' | 'plain' | 'failed' | 'solved' | 'open';
 /** A part of a bar, from the bottom up. */
 export type Part = { value: number; paint: Paint };
@@ -26,8 +26,8 @@ export type Look = { palette: Palette; isMono: boolean };
 const COLOURS = { rest: 'sand', strong: 'strong', older: 'dim', plain: 'plain', failed: 'crit', solved: 'strong', open: 'crit' } as const;
 export const paintColor = (p: Paint, palette: Palette): string => PALETTES[palette][COLOURS[p]];
 
-/** The character a part is drawn with where a cell is all of one: without colours it tells the parts apart. */
-export const fill = (p: Paint, isMono: boolean): string => (!isMono || p === 'strong' || p === 'solved' ? '█' : p === 'failed' || p === 'open' ? '▚' : '▒');
+/** The character a part is drawn with where a cell is all of one: without colours it tells the parts apart; what is still open is always hatched. */
+export const fill = (p: Paint, isMono: boolean): string => (p === 'open' ? '▚' : !isMono || p === 'strong' || p === 'solved' ? '█' : p === 'failed' ? '▚' : '▒');
 
 /** `older`: how many of the oldest turns share the first slot; `per`: how many share each, 1 where it is left out. */
 export type Scale = { slots: number; older: number; per?: number };
@@ -162,7 +162,9 @@ export function barRows(turns: Part[][], bold: number[], w: number, rows: number
   const largest = Math.max(0, ...stacks.map(sum));
   for (let i = 0; i <= rows; i++) c.row();
   stacks.forEach((parts, i) => {
-    const total = eighths(sum(parts), largest, rows);
+    const height = eighths(sum(parts), largest, rows);
+    // Only a whole cell can be hatched.
+    const total = parts.at(-1)?.paint === 'open' ? Math.ceil(height / 8) * 8 : height;
     let below = 0;
     const tops = parts.map((p, n) => {
       below += p.value;
