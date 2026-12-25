@@ -48,12 +48,13 @@ export function local(): Promise<ChartRenderer> {
   return localP;
 }
 
-export function chartsBoot(env: Record<string, string>, opts: { children?: ((argv: string[]) => 'accept' | Error) | null } = {}) {
+/** `pane` is what `cctop query config` answers for `[pane]`. */
+export function chartsBoot(env: Record<string, string>, opts: { children?: ((argv: string[]) => 'accept' | Error) | null; pane?: Record<string, unknown> } = {}) {
   const { full } = cols105();
   const process: Record<string, ProcessScript> = {
     'cctop --version': ok('cctop 0.12.0\n'),
     'cctop query --help': ok(CHART_HELP),
-    'cctop query config': ok(JSON.stringify({ schema: 1, pane: { charts: 'auto' } })),
+    'cctop query config': ok(JSON.stringify({ schema: 1, pane: opts.pane ?? { charts: 'auto' } })),
     [`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY} --palette dark`]: ok(JSON.stringify(full)),
   };
   for (const verb of CHART_VERBS.filter((v) => v !== 'overview')) {

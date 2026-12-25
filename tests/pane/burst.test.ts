@@ -47,8 +47,8 @@ function rasters(tree: unknown): [string, unknown][] {
 }
 
 /** The pane on the Overview with fixture B drawn, and everything that leaves it from here on. */
-async function boot(env: Record<string, string> = ENV, children?: null) {
-  const b = chartsBoot(env, children === null ? { children: null } : {});
+async function boot(env: Record<string, string> = ENV, children?: null, pane?: Record<string, unknown>) {
+  const b = chartsBoot(env, { ...(children === null ? { children: null } : {}), ...(pane === undefined ? {} : { pane }) });
   let ms = 0;
   const seen: { at: number; what: 'redraw' | 'blit'; key?: string; cells?: string }[] = [];
   const trees: { at: number; text: string; cells: Map<string, unknown> }[] = [];
@@ -347,8 +347,41 @@ test('polling: no motion', async () => {
   assert.equal(b.blits().length, 0);
 });
 
+/** The marker's word on motion: whether charts move, and which step of the decision said so. */
+const motion = (b: { $: { fs: { files: Map<string, string> } } }): unknown => (JSON.parse(b.$.fs.files.get(MARKER)!) as { motion?: unknown }).motion;
+const setTo = (word: string) => ({ charts: 'auto', motion: word });
+
 test('the marker says whether charts move, and why', async () => {
-  const motion = (b: { $: { fs: { files: Map<string, string> } } }): unknown => (JSON.parse(b.$.fs.files.get(MARKER)!) as { motion?: unknown }).motion;
   assert.deepEqual(motion(await boot({ TERM_PROGRAM: 'Apple_Terminal' })), { on: false, why: 'unmeasured' });
   assert.deepEqual(motion(await boot()), { on: true, why: 'override' });
+});
+
+test('[pane] motion from cctop query config reaches the pane', async () => {
+  const env = { TERM_PROGRAM: 'Apple_Terminal' };
+  const cases: [string, unknown, number][] = [
+    ['on', { on: true, why: 'config' }, 8],
+    ['off', { on: false, why: 'config' }, 0],
+    ['auto', { on: false, why: 'unmeasured' }, 0],
+  ];
+  for (const [word, says, blits] of cases) {
+    const b = await boot(env, undefined, setTo(word));
+    assert.deepEqual(motion(b), says, word);
+    assert.equal(b.wants().at(-1)?.frames, blits > 0 ? MOTION_STEPS : 0, word);
+    const a = await moved('$19.75', FIRST);
+    await b.answer(a);
+    await b.run(1000);
+    assert.equal(b.blits().length, blits, word);
+    assert.ok(b.isFinal(a), word);
+  }
+});
+
+test('LC_TERMINAL and the version of tmux reach the pane', async () => {
+  const tmux = { TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux/default,1,0' };
+  const cases: [Record<string, string>, unknown][] = [
+    [{ ...tmux, TERM_PROGRAM_VERSION: '3.7' }, { on: true, why: 'config' }],
+    [{ ...tmux, TERM_PROGRAM_VERSION: '3.6a' }, { on: false, why: 'tmux' }],
+    [tmux, { on: false, why: 'tmux' }],
+    [{ ...tmux, TERM_PROGRAM_VERSION: '3.7', LC_TERMINAL: 'iTerm2' }, { on: false, why: 'iterm2' }],
+  ];
+  for (const [env, says] of cases) assert.deepEqual(motion(await boot(env, undefined, setTo('on'))), says, JSON.stringify(env));
 });
