@@ -262,6 +262,18 @@ test('the page is asked for during a turn too, as the coach is; an unchanged one
   assert.equal(needsRender(model, reduce(model, { type: 'advisor.body', body: 'list' })), true);
 });
 
+test('the list closes with its last tip: the next one opens on the page', () => {
+  const open = reduce(modelOf(TUI().fresh), { type: 'advisor.body', body: 'list' });
+  const answer = (data: unknown): Action => ({ type: 'query', verb: 'advisor-page', data });
+  const round = (data: unknown): Action => ({ type: 'round', answers: { 'advisor-page': data }, answered: ['advisor-page'] }) as Action;
+  for (const by of [answer, round]) {
+    assert.equal(reduce(open, by(TUI().many)).advisorBody, 'list');
+    const none = reduce(open, by(TUI().snoozed));
+    assert.equal(none.advisorBody, 'page');
+    assert.equal(reduce(none, by(TUI().fresh)).advisorBody, 'page');
+  }
+});
+
 test('the coach and the advisor name one saving and one tip', () => {
   for (const name of ['fresh', 'b', 'd']) {
     const coach = coachPageOf(fixture(`coach-${name}`));

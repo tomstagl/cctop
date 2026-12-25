@@ -416,6 +416,14 @@ export function initialModel(): Model {
 
 const EMPTY_TOOL: ToolStats = { calls: 0, errors: 0, durationsMs: [], tokensToCtx: 0 };
 
+/** The Advisor's list closes with its last tip: the next one opens on the page. */
+function closedList(model: Model): Model {
+  if (model.advisorBody === 'page') return model;
+  const answer = model.query['advisor-page'];
+  const tips = answer !== null && typeof answer === 'object' ? (answer as { tips?: unknown }).tips : undefined;
+  return Array.isArray(tips) && tips.length === 0 ? { ...model, advisorBody: 'page' } : model;
+}
+
 export function reduce(model: Model, action: Action): Model {
   switch (action.type) {
     case 'session.start':
@@ -564,14 +572,14 @@ export function reduce(model: Model, action: Action): Model {
     case 'verbs':
       return { ...model, verbs: action.verbs, isRoundSupported: action.isRoundSupported, isColumnsSupported: action.isColumnsSupported ?? model.isColumnsSupported };
     case 'query':
-      return { ...model, query: { ...model.query, [action.verb]: action.data }, queryErrors: without(model.queryErrors, [action.verb]) };
+      return closedList({ ...model, query: { ...model.query, [action.verb]: action.data }, queryErrors: without(model.queryErrors, [action.verb]) });
     case 'round': {
       const changed = Object.keys(action.answers) as QueryVerb[];
       const queryErrors = without(model.queryErrors, [...changed, ...action.answered]);
       const pictures = drawnAfter(model, action.pictures, action.drawnFor);
       // Nothing new and no error to clear: the same model, so nothing is drawn again.
       if (changed.length === 0 && queryErrors === model.queryErrors && pictures === null) return model;
-      return { ...model, query: changed.length === 0 ? model.query : { ...model.query, ...action.answers }, queryErrors, ...(pictures ?? {}) };
+      return closedList({ ...model, query: changed.length === 0 ? model.query : { ...model.query, ...action.answers }, queryErrors, ...(pictures ?? {}) });
     }
     case 'engine.hello':
       return model.engineDraws === action.draws ? model : { ...model, engineDraws: action.draws };

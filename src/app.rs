@@ -420,6 +420,7 @@ impl App {
         if self.state.advice_index >= self.state.advice.len() {
             self.state.advice_index = 0;
         }
+        self.close_empty_list();
         changed
             || self.exposure_assigned != assigned_before
             || self.state.advice != advice_before
@@ -500,6 +501,17 @@ impl App {
     /// The SessionEnd tally: `(fired, acted, snoozed)`.
     pub fn advisor_tally(&self) -> (usize, usize, usize) {
         self.advisor.tally()
+    }
+
+    /// Without a tip there is none to list: the next one opens on the page.
+    fn close_empty_list(&mut self) {
+        if !self.state.advice.is_empty() {
+            return;
+        }
+        self.state.advisor_ui.list = false;
+        if self.state.overlay == Some(9) {
+            self.state.overlay = None;
+        }
     }
 
     /// Release the advisor's writer lock (on exit).
@@ -2593,6 +2605,15 @@ mod tests {
         assert_eq!(a.state.advice_snoozed, [("A23", false)]);
         let next = render_to_string(&a, 80, 40);
         assert!(next.contains("◆ Compact with a focus"), "{next}");
+
+        // Without a tip there is no list, and the next tip opens on the page.
+        for code in [KeyCode::Char('e'), KeyCode::Enter] {
+            start(&mut a);
+            press(&mut a, code);
+            a.state.advice.clear();
+            a.close_empty_list();
+            assert_eq!((a.state.advisor_ui.list, a.state.overlay), (false, None));
+        }
 
         start(&mut a);
         press(&mut a, KeyCode::Enter);
