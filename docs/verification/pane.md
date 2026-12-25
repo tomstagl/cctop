@@ -1795,6 +1795,90 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+109. **The Advisor page in iTerm2** (#93).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-25 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py advisor` at
+    62, 80 and 105 pane columns: the digits and every text of `cctop query
+    advisor-page` on screen; the button filled the box and nothing was sent; the
+    list and back; the Coach page named the same dollars. Not read: how any of
+    these terminals draws it, and `Snooze` in a live session.
+
+110. **The Advisor page in Ghostty** (#93).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+111. **The Advisor page in kitty** (#93).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+112. **The Advisor page in WezTerm** (#93).
+    Setup: WezTerm.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+113. **The Advisor page in Terminal.app** (#93).
+    Setup: Terminal.app.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+114. **The Advisor page in the VS Code panel** (#93).
+    Setup: the VS Code panel.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

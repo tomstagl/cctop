@@ -75,7 +75,7 @@ lit and pressed as one area. It shows the same views as the TUI:
 | Agents | 6 | What each turn's helpers cost, who failed or still works, the team, workflow runs, background commands, servers that need you; a press on the last line lists them all with waste, returned tokens and restarts |
 | Files | 7 | The file Claude reads over and over and what to ask for, what was read most often, what changed most, the edits no test has seen; a press on a counted line lists every file |
 | Events | 8 | When trouble began, what made it good, what is still open and the prompt for it; a press on `All … events` shows the log: tool / hook / permission / compaction / coach / cost |
-| Advisor | 9 | The slot's occupant, then what is queued and what is snoozed |
+| Advisor | 9 | What the best tip saves as one large number, your last turn beside one with the tip, the next step and its button; a press on the last line shows every tip with its evidence and what is snoozed |
 
 **The Coach page.** The hill is the cost of each turn, warmer as turns get
 dearer and red only when the cost needs watching, on the turns that fit; in a longer session one grey column in front is
@@ -149,6 +149,18 @@ open the first button puts the prompt for the next step into an empty prompt box
 it never sends it. The other button opens the log with the newest 50 events, a
 press on its first row shows earlier ones, `0: events` comes back. Times are UTC,
 as in the log. With a `cctop` before 0.12.0 the view is that log.
+
+**The Advisor page.** The large number is what the best tip saves, always an
+estimate: dollars at the price of the session's model, tokens where it has no
+price or it is less than a cent. A tip that saves time, avoids a hard stop or
+saves nothing that can be measured has no number, and its sentences stand there
+instead. The bars compare your last turn with one like it with the tip, when each
+turn gets cheaper; for a saving that comes once or by the hour the last turn
+stands alone. Tip, figure and button are the Coach's, whichever view you look at.
+The button puts its prompt into an empty prompt box and never sends it, `Snooze`
+keeps the tip quiet for five turns and the next one takes its place. The last row
+opens every tip with what it is based on, `0: advisor` comes back. With a `cctop`
+before 0.12.0 the view is that list.
 
 **The Files page.** At the top stands the file read whole three times or more
 with no change in between, or read again between Claude's own edits, with what to
@@ -410,7 +422,7 @@ below are still for a person to fill in:
 9. the view bar sits in the pane, nothing above the prompt; a click and
    `ctrl+x tab` + `tab` + `enter` switch views
 10. `ctrl+x` arrows resize the pane and persist `pluginPanes.dockColumns`
-11. the Advisor view's top row matches `cctop query advice --session <id>`
+11. the Advisor view's tip and number match `cctop query advisor-page --session <id>`
 12. Context % updates within 1 s of a response
 13. `/cctop-pane` opens in under 500 ms
 14. `/reload-plugins` reopens the pane on its previous view

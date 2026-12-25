@@ -177,6 +177,38 @@ session):
 The log of every event is a press away; in the terminal view `e` shows it, with
 `/` to search, and `Enter` has it full screen.
 
+The Advisor view, and panel `9` in the terminal view, open on what the best tip
+is worth: dollars where the model has a price, else tokens, and no number where
+nothing can be measured (made-up session):
+
+```
+ about
+ ▄▄██▄▄  ████        ██████  ████
+ ██▀▀▀▀    ██        ██  ██    ██
+ ██████    ██        ██████    ██
+ ▄▄▄▄██    ██        ██  ██    ██     less per turn
+ ▀▀██▀▀  ██████  ██  ██████  ██████   if you start fresh
+
+ Your last turn                                         $2.09
+ ████████████████████████████████████████████████████████████
+ ████████████████████████████████████████████████████████████
+ ████████████████████████████████████████████████████████████
+
+ A turn after /clear                                   ≈$0.28
+ ████████
+ ████████  ≈$1.81 saved
+ ████████
+
+ ◆ Start fresh after this task
+ Next: ask for a hand-off note, then type /clear.
+
+ Later: compact with a focus at the next stop
+```
+
+The tip is the one the Coach shows, and so is the figure. The last row opens
+every tip with its evidence; in the terminal view `e` does, `n` goes to the next
+one, `x` snoozes and `Enter` has them full screen.
+
 The view bar switches between the Overview, the Coach, Tools, Agents, Files,
 Events and the Advisor, the same way `c`/`s`/`f`/`p` work in the terminal
 view. The Coach view opens on the page above, the same rows as the TUI's `c`
