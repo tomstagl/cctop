@@ -283,38 +283,17 @@ fn name_of(s: &Slot) -> String {
     }
 }
 
-/// Three pixels by five for each digit, and the `x` after them.
-const DIGITS: [[&str; 5]; 10] = [
-    ["###", "# #", "# #", "# #", "###"],
-    [" # ", "## ", " # ", " # ", "###"],
-    ["###", "  #", "###", "#  ", "###"],
-    ["###", "  #", "###", "  #", "###"],
-    ["# #", "# #", "###", "  #", "  #"],
-    ["###", "#  ", "###", "  #", "###"],
-    ["###", "#  ", "###", "# #", "###"],
-    ["###", "  #", "  #", "  #", "  #"],
-    ["###", "# #", "###", "# #", "###"],
-    ["###", "# #", "###", "  #", "###"],
-];
-const TIMES: [&str; 5] = ["   ", "   ", "# #", " # ", "# #"];
-
 fn headline(first: &Slot, a: f64, b: f64) -> Option<Headline> {
     if a <= 0.0 || b / a < LARGE_FROM {
         return None;
     }
     let n = (b / a).round() as u64;
-    let digits = n.to_string();
-    let art = std::array::from_fn(|row| {
-        let glyphs = digits.bytes().map(|d| DIGITS[(d - b'0') as usize][row]);
-        let pixels: Vec<&str> = glyphs.chain([TIMES[row]]).collect();
-        pixels.join(" ").replace('#', "██").replace(' ', "  ")
-    });
     let (what, of) = match first.fold {
         0 | 1 => ("the cost", format!("of {}", name_of(first))),
         _ => ("the average", format!("of {}", name_of(first))),
     };
     Some(Headline {
-        art,
+        art: crate::big::art(&format!("{n}x"))?,
         line: format!("{n}× {what} {of}"),
         label: [what.to_string(), of],
     })

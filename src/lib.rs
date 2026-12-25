@@ -12,6 +12,7 @@ pub mod ask;
 pub mod attach;
 pub mod background;
 pub mod baseline;
+pub mod big;
 pub mod claude_home;
 pub mod clock;
 pub mod coach;
