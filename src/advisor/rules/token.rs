@@ -3244,15 +3244,15 @@ impl Rule for ContextCost {
         let at_100k = g.per_turn_at_100k;
         let mut a = Advice::new("A23", "context-reset", Urgency::Next);
         a.headline = format!(
-            "ctx {} → ≈{}/call, ≈{}/usual turn (was ≈{})",
+            "ctx {} → ≈{}/call, ≈{}/usual turn",
             fmt::tokens(v.size),
             crate::coach::usd_short(g.per_call),
-            crate::coach::usd_short(g.per_turn),
-            crate::coach::usd_short(at_100k)
+            crate::coach::usd_short(g.per_turn)
         );
         a.evidence = format!(
-            "{:.0} calls in a usual turn · next 30 calls ≈{}",
+            "{:.0} calls a turn, ≈{} at 100k · next 30 calls ≈{}",
             g.calls_per_turn,
+            crate::coach::usd_short(at_100k),
             crate::coach::usd_short(g.next_30_calls)
         );
         a.action = if clean {
@@ -3872,9 +3872,9 @@ mod phase5_tests {
     fn a_fresh_start_says_which_turn_its_costs_are_of() {
         let s = crate::advisor_page::tests_support::named("a");
         let a = crate::advisor_page::tests_support::tip_of("A23", &s);
-        assert!(a.headline.contains("/usual turn (was"), "{}", a.headline);
+        assert!(a.headline.ends_with("/usual turn"), "{}", a.headline);
         assert!(
-            a.evidence.contains("calls in a usual turn"),
+            a.evidence.contains("calls a turn, ≈$.18 at 100k"),
             "{}",
             a.evidence
         );

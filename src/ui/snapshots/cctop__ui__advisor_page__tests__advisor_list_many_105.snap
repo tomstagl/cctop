@@ -5,8 +5,8 @@ expression: "lines.join(\"\\n\")"
  ◆ Start fresh after this task                                                            ≈$1.81/turn
    Claude re-reads 412k tokens on every call. Your last turn cost $2.09, the first one $0.28. A fresh
    start would save about $1.81 per turn.
-   · ctx 412k → ≈$.21/call, ≈$2.1/usual turn (was ≈$.50)
-   · 10 calls in a usual turn · next 30 calls ≈$6.2
+   · ctx 412k → ≈$.21/call, ≈$2.1/usual turn
+   · 10 calls a turn, ≈$.50 at 100k · next 30 calls ≈$6.2
    Next: ask for a hand-off note, then type /clear.
    ▎ Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.
    A23 · since turn 3 · goes away after a /compact or /clear

@@ -88,8 +88,8 @@
       },
       "class": "NEXT",
       "evidence": [
-        "ctx 396k → ≈$.08/call, ≈$.66/usual turn (was ≈$.18)",
-        "8 calls in a usual turn · next 30 calls ≈$2.5"
+        "ctx 396k → ≈$.08/call, ≈$.66/usual turn",
+        "8 calls a turn, ≈$.18 at 100k · next 30 calls ≈$2.5"
       ],
       "foot": "A23 · since turn 14 · goes away after a /compact or /clear",
       "next": [
