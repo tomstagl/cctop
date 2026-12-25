@@ -18,6 +18,7 @@
     scripts/pane_e2e.py tools                       # the Tools page at 62, 80 and 105 columns: the query's words, its presses, a push that worked
     scripts/pane_e2e.py agents                      # the Agents page at 62, 80 and 105 columns: the query's words, its presses, a helper that finishes
     scripts/pane_e2e.py events                      # the Events page at 62, 80 and 105 columns: the query's words, its presses, the log, a push that worked
+    scripts/pane_e2e.py advisor                     # the Advisor page at 62, 80 and 105 columns: the query's words and digits, its presses, every tip
     scripts/pane_e2e.py append                      # a growing session: charts and figures are the answer's after each append, engine and polling; idle, no chart more than once a minute
     scripts/pane_e2e.py pace                        # a 5-hour limit rising over real status lines: the Coach page says to slow down, engine and polling
     scripts/pane_e2e.py engine                      # `cctop serve`: update latency, and no engine left after close, /clear, a reload, kill -9
@@ -1194,6 +1195,18 @@ def check_theme(tree, binary, theme, tmux):
         broken = pane.broken()
         if broken:
             problems.append(f"{len(broken)} broken lines in the debug log, first: {broken[0][25:260]}")
+    if has_page(binary):
+        # The Advisor page's bars (#93), on a session whose tip has some.
+        with tempfile.TemporaryDirectory(prefix="cctop-e2e-theme-") as folder:
+            session = Path(folder) / "session.jsonl"
+            subprocess.run([sys.executable, str(Path(tree) / "scripts/coach-session.py"), str(session)], check=True)
+            with Pane(tree, binary, 140, 60, session, env, theme=theme, tmux=tmux) as pane:
+                pane.click("Advisor")
+                pane.wait(lambda _: "Your last turn" in pane.body(), 30)
+                # The digits, the last turn, one with the tip.
+                wrong, n = until(pane, side, 15, least=3, shown=text_256)
+                problems += [f"the advisor: {x}" for x in wrong]
+                said.append(f"{n} on the advisor")
     return "; ".join(said), problems
 
 
@@ -1641,6 +1654,86 @@ def check_events(tree, binary, body, cols, rows):
             if not pane.wait(lambda _: "nothing is still open" in words() and "Next:" not in pane.body(), 60):
                 problems.append(f"a push that worked does not reach the pane:\n{pane.body()}")
             said.append(f"the push on screen after {time.time() - started:.0f} s")
+            if pane.broken():
+                problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
+            if pane.said():
+                problems.append(f"written to the transcript: {pane.said()[0][25:260]}")
+    return "; ".join(said), problems
+
+
+# `advisor`: the pane's body columns, and the terminal's columns and rows that give them.
+ADVISOR_LAYOUTS = [(62, 150, 40), (80, 185, 50), (105, 245, 50)]
+
+
+def check_advisor(tree, binary, body, cols, rows):
+    """The Advisor page (#93) on a session whose tip is to start fresh
+    (scripts/coach-session.py): the digits, the bars' words and the tip are on
+    screen as `cctop query advisor-page` sends them, and the Coach page beside
+    it names the same dollars; the button puts its prompt in the box and sends
+    nothing; the last row opens every tip with its evidence and `0: advisor`
+    the page again. `Snooze` is not pressed: a recorded session has no state to
+    keep one in (tests/pane/advisor-page.test.ts does)."""
+    problems, said = [], []
+    make = [sys.executable, str(Path(tree) / "scripts/coach-session.py")]
+    with tempfile.TemporaryDirectory(prefix="cctop-e2e-advisor-") as folder:
+        session = Path(folder) / "session.jsonl"
+        subprocess.run(make + [str(session)], check=True)
+        env = {"CCTOP_PANE_CHARTS": "cells", "CCTOP_PANE_TRACE": "1"}
+        with Pane(tree, binary, cols, rows, session, env, body + 1) as pane:
+            # The words of the screen, whatever row they stand in.
+            words = lambda: " ".join(pane.body().split())
+
+            def press(label, what, test):
+                # Claude Code 2.1.332 drops a click that comes right after another.
+                time.sleep(2)
+                if not pane.click(label) or not pane.wait(lambda _: test(), 15):
+                    problems.append(f"a click on {label!r} {what}; the pane shows\n{pane.body()}\nand the box {pane.box()!r}")
+
+            press("Advisor", "does not show the page", lambda: "Your last turn" in pane.body())
+            got = (pane.marker() or {}).get("bodyColumns")
+            if got != body:
+                problems.append(f"the body is {got} columns wide, expected {body}: this proves nothing")
+            home = {**os.environ, "HOME": str(pane.dir / "home"), "CCTOP_HOME": str(pane.dir / "cctop")}
+            page = json.loads(subprocess.run([str(binary), "query", "advisor-page", "--session", str(pane.session)], capture_output=True, text=True, timeout=60, env=home).stdout)
+            number, tip, best = page["number"], page["tip"], page["tips"][0]
+            button = tip["button"]
+            sentence = lambda runs: "".join(r["text"] for r in runs)
+            want = [*number["art"], *number["label"], tip["title"], button["label"]]
+            for bar in page["bars"]:
+                want += [bar["name"], bar["value"]] + ([bar["inside"]] if "inside" in bar else [])
+            # Beside the bars the next step is wrapped: its words are.
+            nexts = [sentence(tip["next"])] if body < 100 else sentence(tip["next"]).split()
+            screen = lambda: pane.body() + words()
+            missing = [x for x in want + nexts if x.rstrip() not in screen()]
+            # The longest form that has room.
+            rest = next((x for x in page["rest"] if x in words()), None)
+            if rest is None or (rest != page["rest"][0] and body < 100):
+                missing.append(page["rest"][0])
+            if missing:
+                problems.append(f"{missing} not on screen in {rows} rows:\n{pane.body()}")
+            bars = [len(m) for m in re.findall(r"█{4,}", pane.body())]
+            longest = max(bars, default=0)
+            if longest < 40 or not [n for n in bars if n == round(page["bars"][1]["share"] * longest)]:
+                problems.append(f"no bar of {page['bars'][1]['share']:.2f} beside one of {longest} cells:\n{pane.body()}")
+            said.append(f"{len(want) + len(nexts) + 1} texts as queried")
+            prompt = button["text"]
+            # A box as wide as the main view wraps between words.
+            press(button["label"], "does not fill the box", lambda: "".join(pane.box().split()) == "".join(prompt.split()) and "In your prompt box, not sent." in words())
+            if [f for f in (pane.dir / "config").rglob("*.jsonl") if prompt[:30] in f.read_text()]:
+                problems.append("the press sent its text: it is in Claude Code's own transcript")
+            pane.empty_box()
+            press(rest or page["rest"][-1], "does not open every tip", lambda: "0: advisor" in pane.body())
+            # The facts of the first tip, which stand on the first rows.
+            facts = [best["saving"], *best["evidence"]]
+            missing = [x for x in facts if x not in words()]
+            if missing:
+                problems.append(f"{missing} not in the list:\n{pane.body()}")
+            press("0: advisor", "does not go back", lambda: "Your last turn" in pane.body())
+            usd = number["line"].split()[1]
+            press("Coach", "does not show the Coach page", lambda: "Why?" in pane.body())
+            if f"{usd} less" not in words() or f"about {usd} per turn" not in words():
+                problems.append(f"the Coach page does not name {usd}:\n{pane.body()}")
+            said.append(f"the Coach names {usd} too")
             if pane.broken():
                 problems.append(f"{len(pane.broken())} broken lines in the debug log, first: {pane.broken()[0][25:260]}")
             if pane.said():
@@ -2221,7 +2314,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "agents", "events", "append", "pace", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "agents", "events", "advisor", "append", "pace", "engine", "memory", "redraw"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -2295,8 +2388,8 @@ def main():
             failed |= bool(problems)
             print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
-    if a.what in ("coach", "files", "tools", "agents", "events"):
-        check, sizes = {"coach": (check_coach, COACH_LAYOUTS), "files": (check_files, FILES_LAYOUTS), "tools": (check_tools, TOOLS_LAYOUTS), "agents": (check_agents, AGENTS_LAYOUTS), "events": (check_events, EVENTS_LAYOUTS)}[a.what]
+    if a.what in ("coach", "files", "tools", "agents", "events", "advisor"):
+        check, sizes = {"coach": (check_coach, COACH_LAYOUTS), "files": (check_files, FILES_LAYOUTS), "tools": (check_tools, TOOLS_LAYOUTS), "agents": (check_agents, AGENTS_LAYOUTS), "events": (check_events, EVENTS_LAYOUTS), "advisor": (check_advisor, ADVISOR_LAYOUTS)}[a.what]
         failed = False
         for body, cols, rows in sizes:
             name = f"{a.what}, {body} columns in {rows} rows"
