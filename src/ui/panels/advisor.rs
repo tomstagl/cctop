@@ -70,6 +70,14 @@ impl Panel for AdvisorPanel {
                 *ui = Default::default();
                 state.advice_index = 0;
             }
+            KeyCode::Esc if in_overlay => {
+                state.overlay = None;
+                if !ui.list {
+                    // Back to the page, which is about the first tip.
+                    *ui = Default::default();
+                    state.advice_index = 0;
+                }
+            }
             KeyCode::Char('e') if n > 0 && !in_overlay => {
                 *ui = Default::default();
                 ui.list = true;

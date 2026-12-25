@@ -2605,6 +2605,30 @@ mod tests {
         );
         press(&mut a, KeyCode::Esc);
         assert_eq!(render_to_string(&a, 80, 40), page);
+        // The page comes back from another tip of the full screen as it was, in
+        // a short window too, and its keys are for the tip it shows.
+        let short = render_to_string(&a, 80, 16);
+        press(&mut a, KeyCode::Enter);
+        a.handle_key(key('n'));
+        let second = render_to_string(&a, 80, 16);
+        assert!(second.contains("▸ Compact with a focus"), "{second}");
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.state.advisor_ui.top.get(), 0);
+        assert_eq!(render_to_string(&a, 80, 16), short);
+        a.handle_key(key('a'));
+        assert_eq!(a.state.ask.take().unwrap().1, crate::advisor::HANDOFF);
+        a.handle_key(key('x'));
+        assert_eq!(a.state.advice_snoozed, [("A23", false)]);
+        // Over the list, the marked tip stays the marked one.
+        start(&mut a);
+        a.handle_key(key('e'));
+        press(&mut a, KeyCode::Enter);
+        a.handle_key(key('n'));
+        press(&mut a, KeyCode::Esc);
+        let list = render_to_string(&a, 80, 40);
+        assert!(list.contains("▸ Compact with a focus"), "{list}");
+
+        start(&mut a);
         for _ in 0..3 {
             press(&mut a, KeyCode::Enter);
             a.handle_key(key('X'));
