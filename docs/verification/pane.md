@@ -1879,6 +1879,112 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+115. **The pointer over a turn, and moving charts, in iTerm2** (#80).
+    Setup: iTerm2, not in tmux.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: the turn's column lights in all four charts, with its number and
+    the last line, all at once, and the bars on it stay readable. A press on the
+    number (also with `ctrl+x tab`, `tab`, `enter`) keeps it, a second one lets go.
+    2. Start Claude Code with `CCTOP_PANE_MOTION=on` (the setting alone does
+    nothing here) and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-25 (Claude Code 2.1.357 in the harness, tmux
+    3.6a, not a pass, for this item and the five after it): `scripts/pane_e2e.py
+    hover` at 62, 80 and 105 pane columns, `append --motion on` and `motion`. Not
+    read: how any of these terminals draws it, and what it costs them.
+
+116. **The pointer over a turn, and moving charts, in Ghostty** (#80).
+    Setup: Ghostty, not in tmux.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: with pictures the turn's number lights and the last line says the
+    turn; the pictures do not change. With `CCTOP_PANE_CHARTS=cells` the turn's
+    column lights in all four charts too, with the number and the line, and the
+    bars on it stay readable.
+    2. Set `[pane] motion = "on"`, start Claude Code with
+    `CCTOP_PANE_CHARTS=cells` (pictures never move) and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+117. **The pointer over a turn, and moving charts, in kitty** (#80).
+    Setup: kitty, not in tmux.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: with pictures the turn's number lights and the last line says the
+    turn; the pictures do not change. With `CCTOP_PANE_CHARTS=cells` the turn's
+    column lights in all four charts too, with the number and the line, and the
+    bars on it stay readable.
+    2. Set `[pane] motion = "on"`, start Claude Code with
+    `CCTOP_PANE_CHARTS=cells` (pictures never move) and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+118. **The pointer over a turn, and moving charts, in WezTerm** (#80).
+    Setup: WezTerm.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: the turn's column lights in all four charts, with its number and
+    the last line, all at once, and the bars on it stay readable. A press on the
+    number (also with `ctrl+x tab`, `tab`, `enter`) keeps it, a second one lets go.
+    2. Set `[pane] motion = "on"` and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+119. **The pointer over a turn, and moving charts, in Terminal.app** (#80).
+    Setup: Terminal.app.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: the turn's column lights in all four charts, with its number and
+    the last line, all at once, and the bars on it stay readable. A press on the
+    number (also with `ctrl+x tab`, `tab`, `enter`) keeps it, a second one lets go.
+    2. Set `[pane] motion = "on"` and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+120. **The pointer over a turn, and moving charts, in the VS Code panel** (#80).
+    Setup: the VS Code panel.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: where the mouse is reported, the turn's column lights in all four
+    charts, with its number and the last line, and the bars on it stay readable.
+    Where it is not, a press on the number (`ctrl+x tab`, `tab`, `enter`) does
+    the same.
+    2. Set `[pane] motion = "on"` and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

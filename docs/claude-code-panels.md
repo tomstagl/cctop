@@ -314,9 +314,9 @@ session, `CCTOP_PANE_TRACE=1` on, every byte the pane writes counted.
   that lands a few milliseconds behind the hook answers `{}`, and the tree's
   older cells or picture are then on screen until the next render (#108; read
   on 2.1.357 from the order of the calls, not from Claude Code's source).
-  Nothing tells a plugin when a tree is mounted, so the pane draws its charts
-  in the tree, with the words of the same answer, and blits only the probe,
-  200 ms after its render.
+  Nothing tells a plugin when a tree is mounted, so the pane draws the final cells of its charts
+  in the tree, with the words of the same answer. It blits the probe, 200 ms
+  after its render, and the steps in between of a chart that moves (below).
 - **After one appended turn** the wire carries what the plugin sent: 4
   pictures for its 4, on kitty and on iTerm2 (2.1.357, two runs each). With
   the blits before #108 it carried 8: the other 4 were the pane's own older
@@ -331,6 +331,41 @@ session, `CCTOP_PANE_TRACE=1` on, every byte the pane writes counted.
   during the drag. How many depends on where those renders fall: the build
   before #74 showed the same re-sends on iTerm2, and none in one kitty run
   whose renders bunched after the drag. That part is Claude Code's.
+
+- **Blits between two redraws are safe when a redraw has the last word** (#80,
+  2.1.357 in the harness: tmux 3.6a, 180 columns, the Overview in cells).
+  Motion runs in this order: a redraw with the new words and the old cells,
+  50 ms, four steps of blits 50 ms apart, then a redraw with the final cells.
+  A blit that the first tree paints over costs one step, not the end. In a
+  throwaway build with 8 steps, the first blit 100, 50 or 1 ms after the
+  render, 0 of 8 appends left the screen behind the answer and 0 of 119 blits
+  were denied; as built, 0 of 8 and 0 of 34 (`scripts/pane_e2e.py append --motion on`).
+- **A tree does not undo a blit where it gives a `Raster` the cells the tree
+  before it gave it.** Those cells look unchanged to Claude Code, and the
+  blit's stay on screen. So a burst that is cut off by an answer whose cells
+  are those from before it needs one tree in between with other cells
+  (`blitted` in `plugin/hooks/pane.tsx`).
+- **What a burst costs Claude Code** (`scripts/pane_e2e.py motion`: CPU by
+  `ps`, 25 appends a run, 22 of them with a burst, three runs without and
+  three with motion, in turns; tmux 3.6a, Intel Mac):
+
+  | | without motion | with motion | extra a burst |
+  |---|---|---|---|
+  | first measurement | 1.56, 1.50, 1.56 s | 2.50, 2.56, 2.46 s | 44 ms |
+  | second, on the final code | 1.54, 1.29, 1.38 s | 1.93, 2.26, 2.44 s | 37 ms |
+
+  Before it was built, 8 steps of 50 ms cost about 57 ms and 4 of 67 ms about
+  44, so most of it is probably the second redraw. An idle pane sent 0 bytes in 120 s
+  with motion on, with it off, and before #80. **The terminal's own CPU was not
+  measured** (#84): motion is off by default for that reason.
+- **A hover background and a `Raster`** (#80, pointer moves sent as SGR mouse
+  events; the plugin rendered nothing for any of them):
+
+  | Variant | Result |
+  |---|---|
+  | one `Raster` a turn, each in a Box with `hover.backgroundColor` | the background fills the empty cells; the bars keep their characters and colours |
+  | one whole `Raster` under an absolute Box with a hover background | wipes the bars of that turn |
+  | an absolute `Raster` shown on hover | works, but every cell is in the tree twice |
 
 ### 5.9 Colours, and what a plugin learns of the theme
 

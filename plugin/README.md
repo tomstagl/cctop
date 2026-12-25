@@ -103,9 +103,11 @@ turns, so a turn reads from top to bottom: how full the context was (`•` past
 300k), what it cost, whether the cache held, which tools ran (taller = more
 calls). A session longer than the row keeps its newest turns and one grey
 column in front, the average of the older ones, labelled with how many
-(`‹47`). The pointer over a turn's number, or a press on it, shows that turn
-in the last line. The numbers at the charts and in the last lines (`1: Context`,
-`4: Cost`, `3: Cache`, `6: Tools`, `2: Limits`, `5: Work`) open what is behind
+(`‹47`). The pointer over a turn, in any chart or on its number, lights that
+turn in every chart and shows it in the last line; a press on the number keeps
+both, a second press lets go. The names at the charts and in the last lines (`1: Context`,
+`4: Cost`, `3: Cache`, `6: Tools`, `2: Limits`, `5: Work`), each with the number
+beside it, open what is behind
 each: the forecast and the composition, the spend curve, how to avoid each
 rebuild. `0: overview` comes back. They are pressed with the pointer, or with
 `ctrl+x tab`, `tab` and `enter`, and so are the band's buttons; a digit or a
@@ -200,6 +202,10 @@ Terminal settings that make the pane look as designed:
 - **Terminal.app**: SF Mono Regular 13 pt, character spacing 1, antialias text on, "Use bright colors for bold text" off.
 
 **Pictures or cells.** The Overview's and the Coach's charts are drawn as pictures (`Image`) on kitty and Ghostty. Inside tmux only kitty draws them, with passthrough and focus events on (`set -g allow-passthrough on` and `set -g focus-events on`); a 1-cell probe picture finds out whether tmux lets them through. zellij, GNU screen, tmux from any other terminal, and every other terminal (iTerm2, WezTerm, Alacritty, Warp, Zed, JetBrains, Windows Terminal, Terminal.app, the VS Code terminal) show cells (a `Raster`) from the first frame, the same characters the terminal view draws; nothing is tried first. `CCTOP_PANE_CHARTS=image` brings the pictures back on iTerm2 (3.5+). Pictures take the proportion of the terminal's cells where Claude Code knows it. Claude Code takes at most 2 MiB of pictures in one pane. All charts fit in a pane up to 190 columns wide; in a wider one those that do not fit are drawn as cells, and which ones follows from the charts' sizes (the pane's width, the number of turns and tools), not from their values. `CCTOP_PANE_CHARTS=image|cells` forces one, and `[pane] charts = "auto" | "image" | "cells"` in `~/.cctop/config.toml` sets the default; the variable wins. There is no text inside any picture: labels are terminal text beside it. Pictures and cells alike are drawn by `cctop` (the engine sends only the charts that changed, at the pane's width and cell; `cctop query --columns` when polling); the bundled `charts.wasm` draws only when the installed `cctop` is older or no engine runs.
+
+**The pointer.** On the Tools, Agents and Events pages a turn's bar lights with its number and with the note about it. The light is a background behind the cells, drawn by Claude Code itself; the plugin runs nothing for it. A picture cannot be cut into turns, so on kitty and Ghostty only the number and the words react. With `NO_COLOR` nothing lights on the three pages with bars.
+
+**Motion.** A chart whose values changed can ease to them in a quarter of a second, once, and is then still. It is off until you ask for it: `[pane] motion = "auto" | "on" | "off"` in `~/.cctop/config.toml`. `auto`, the default, is on only in terminals where its CPU was measured, and that is none yet. `on` still means off in iTerm2, in tmux before 3.7, zellij and GNU screen, with pictures, with Claude Code's reduced motion, while the window has no focus, and without the engine. `CCTOP_PANE_MOTION=on|off` wins over the setting and over the terminal, for trying it out. The new numbers never wait for it.
 
 **Chart colours.** The charts have one palette for a dark background and one for a light one. The pane takes the side of Claude Code's theme (`$.config.list()` at the start and at each open, the `config.set` event while it is open); `auto` names no side and counts as dark. `cctop run` goes by the background of its own theme. Marks differ in shape as well as in colour.
 

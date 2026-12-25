@@ -86,11 +86,13 @@ the pane draws nothing new until it matches its own width, cell, palette and bod
 bundled `charts.wasm` draws only a box the engine did not draw, or every box
 when no engine that `draws` runs.
 
-`frames` (0 to 8; the pane sends 0 until #80) asks for in-between frames:
+`frames` (0 to 8; the pane sends 5 where its charts may move, else 0; #80) asks for in-between frames:
 a cells drawing that changed while its box and its shape (kind, series, x
 values, markers) held then carries `frames`, the `n - 1` cells between the
 old and the new one, `y` and the y axis eased linearly. The last step is
-`cells` itself.
+`cells` itself. Frames go out once, with the change they lead to: a drawing
+sent again (a fresh poll, a chart wanted again) has none, since the pane would
+play an old motion. A `want` that changes only `frames` sends no picture.
 
 The engine's PNGs are deflated harder than the wasm's (`encode_png_small`:
 the Balanced level without filters, the fast one when the data does not
