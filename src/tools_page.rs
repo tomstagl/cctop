@@ -279,7 +279,9 @@ pub(crate) mod tests_support {
 
     /// A test run that passed, with `tokens` of output.
     pub fn tests_ran(s: &mut State, t: usize, tokens: usize) {
-        let out = format!("{:x<w$}", "3 passed, 0 failed ", w = tokens * 4);
+        // Not by padding: a width ends at 65,535 since Rust 1.87.
+        let said = "3 passed, 0 failed ";
+        let out = said.to_string() + &"x".repeat((tokens * 4).saturating_sub(said.len()));
         let id = format!("c{}", s.tools.calls.len());
         bash(s, &id, &at(t, 45), "cargo test", &out, "");
     }
