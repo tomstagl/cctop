@@ -1461,6 +1461,11 @@ pub fn now_ms() -> i64 {
             return ms;
         }
     }
+    real_now_ms()
+}
+
+/// The wall clock, whatever `CCTOP_FAKE_NOW` says: for how old a cache is.
+pub fn real_now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

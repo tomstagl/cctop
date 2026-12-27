@@ -115,7 +115,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         let mut changed = false;
         if let Some((parent, rx)) = &reading {
             match rx.try_recv() {
-                Ok(usd) => state.ancestors_usd = Some((parent.clone(), usd, crate::app::now_ms())),
+                Ok(usd) => {
+                    state.ancestors_usd = Some((parent.clone(), usd, crate::app::real_now_ms()))
+                }
                 Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => failed = Some(parent.clone()),
             }

@@ -151,7 +151,7 @@ impl Cache {
     /// The cache kept in `file` (empty when it is missing, unreadable, or
     /// was read at other prices).
     pub fn open(file: PathBuf) -> Cache {
-        Cache::open_at(file, prices_now(), crate::app::now_ms())
+        Cache::open_at(file, prices_now(), crate::app::real_now_ms())
     }
 
     /// [`Cache::open`] with the prices fingerprint and the clock given.

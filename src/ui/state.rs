@@ -2167,7 +2167,7 @@ impl State {
     /// than [`LINEAGE_RECHECK_MS`] ago (a parent can still be spending; the
     /// cache makes an unchanged file free).
     pub fn lineage_due(&self) -> Option<crate::lineage::Ask> {
-        self.lineage_due_at(crate::app::now_ms())
+        self.lineage_due_at(crate::app::real_now_ms())
     }
 
     /// [`State::lineage_due`] at a given clock.
@@ -2205,7 +2205,7 @@ impl State {
             return;
         };
         let usd = crate::lineage::ancestors_usd(&ask, projects_root, cache);
-        self.ancestors_usd = ask.parent.map(|p| (p, usd, crate::app::now_ms()));
+        self.ancestors_usd = ask.parent.map(|p| (p, usd, crate::app::real_now_ms()));
     }
 
     /// Console's open body: the index a key set, else events (home).
