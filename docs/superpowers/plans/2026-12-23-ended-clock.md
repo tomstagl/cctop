@@ -12,7 +12,7 @@
 
 ## Global constraints
 
-- Worktree `/Users/tom/code/cctop/.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `183c72991574e523a38efa7baa876f2fd174a4dc`. Local commits only: no push, no PR, nothing posted to GitHub.
+- Worktree `.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `183c72991574e523a38efa7baa876f2fd174a4dc`. Local commits only: no push, no PR, nothing posted to GitHub.
 - Never start Claude Code with a login or a model call; the harness is the only way to run it, at most two panes at once. Never touch `~/.claude` or `~/.cctop`. Kill only processes you started; remove temporary folders you made.
 - No local paths, session ids or email in commits. Commit subjects in prose, ending with the session's attribution lines.
 - Long and timing checks under `caffeinate -s -i`, one after the other.

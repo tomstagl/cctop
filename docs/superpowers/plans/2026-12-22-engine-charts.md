@@ -15,7 +15,7 @@
 
 ## Global Constraints
 
-- Worktree `/Users/tom/code/cctop/.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `c765ba857b3759948a0249fa33f344e86eb6fc9e`. Local commits only: no push, no PR, no merge, nothing posted to GitHub.
+- Worktree `.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `c765ba857b3759948a0249fa33f344e86eb6fc9e`. Local commits only: no push, no PR, no merge, nothing posted to GitHub.
 - Never start Claude Code with a login or a model call (no `claude -p`, no `BUN_BE_BUN`). Claude Code runs only through `scripts/pane_e2e.py`, at most two panes at once (`--jobs 2`). Never touch `~/.claude` or `~/.cctop`: tests and spikes set `HOME` (and `CCTOP_HOME` where read) to a temporary folder. Remove every temporary folder you made, including the harness's `cctop-e2e-*` folders (`ls -d "$TMPDIR"/cctop-e2e-*` before and after; delete only the new ones) and the base worktree of Task 0 (`git worktree remove`). Never kill a process you did not start.
 - No local paths, session ids or email in commits. Each commit builds and passes `make check`. Commit subjects in prose (`Charts: …`, `Overview: …`, `Query: …`, `Serve: …`, `Pane: …`, `Tests: …`, `Docs: …`, `Harness: …`), each ending with the session's two attribution lines. Never `git stash`: set work aside with a WIP commit.
 - Run `make check`, `npm test`, the harness and every timing check one after the other, never side by side, all under `caffeinate -s -i`. The team test (#45) and the 100 ms chart test are flaky under load: rerun alone before blaming a change.

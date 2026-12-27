@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Worktree `/Users/tom/code/cctop/.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `c7a600df2d3e6a63a08a6052eb68e672ef020e80`. Local commits only: no push, no PR, nothing posted to GitHub.
+- Worktree `.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `c7a600df2d3e6a63a08a6052eb68e672ef020e80`. Local commits only: no push, no PR, nothing posted to GitHub.
 - Never start Claude Code with a login or a model call (no `claude -p`, no `BUN_BE_BUN`). The harness (`scripts/pane_e2e.py`) is the only way to run it, with at most two panes at once (see "Proof"). Never touch `~/.claude` or `~/.cctop`: every test and every manual `cctop query` sets `HOME` to a temporary folder and removes `CCTOP_HOME`. Remove every temporary folder you make. Never kill a process you did not start.
 - No local paths, session ids or email in commits. Each commit builds and passes `make check` and `npm test`. Commit subjects in prose (`Clock: …`, `Query: …`, `Overview: …`, `Tests: …`, `Docs: …`), ending with the session's two attribution lines.
 - Generated files are regenerated, never hand-edited, **in the commit whose change moves them**, and that commit's body says why they moved: `tests/query_compat.pins` (`CCTOP_PINS_UPDATE=1 cargo test --test query_compat`), the pane fixtures (`scripts/pane-fixtures.sh`, every suffix listed in Task 5), insta snapshots (`INSTA_UPDATE=always cargo test`, then strip `assertion_line:` and delete `*.snap.new`). Read every regenerated diff: each changed value must be a clock value, a new timestamp field, or the cache bar's rounding. Anything else is a bug.

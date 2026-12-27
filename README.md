@@ -513,7 +513,7 @@ it](#two-ways-to-see-it) for what decides panel vs. terminal, and
 and the built-in `/diff` panel share one dock. If neither the panel nor a
 multiplexer split can attach, `/cctop` prints exactly what is missing and how
 to fix it — a rate-limit shim install, a terminal that isn't tmux/zellij/
-WezTerm/Kitty/iTerm2, or `cctop run --session <id>` to run it by hand in a
+WezTerm/Kitty/iTerm2/Ghostty, or `cctop run --session <id>` to run it by hand in a
 second terminal.
 
 ## Repository

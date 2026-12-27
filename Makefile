@@ -49,7 +49,7 @@ WASM_ENV := $(if $(wildcard $(WASM_BIN)/cargo),RUSTUP_HOME=$(WASM_TOOLCHAIN)/rus
 WASM_CARGO := $(if $(wildcard $(WASM_BIN)/cargo),$(WASM_BIN)/cargo,cargo)
 WASM_RUSTC := $(if $(wildcard $(WASM_BIN)/cargo),$(WASM_BIN)/rustc,rustc)
 wasm:
-	$(WASM_ENV) RUSTFLAGS="-C link-arg=--max-memory=67108864" $(WASM_CARGO) build --target wasm32-unknown-unknown --profile wasm -p cctop-charts
+	$(WASM_ENV) RUSTFLAGS="-C link-arg=--max-memory=67108864 --remap-path-prefix=$(HOME)=~" $(WASM_CARGO) build --target wasm32-unknown-unknown --profile wasm -p cctop-charts
 	cp target/wasm32-unknown-unknown/wasm/cctop_charts.wasm plugin/hooks/charts.wasm
 	@if command -v wasm-opt >/dev/null 2>&1; then wasm-opt -Oz plugin/hooks/charts.wasm -o plugin/hooks/charts.wasm; fi
 	@src=$$(python3 scripts/wasm-inputs.py) && [ -n "$$src" ] || { echo "make wasm: scripts/wasm-inputs.py gave no hash" >&2; exit 1; }; \

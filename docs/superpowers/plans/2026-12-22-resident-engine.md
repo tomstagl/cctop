@@ -15,7 +15,7 @@
 
 ## Global Constraints
 
-- Worktree `/Users/tom/code/cctop/.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `9c3a17c61e4cf5f45792260193acefea8eb971c1`. Local commits only: no push, no PR, nothing posted to GitHub (the readings for the #76 comment go into `docs/serve.md` and the handback).
+- Worktree `.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `9c3a17c61e4cf5f45792260193acefea8eb971c1`. Local commits only: no push, no PR, nothing posted to GitHub (the readings for the #76 comment go into `docs/serve.md` and the handback).
 - Never start Claude Code with a login or a model call (no `claude -p`, no `BUN_BE_BUN`). Claude Code runs only through `scripts/pane_e2e.py`, never more than two panes at once (`--jobs 2`). Never touch `~/.claude` or `~/.cctop`: every test and spike sets `HOME` (and `CCTOP_HOME` where the binary reads it) to a temporary folder and removes it afterwards. Remove the harness's `cctop-e2e-*` folders you made (`ls -d "$TMPDIR"/cctop-e2e-*` before and after; delete only the new ones). Never kill a process you did not start: `pkill` is not used; kill by the pid you started or found under your own e2e folder's path.
 - No local paths, session ids or email in commits. Each commit builds and passes `make check`. Commit subjects in prose (`Serve: …`, `Pane: …`, `Tests: …`, `Docs: …`, `Harness: …`), each ending with the session's two attribution lines. Never `git stash`: set work aside with a WIP commit.
 - Run `make check`, `npm test`, the harness and every timing test one after the other, never side by side, all under `caffeinate -s -i`.

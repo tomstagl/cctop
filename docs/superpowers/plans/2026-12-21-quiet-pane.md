@@ -17,7 +17,7 @@
 
 ## Global Constraints
 
-- Worktree `/Users/tom/code/cctop/.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `3d474d2235d8ce8cb27c3b63d0caa873e15ba551`. Make local commits only: no push, no PR, nothing posted to GitHub.
+- Worktree `.claude/worktrees/fluid`, branch `fluid-0.12.0`, base `3d474d2235d8ce8cb27c3b63d0caa873e15ba551`. Make local commits only: no push, no PR, nothing posted to GitHub.
 - Never start Claude Code with a login or a model call (no `claude -p`, no `BUN_BE_BUN`). Run it only through `scripts/pane_e2e.py`, with at most two panes at once (`check` opens four in parallel, so run it as `--only` slices of two, or accept that `make check-pane` is the harness's own exception noted on #84). Never touch `~/.claude` or `~/.cctop`. Remove every temporary folder you make, including the harness's `cctop-e2e-*` folders from your runs. Never kill a process you did not start.
 - Put no local paths, session ids or email in commits. Each commit builds and passes `npm run typecheck`, `npm test`, `claude plugin validate --strict ./plugin` and `make check`. Write commit subjects in prose (`Pane: …`, `Poller: …`, `Tests: …`, `Harness: …`, `Docs: …`) and end each with the session's two attribution lines.
 - Run `make check` and `npm test` one after the other, never side by side (timing tests). Run long and timing checks, and every `pane_e2e.py` run, under `caffeinate -s -i`.

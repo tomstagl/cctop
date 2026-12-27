@@ -305,7 +305,7 @@ fn measure(key: &str, raw: &Map<String, Value>, out: &mut Map<String, Value>) {
 }
 
 /// A background task without its texts: its description and command are
-/// the model's and can hold a command line (Thomas, 2026-12-21).
+/// the model's and can hold a command line.
 fn background_task(task: &Value) -> Value {
     Value::Object(scalars(task, &["id", "type", "status"]))
 }
@@ -1245,7 +1245,7 @@ mod tests {
 
     #[test]
     fn no_denial_reason_task_text_or_skill_command_is_kept() {
-        // Thomas, 2026-12-21: these carry commands and classifier text.
+        // These carry commands and classifier text.
         let p = payload(serde_json::json!({
             "session_id": "s", "hook_event_name": "PermissionDenied", "tool_name": "Bash",
             "reason": "SECRET classifier text"
@@ -1287,7 +1287,7 @@ mod tests {
         assert_eq!(rule(""), serde_json::json!([{"toolName": "Read"}]));
     }
 
-    /// `ev` without what the cleaning drops on purpose (Thomas, 2026-12-21):
+    /// `ev` without what the cleaning drops on purpose:
     /// a denial's reason, a skill's command, a task's texts, a suggested rule
     /// with content. Everything else must answer the same once cleaned.
     fn dropped_on_purpose(mut ev: HookEvent) -> HookEvent {

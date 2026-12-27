@@ -5,10 +5,10 @@ Two skills, plus a docked pane on builds with function hooks:
 - **`/cctop`** — on a build with function hooks enabled, opens the dashboard
   in a pane docked inside Claude Code itself. Otherwise opens it in a
   right-hand pane of the current terminal (tmux, zellij, WezTerm, Kitty,
-  iTerm2) via `cctop split`. Offers `cctop install` once.
+  iTerm2, Ghostty) via `cctop split`. Offers `cctop install` once.
 - **`cctop-insights`** — lets the session answer questions like "why is my
   cache hit ratio low?" or "what is filling my context?" by running
-  `cctop query … --json` and reading the numbers.
+  `cctop query …` and reading the numbers.
 
 ## Install
 
@@ -64,7 +64,8 @@ rule line and one body, row for row; round frames titled `╭5 Tools ─ 257
 calls╮` in the other views, gauges (`▇▇▇▁▁▁`) coloured by band, dim secondary
 text — in Claude Code's own theme colours, so it follows light and dark. The
 cells, the act line and `0: home` are Claude Code's own clickable chrome: a
-plain Button per part, the digit it draws being the hotkey, the whole cell
+plain Button per part, the digit it draws being its hotkey while the pane has
+the keys, the whole cell
 lit and pressed as one area. It shows the same views as the TUI:
 
 | View | TUI | What it shows |
@@ -226,7 +227,8 @@ give the pane the keyboard with `ctrl+x tab`, move with `tab` / `shift+tab`,
 press `enter`, and leave with `esc`. `/cctop-pane <view>` switches without
 either. Nothing is drawn above the prompt: Claude Code honours a Button's
 hotkey only in the band there, and that band cost the transcript a row, so
-the pane has no digit hotkeys — a digit typed into the composer is yours.
+the pane's digits work only while it has the keys: one typed into the composer
+is yours.
 
 Context, cost and rate limits come from the engine itself, so the pane is
 useful with nothing installed; once the `cctop` binary is found, the rest
