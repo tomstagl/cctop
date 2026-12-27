@@ -751,7 +751,8 @@ impl Collector {
         let dir = session_dir.join("subagents");
         let mut out = BTreeMap::new();
         let files = agent_files(&dir);
-        self.files.retain(|p, _| files.iter().any(|(q, ..)| p == q));
+        let there: std::collections::HashSet<&PathBuf> = files.iter().map(|(p, ..)| p).collect();
+        self.files.retain(|p, _| there.contains(p));
         for (path, id, run) in files {
             let meta = std::fs::read_to_string(meta_path(path.parent().unwrap_or(&dir), &id)).ok();
             let file = match self.files.entry(path.clone()) {

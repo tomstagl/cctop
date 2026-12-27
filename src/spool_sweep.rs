@@ -85,7 +85,7 @@ pub fn sweep(home: &Path, now_ms: i64, live: &HashSet<String>) -> Swept {
         let Ok(meta) = entry.metadata() else { continue };
         let age = age_ms(&meta, now_ms);
         if age > PRUNE_AFTER_MS {
-            swept.pruned += usize::from(std::fs::remove_file(&path).is_ok());
+            swept.pruned += usize::from(prune_spool(&path, now_ms));
             continue;
         }
         if path.extension().is_none_or(|x| x != "jsonl") {
@@ -103,6 +103,21 @@ pub fn sweep(home: &Path, now_ms: i64, live: &HashSet<String>) -> Swept {
         }
     }
     swept
+}
+
+/// Deletes a spool that is still old once no hook writes to it: a session
+/// resumed after all these days may have just begun to.
+fn prune_spool(path: &Path, now_ms: i64) -> bool {
+    let is_old = || -> std::io::Result<bool> {
+        let f = std::fs::File::open(path)?;
+        crate::hooks::lock(&f, libc::LOCK_EX);
+        if age_ms(&f.metadata()?, now_ms) <= PRUNE_AFTER_MS {
+            return Ok(false);
+        }
+        std::fs::remove_file(path)?;
+        Ok(true)
+    };
+    is_old().unwrap_or(false)
 }
 
 /// Deletes the `status/*.5h.json` older than [`PRUNE_AFTER_MS`], and the

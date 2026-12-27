@@ -943,7 +943,11 @@ impl AutocompactConfig {
                     // 2.1.358: `80` and `true` reach a child as such).
                     let text = match v {
                         serde_json::Value::String(s) => s.clone(),
-                        serde_json::Value::Number(n) => n.to_string(),
+                        // `3e5` as JavaScript writes it: `300000`.
+                        serde_json::Value::Number(n) => match n.as_f64() {
+                            Some(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{f:.0}"),
+                            _ => n.to_string(),
+                        },
                         serde_json::Value::Bool(b) => b.to_string(),
                         _ => continue,
                     };
