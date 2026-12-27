@@ -255,7 +255,7 @@ export function renderAgentsPage(p: AgentsPage, columns: number, input: AgentsPa
     return all.flatMap((t, i) => {
       const time = t.time?.[form] ?? null;
       const isBeside = time !== null && hasRoom(t, time);
-      return [...head(i === 0 ? title : ' '.repeat(title.length), t.name, isBeside ? dim(time) : null), ...(time === null || isBeside ? [] : [ending([], dim(time), l.words)])];
+      return [...head(i === 0 ? title : ' '.repeat(width(title)), t.name, isBeside ? dim(time) : null), ...(time === null || isBeside ? [] : [ending([], dim(time), l.words)])];
     });
   };
 

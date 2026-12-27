@@ -9,6 +9,7 @@
 //! full words (name, body, fix prompt) are wrapped into the rows left
 //! below the slot, or into the why column when it sits beside the card.
 
+use crate::cells::Cells;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -41,7 +42,7 @@ fn level_style(t: &Theme, level: Level) -> Style {
 
 /// One card row: `│ text…padded │`.
 fn row<'a>(t: &Theme, inner: usize, spans: Vec<Span<'a>>) -> Line<'a> {
-    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let used: usize = spans.iter().map(|s| s.content.cells()).sum();
     let pad = inner.saturating_sub(used);
     let mut v = vec![Span::styled(t.coach_text("│ "), t.dim())];
     v.extend(spans);
@@ -58,9 +59,7 @@ fn wrap(s: &str, width: usize, first: &str, rest: &str) -> Vec<String> {
     let mut cur = String::new();
     for w in s.split_whitespace() {
         let prefix = if out.is_empty() { first } else { rest };
-        if !cur.is_empty()
-            && prefix.chars().count() + cur.chars().count() + 1 + w.chars().count() > width
-        {
+        if !cur.is_empty() && prefix.cells() + cur.cells() + 1 + w.cells() > width {
             out.push(format!("{prefix}{cur}"));
             cur.clear();
         }
@@ -155,7 +154,7 @@ fn title<'a>(t: &Theme, inner: usize, c: &Coach) -> Line<'a> {
         crate::ui::fmt::model_short(&c.model),
         c.turn
     );
-    let fill = (inner + 2).saturating_sub(left.chars().count() + right.chars().count());
+    let fill = (inner + 2).saturating_sub(left.cells() + right.cells());
     Line::from(vec![
         Span::styled(t.coach_text("╭"), t.dim()),
         Span::styled(
@@ -350,7 +349,7 @@ pub fn narrow_lines<'a>(t: &Theme, width: u16, c: &Coach) -> Vec<Line<'a>> {
     let inner = (width as usize).saturating_sub(4).max(8);
     let l = &c.lights;
     let half = inner / 2;
-    let pair = |a: String, b: String| format!("{:<w$}{}", a, b, w = half);
+    let pair = |a: String, b: String| format!("{}{b}", a.pad_cells(half));
     let mut lines = vec![
         Line::from(vec![
             Span::styled(t.coach_text("╭"), t.dim()),
@@ -374,8 +373,7 @@ pub fn narrow_lines<'a>(t: &Theme, width: u16, c: &Coach) -> Vec<Line<'a>> {
                                 crate::ui::fmt::model_short(&c.model),
                                 c.turn
                             )
-                            .chars()
-                            .count()
+                            .cells()
                             .min(inner + 1),
                         ),
                     ),
@@ -645,6 +643,7 @@ pub fn render(frame: &mut Frame, area: Rect, c: &Coach, state: &State) {
 #[cfg(test)]
 mod tests {
     use crate::app::{parse_keys, render_to_string, App};
+    use crate::cells::Cells;
     use crate::ui::state::{SessionInfo, State, View};
     use std::path::Path;
 
@@ -798,7 +797,7 @@ mod tests {
         assert!(text.contains(&f.body), "{text}");
         assert!(text.contains(&format!("fix ↵ {fix}")), "{text}");
         for row in narrow.lines() {
-            assert!(row.chars().count() <= 56, "{row}");
+            assert!(row.cells() <= 56, "{row}");
         }
         // 122 columns: the why column beside the card carries them.
         let wide = render_to_string(&app, 122, 32);

@@ -5,6 +5,7 @@
 //! stands out is rule A04's choice ([`reread`]). Paths and counts only: no
 //! file's text and no prompt is read for it.
 
+use crate::cells::Cells;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
 
@@ -419,10 +420,7 @@ pub fn names(paths: &[&str], cwd: &Path) -> Vec<Vec<String>> {
         };
         let mut out = vec![full];
         let mut push = |s: String| {
-            if out
-                .last()
-                .is_some_and(|l| s.chars().count() < l.chars().count())
-            {
+            if out.last().is_some_and(|l| s.cells() < l.cells()) {
                 out.push(s);
             }
         };
@@ -822,10 +820,7 @@ mod tests {
         assert!(text.contains("took about 5k tokens, in turn 1."), "{text}");
         for big in [reads(9_600), reads(31_000), reads(150_000)] {
             let note = &page(&big).read.unwrap().rows[0].note;
-            assert!(
-                note.starts_with('≈') && note.chars().count() <= 16,
-                "{note}"
-            );
+            assert!(note.starts_with('≈') && note.cells() <= 16, "{note}");
         }
         let churn = page(&witness::a04_churn()).tip.unwrap();
         assert_eq!(
@@ -927,7 +922,7 @@ mod tests {
                 assert!(f.ends_with(file), "{p}: {f}");
             }
             for two in forms.windows(2) {
-                assert!(two[1].chars().count() < two[0].chars().count(), "{forms:?}");
+                assert!(two[1].cells() < two[0].cells(), "{forms:?}");
             }
         }
         let mut seen = HashSet::new();

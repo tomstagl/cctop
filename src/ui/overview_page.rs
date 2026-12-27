@@ -5,6 +5,7 @@
 //! row; the coach's band and its buttons are the pane's alone, because the
 //! act line above the body says the same here.
 
+use crate::cells::Cells;
 use cctop_charts::Role;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -117,11 +118,8 @@ pub fn label_places(p: &Page, turn: usize) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
     for i in order {
         let (at, label) = (i * turn, &p.slots[i].label);
-        let end = at + label.chars().count();
-        if out
-            .iter()
-            .all(|(a, l)| end < *a || at > a + l.chars().count())
-        {
+        let end = at + label.cells();
+        if out.iter().all(|(a, l)| end < *a || at > a + l.cells()) {
             out.push((at, label.clone()));
         }
     }
@@ -141,7 +139,7 @@ fn place(w: usize, parts: Vec<(usize, Vec<Span<'_>>)>) -> Line<'_> {
         }
         for s in spans {
             let room = w.saturating_sub(used);
-            let n = s.content.chars().count();
+            let n = s.content.cells();
             if room == 0 || n == 0 {
                 continue;
             }
@@ -208,8 +206,8 @@ impl<'t> Draw<'t> {
             (0, self.view(c.key, c.title)),
             (FIGURE, vec![self.fg(&c.figure)]),
         ];
-        let used = FIGURE + c.figure.chars().count();
-        if !c.aside.is_empty() && used + 2 + c.aside.chars().count() <= self.l.inner {
+        let used = FIGURE + c.figure.cells();
+        if !c.aside.is_empty() && used + 2 + c.aside.cells() <= self.l.inner {
             parts.push(self.right(self.dim(&c.aside)));
         }
         self.line(parts)
@@ -220,13 +218,10 @@ impl<'t> Draw<'t> {
         Span::styled(b.level.label(), style)
     }
 
-    /// A row of a brief whose bold part starts at character `bold`.
+    /// A row of a brief whose bold part starts at cell `bold`.
     fn words<'a>(&self, row: &str, bold: usize) -> Vec<Span<'a>> {
-        let (a, b): (String, String) = (
-            row.chars().take(bold).collect(),
-            row.chars().skip(bold).collect(),
-        );
-        vec![self.fg(&a), self.bold(&b)]
+        let (a, b) = row.split_cells(bold);
+        vec![self.fg(a), self.bold(b)]
     }
 
     /// The sentence under a title, on one row where it fits.
@@ -296,7 +291,7 @@ impl<'t> Draw<'t> {
         let mut rows: Vec<(usize, Vec<Span>)> = Vec::new();
         for k in &self.p.key {
             let text = if short { k.short } else { k.text };
-            let n = 2 + text.chars().count();
+            let n = 2 + text.cells();
             let g = if self.t.ascii {
                 ascii(k.glyph)
             } else {
@@ -523,7 +518,7 @@ fn clipped(spans: Vec<Span<'_>>, w: usize) -> Vec<Span<'_>> {
     let mut left = w;
     let mut out = Vec::new();
     for s in spans {
-        let n = s.content.chars().count();
+        let n = s.content.cells();
         if left == 0 {
             break;
         }
@@ -744,7 +739,7 @@ mod tests {
                     .collect();
                 for (at, label) in label_places(&p, turn) {
                     let x = GUTTER + 1 + at;
-                    let there: String = row[x..x + label.chars().count()].iter().collect();
+                    let there: String = row[x..x + label.cells()].iter().collect();
                     assert_eq!(there, label, "{name} at {w}");
                 }
             }
@@ -758,7 +753,7 @@ mod tests {
         assert_eq!(places[0], (0, "‹286".to_string()));
         assert_eq!(places.last().unwrap(), &(42, "300".to_string()));
         for w in places.windows(2) {
-            assert!(w[1].0 > w[0].0 + w[0].1.chars().count(), "{places:?}");
+            assert!(w[1].0 > w[0].0 + w[0].1.cells(), "{places:?}");
         }
     }
 

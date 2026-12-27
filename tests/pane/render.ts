@@ -2,8 +2,8 @@
 // on a terminal `columns` wide: enough of the flexbox model for the pane's
 // views (row/column Boxes, fixed widths, flexGrow, padding, Text wrapping and
 // truncation) and nothing more. Colours and styles are ignored. Widths are
-// counted in UTF-16 code units, so wide glyphs (CJK, emoji) count as one
-// column; the pane draws none.
+// counted in cells: a wide glyph (CJK, emoji) takes two columns.
+import { clipStart, splitCells, width as cellsOf } from '../../plugin/hooks/cells';
 import type { RenderElement, RenderNode } from 'claude-code';
 
 type Props = Record<string, unknown>;
@@ -67,7 +67,7 @@ function textOf(nodes: RenderNode[] | undefined): string {
 }
 
 function pad(line: string, width: number): string {
-  return line.length >= width ? line : line + ' '.repeat(width - line.length);
+  return line + ' '.repeat(Math.max(0, width - cellsOf(line)));
 }
 
 // Greedy word wrap; a word longer than the width is cut across lines.
@@ -77,16 +77,18 @@ export function softWrap(text: string, width: number): string[] {
   let line = '';
   for (const word of text.split(' ')) {
     let w = word;
-    while (w.length > width) {
+    while (cellsOf(w) > width) {
       if (line !== '') {
         lines.push(line);
         line = '';
       }
-      lines.push(w.slice(0, width));
-      w = w.slice(width);
+      const [first, rest] = splitCells(w, width);
+      if (first === '') break;
+      lines.push(first);
+      w = rest;
     }
     if (line === '') line = w;
-    else if (line.length + 1 + w.length <= width) line += ' ' + w;
+    else if (cellsOf(line) + 1 + cellsOf(w) <= width) line += ' ' + w;
     else {
       lines.push(line);
       line = w;
@@ -97,14 +99,14 @@ export function softWrap(text: string, width: number): string[] {
 }
 
 export function truncate(text: string, width: number, mode: 'start' | 'middle' | 'end'): string {
-  if (text.length <= width) return text;
+  if (cellsOf(text) <= width) return text;
   if (width <= 0) return '';
   if (width === 1) return '…';
   const keep = width - 1;
-  if (mode === 'end') return text.slice(0, keep) + '…';
-  if (mode === 'start') return '…' + text.slice(text.length - keep);
+  if (mode === 'end') return splitCells(text, keep)[0] + '…';
+  if (mode === 'start') return clipStart(text, width);
   const head = Math.ceil(keep / 2);
-  return text.slice(0, head) + '…' + text.slice(text.length - (keep - head));
+  return splitCells(text, head)[0] + clipStart(text, keep - head + 1);
 }
 
 // Text with a `wrap` prop: `wrap` (the default) soft-wraps, anything else cuts
@@ -197,7 +199,7 @@ function overlay(body: string[], children: RenderNode[], inner: number): string[
     const w = Math.min(Math.max(0, inner - left), num(p.width, inner));
     layout({ ...(n as AnyElement), props: { ...p, position: 'relative' } } as RenderNode, w).forEach((line, i) => {
       const under = pad(out[top + i] ?? '', left);
-      out[top + i] = under.slice(0, left) + line + under.slice(left + line.length);
+      out[top + i] = pad(splitCells(under, left)[0], left) + line + splitCells(under, left + cellsOf(line))[1];
     });
   }
   return out;
@@ -262,7 +264,7 @@ function fixedWidth(p: Props, inner: number): number | undefined {
 function shift(lines: string[], inner: number, align: unknown): string[] {
   if (align !== 'center' && align !== 'flex-end') return lines;
   return lines.map((l) => {
-    const room = inner - l.length;
+    const room = inner - cellsOf(l);
     if (room <= 0) return l;
     return ' '.repeat(align === 'center' ? Math.floor(room / 2) : room) + l;
   });
@@ -313,7 +315,7 @@ function layoutRow(children: RenderNode[], inner: number, p: Props): string[] {
   const items: RowItem[] = children.map((node) => {
     const cp = propsOf(node);
     const fixed = fixedWidth(cp, avail);
-    const basis = fixed ?? Math.max(0, ...layout(node, avail).map((l) => l.length));
+    const basis = fixed ?? Math.max(0, ...layout(node, avail).map(cellsOf));
     return { node, basis, grow: num(cp.flexGrow), shrink: num(cp.flexShrink, 1), fixed: fixed !== undefined, width: basis };
   });
   const total = items.reduce((s, it) => s + it.basis, 0);

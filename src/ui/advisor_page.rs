@@ -12,7 +12,7 @@ use cctop_charts::Role;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
-use super::coach_page::{line_of, spared, wrap, Block};
+use super::coach_page::{line_of, spared, wrap, Block, Cell};
 use super::files_page::{chars, wrapped};
 use super::overview_view::{ascii, charts, role_color};
 use super::timeline::{self, Paint};
@@ -255,7 +255,7 @@ impl Draw<'_> {
         }
     }
 
-    fn page(&self, p: &AdvisorPage, l: &Layout) -> Vec<Vec<(char, Style)>> {
+    fn page(&self, p: &AdvisorPage, l: &Layout) -> Vec<Vec<Cell>> {
         let mut left = Block::new(l.left);
         if l.form != Form::Narrow {
             left.row();
@@ -390,6 +390,7 @@ pub fn list_rows_at<'a>(
 mod tests {
     use super::*;
     use crate::advisor_page::tests_support::*;
+    use crate::cells::Cells;
     use crate::theme::Caps;
 
     const WIDTHS: [u16; 6] = [46, 50, 62, 80, 105, 190];
@@ -460,7 +461,7 @@ mod tests {
         let got = rows(&made("fresh"), 62);
         let bar = |n: usize| "█".repeat(n);
         let row = |a: &str, z: &str| {
-            let gap = 60 - a.chars().count() - z.chars().count();
+            let gap = 60 - a.cells() - z.cells();
             format!(" {a}{}{z}", " ".repeat(gap))
         };
         // 28 cents of $2.09.
@@ -503,7 +504,7 @@ mod tests {
             for w in WIDTHS {
                 let check = |what: &str, lines: Vec<String>| {
                     for l in &lines {
-                        assert!(l.chars().count() < w as usize, "{name} at {w}: {l}");
+                        assert!(l.cells() < w as usize, "{name} at {w}: {l}");
                     }
                     insta::assert_snapshot!(format!("{what}_{name}_{w}"), lines.join("\n"));
                 };
@@ -560,7 +561,7 @@ mod tests {
                 for w in 20..=200u16 {
                     let got = rows(&p, w);
                     let at = format!("{figure} {when} at {w}: {got:#?}");
-                    assert!(got.iter().all(|r| r.chars().count() < w as usize), "{at}");
+                    assert!(got.iter().all(|r| r.cells() < w as usize), "{at}");
                     let is_large = art.iter().all(|a| {
                         let a = a.trim_end();
                         got.iter().any(|r| r.contains(a))
@@ -729,7 +730,7 @@ mod tests {
                 assert!(w < 62 || all.contains(&tip.saving), "{w}");
             }
             assert!(p.notes.iter().all(|n| all.contains(n.as_str())), "{w}");
-            assert!(got.iter().all(|r| r.chars().count() <= READABLE + 1));
+            assert!(got.iter().all(|r| r.cells() <= READABLE + 1));
         }
     }
 }

@@ -6,6 +6,7 @@
 //! nudge's full words ([`Full`]: name, body, evidence, fix prompt,
 //! actions, foot) are uncut, and each surface wraps them at its width.
 
+use crate::cells::Cells;
 use serde::Serialize;
 
 use crate::advisor::{Action, ActionKind, Engine, SessionMode, Urgency};
@@ -247,7 +248,7 @@ pub fn usd_short(v: f64) -> String {
 /// `MCP <server> asks`, the server clipped so that `lead` (what precedes it
 /// on the coach / dashboard line) plus this fits `WIDTH`.
 pub fn elicitation_ask(state: &State, lead: &str) -> String {
-    let room = WIDTH.saturating_sub(lead.chars().count() + "MCP  asks".len());
+    let room = WIDTH.saturating_sub(lead.cells() + "MCP  asks".len());
     let server = state.open_elicitation().map_or("", |(s, _)| s);
     format!("MCP {} asks", fmt::clip(server, room.clamp(1, 24)))
 }
@@ -778,7 +779,7 @@ pub fn cache_light(state: &State) -> Light {
         Some(k) if misses > 0 => {
             // The fixed width: the deltas are clipped, the parenthesis kept.
             let lead = format!("{hit} · misses {misses} (last ");
-            let room = WIDTH.saturating_sub(lead.chars().count() + 1);
+            let room = WIDTH.saturating_sub(lead.cells() + 1);
             format!("{lead}{})", fmt::clip(&k, room))
         }
         _ => format!("{hit} · misses {misses}"),
@@ -1386,7 +1387,7 @@ mod tests {
         // Both deltas: clipped inside the card's width, the parenthesis kept.
         s.cache.last_miss_system_delta = Some(-800);
         let l = last(&s);
-        assert!(l.chars().count() <= WIDTH && l.ends_with(')'), "{l}");
+        assert!(l.cells() <= WIDTH && l.ends_with(')'), "{l}");
         assert!(l.contains("(last tools +2 −0"), "{l}");
         // A shim miss that is not this one: the kind again.
         s.cache.last_miss_causes = vec!["model_changed".into()];
@@ -1485,11 +1486,7 @@ mod tests {
         }
         lines.extend(c.recent.iter().map(|r| r.row.clone()));
         for l in &lines {
-            assert!(
-                l.chars().count() <= WIDTH,
-                "{l:?} is {} cells",
-                l.chars().count()
-            );
+            assert!(l.cells() <= WIDTH, "{l:?} is {} cells", l.cells());
         }
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v["schema"], 2);

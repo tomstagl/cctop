@@ -5,6 +5,7 @@
 // row under it and the `›` of a counted line are the pane's alone. Under 60
 // columns there are no bars, up to 99 the tables stand under what stands out,
 // from 100 beside it.
+import { clipStart, splitCells } from '../cells';
 import type { RenderElement } from 'claude-code';
 import type { Palette } from '../charts';
 import { buttonRows, pressRow } from './band';
@@ -111,11 +112,11 @@ export function fileName(all: string[], w: number): string {
   const fits = all.find((x) => width(x) <= w);
   if (fits !== undefined) return fits;
   if (w <= 0) return '';
-  const last = [...(all.at(-1) ?? '')];
+  const last = all.at(-1) ?? '';
   const head = Math.floor((w - 1) / 3);
   const tail = w - 1 - head;
   // One `…` where the cut meets one that is there already.
-  return `${last.slice(0, head).join('').replace(/…+$/, '')}…${last.slice(last.length - tail).join('').replace(/^…+/, '')}`;
+  return `${splitCells(last, head)[0].replace(/…+$/, '')}…${clipStart(last, tail + 1).replace(/^…+/, '')}`;
 }
 
 /** The filled cells of a row's bar. */

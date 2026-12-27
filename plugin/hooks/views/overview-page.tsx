@@ -4,6 +4,7 @@
 // row for row (tests/pane/overview-page.test.ts reads its snapshots); the
 // band and its buttons are the pane's alone. Under 60 columns every chart is
 // one row, up to 99 the words stand above each chart, from 100 beside it.
+import { splitCells } from '../cells';
 import type { RenderElement } from 'claude-code';
 import type { Drawn, Palette, PictureJob, Span } from '../charts';
 import { bandRows, buttonRows, type BandButton } from './band';
@@ -203,7 +204,7 @@ function words(s: string, w: number): string[] {
   return out;
 }
 
-/** A row of a brief and the character its bold part (the `Do:`) starts at. */
+/** A row of a brief and the cell its bold part (the `Do:`) starts at. */
 type BriefRow = [string, number];
 
 /** The words beside a chart (the TUI's `Brief::side_rows`): the `Do:` starts a row of its own unless that makes one row more. */
@@ -342,8 +343,8 @@ const rightAt = (end: number, parts: Part[]): Placed => [Math.max(0, end - parts
 
 const levelPart = (b: Brief): Part => seg(LEVEL[b.level].label, { color: LEVEL[b.level].color, bold: true });
 const briefParts = ([text, at]: BriefRow): Part[] => {
-  const chars = [...text];
-  return [seg(chars.slice(0, at).join('')), bold(chars.slice(at).join(''))];
+  const [a, b] = splitCells(text, at);
+  return [seg(a), bold(b)];
 };
 
 /** A brief's rows from column `x`, the level in front of the first. */

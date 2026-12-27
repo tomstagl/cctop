@@ -1,0 +1,1174 @@
+{
+  "advisor": {
+    "page": {
+      "bars": [
+        {
+          "name": "Your last turn",
+          "share": 1.0,
+          "value": "$0.03"
+        }
+      ],
+      "notes": [],
+      "number": {
+        "art": [
+          "▄▄██▄▄  ██████      ██████  ██  ██",
+          "██▀▀▀▀  ██  ██      ██  ██  ██  ██",
+          "██████  ██  ██      ██  ██  ██████",
+          "▄▄▄▄██  ██  ██      ██  ██      ██",
+          "▀▀██▀▀  ██████  ██  ██████      ██"
+        ],
+        "label": [
+          "less, once",
+          "if one read is skipped"
+        ],
+        "line": "about $0.04 less, once, if one read is skipped"
+      },
+      "rest": [
+        "What this is based on"
+      ],
+      "tip": {
+        "button": {
+          "kind": "fill",
+          "label": "Put the prompt in the box",
+          "short": "Put in the box",
+          "text": "You already have ｐａｒｔ.rs in context: don't read it whole again. Read only the lines you need, with offset and limit."
+        },
+        "class": "LATER",
+        "next": [
+          {
+            "bold": false,
+            "text": "ask Claude to keep the lines it needs."
+          }
+        ],
+        "rule": "A04",
+        "side": "later",
+        "title": "Stop reading the same file again",
+        "why": []
+      },
+      "tips": [
+        {
+          "about": "Reading a file again re-injects it whole. After an Edit the new content is already in the tool result, so an edit → re-read → edit sequence pays for the file twice. A Read with offset/limit on the relevant range costs a fraction; better, ask Claude to keep the lines it needs in its own summary.",
+          "button": {
+            "kind": "fill",
+            "label": "Put the prompt in the box",
+            "short": "Put in the box",
+            "text": "You already have ｐａｒｔ.rs in context: don't read it whole again. Read only the lines you need, with offset and limit."
+          },
+          "class": "LATER",
+          "evidence": [
+            "ｐａｒｔ.rs was read 14× with no edit in between",
+            "each read re-injects ~6.0k tokens"
+          ],
+          "foot": "A04 · since turn 3 · goes away after three turns",
+          "next": [
+            {
+              "bold": false,
+              "text": "ask Claude to keep the lines it needs."
+            }
+          ],
+          "prompt": "You already have ｐａｒｔ.rs in context: don't read it whole again. Read only the lines you need, with offset and limit.",
+          "rule": "A04",
+          "saving": "≈$0.04 once",
+          "side": "later",
+          "title": "Stop reading the same file again",
+          "why": [
+            {
+              "bold": false,
+              "text": "ｐａｒｔ.rs was read "
+            },
+            {
+              "bold": true,
+              "text": "14 times"
+            },
+            {
+              "bold": false,
+              "text": " with no edit in between. Each read adds about 6.0k tokens. Reading only the lines needed costs a fraction."
+            }
+          ]
+        }
+      ]
+    },
+    "rows": {
+      "105": [
+        "",
+        " about                                                         ◆ Stop reading the same file again  later",
+        " ▄▄██▄▄  ██████      ██████  ██  ██                            Next: ask Claude to keep the lines it",
+        " ██▀▀▀▀  ██  ██      ██  ██  ██  ██                            needs.",
+        " ██████  ██  ██      ██  ██  ██████",
+        " ▄▄▄▄██  ██  ██      ██  ██      ██   less, once               What this is based on",
+        " ▀▀██▀▀  ██████  ██  ██████      ██   if one read is skipped",
+        "",
+        " Your last turn                                        $0.03",
+        " ███████████████████████████████████████████████████████████",
+        " ███████████████████████████████████████████████████████████",
+        " ███████████████████████████████████████████████████████████"
+      ],
+      "190": [
+        "",
+        " about                                                                                                                              ◆ Stop reading the same file again                  later",
+        " ▄▄██▄▄  ██████      ██████  ██  ██                                                                                                 Next: ask Claude to keep the lines it needs.",
+        " ██▀▀▀▀  ██  ██      ██  ██  ██  ██",
+        " ██████  ██  ██      ██  ██  ██████                                                                                                 What this is based on",
+        " ▄▄▄▄██  ██  ██      ██  ██      ██   less, once",
+        " ▀▀██▀▀  ██████  ██  ██████      ██   if one read is skipped",
+        "",
+        " Your last turn                                                                                                             $0.03",
+        " ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████",
+        " ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████",
+        " ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████"
+      ],
+      "46": [
+        " about $0.04 less, once, if one read is",
+        " skipped",
+        "",
+        " Your last turn                         $0.03",
+        " ████████████████████████████████████████████",
+        "",
+        " ◆ Stop reading the same file again     later",
+        " Next: ask Claude to keep the lines it needs.",
+        "",
+        " What this is based on"
+      ],
+      "50": [
+        " about $0.04 less, once, if one read is skipped",
+        "",
+        " Your last turn                             $0.03",
+        " ████████████████████████████████████████████████",
+        "",
+        " ◆ Stop reading the same file again         later",
+        " Next: ask Claude to keep the lines it needs.",
+        "",
+        " What this is based on"
+      ],
+      "62": [
+        "",
+        " about",
+        " ▄▄██▄▄  ██████      ██████  ██  ██",
+        " ██▀▀▀▀  ██  ██      ██  ██  ██  ██",
+        " ██████  ██  ██      ██  ██  ██████",
+        " ▄▄▄▄██  ██  ██      ██  ██      ██   less, once",
+        " ▀▀██▀▀  ██████  ██  ██████      ██   if one read is skipped",
+        "",
+        " Your last turn                                         $0.03",
+        " ████████████████████████████████████████████████████████████",
+        " ████████████████████████████████████████████████████████████",
+        " ████████████████████████████████████████████████████████████",
+        "",
+        " ◆ Stop reading the same file again                     later",
+        " Next: ask Claude to keep the lines it needs.",
+        "",
+        " What this is based on"
+      ],
+      "80": [
+        "",
+        " about",
+        " ▄▄██▄▄  ██████      ██████  ██  ██",
+        " ██▀▀▀▀  ██  ██      ██  ██  ██  ██",
+        " ██████  ██  ██      ██  ██  ██████",
+        " ▄▄▄▄██  ██  ██      ██  ██      ██   less, once",
+        " ▀▀██▀▀  ██████  ██  ██████      ██   if one read is skipped",
+        "",
+        " Your last turn                                                           $0.03",
+        " ██████████████████████████████████████████████████████████████████████████████",
+        " ██████████████████████████████████████████████████████████████████████████████",
+        " ██████████████████████████████████████████████████████████████████████████████",
+        "",
+        " ◆ Stop reading the same file again                                       later",
+        " Next: ask Claude to keep the lines it needs.",
+        "",
+        " What this is based on"
+      ]
+    }
+  },
+  "agents": {
+    "page": {
+      "background": [],
+      "caption": {
+        "all": [
+          "What each turn cost.",
+          "Cost of each turn."
+        ],
+        "folded": [
+          "What each turn cost, turns 1 to {n} averaged.",
+          "Cost a turn, ‹{n} averaged."
+        ],
+        "keys": [
+          {
+            "paint": "strong",
+            "words": [
+              "a helper",
+              "helper"
+            ]
+          },
+          {
+            "paint": "failed",
+            "words": [
+              "a helper that failed",
+              "failed"
+            ]
+          }
+        ]
+      },
+      "headline": "One helper failed in turn 5",
+      "helpers": [
+        {
+          "has_line": true,
+          "names": [
+            "ｒｅｖｉｅｗ ｔｈｅ ｌｏｎｇ ｄｉｆｆ ａｇａｉｎ failed",
+            "ｒｅｖｉｅｗ ｔｈｅ ｌｏｎｇ ｄｉｆｆ ａｇａｉｎ"
+          ],
+          "said": [
+            "1m 30s, ≈$1.40",
+            "≈$1.40"
+          ],
+          "state": "failed",
+          "turn": 5
+        },
+        {
+          "has_line": true,
+          "names": [
+            "ｄｏｃｓ, still running",
+            "ｄｏｃｓ"
+          ],
+          "said": [
+            "27m 04s, ≈$0.30 so far",
+            "≈$0.30"
+          ],
+          "state": "running",
+          "turn": 9
+        },
+        {
+          "has_line": true,
+          "names": [
+            "ｍａｐ ｔｈｅ ｔｅｓｔｓ"
+          ],
+          "said": [
+            "40s, ≈$0.20",
+            "≈$0.20"
+          ],
+          "state": "done",
+          "turn": 2
+        }
+      ],
+      "list": [
+        "All 3 helpers",
+        "Every helper, teammate and server"
+      ],
+      "runs": [],
+      "turns": [
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 0.46
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.2,
+          "usd": 0.52
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 0.61
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 0.58
+        },
+        {
+          "failed": 1.4,
+          "helpers": 0.0,
+          "usd": 1.4005
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 0.71
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 0.93
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 1.02
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.3,
+          "usd": 1.1
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 0.88
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 1.36
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 1.52
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 1.96
+        },
+        {
+          "failed": 0.0,
+          "helpers": 0.0,
+          "usd": 2.33
+        }
+      ]
+    },
+    "rows": {
+      "105": [
+        "",
+        " One helper failed in turn 5",
+        " What each turn cost. ██ a helper ██ a helper that failed",
+        "",
+        "                                                     ███",
+        "                                                 ███ ███",
+        "                 ▅▅▅                     ▄▄▄ ▇▇▇ ███ ███",
+        "                 ███     ▃▃▃ ▅▅▅ ▇▇▇ ▂▂▂ ███ ███ ███ ███",
+        " ▁▁▁ ▃▃▃ ▅▅▅ ▄▄▄ ███ ▇▇▇ ███ ███ ███ ███ ███ ███ ███ ███",
+        " ███ ▄▄▄ ███ ███ ███ ███ ███ ███ ▆▆▆ ███ ███ ███ ███ ███",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "      │           │               │",
+        "      │           │               ╰ ◐ ｄｏｃｓ, still running",
+        "      │           │                   27m 04s, ≈$0.30 so far",
+        "      │           ╰ ✗ ｒｅｖｉｅｗ ｔｈｅ ｌｏｎｇ ｄｉｆｆ ａｇａｉｎ failed",
+        "      │               1m 30s, ≈$1.40",
+        "      ╰ ✓ ｍａｐ ｔｈｅ ｔｅｓｔｓ",
+        "          40s, ≈$0.20",
+        "",
+        " All 3 helpers"
+      ],
+      "190": [
+        "",
+        " One helper failed in turn 5",
+        " What each turn cost. ██ a helper ██ a helper that failed",
+        "",
+        "                                                     ███",
+        "                                                 ███ ███",
+        "                 ▅▅▅                     ▄▄▄ ▇▇▇ ███ ███",
+        "                 ███     ▃▃▃ ▅▅▅ ▇▇▇ ▂▂▂ ███ ███ ███ ███",
+        " ▁▁▁ ▃▃▃ ▅▅▅ ▄▄▄ ███ ▇▇▇ ███ ███ ███ ███ ███ ███ ███ ███",
+        " ███ ▄▄▄ ███ ███ ███ ███ ███ ███ ▆▆▆ ███ ███ ███ ███ ███",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "      │           │               │",
+        "      │           │               ╰ ◐ ｄｏｃｓ, still running",
+        "      │           │                   27m 04s, ≈$0.30 so far",
+        "      │           ╰ ✗ ｒｅｖｉｅｗ ｔｈｅ ｌｏｎｇ ｄｉｆｆ ａｇａｉｎ failed",
+        "      │               1m 30s, ≈$1.40",
+        "      ╰ ✓ ｍａｐ ｔｈｅ ｔｅｓｔｓ",
+        "          40s, ≈$0.20",
+        "",
+        " All 3 helpers"
+      ],
+      "46": [
+        " One helper failed in turn 5",
+        " What each turn cost, turns 1 to 4 averaged.",
+        " ██ a helper ██ a helper that failed",
+        "                                     ▃▃▃ ███",
+        "     ▃▃▃                     ▃▃▃ ▅▅▅ ███ ███",
+        "     ███ ▂▂▂ ▅▅▅ ▆▆▆ ▇▇▇ ▄▄▄ ███ ███ ███ ███",
+        " ▇▇▇ ███ ███ ███ ███ ▄▄▄ ███ ███ ███ ███ ███",
+        " ‹4   5   6   7   8   9  10  11  12  13  14",
+        "",
+        " ✗ ｒｅｖｉｅｗ ｔｈｅ ｌｏｎｇ ｄｉｆｆ",
+        "   ａｇａｉｎ failed",
+        "   1m 30s, ≈$1.40, turn 5",
+        " ◐ ｄｏｃｓ, still running",
+        "   27m 04s, ≈$0.30 so far, turn 9",
+        " ✓ ｍａｐ ｔｈｅ ｔｅｓｔｓ",
+        "   40s, ≈$0.20, turn 2",
+        "",
+        " All 3 helpers"
+      ],
+      "50": [
+        " One helper failed in turn 5",
+        " Cost a turn, ‹3 averaged. ██ helper ██ failed",
+        "                                         ▃▃▃ ███",
+        "         ▃▃▃                     ▃▃▃ ▅▅▅ ███ ███",
+        "         ███ ▂▂▂ ▅▅▅ ▆▆▆ ▇▇▇ ▄▄▄ ███ ███ ███ ███",
+        " ▇▇▇ ███ ███ ███ ███ ███ ▄▄▄ ███ ███ ███ ███ ███",
+        " ‹3   4   5   6   7   8   9  10  11  12  13  14",
+        "",
+        " ✗ ｒｅｖｉｅｗ ｔｈｅ ｌｏｎｇ ｄｉｆｆ",
+        "   ａｇａｉｎ failed",
+        "   1m 30s, ≈$1.40, turn 5",
+        " ◐ ｄｏｃｓ, still running",
+        "   27m 04s, ≈$0.30 so far, turn 9",
+        " ✓ ｍａｐ ｔｈｅ ｔｅｓｔｓ",
+        "   40s, ≈$0.20, turn 2",
+        "",
+        " All 3 helpers"
+      ],
+      "62": [
+        "",
+        " One helper failed in turn 5",
+        " What each turn cost. ██ a helper ██ a helper that failed",
+        "",
+        "                                                     ███",
+        "                                                 ███ ███",
+        "                 ▅▅▅                     ▄▄▄ ▇▇▇ ███ ███",
+        "                 ███     ▃▃▃ ▅▅▅ ▇▇▇ ▂▂▂ ███ ███ ███ ███",
+        " ▁▁▁ ▃▃▃ ▅▅▅ ▄▄▄ ███ ▇▇▇ ███ ███ ███ ███ ███ ███ ███ ███",
+        " ███ ▄▄▄ ███ ███ ███ ███ ███ ███ ▆▆▆ ███ ███ ███ ███ ███",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "      │                           │",
+        "      │                           ╰ ◐ ｄｏｃｓ, still running",
+        "      │                               27m 04s, ≈$0.30 so far",
+        "      ╰ ✓ ｍａｐ ｔｈｅ ｔｅｓｔｓ",
+        "          40s, ≈$0.20",
+        " ✗ ｒｅｖｉｅｗ ｔｈｅ ｌｏｎｇ ｄｉｆｆ ａｇａｉｎ failed",
+        "   1m 30s, ≈$1.40, turn 5",
+        "",
+        " All 3 helpers"
+      ],
+      "80": [
+        "",
+        " One helper failed in turn 5",
+        " What each turn cost. ██ a helper ██ a helper that failed",
+        "",
+        "                                                     ███",
+        "                                                 ███ ███",
+        "                 ▅▅▅                     ▄▄▄ ▇▇▇ ███ ███",
+        "                 ███     ▃▃▃ ▅▅▅ ▇▇▇ ▂▂▂ ███ ███ ███ ███",
+        " ▁▁▁ ▃▃▃ ▅▅▅ ▄▄▄ ███ ▇▇▇ ███ ███ ███ ███ ███ ███ ███ ███",
+        " ███ ▄▄▄ ███ ███ ███ ███ ███ ███ ▆▆▆ ███ ███ ███ ███ ███",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "      │           │               │",
+        "      │           │               ╰ ◐ ｄｏｃｓ, still running",
+        "      │           │                   27m 04s, ≈$0.30 so far",
+        "      │           ╰ ✗ ｒｅｖｉｅｗ ｔｈｅ ｌｏｎｇ ｄｉｆｆ ａｇａｉｎ failed",
+        "      │               1m 30s, ≈$1.40",
+        "      ╰ ✓ ｍａｐ ｔｈｅ ｔｅｓｔｓ",
+        "          40s, ≈$0.20",
+        "",
+        " All 3 helpers"
+      ]
+    }
+  },
+  "events": {
+    "page": {
+      "caption": {
+        "keys": [
+          {
+            "paint": "solved",
+            "words": [
+              "failed, solved",
+              "solved"
+            ]
+          },
+          {
+            "paint": "open",
+            "words": [
+              "failed, open",
+              "open"
+            ]
+          }
+        ],
+        "one": [
+          "Tool calls in each turn.",
+          "Calls in each turn."
+        ],
+        "shared": [
+          "Tool calls, {n} turns to a bar.",
+          "Calls, {n} turns a bar."
+        ]
+      },
+      "headline": "Fine until turn 3; one thing is still open",
+      "log": [
+        "All 6 events",
+        "6 events"
+      ],
+      "next": {
+        "button": {
+          "kind": "fill",
+          "label": "Put the prompt in the box",
+          "short": "Put in the box",
+          "text": "`Edit` failed on `src/ｓｔａｔｅ ｏｆ ａ ｌｏｎｇ ｎａｍｅ.rs`: the text to replace has changed. Re-read the file before the next edit."
+        },
+        "text": "ask Claude about Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs: the text to replace has changed."
+      },
+      "notes": [
+        {
+          "names": [
+            "Edit of …/ｍｅｔｒｉｃｓ.rs failed"
+          ],
+          "said": [
+            "10:03, solved in turn 6",
+            "10:03, solved"
+          ],
+          "state": "solved",
+          "turn": 3
+        },
+        {
+          "names": [
+            "Edit of …/ｍｅｔｒｉｃｓ.rs worked"
+          ],
+          "said": [
+            "10:06",
+            "10:06"
+          ],
+          "state": "fixed",
+          "turn": 6
+        },
+        {
+          "names": [
+            "Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs failed"
+          ],
+          "said": [
+            "10:10, the text to replace has changed",
+            "10:10"
+          ],
+          "state": "open",
+          "turn": 10
+        }
+      ],
+      "turns": [
+        {
+          "calls": 0
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 1,
+          "solved": 1
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 1
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 1,
+          "open": 1
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 0
+        },
+        {
+          "calls": 0
+        }
+      ]
+    },
+    "rows": {
+      "105": [
+        "",
+        " Fine until turn 3; one thing is still open                         Next: ask Claude about Edit of",
+        " Tool calls in each turn. ██ failed, solved ▚▚ failed, open         …/ｓｔ…ｎｇ ｎａｍｅ.rs: the text to",
+        "                                                                    replace has changed.",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "          │           │",
+        "          │           ╰ ✓ Edit of …/ｍｅｔｒｉｃｓ.rs worked",
+        "          │               10:06",
+        "          ╰ ✗ Edit of …/ｍｅｔｒｉｃｓ.rs failed",
+        "              10:03, solved in turn 6",
+        " ✗ Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs failed",
+        "   10:10, the text to replace has changed, turn 10"
+      ],
+      "190": [
+        "",
+        " Fine until turn 3; one thing is still open                                                                                         Next: ask Claude about Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs:",
+        " Tool calls in each turn. ██ failed, solved ▚▚ failed, open                                                                         the text to replace has changed.",
+        "",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "          │           │               │",
+        "          │           │               ╰ ✗ Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs failed",
+        "          │           │                   10:10, the text to replace has changed",
+        "          │           ╰ ✓ Edit of …/ｍｅｔｒｉｃｓ.rs worked",
+        "          │               10:06",
+        "          ╰ ✗ Edit of …/ｍｅｔｒｉｃｓ.rs failed",
+        "              10:03, solved in turn 6"
+      ],
+      "46": [
+        " Fine until turn 3; one thing is still open",
+        " Calls, 2 turns a bar. ██ solved ▚▚ open",
+        "     ███ ███     ▚▚▚",
+        "     ███ ███     ▚▚▚",
+        "     ███ ███     ▚▚▚",
+        "     ███ ███     ▚▚▚",
+        "  1   3   5   7   9  11  13",
+        "",
+        " ✗ Edit of …/ｍｅｔｒｉｃｓ.rs failed",
+        "   turn 3, 10:03, solved in turn 6",
+        " ✓ Edit of …/ｍｅｔｒｉｃｓ.rs worked",
+        "   10:06, turn 6",
+        " ✗ Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs failed",
+        "   10:10, the text to replace has changed,",
+        "   turn 10",
+        "",
+        " Next: ask Claude about Edit of …/ｓｔ…ｎｇ",
+        " ｎａｍｅ.rs: the text to replace has",
+        " changed."
+      ],
+      "50": [
+        " Fine until turn 3; one thing is still open",
+        " Tool calls, 2 turns to a bar. ██ solved ▚▚ open",
+        "     ███ ███     ▚▚▚",
+        "     ███ ███     ▚▚▚",
+        "     ███ ███     ▚▚▚",
+        "     ███ ███     ▚▚▚",
+        "  1   3   5   7   9  11  13",
+        "",
+        " ✗ Edit of …/ｍｅｔｒｉｃｓ.rs failed",
+        "   turn 3, 10:03, solved in turn 6",
+        " ✓ Edit of …/ｍｅｔｒｉｃｓ.rs worked",
+        "   10:06, turn 6",
+        " ✗ Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs failed",
+        "   10:10, the text to replace has changed, turn",
+        "   10",
+        "",
+        " Next: ask Claude about Edit of …/ｓｔ…ｎｇ",
+        " ｎａｍｅ.rs: the text to replace has changed."
+      ],
+      "62": [
+        "",
+        " Fine until turn 3; one thing is still open",
+        " Tool calls in each turn. ██ failed, solved ▚▚ failed, open",
+        "",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "          │           │",
+        "          │           ╰ ✓ Edit of …/ｍｅｔｒｉｃｓ.rs worked",
+        "          │               10:06",
+        "          ╰ ✗ Edit of …/ｍｅｔｒｉｃｓ.rs failed",
+        "              10:03, solved in turn 6",
+        " ✗ Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs failed",
+        "   10:10, the text to replace has changed, turn 10",
+        "",
+        " Next: ask Claude about Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs: the",
+        " text to replace has changed."
+      ],
+      "80": [
+        "",
+        " Fine until turn 3; one thing is still open",
+        " Tool calls in each turn. ██ failed, solved ▚▚ failed, open",
+        "",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "         ███         ███             ▚▚▚",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "          │           │",
+        "          │           ╰ ✓ Edit of …/ｍｅｔｒｉｃｓ.rs worked",
+        "          │               10:06",
+        "          ╰ ✗ Edit of …/ｍｅｔｒｉｃｓ.rs failed",
+        "              10:03, solved in turn 6",
+        " ✗ Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs failed",
+        "   10:10, the text to replace has changed, turn 10",
+        "",
+        " Next: ask Claude about Edit of …/ｓｔ…ｎｇ ｎａｍｅ.rs: the text to replace",
+        " has changed."
+      ]
+    }
+  },
+  "files": {
+    "page": {
+      "changed": {
+        "note": "",
+        "rest": "11 more files changed",
+        "rows": [
+          {
+            "marked": false,
+            "names": [
+              "src/7ｄ0ｆ18.tsx",
+              "…/7ｄ0ｆ18.tsx"
+            ],
+            "note": "",
+            "share": 1.0,
+            "value": 4
+          },
+          {
+            "marked": false,
+            "names": [
+              "src/9ｂ16ｄｂ.ts",
+              "…/9ｂ16ｄｂ.ts"
+            ],
+            "note": "",
+            "share": 1.0,
+            "value": 4
+          },
+          {
+            "marked": false,
+            "names": [
+              "src/2ｄ280ａ.md",
+              "…/2ｄ280ａ.md"
+            ],
+            "note": "",
+            "share": 0.75,
+            "value": 3
+          },
+          {
+            "marked": false,
+            "names": [
+              "src/2ａｂ7ｅ9.md",
+              "…/2ａｂ7ｅ9.md"
+            ],
+            "note": "",
+            "share": 0.5,
+            "value": 2
+          },
+          {
+            "marked": false,
+            "names": [
+              "src/500710.ts",
+              "…/500710.ts"
+            ],
+            "note": "",
+            "share": 0.5,
+            "value": 2
+          }
+        ],
+        "title": "Changed most",
+        "unit": "Edits",
+        "why": "No line counts: git was not asked."
+      },
+      "more": "3 more files touched",
+      "read": {
+        "note": "",
+        "rest": "35 more files, read once or twice",
+        "rows": [
+          {
+            "marked": false,
+            "names": [
+              "src/ｃ1ｃ889.rs",
+              "…/ｃ1ｃ889.rs"
+            ],
+            "note": "",
+            "share": 1.0,
+            "value": 3
+          },
+          {
+            "marked": false,
+            "names": [
+              "lorem_ipsum_.rs"
+            ],
+            "note": "",
+            "share": 1.0,
+            "value": 3
+          }
+        ],
+        "title": "Read most often",
+        "unit": "Reads"
+      }
+    },
+    "rows": {
+      "105": [
+        "",
+        "   Read most often     Reads",
+        "   src/ｃ1ｃ889.rs         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   lorem_ipsum_.rs         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   35 more files, read once or twice",
+        "",
+        "",
+        "   Changed most        Edits",
+        "   src/7ｄ0ｆ18.tsx        4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/9ｂ16ｄｂ.ts        4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/2ｄ280ａ.md         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/2ａｂ7ｅ9.md        2  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/500710.ts           2  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   11 more files changed",
+        "   No line counts: git was not asked.",
+        "",
+        "   3 more files touched"
+      ],
+      "190": [
+        "",
+        "   Read most often     Reads",
+        "   src/ｃ1ｃ889.rs         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   lorem_ipsum_.rs         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   35 more files, read once or twice",
+        "",
+        "",
+        "   Changed most        Edits",
+        "   src/7ｄ0ｆ18.tsx        4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/9ｂ16ｄｂ.ts        4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/2ｄ280ａ.md         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/2ａｂ7ｅ9.md        2  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/500710.ts           2  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   11 more files changed",
+        "   No line counts: git was not asked.",
+        "",
+        "   3 more files touched"
+      ],
+      "46": [
+        "   Read most often    Reads",
+        "   src/ｃ1ｃ889.rs        3",
+        "   lorem_ipsum_.rs        3",
+        "   35 more files, read once or twice",
+        "",
+        "   Changed most       Edits",
+        "   src/7ｄ0ｆ18.tsx       4",
+        "   src/9ｂ16ｄｂ.ts       4",
+        "   src/2ｄ280ａ.md        3",
+        "   src/2ａｂ7ｅ9.md       2",
+        "   src/500710.ts          2",
+        "   11 more files changed",
+        "   No line counts: git was not asked.",
+        "",
+        "   3 more files touched"
+      ],
+      "50": [
+        "   Read most often    Reads",
+        "   src/ｃ1ｃ889.rs        3",
+        "   lorem_ipsum_.rs        3",
+        "   35 more files, read once or twice",
+        "",
+        "   Changed most       Edits",
+        "   src/7ｄ0ｆ18.tsx       4",
+        "   src/9ｂ16ｄｂ.ts       4",
+        "   src/2ｄ280ａ.md        3",
+        "   src/2ａｂ7ｅ9.md       2",
+        "   src/500710.ts          2",
+        "   11 more files changed",
+        "   No line counts: git was not asked.",
+        "",
+        "   3 more files touched"
+      ],
+      "62": [
+        "",
+        "   Read most often     Reads",
+        "   src/ｃ1ｃ889.rs         3  ▆▆▆▆▆▆▆▆▆▆▆",
+        "   lorem_ipsum_.rs         3  ▆▆▆▆▆▆▆▆▆▆▆",
+        "   35 more files, read once or twice",
+        "",
+        "",
+        "   Changed most        Edits",
+        "   src/7ｄ0ｆ18.tsx        4  ▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/9ｂ16ｄｂ.ts        4  ▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/2ｄ280ａ.md         3  ▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/2ａｂ7ｅ9.md        2  ▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/500710.ts           2  ▆▆▆▆▆▆▆▆▆▆▆",
+        "   11 more files changed",
+        "   No line counts: git was not asked.",
+        "",
+        "   3 more files touched"
+      ],
+      "80": [
+        "",
+        "   Read most often     Reads",
+        "   src/ｃ1ｃ889.rs         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   lorem_ipsum_.rs         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   35 more files, read once or twice",
+        "",
+        "",
+        "   Changed most        Edits",
+        "   src/7ｄ0ｆ18.tsx        4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/9ｂ16ｄｂ.ts        4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/2ｄ280ａ.md         3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/2ａｂ7ｅ9.md        2  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   src/500710.ts           2  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆",
+        "   11 more files changed",
+        "   No line counts: git was not asked.",
+        "",
+        "   3 more files touched"
+      ]
+    }
+  },
+  "tools": {
+    "page": {
+      "advice": {
+        "button": {
+          "kind": "fill",
+          "label": "Tell Claude to read less",
+          "short": "Tell Claude",
+          "text": "Keep tool output small from here on: pipe long commands through head or grep, use Glob and ranged reads, and hand big explorations to a subagent that returns a summary. Next time: for src/ｍｅｔｒｉｃｓ.rs, read the lines you need, not the whole file; for src/ａ ｌｏｎｇ ｎａｍｅ ｏｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs, read the lines you need, not the whole file; for src/ｐａｒｔ.rs, read the lines you need, not the whole file."
+        },
+        "rows": [
+          {
+            "names": [
+              "src/ｍｅｔｒｉｃｓ.rs",
+              "…/ｍｅｔｒｉｃｓ.rs"
+            ],
+            "text": "read the lines you need, not the whole file"
+          },
+          {
+            "names": [
+              "src/ａ ｌｏｎｇ ｎａｍｅ ｏｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs",
+              "…/ａ ｌｏｎｇ ｎａｍｅ ｏｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs"
+            ],
+            "text": "read the lines you need, not the whole file"
+          },
+          {
+            "names": [
+              "src/ｐａｒｔ.rs",
+              "…/ｐａｒｔ.rs"
+            ],
+            "text": "read the lines you need, not the whole file"
+          }
+        ],
+        "title": "What to do next time"
+      },
+      "caption": {
+        "all": [
+          "Tokens the tools added in each turn.",
+          "Tokens in each turn."
+        ],
+        "folded": [
+          "Tokens in each turn, turns 1 to {n} averaged.",
+          "Tokens a turn, ‹{n} averaged."
+        ],
+        "key": [
+          "one large result",
+          "large"
+        ]
+      },
+      "headline": "Three results brought in about 42k of the 120k tokens",
+      "large": [
+        {
+          "advice": "read the lines you need, not the whole file",
+          "names": [
+            "src/ｍｅｔｒｉｃｓ.rs",
+            "…/ｍｅｔｒｉｃｓ.rs"
+          ],
+          "size": [
+            "≈14k in one read",
+            "≈14k"
+          ],
+          "tokens": 14000,
+          "turn": 4
+        },
+        {
+          "advice": "read the lines you need, not the whole file",
+          "names": [
+            "src/ａ ｌｏｎｇ ｎａｍｅ ｏｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs",
+            "…/ａ ｌｏｎｇ ｎａｍｅ ｏｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs"
+          ],
+          "size": [
+            "≈22k in one read",
+            "≈22k"
+          ],
+          "tokens": 22000,
+          "turn": 9
+        },
+        {
+          "advice": "read the lines you need, not the whole file",
+          "names": [
+            "src/ｐａｒｔ.rs",
+            "…/ｐａｒｔ.rs"
+          ],
+          "size": [
+            "≈6k in one read",
+            "≈6k"
+          ],
+          "tokens": 6000,
+          "turn": 14
+        }
+      ],
+      "table": "Both tools and their 17 calls",
+      "turns": [
+        6000,
+        6000,
+        6000,
+        20000,
+        6000,
+        6000,
+        6000,
+        6000,
+        28000,
+        6000,
+        6000,
+        6300,
+        6000,
+        6000
+      ]
+    },
+    "rows": {
+      "105": [
+        "",
+        " Three results brought in about 42k of the 120k tokens              What to do next time",
+        " Tokens the tools added in each turn. ██ one large result           src/ｍｅｔｒｉｃｓ.rs",
+        "                                                                      read the lines you need, not the",
+        "                                 ███                                  whole file",
+        "             ▂▂▂                 ▆▆▆                                …/ａ ｌｏｎ… ｓｔａｔｅ ｆｉｌｅ.rs",
+        "             ███                 ███                                  read the lines you need, not the",
+        "             ███                 ███                                  whole file",
+        " ▂▂▂ ▂▂▂ ▂▂▂ ███ ▂▂▂ ▂▂▂ ▂▂▂ ▂▂▂ ███ ▂▂▂ ▂▂▂ ▃▃▃ ▂▂▂ ▂▂▂            src/ｐａｒｔ.rs",
+        " ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███              read the lines you need, not the",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14               whole file",
+        "              │                   │                   │",
+        "              │                   │ ● …/ｐａｒｔ.rs ──╯             Both tools and their 17 calls",
+        "              │                   │  ≈6k in one read",
+        "              │                   ╰ ● …/ａ ｌ…ａｔｅ ｆｉｌｅ.rs",
+        "              │                      ≈22k in one read",
+        "              ╰ ● src/ｍｅｔｒｉｃｓ.rs",
+        "                 ≈14k in one read"
+      ],
+      "190": [
+        "",
+        " Three results brought in about 42k of the 120k tokens                                                                              What to do next time",
+        " Tokens the tools added in each turn. ██ one large result                                                                           src/ｍｅｔｒｉｃｓ.rs",
+        "                                                                                                                                      read the lines you need, not the whole file",
+        "                                 ███                                                                                                src/ａ ｌｏｎｇ ｎａｍｅ ｏｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs",
+        "             ▂▂▂                 ▆▆▆                                                                                                  read the lines you need, not the whole file",
+        "             ███                 ███                                                                                                src/ｐａｒｔ.rs",
+        "             ███                 ███                                                                                                  read the lines you need, not the whole file",
+        " ▂▂▂ ▂▂▂ ▂▂▂ ███ ▂▂▂ ▂▂▂ ▂▂▂ ▂▂▂ ███ ▂▂▂ ▂▂▂ ▃▃▃ ▂▂▂ ▂▂▂",
+        " ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███                                                                            Both tools and their 17 calls",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "              │                   │                   │",
+        "              │                   │                   ╰ ● src/ｐａｒｔ.rs",
+        "              │                   │                      ≈6k in one read",
+        "              │                   ╰ ● src/ａ ｌｏｎｇ ｎａｍｅ ｏｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs",
+        "              │                      ≈22k in one read",
+        "              ╰ ● src/ｍｅｔｒｉｃｓ.rs",
+        "                 ≈14k in one read"
+      ],
+      "46": [
+        " Three results brought in about 42k of the",
+        " 120k tokens",
+        " Tokens a turn, ‹4 averaged. ██ large",
+        "                     ▁▁▁",
+        "                     ███",
+        " ▃▃▃                 ███",
+        " ███ ▇▇▇ ▇▇▇ ▇▇▇ ▇▇▇ ███ ▇▇▇ ▇▇▇ ▇▇▇ ▇▇▇ ▇▇▇",
+        " ‹4   5   6   7   8   9  10  11  12  13  14",
+        "",
+        " ● src/ｍｅｔｒｉｃｓ.rs",
+        "   ≈14k in one read, turn 4",
+        "   read the lines you need, not the whole",
+        "   file",
+        " ● …/ａ ｌｏｎｇ…ｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs",
+        "   ≈22k in one read, turn 9",
+        "   read the lines you need, not the whole",
+        "   file",
+        " ● src/ｐａｒｔ.rs",
+        "   ≈6k in one read, turn 14",
+        "   read the lines you need, not the whole",
+        "   file",
+        "",
+        " Both tools and their 17 calls"
+      ],
+      "50": [
+        " Three results brought in about 42k of the 120k",
+        " tokens",
+        " Tokens a turn, ‹3 averaged. ██ one large result",
+        "                         ▁▁▁",
+        "     ▇▇▇                 ███",
+        "     ███                 ███",
+        " ▇▇▇ ███ ▇▇▇ ▇▇▇ ▇▇▇ ▇▇▇ ███ ▇▇▇ ▇▇▇ ▇▇▇ ▇▇▇ ▇▇▇",
+        " ‹3   4   5   6   7   8   9  10  11  12  13  14",
+        "",
+        " ● src/ｍｅｔｒｉｃｓ.rs",
+        "   ≈14k in one read, turn 4",
+        "   read the lines you need, not the whole file",
+        " ● …/ａ ｌｏｎｇ …ｏｆ ａ ｓｔａｔｅ ｆｉｌｅ.rs",
+        "   ≈22k in one read, turn 9",
+        "   read the lines you need, not the whole file",
+        " ● src/ｐａｒｔ.rs",
+        "   ≈6k in one read, turn 14",
+        "   read the lines you need, not the whole file",
+        "",
+        " Both tools and their 17 calls"
+      ],
+      "62": [
+        "",
+        " Three results brought in about 42k of the 120k tokens",
+        " Tokens the tools added in each turn. ██ one large result",
+        "",
+        "                                 ███",
+        "             ▂▂▂                 ▆▆▆",
+        "             ███                 ███",
+        "             ███                 ███",
+        " ▂▂▂ ▂▂▂ ▂▂▂ ███ ▂▂▂ ▂▂▂ ▂▂▂ ▂▂▂ ███ ▂▂▂ ▂▂▂ ▃▃▃ ▂▂▂ ▂▂▂",
+        " ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "              │                   │                   │",
+        "              │                   │ ● …/ｐａｒｔ.rs ──╯",
+        "              │                   │  ≈6k in one read",
+        "              │                   ╰ ● …/ａ ｌ…ｅ ｆｉｌｅ.rs",
+        "              │                      ≈22k in one read",
+        "              ╰ ● src/ｍｅｔｒｉｃｓ.rs",
+        "                 ≈14k in one read",
+        "",
+        " What to do next time",
+        " …/ｍ…ｉｃｓ.rs   read the lines you need, not the whole file",
+        " …/ａ …ｉｌｅ.rs  read the lines you need, not the whole file",
+        " src/ｐａｒｔ.rs  read the lines you need, not the whole file",
+        "",
+        " Both tools and their 17 calls"
+      ],
+      "80": [
+        "",
+        " Three results brought in about 42k of the 120k tokens",
+        " Tokens the tools added in each turn. ██ one large result",
+        "",
+        "                                 ███",
+        "             ▂▂▂                 ▆▆▆",
+        "             ███                 ███",
+        "             ███                 ███",
+        " ▂▂▂ ▂▂▂ ▂▂▂ ███ ▂▂▂ ▂▂▂ ▂▂▂ ▂▂▂ ███ ▂▂▂ ▂▂▂ ▃▃▃ ▂▂▂ ▂▂▂",
+        " ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███",
+        "  1   2   3   4   5   6   7   8   9  10  11  12  13  14",
+        "              │                   │                   │",
+        "              │                   │                   ╰ ● src/ｐａｒｔ.rs",
+        "              │                   │                      ≈6k in one read",
+        "              │                   ╰ ● …/ａ ｌｏｎｇ… ａ ｓｔａｔｅ ｆｉｌｅ.rs",
+        "              │                      ≈22k in one read",
+        "              ╰ ● src/ｍｅｔｒｉｃｓ.rs",
+        "                 ≈14k in one read",
+        "",
+        " What to do next time",
+        " src/ｍｅｔｒｉｃｓ.rs              read the lines you need, not the whole file",
+        " …/ａ ｌｏｎ…ｓｔａｔｅ ｆｉｌｅ.rs read the lines you need, not the whole file",
+        " src/ｐａｒｔ.rs                    read the lines you need, not the whole file",
+        "",
+        " Both tools and their 17 calls"
+      ]
+    }
+  }
+}

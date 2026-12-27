@@ -5,6 +5,7 @@
 //! and their costs are the Overview page's (`src/overview_page.rs`), what a
 //! turn costs after `/clear` is `State::fresh_turn`.
 
+use crate::cells::Cells;
 use serde::Serialize;
 
 use crate::advisor::{ActionKind, Advice, Engine, Run, Urgency};
@@ -518,7 +519,7 @@ fn tests_lane(state: &State, t: &Turns) -> Lane {
     }));
     // The age is quiet where the edits after it are the news.
     let quiet = match ok && edits > 0 {
-        true => ago.chars().count() + 1,
+        true => ago.cells() + 1,
         false => 0,
     };
     let failed = if ok { "" } else { "failed " };
@@ -738,10 +739,7 @@ mod tests {
         let h = p.headline.unwrap();
         assert_eq!(h.line, format!("{n}× the cost of turn 1"));
         assert_eq!(h.label, ["the cost", "of turn 1"]);
-        assert!(h
-            .art
-            .iter()
-            .all(|r| r.chars().count() == h.art[0].chars().count()));
+        assert!(h.art.iter().all(|r| r.cells() == h.art[0].cells()));
         assert_eq!(p.ends.unwrap().0.name, "turn 1");
         let p = page_of(&long(), 62);
         let fold = p.slots[0].fold;

@@ -11,6 +11,9 @@
 // and the borders are dimmed default text like the engine's own frames.
 import type { ElementTable, RenderElement } from 'claude-code';
 import type { Color, ViewElements } from './overview';
+import { clip, padCells, width } from '../cells';
+
+export { clip, width };
 
 export const ACCENT = 'suggestion';
 export const OK = 'success';
@@ -31,11 +34,6 @@ const H = '─';
 
 export const seg = (text: string, style: Omit<Seg, 'text'> = {}): Seg => ({ text, ...style });
 export const dim = (text: string): Seg => ({ text, dim: true });
-
-/** Display columns of a string: every glyph the pane draws is one cell. */
-export function width(text: string): number {
-  return [...text].length;
-}
 
 export function lineWidth(line: Line): number {
   return line.reduce((n, s) => n + width(s.text), 0);
@@ -64,20 +62,9 @@ export function sparkline(values: readonly number[], cells: number): string {
   return tail.map((v) => SPARK[Math.round((Math.max(0, v) / max) * 7)]).join('');
 }
 
-/** `text` cut to `cells` with `…`, or as it is when it fits. */
-export function clip(text: string, cells: number): string {
-  const chars = [...text];
-  if (chars.length <= cells) return text;
-  if (cells <= 0) return '';
-  if (cells === 1) return '…';
-  return chars.slice(0, cells - 1).join('') + '…';
-}
-
 /** `text` in a field of `cells`: left-aligned and space-padded, or right-aligned. */
 export function pad(text: string, cells: number, right = false): string {
-  const cut = clip(text, cells);
-  const fill = ' '.repeat(Math.max(0, cells - width(cut)));
-  return right ? fill + cut : cut + fill;
+  return padCells(clip(text, cells), cells, right);
 }
 
 // Cuts a line at `cells` (an ellipsis on the segment that crosses the edge)

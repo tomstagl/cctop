@@ -5,11 +5,12 @@
 //! file, row for row; the button, the row under it and the `›` of a counted
 //! line are the pane's alone, because here keys do what they do.
 
+use crate::cells::Cells;
 use cctop_charts::Role;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
-use super::coach_page::{line_of, spared, wrap, Block};
+use super::coach_page::{line_of, spared, wrap, Block, Cell};
 use super::fmt::clip;
 use super::overview_view::{role_color, role_style, track_style};
 use crate::advisor::Run;
@@ -89,7 +90,7 @@ pub fn layout(p: &FilesPage, columns: u16) -> Layout {
 }
 
 pub(super) fn chars(s: &str) -> usize {
-    s.chars().count()
+    s.cells()
 }
 
 /// The first of a file's names that fits `w` cells, else the last cut in its
@@ -98,17 +99,13 @@ pub fn name(names: &[String], w: usize) -> String {
     if let Some(n) = names.iter().find(|n| chars(n) <= w) {
         return n.clone();
     }
-    let last: Vec<char> = names
-        .last()
-        .map(|n| n.chars().collect())
-        .unwrap_or_default();
+    let last = names.last().map_or("", String::as_str);
     if w == 0 {
         return String::new();
     }
     let head = (w - 1) / 3;
     let tail = w - 1 - head;
-    let from: String = last[..head].iter().collect();
-    let to: String = last[last.len() - tail..].iter().collect();
+    let (from, to) = (last.split_cells(head).0, last.clip_start(tail + 1));
     // One `…` where the cut meets one that is there already.
     let (from, to) = (from.trim_end_matches('…'), to.trim_start_matches('…'));
     format!("{from}…{to}")
@@ -295,7 +292,7 @@ impl Draw<'_> {
         }
     }
 
-    fn rows(&self) -> Vec<Vec<(char, Style)>> {
+    fn rows(&self) -> Vec<Vec<Cell>> {
         let (p, l) = (self.p, &self.l);
         let mut left = Block::new(MARK + l.words);
         if l.form != Form::Narrow {
@@ -439,7 +436,7 @@ mod tests {
             for w in WIDTHS {
                 let lines = rows(&p, w);
                 for l in &lines {
-                    assert!(l.chars().count() < w as usize, "{name} at {w}: {l}");
+                    assert!(l.cells() < w as usize, "{name} at {w}: {l}");
                 }
                 insta::assert_snapshot!(format!("files_page_{name}_{w}"), lines.join("\n"));
             }

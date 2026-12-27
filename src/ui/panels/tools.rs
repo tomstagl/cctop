@@ -2,6 +2,7 @@
 //! and behind `e` the process table: one row per tool name, sortable and
 //! filterable, with a detail view of recent calls.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -200,7 +201,11 @@ impl Panel for Tools {
             };
             let cut = if t.truncated > 0 { "⊘" } else { " " };
             let mut spans = vec![
-                Span::raw(format!(" {:<12}{:>3}  ", fmt::clip(&t.name, 12), t.calls)),
+                Span::raw(format!(
+                    " {}{:>3}  ",
+                    t.name.clip_cells(12).pad_cells(12),
+                    t.calls
+                )),
                 Span::styled(format!("{:>3}", t.errors), err_style),
                 Span::raw(format!(
                     "  {:>6} {:>6}  {:>5}  {:>8}{cut} {:>7}",
@@ -356,9 +361,9 @@ impl Panel for Tools {
             };
             let err = if c.is_error { "✗" } else { "" };
             let mut line = Line::from(format!(
-                " {:<8} {:<32} {:>8} {:>8}  {}",
+                " {:<8} {} {:>8} {:>8}  {}",
                 ago,
-                fmt::clip(&input, 32),
+                input.clip_cells(32).pad_cells(32),
                 dur,
                 fmt::tokens(c.result_tokens_est),
                 err

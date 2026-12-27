@@ -289,7 +289,7 @@ export function fitWorkspace(facts: string, items: string[], room: number): stri
   const after = facts.slice(at + mid.length);
   for (let n = items.length; n >= 0; n--) {
     const out = base + items.slice(0, n).map((i) => ` · ${i}`).join('');
-    if ([...out].length <= room || n === 0) return out + after;
+    if (width(out) <= room || n === 0) return out + after;
   }
   return facts;
 }

@@ -22,6 +22,7 @@
 // the flow: the pointer over it reveals that turn's readout (no code runs on
 // hover), and the Button inside pins it for a terminal that reports no
 // pointer.
+import { padCells, splitCells } from '../cells';
 import type { ElementTable, RenderElement } from 'claude-code';
 import { canSlice, sliceCells, sliceKey, type CellPx, type Drawn, type Palette, type Picture, type PictureJob, type RasterCells, type Span } from '../charts';
 import { at, formatTokensTui, rustFixed, stringAt } from './format';
@@ -283,11 +284,9 @@ function yLabels(spec: ChartSpec, rows: number): [string, string, string] {
   return [axisLabel(y.unit, y.to), rows >= 6 && spec.kind !== 'bars' ? axisLabel(y.unit, (y.from + y.to) / 2) : '', axisLabel(y.unit, y.from)];
 }
 
-/** `s` cut to `max` characters with `…`, as the TUI's `fmt::clip` (zero keeps the ellipsis). */
+/** `s` cut to `max` cells with `…`, as the TUI's `fmt::clip` (zero keeps the ellipsis). */
 export function clipChars(s: string, max: number): string {
-  const chars = [...s];
-  if (chars.length <= max) return s;
-  return `${chars.slice(0, Math.max(0, max - 1)).join('')}…`;
+  return width(s) <= max ? s : `${splitCells(s, Math.max(0, max - 1))[0]}…`;
 }
 
 function namesGutter(spec: ChartSpec): number {
@@ -716,7 +715,7 @@ function chartBand(c: Chart, d: Dims, labels: string[], ctx: Ctx, after: string[
       {Array.from({ length: pic.rows }, (_, i) => (
         <Box key={`${key}-${i}`}>
           <Text wrap="truncate" dimColor>
-            {(lines[i] ?? '').padEnd(w)}
+            {padCells(lines[i] ?? '', w)}
           </Text>
         </Box>
       ))}
@@ -760,7 +759,7 @@ function turnReadouts(c: Chart): Readout[] {
 }
 
 function padded(lines: Line[], rows: number, w: number): string[] {
-  return Array.from({ length: rows }, (_, i) => (lines[i] ?? []).map((s) => s.text).join('').padEnd(w).slice(0, Math.max(w, 0)));
+  return Array.from({ length: rows }, (_, i) => padCells(splitCells((lines[i] ?? []).map((s) => s.text).join(''), Math.max(w, 0))[0], w));
 }
 
 /**
@@ -911,7 +910,7 @@ export function heatTotal(s: { points?: { y: number }[] }): string {
 function toolsBody(c: Chart, w: number, ctx: Ctx): Block[] {
   const d = dims(c, w, ctx.sparkline);
   const names = c.spec.series.map((s) => clipChars(s.name, NAME_MAX));
-  const labels = d.gutter === 0 ? [] : names.map((n) => `${n.padStart(d.gutter - 1)} `);
+  const labels = d.gutter === 0 ? [] : names.map((n) => `${padCells(n, d.gutter - 1, true)} `);
   const room = w - (d.gutter + d.cols);
   const totals = ctx.sparkline ? [] : c.spec.series.map((s) => heatTotal(s as { points?: { y: number }[] })).map((t) => (room >= 2 + t.length ? `  ${t}` : ''));
   const band = chartBand(c, d, labels, ctx, totals);

@@ -10,7 +10,7 @@ use cctop_charts::Role;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
-use super::coach_page::{line_of, spared, wrap, Block};
+use super::coach_page::{line_of, spared, wrap, Block, Cell};
 use super::files_page::{chars, name, wrapped};
 use super::fmt::clip;
 use super::overview_view::role_color;
@@ -250,7 +250,7 @@ impl Draw<'_> {
         }
     }
 
-    fn rows(&self) -> Vec<Vec<(char, Style)>> {
+    fn rows(&self) -> Vec<Vec<Cell>> {
         let (p, l) = (self.p, &self.l);
         let mut left = Block::new(l.t);
         if l.form != Form::Narrow {
@@ -289,6 +289,7 @@ pub fn page_rows<'a>(t: &Theme, p: &ToolsPage, columns: u16) -> Vec<Line<'a>> {
 mod tests {
     use super::*;
     use crate::advisor::rules::witness;
+    use crate::cells::Cells;
     use crate::theme::Caps;
     use crate::tools_page::page;
     use crate::tools_page::tests_support::*;
@@ -413,7 +414,7 @@ mod tests {
             for w in WIDTHS {
                 let lines = rows(&p, w);
                 for l in &lines {
-                    assert!(l.chars().count() < w as usize, "{name} at {w}: {l}");
+                    assert!(l.cells() < w as usize, "{name} at {w}: {l}");
                 }
                 insta::assert_snapshot!(format!("tools_page_{name}_{w}"), lines.join("\n"));
             }

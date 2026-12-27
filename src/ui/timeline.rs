@@ -6,6 +6,7 @@
 //! several turns share each bar: the page's choice.
 //! `plugin/hooks/views/timeline.tsx` is the twin of this file, row for row.
 
+use crate::cells::Cells;
 use cctop_charts::{Palette, Role};
 use ratatui::style::{Color, Modifier, Style};
 
@@ -282,7 +283,7 @@ pub(super) fn bars(
     let mut placed: Vec<(usize, usize)> = Vec::new();
     for i in order {
         let label = s.label(i);
-        let n = label.chars().count();
+        let n = label.cells();
         let at = i * SLOT + usize::from(n < 2);
         let is_free =
             |at: usize| at + n <= w && !placed.iter().any(|(a, end)| at <= *end && *a <= at + n);
@@ -312,7 +313,7 @@ pub(super) fn caption(
     w: usize,
 ) -> Block {
     let mut b = Block::new(w);
-    let chars = |s: &str| s.chars().count();
+    let chars = |s: &str| s.cells();
     // A blank, `██` and a blank before the words of each.
     let need = |k: usize| {
         keys.iter()
@@ -422,11 +423,11 @@ fn places(lines: &[usize], w: usize) -> [Place; 4] {
 
 /// How many cells `said` takes from the name's first on.
 fn hanging(said: &str) -> usize {
-    said.chars().count() - usize::from(said.starts_with('≈'))
+    said.cells() - usize::from(said.starts_with('≈'))
 }
 
 fn fits(p: &Place, name: &str, said: &str) -> bool {
-    name.chars().count() <= p.name && hanging(said) <= p.said
+    name.cells() <= p.name && hanging(said) <= p.said
 }
 
 /// Which note comes next and where, by its index in `notes`: the first place
@@ -516,7 +517,7 @@ pub(super) fn notes(t: &Theme, notes: &[Note], s: Scale, w: usize) -> Block {
         );
         b.put(row, p.at + MARK, &t.coach_text(&name), bold);
         if p.is_left {
-            let from = p.at + MARK + name.chars().count() + 1;
+            let from = p.at + MARK + name.cells() + 1;
             let corner = if goes_on { "┤" } else { "╯" };
             let to = "─".repeat(x.saturating_sub(from));
             b.put(row, from.min(x), &t.coach_text(&to), line(role));
@@ -550,7 +551,7 @@ pub(super) fn role_mark(t: &Theme, role: Role) -> Style {
 mod tests {
     use super::*;
     use crate::theme::Caps;
-    use crate::ui::coach_page::line_of;
+    use crate::ui::coach_page::{line_of, Cell};
 
     fn dark(caps: Caps) -> Theme {
         Theme::bundled("default-dark").unwrap().for_caps(caps)
@@ -558,7 +559,7 @@ mod tests {
 
     /// The rows without the page's margin.
     fn text(b: Block) -> Vec<String> {
-        let row = |r: Vec<(char, Style)>| -> String {
+        let row = |r: Vec<Cell>| -> String {
             let l = line_of(r);
             l.spans.iter().skip(1).map(|s| s.content.as_ref()).collect()
         };
@@ -617,7 +618,7 @@ mod tests {
         let cells: Vec<Vec<char>> = rows
             .iter()
             .map(|r| {
-                assert!(r.chars().count() <= w, "{what}: {r}");
+                assert!(r.cells() <= w, "{what}: {r}");
                 let mut c: Vec<char> = r.chars().collect();
                 c.resize(w, ' ');
                 c
@@ -635,10 +636,10 @@ mod tests {
                 assert!("│├┤".contains(above[corner]), "{what}: {rows:#?}");
             }
             let name: String = row[mark + 2..].iter().take_while(|c| **c != ' ').collect();
-            let n = name.chars().count();
+            let n = name.cells();
             assert!(!name.contains('…') || n >= 6, "{what}: {rows:#?}");
             if corner > mark {
-                let between = &row[mark + 2 + name.chars().count()..corner];
+                let between = &row[mark + 2 + name.cells()..corner];
                 assert!(between.len() >= 2 && between[0] == ' ', "{what}: {rows:#?}");
                 assert!(between[1..].iter().all(|c| *c == '─'), "{what}: {rows:#?}");
             } else {
@@ -786,10 +787,13 @@ mod tests {
         // Of 48 eighths: 5 in all, 4 of them strong; 20 and 48.
         let b = bars(&t, &turns, &[], scale(turns.len(), 8), 8, 6);
         let (strong, rest) = (color(&t, Paint::Strong), color(&t, Paint::Rest));
-        let (c, style) = b.rows[5][0];
-        assert_eq!((c, style.fg, style.bg), ('▅', Some(strong), None));
-        let (c, style) = b.rows[3][4];
-        assert_eq!((c, style.fg, style.bg), ('▄', Some(strong), Some(rest)));
+        let (c, style) = &b.rows[5][0];
+        assert_eq!((c.one(), style.fg, style.bg), ('▅', Some(strong), None));
+        let (c, style) = &b.rows[3][4];
+        assert_eq!(
+            (c.one(), style.fg, style.bg),
+            ('▄', Some(strong), Some(rest))
+        );
         assert_eq!(b.rows[4][4].1.fg, Some(strong));
         assert_eq!(b.rows[0][4].1.fg, Some(rest));
     }
@@ -899,7 +903,7 @@ mod tests {
         for w in 20..=80 {
             let rows = text(caption(&t, &said, &keys, w));
             for r in &rows {
-                assert!(r.chars().count() <= w, "{w}: {rows:#?}");
+                assert!(r.cells() <= w, "{w}: {rows:#?}");
                 assert!(!r.contains('…'), "{w}: {rows:#?}");
             }
             let all = rows.join("\n");
@@ -974,7 +978,9 @@ mod tests {
                         let column = |bar: Vec<Part>| {
                             let turns = [bar, most.clone()];
                             let b = bars(t, &turns, &[], shared(2, 8), 8, rows);
-                            (0..rows).map(|y| b.rows[y][0]).collect::<Vec<_>>()
+                            (0..rows)
+                                .map(|y| (b.rows[y][0].0.one(), b.rows[y][0].1))
+                                .collect::<Vec<_>>()
                         };
                         let (bar, plain) = (column(with(1.0)), column(with(0.0)));
                         let is_it = |(c, style): &(char, Style)| match t.is_mono() || t.ascii {
@@ -1065,9 +1071,9 @@ mod tests {
         let rows = drawn([(11, Role::Dim), (12, Role::Dim), (13, Role::Crit)]);
         let mut red = 0;
         for (y, row) in rows.iter().enumerate() {
-            for (x, (c, style)) in row.iter().enumerate().filter(|(_, c)| is_line(c.0)) {
+            for (x, (c, style)) in row.iter().enumerate().filter(|(_, c)| is_line(c.0.one())) {
                 let is_open = x == 49 || y == 5;
-                assert_eq!(*style == crit, is_open, "{x},{y}: {c}");
+                assert_eq!(*style == crit, is_open, "{x},{y}: {c:?}");
                 red += usize::from(is_open);
             }
         }
@@ -1076,18 +1082,18 @@ mod tests {
         let rows = drawn([(13, Role::Dim), (13, Role::Crit), (13, Role::Dim)]);
         let last = rows
             .iter()
-            .rposition(|r| r.iter().any(|c| "╯╰".contains(c.0) && c.1 != crit));
+            .rposition(|r| r.iter().any(|c| "╯╰".contains(c.0.one()) && c.1 != crit));
         assert!(last.is_some());
-        assert_eq!(rows[0][49], ('│', crit));
+        assert_eq!((rows[0][49].0.one(), rows[0][49].1), ('│', crit));
         let open = rows.iter().position(|r| {
             r.iter()
-                .map(|c| c.0)
+                .map(|c| c.0.one())
                 .collect::<String>()
                 .contains("git push")
         });
         for row in &rows[..=open.unwrap()] {
-            let c = row[49];
-            assert!(is_line(c.0) && c.1 == crit, "{c:?}");
+            let c = &row[49];
+            assert!(is_line(c.0.one()) && c.1 == crit, "{c:?}");
         }
     }
 

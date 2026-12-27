@@ -18,7 +18,7 @@ import { backRow } from './band';
 import { DASH, ageLong, agesOf, at, formatBytes, formatDuration, formatUsd, isMissing, measured, shownClock, stringAt, tokensOf, type Ages } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { mapAgents, type AgentRow } from '../agentmap';
-import { THEME, seg, type Line } from './frame';
+import { THEME, seg, width, type Line } from './frame';
 import { bodyWidth, line, panel, row, type Cell, type FrameRow } from './table';
 
 const W = { glyph: 10, model: 6, prefix: 3, kind: 6, elapsed: 6, tokens: 6, cost: 5, ret: 5, rss: 7, calls: 9, restarts: 4, status: 16, ctx: 5, teamCost: 6, turns: 5 };
@@ -107,7 +107,7 @@ function serverCells(data: unknown): Cell[][] {
     listAt(data, key).flatMap((name) => {
       if (typeof name !== 'string' || told.has(name) || (key === 'mcp_stopped' && live.has(name))) return [];
       told.add(name);
-      return [[{ text: 'mcp', width: W.prefix, dim: true }, { text: name }, { text: words, width: words.length, color }]];
+      return [[{ text: 'mcp', width: W.prefix, dim: true }, { text: name }, { text: words, width: width(words), color }]];
     }),
   );
 }

@@ -7,6 +7,7 @@
 //! (`*_from`), read from the state by `*Facts::of`, so every level is
 //! testable without a transcript.
 
+use crate::cells::Cells;
 use serde::Serialize;
 
 use crate::harness_facts::autocompact;
@@ -63,12 +64,12 @@ impl Brief {
     /// sentence fits, in its shorter form if need be.
     pub fn rows(&self, w: usize) -> Vec<(String, usize)> {
         for s in [&self.text, &self.side] {
-            let n = s.chars().count();
+            let n = s.cells();
             let row = match &self.todo {
                 Some(todo) => format!("{s} {todo}"),
                 None => s.clone(),
             };
-            if row.chars().count() <= w {
+            if row.cells() <= w {
                 return vec![(row, n)];
             }
         }
@@ -83,7 +84,7 @@ impl Brief {
             words(s, w)
                 .into_iter()
                 .map(|r| {
-                    let n = r.chars().count();
+                    let n = r.cells();
                     (r, n)
                 })
                 .collect()
@@ -101,10 +102,7 @@ impl Brief {
                 let here: Vec<&str> = r.split(' ').collect();
                 let n = left.min(here.len());
                 left -= n;
-                let mut at = here[..n]
-                    .iter()
-                    .map(|x| x.chars().count() + 1)
-                    .sum::<usize>();
+                let mut at = here[..n].iter().map(|x| x.cells() + 1).sum::<usize>();
                 if n == here.len() {
                     at -= 1;
                 }
@@ -125,7 +123,7 @@ pub(crate) fn words(s: &str, w: usize) -> Vec<String> {
     for word in s.split_whitespace() {
         let word = fmt::clip(word, w);
         match out.last_mut() {
-            Some(row) if row.chars().count() + 1 + word.chars().count() <= w => {
+            Some(row) if row.cells() + 1 + word.cells() <= w => {
                 row.push(' ');
                 row.push_str(&word);
             }
@@ -2610,7 +2608,7 @@ mod tests {
     }
 
     fn cells(s: &str) -> usize {
-        s.chars().count()
+        s.cells()
     }
 
     /// Auto-compact switched off: neither form may announce it.

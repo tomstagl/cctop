@@ -2,6 +2,7 @@
 //! (#90), and behind `e` the list of the subagents, the MCP servers'
 //! processes and the background tasks.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -107,7 +108,7 @@ impl Panel for Agents {
                 dim
             };
             lines.push(Line::from(vec![
-                Span::raw(format!(" wf  {:<14} ", fmt::clip(&j.run, 14))),
+                Span::raw(format!(" wf  {} ", j.run.clip_cells(14).pad_cells(14))),
                 Span::styled(
                     format!(
                         "{} launched · {} done · {} failed",
@@ -158,7 +159,10 @@ impl Panel for Agents {
             lines.push(Line::from(vec![
                 Span::styled(format!(" {glyph} "), style),
                 Span::raw(format!("{:<8} ", fmt::clip(&a.agent_type, 8))),
-                Span::styled(format!("{:<28} ", fmt::clip(&a.description, 28)), dim),
+                Span::styled(
+                    format!("{} ", a.description.clip_cells(28).pad_cells(28)),
+                    dim,
+                ),
                 Span::raw(format!(
                     "{:>5} {:>5} {}{inherited}",
                     elapsed,
@@ -194,7 +198,7 @@ impl Panel for Agents {
                 String::new()
             };
             lines.push(Line::from(vec![
-                Span::raw(format!(" mcp {:<12} ", fmt::clip(&m.name, 12))),
+                Span::raw(format!(" mcp {} ", m.name.clip_cells(12).pad_cells(12))),
                 Span::styled(
                     format!(
                         "pid {:<6} {:>7}  {:>2} calls  {tail}{restarts}",
@@ -213,7 +217,7 @@ impl Panel for Agents {
         for name in &state.procs.mcp_missing {
             if state.mcp_exited.contains(name) || state.procs.mcp_stopped.contains(name) {
                 lines.push(Line::from(Span::styled(
-                    format!(" mcp {:<12} exited", fmt::clip(name, 12)),
+                    format!(" mcp {} exited", name.clip_cells(12).pad_cells(12)),
                     state.theme.crit(),
                 )));
             }
@@ -263,8 +267,11 @@ impl Panel for Agents {
                 .map(|s| format!(" {s}"))
                 .unwrap_or_default();
             lines.push(Line::from(vec![
-                Span::raw(format!(" bg  {:<6} ", fmt::clip(&t.kind, 6))),
-                Span::styled(format!("{:<28} ", fmt::clip(&t.description, 28)), dim),
+                Span::raw(format!(" bg  {} ", t.kind.clip_cells(6).pad_cells(6))),
+                Span::styled(
+                    format!("{} ", t.description.clip_cells(28).pad_cells(28)),
+                    dim,
+                ),
                 Span::raw(format!(
                     "{:>5}  task {}{status}",
                     elapsed,

@@ -5,6 +5,7 @@
 //! Names the older views show already, states, times and costs only: no
 //! prompt, no result, no argument of a command.
 
+use crate::cells::Cells;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
@@ -221,10 +222,10 @@ fn joined(all: &[String]) -> String {
 fn named(s: &str) -> String {
     let words: Vec<&str> = s.split_whitespace().collect();
     let all = words.join(" ");
-    if all.chars().count() <= NAME {
+    if all.cells() <= NAME {
         return all;
     }
-    let most: String = all.chars().take(NAME).collect();
+    let most = all.split_cells(NAME).0;
     match most.rsplit_once(' ') {
         Some((head, _)) => format!("{head}…"),
         None => fmt::clip(&all, NAME),
@@ -1585,7 +1586,7 @@ mod tests {
             failed,
             "Look through all the places that mention the settings and list each one that…"
         );
-        assert_eq!(named(&"a".repeat(90)).chars().count(), NAME);
+        assert_eq!(named(&"a".repeat(90)).cells(), NAME);
         let exact = format!("{} b", "a".repeat(NAME - 2));
         assert_eq!(named(&exact), exact);
         assert_eq!(

@@ -468,12 +468,7 @@ pub fn input_chars(input: &Value) -> usize {
 }
 
 fn clip(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let cut: String = s.chars().take(max - 1).collect();
-        format!("{cut}…")
-    }
+    crate::ui::fmt::clip(s, max)
 }
 
 /// Aggregated figures for one tool name.

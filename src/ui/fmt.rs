@@ -1,6 +1,7 @@
 //! Number and time formatting shared by the panels: ≤ 3 significant digits,
 //! right-alignable, no surprises.
 
+use crate::cells::Cells;
 /// `950` → `950`, `1500` → `1.5k`, `1_620_000` → `1.62M`.
 pub fn tokens(n: u64) -> String {
     match n {
@@ -206,16 +207,9 @@ fn day_month(ms: i64) -> String {
     format!("{d} {}", MON[m.clamp(1, 12) - 1])
 }
 
-/// Clip to `max` characters with an ellipsis.
+/// Clip to `max` cells with an ellipsis.
 pub fn clip(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        format!(
-            "{}…",
-            s.chars().take(max.saturating_sub(1)).collect::<String>()
-        )
-    }
+    s.clip_cells(max)
 }
 
 #[cfg(test)]

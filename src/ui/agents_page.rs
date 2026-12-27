@@ -11,7 +11,7 @@ use cctop_charts::Role;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
-use super::coach_page::{line_of, spared, Block};
+use super::coach_page::{line_of, spared, Block, Cell};
 use super::files_page::{chars, wrapped};
 use super::fmt::clip;
 use super::overview_view::role_color;
@@ -408,7 +408,8 @@ impl Draw<'_> {
         // In colour too, where it has not been broken.
         let Some(failed) = &r.failed else { return };
         for row in from..b.rows.len() {
-            let text: String = b.rows[row].iter().map(|c| c.0).collect();
+            let mut text = String::new();
+            b.rows[row].iter().for_each(|c| c.0.push_to(&mut text));
             if let Some(i) = text.rfind(failed.as_str()) {
                 let style = Style::default().fg(role_color(self.t, Role::Crit));
                 self.put(b, row, chars(&text[..i]), failed, style);
@@ -459,7 +460,7 @@ impl Draw<'_> {
         }
     }
 
-    fn rows(&self) -> Vec<Vec<(char, Style)>> {
+    fn rows(&self) -> Vec<Vec<Cell>> {
         let l = &self.l;
         let mut left = Block::new(l.t);
         if l.form != Form::Narrow {
@@ -505,6 +506,7 @@ mod tests {
     use super::*;
     use crate::agents_page::page;
     use crate::agents_page::tests_support::*;
+    use crate::cells::Cells;
     use crate::theme::Caps;
     use crate::ui::State;
 
@@ -764,7 +766,7 @@ mod tests {
             for w in WIDTHS {
                 let lines = rows(&p, w);
                 for l in &lines {
-                    assert!(l.chars().count() < w as usize, "{name} at {w}: {l}");
+                    assert!(l.cells() < w as usize, "{name} at {w}: {l}");
                 }
                 insta::assert_snapshot!(format!("agents_page_{name}_{w}"), lines.join("\n"));
             }

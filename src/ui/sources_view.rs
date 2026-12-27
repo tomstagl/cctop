@@ -3,6 +3,7 @@
 //! §4.4). The sibling of `prefix_view` — that one is the fixed half of the
 //! window, this one is the rest.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -313,8 +314,9 @@ fn render_files(lines: &mut Vec<Line>, r: &Residency, state: &State, width: usiz
     )));
     for f in &r.files {
         lines.push(Line::from(format!(
-            " {:<w$} {:>8} {:>8} {:>5}",
-            crate::ui::panels::files::short_path(&f.path, &state.session.cwd, path_w),
+            " {} {:>8} {:>8} {:>5}",
+            crate::ui::panels::files::short_path(&f.path, &state.session.cwd, path_w)
+                .pad_cells(path_w),
             if f.tokens > 0 {
                 format!("≈{}", fmt::tokens(f.tokens))
             } else {
@@ -326,7 +328,6 @@ fn render_files(lines: &mut Vec<Line>, r: &Residency, state: &State, width: usiz
                 "—".into()
             },
             f.reads,
-            w = path_w
         )));
     }
     lines.push(Line::from(Span::styled(

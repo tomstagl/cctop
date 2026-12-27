@@ -3,6 +3,7 @@
 // nothing to show (or lacks the binary), the framed panel every detail view
 // is, and the row cap they keep to. A cell that shows a metric carries its
 // id as the row's `key` (docs/metrics.md).
+import { clipStart, width as cells } from '../cells';
 import type { RenderElement } from 'claude-code';
 import { THEME, clip, frame, innerWidth, pad, width, type FrameButton, type FrameElements, type Line, type Press, type Seg } from './frame';
 import type { Color } from './overview';
@@ -30,10 +31,7 @@ export type FrameRow = { line: Line; key?: string; press?: Press; buttons?: Fram
 
 /** `text` kept from its end when it overflows `cells` (a path), else cut at the end. */
 function clipTail(text: string, cells: number): string {
-  const chars = [...text];
-  if (chars.length <= cells) return text;
-  if (cells <= 1) return clip(text, cells);
-  return '…' + chars.slice(chars.length - (cells - 1)).join('');
+  return clipStart(text, cells);
 }
 
 function cellSeg(cell: Cell, cells: number): Seg {
@@ -78,7 +76,7 @@ export function wrapWords(text: string, width: number): string[] {
   let cur = '';
   for (const word of text.split(/\s+/).filter((x) => x !== '')) {
     if (cur === '') cur = word;
-    else if (cur.length + 1 + word.length <= w) cur += ` ${word}`;
+    else if (cells(cur) + 1 + cells(word) <= w) cur += ` ${word}`;
     else {
       lines.push(cur);
       cur = word;

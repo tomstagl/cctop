@@ -6,6 +6,7 @@
 // under them and the `›` of the tests' row are the pane's alone. Under 60
 // columns the chart is one row, up to 99 the words stand below it, from 100
 // beside it.
+import { characters, splitCells } from '../cells';
 import type { RenderElement } from 'claude-code';
 import type { Drawn, Palette, PictureJob } from '../charts';
 import { bandRows, buttonRows, pressRow, type BandButton } from './band';
@@ -193,20 +194,27 @@ export function wrap(runs: Run[], w: number, most = Infinity): Run[][] {
   type Cell = [string, boolean];
   const words: Cell[][] = [[]];
   for (const r of runs) {
-    for (const c of r.text) {
+    for (const c of characters(r.text)) {
       if (c === ' ') words.push([]);
       else words.at(-1)?.push([c, r.bold]);
     }
   }
+  const cells = (row: Cell[]): number => row.reduce((n, [c]) => n + width(c), 0);
+  // What stays before a `…` in the last cell.
+  const cutRow = (row: Cell[]): Cell[] => {
+    const kept = [...row];
+    while (kept.length > 0 && cells(kept) > w - 1) kept.pop();
+    return [...kept, ['…', false]];
+  };
   const rows: Cell[][] = [];
   for (const whole of words.filter((x) => x.length > 0)) {
-    const word: Cell[] = whole.length > w ? [...whole.slice(0, Math.max(0, w - 1)), ['…', false]] : whole;
+    const word: Cell[] = cells(whole) > w ? cutRow(whole) : whole;
     const row = rows.at(-1);
-    if (row !== undefined && row.length + 1 + word.length <= w) row.push([' ', row.at(-1)?.[1] === true && word[0]?.[1] === true], ...word);
+    if (row !== undefined && cells(row) + 1 + cells(word) <= w) row.push([' ', row.at(-1)?.[1] === true && word[0]?.[1] === true], ...word);
     else rows.push([...word]);
   }
   const cut = rows.slice(0, most);
-  if (rows.length > most) cut[most - 1] = [...(cut[most - 1] ?? []).slice(0, Math.max(0, w - 1)), ['…', false]];
+  if (rows.length > most) cut[most - 1] = cutRow(cut[most - 1] ?? []);
   return cut.map((row) => {
     const out: Run[] = [];
     for (const [c, bold] of row) {
@@ -255,8 +263,8 @@ function lane(l: Lane, g: Geo, w: number): LaneRun[] {
   const fit = [l.text, ...l.short].map(fits).find((x) => x !== null);
   const { said, isRight } = fit ?? { said: clip(l.short.at(-1) ?? l.text, Math.max(...rooms)), isRight: rooms[0] >= rooms[1] };
   const words: LaneRun[] = [
-    [[...said].slice(0, l.quiet).join(''), 'quiet'],
-    [[...said].slice(l.quiet).join(''), 'plain'],
+    [splitCells(said, l.quiet)[0], 'quiet'],
+    [splitCells(said, l.quiet)[1], 'plain'],
   ];
   const pieces: [number, LaneRun[]][] = [];
   if (!isRight) {

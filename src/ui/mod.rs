@@ -24,4 +24,6 @@ pub mod quiet;
 pub mod sources_view;
 pub mod timeline;
 pub mod tools_page;
+#[cfg(test)]
+mod wide;
 pub mod widgets;

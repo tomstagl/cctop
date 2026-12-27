@@ -7,6 +7,7 @@
 //! [`crate::dashboard::Dashboard`], which is width-free: the column stops
 //! below are the prototype's (`tasks/design-dashboard-v2/proto/`).
 
+use crate::cells::Cells;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -59,7 +60,7 @@ fn spans<'a>(t: &Theme, segs: &[Seg], width: usize) -> Vec<Span<'a>> {
 }
 
 fn cells_of(spans: &[Span]) -> usize {
-    spans.iter().map(|s| s.content.chars().count()).sum()
+    spans.iter().map(|s| s.content.cells()).sum()
 }
 
 /// The facts keep at least this many cells for the hooks badge to show.
@@ -92,11 +93,11 @@ fn header<'a>(t: &Theme, d: &Dashboard, width: usize) -> Line<'a> {
         let badge_room = if badge.is_empty() {
             0
         } else {
-            badge.chars().count() + 2
+            badge.cells() + 2
         };
         (
             badge_room,
-            width as i64 - (8 + phase.chars().count() + 2 + badge_room) as i64,
+            width as i64 - (8 + phase.cells() + 2 + badge_room) as i64,
         )
     };
     // Too narrow to leave the facts MIN_FACTS_WITH_BADGE cells: the badge
@@ -108,7 +109,7 @@ fn header<'a>(t: &Theme, d: &Dashboard, width: usize) -> Line<'a> {
     let facts_room = facts_room.max(0) as usize;
     let facts = dashboard::fit_workspace(&facts, &d.header.workspace, facts_room);
     let facts = crate::ui::fmt::clip(&t.coach_text(&facts), facts_room);
-    let pad = width.saturating_sub(8 + facts.chars().count() + phase.chars().count() + badge_room);
+    let pad = width.saturating_sub(8 + facts.cells() + phase.cells() + badge_room);
     let phase_style = match d.header.phase.glyph {
         '◆' => t.warn(),
         '○' => t.dim(),
@@ -194,14 +195,14 @@ pub(super) fn wrap<'a>(t: &Theme, segs: &[Seg], width: usize, indent: usize) -> 
             }
         };
         for word in s.text.split_inclusive(' ') {
-            let wlen = word.chars().count();
+            let wlen = word.cells();
             if used + wlen > width && used > indent {
                 flush(&mut pending, &mut rows);
                 rows.push(vec![Span::raw(" ".repeat(indent))]);
                 used = indent;
                 let word = word.trim_start();
                 pending.push_str(word);
-                used += word.chars().count();
+                used += word.cells();
             } else {
                 pending.push_str(word);
                 used += wlen;
@@ -511,7 +512,7 @@ mod tests {
         let mut last = usize::MAX;
         for w in [200u16, 140, 100, 80, 70, 60] {
             let row = header_row(&app, &d, w);
-            assert!(row.chars().count() <= w as usize, "{w}: {row}");
+            assert!(row.cells() <= w as usize, "{w}: {row}");
             assert!(row.contains(&phase), "{w}: phase cut: {row}");
             let n = d
                 .header
@@ -567,7 +568,7 @@ mod tests {
             .expect("the badge span");
         assert_eq!(badge.style, app.state.theme.warn());
         let row = header_row(&app, &d, 120);
-        assert_eq!(row.chars().count(), 120, "{row}");
+        assert_eq!(row.cells(), 120, "{row}");
         assert!(row.contains("hooks: 7 new  ● "), "{row}");
         insta::assert_snapshot!("header_hooks_missing_120", row);
         // Too narrow for the facts to keep a dozen cells: the badge goes

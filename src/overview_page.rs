@@ -4,6 +4,7 @@
 //! Words are finished here, geometry is the surfaces'
 //! (`src/ui/overview_view.rs`, `plugin/hooks/views/overview-page.tsx`).
 
+use crate::cells::Cells;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -537,7 +538,7 @@ fn cost(t: &Turns) -> PageChart {
         Some(c) => {
             let usd = format!("{}{}", if c.approx { "≈" } else { "" }, money(c.usd));
             // The comma goes first where a long figure needs the cell.
-            let comma = if usd.chars().count() > 7 { "" } else { "," };
+            let comma = if usd.cells() > 7 { "" } else { "," };
             (
                 format!("{usd} so far, at API prices"),
                 format!("{usd}{comma} at API prices"),
@@ -1270,14 +1271,10 @@ mod tests {
         let mut agent = crate::agents::Agent::new("a1", Default::default());
         agent.launched_turn = Some(3);
         s.agents.insert("a1".into(), agent);
-        let cells: usize = page(&s, 14)
-            .key
-            .iter()
-            .map(|k| 4 + k.text.chars().count())
-            .sum();
+        let cells: usize = page(&s, 14).key.iter().map(|k| 4 + k.text.cells()).sum();
         assert!(cells - 2 <= 60, "{cells}");
         for k in page(&s, 14).key {
-            assert!(2 + k.short.chars().count() <= 25, "{k:?}");
+            assert!(2 + k.short.cells() <= 25, "{k:?}");
         }
     }
 

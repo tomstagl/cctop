@@ -5,6 +5,7 @@
 // all older turns, or several turns share each bar: the page's choice. The twin
 // of src/ui/timeline.rs, row for row; what lights under the pointer (`litRow`,
 // #80) is the pane's alone.
+import { characters, splitCells } from '../cells';
 import type { RenderElement } from 'claude-code';
 import type { Palette } from '../charts';
 import { fileName } from './files-page';
@@ -60,6 +61,7 @@ const labelOf = (s: Scale, i: number): string => (s.older === 0 ? String(i * per
 // ------------------------------------------------------------------- the cells
 
 type Style = Omit<Seg, 'text'>;
+/** `ch` is empty in the second cell of a double-width character. */
 type Cell = { ch: string; style: Style };
 const PLAIN: Style = {};
 
@@ -72,9 +74,25 @@ class Cells {
     return this.rows.length - 1;
   }
   put(row: number, x: number, text: string, style: Style): void {
-    [...text].forEach((ch, i) => {
-      if (x + i >= 0 && x + i < this.w) this.rows[row]![x + i] = { ch, style };
-    });
+    let at = x;
+    for (const ch of characters(text)) {
+      const n = width(ch);
+      // A double-width character goes whole or not at all.
+      if (n > 0 && at >= 0 && at + n <= this.w) {
+        this.free(row, at);
+        this.free(row, at + n - 1);
+        for (let i = 0; i < n; i++) this.rows[row]![at + i] = { ch: i === 0 ? ch : '', style };
+      }
+      at += n;
+    }
+  }
+  /** Blanks the double-width character that has a half at `at`, before another is written there. */
+  private free(row: number, at: number): void {
+    const cells = this.rows[row]!;
+    let [from, end] = [at, at + 1];
+    while (from > 0 && cells[from]!.ch === '') from--;
+    while (end < cells.length && cells[end]!.ch === '') end++;
+    if (end - from > 1) for (let i = from; i < end; i++) cells[i] = { ...cells[i]!, ch: ' ' };
   }
   /** Runs of one style as one text; the blank cells at a row's end are nothing to write. */
   lines(): Line[] {
@@ -335,10 +353,9 @@ function cutLine(line: Line, from: number, to: number): Line {
   const out: Line = [];
   let at = 0;
   for (const x of line) {
-    const chars = [...x.text];
-    const text = chars.slice(Math.max(0, from - at), Math.max(0, to - at)).join('');
+    const text = splitCells(splitCells(x.text, Math.max(0, to - at))[0], Math.max(0, from - at))[1];
     if (text !== '') out.push({ ...x, text });
-    at += chars.length;
+    at += width(x.text);
   }
   return at >= to ? out : [...out, { text: ' '.repeat(to - Math.max(from, at)) }];
 }
@@ -356,7 +373,7 @@ export function litRow(line: Line, marks: readonly Mark[], page: string, palette
       ))}
     </Text>
   );
-  const end = line.reduce((n, s) => n + [...s.text].length, 0);
+  const end = line.reduce((n, s) => n + width(s.text), 0);
   const out: RenderElement[] = [];
   let at = 0;
   for (const m of [...marks].sort((a, b) => a.x0 - b.x0)) {

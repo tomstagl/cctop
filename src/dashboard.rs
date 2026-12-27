@@ -6,6 +6,7 @@
 //! colour-free (a slice carries a step, not a colour) and width-free:
 //! every line is full length and each surface cuts once at its own width.
 
+use crate::cells::Cells;
 use serde::Serialize;
 
 use crate::advisor::Engine;
@@ -64,7 +65,7 @@ pub fn text_of(line: &Line) -> String {
 
 /// Cells a line takes.
 pub fn width_of(line: &Line) -> usize {
-    line.iter().map(|s| s.text.chars().count()).sum()
+    line.iter().map(|s| s.text.cells()).sum()
 }
 
 /// Cut a line at `cells`, an ellipsis on the segment that crosses the edge.
@@ -76,7 +77,7 @@ pub fn cut(line: Line, cells: usize) -> Line {
         if used >= cells {
             break;
         }
-        let w = s.text.chars().count();
+        let w = s.text.cells();
         if used + w <= cells {
             used += w;
             out.push(s);
@@ -114,7 +115,7 @@ fn at(line: &mut Line, at: usize) {
 /// `text` right-aligned so it ends at column `end`.
 fn rt(line: &mut Line, end: usize, text: impl Into<String>, tone: Tone) {
     let text = text.into();
-    at(line, end.saturating_sub(text.chars().count()));
+    at(line, end.saturating_sub(text.cells()));
     line.push(seg(text, tone));
 }
 
@@ -308,7 +309,7 @@ impl Composition {
         let mut keep = vec![true; items.len()];
         let mut line = render(&keep);
         for i in order {
-            if line.chars().count() <= coach::WIDTH {
+            if line.cells() <= coach::WIDTH {
                 break;
             }
             keep[i] = false;
@@ -585,7 +586,7 @@ pub fn fit_workspace(facts: &str, items: &[String], room: usize) -> String {
             out.push_str(" · ");
             out.push_str(i);
         }
-        if out.chars().count() <= room || n == 0 {
+        if out.cells() <= room || n == 0 {
             out.push_str(after);
             return out;
         }
@@ -2563,7 +2564,7 @@ mod tests {
         let c = composition_of(&d).expect("fixture D has the table");
         assert_eq!(c.source, "per /context");
         assert!(c.line.starts_with("per /context "), "{}", c.line);
-        assert!(c.line.chars().count() <= coach::WIDTH, "{}", c.line);
+        assert!(c.line.cells() <= coach::WIDTH, "{}", c.line);
         let cap = s.prefix.context_capture.as_ref().unwrap();
         assert_eq!(c.items[0].0, cap.categories[0].0);
         assert_eq!(
@@ -2606,7 +2607,7 @@ mod tests {
             ["System prompt", "Messages", "free", "buffer"]
         );
         assert_eq!(c.line, "per Claude Code sys 8.0k msgs 60k free 850k …");
-        assert!(c.line.chars().count() <= coach::WIDTH);
+        assert!(c.line.cells() <= coach::WIDTH);
         // Its age labels it on every surface (PRD 3): the dashboard query
         // carries the same note the overview's context chart draws.
         s.clock_override = true;
@@ -2654,7 +2655,7 @@ mod tests {
         let (s, e) = fixture_at("b", usize::MAX);
         let d = snapshot(&s, &e);
         let c = composition_of(&d).expect("fixture B has the table");
-        assert!(c.line.chars().count() <= coach::WIDTH, "{}", c.line);
+        assert!(c.line.cells() <= coach::WIDTH, "{}", c.line);
         assert!(
             c.line.contains(" msgs ") && c.line.contains(" free "),
             "{}",

@@ -1,6 +1,7 @@
 //! Files: the page of what was read too often and what changed (#91), and
 //! behind `e` every file: blast radius and wasted re-reads.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -52,19 +53,7 @@ pub(crate) fn short_path(path: &str, cwd: &std::path::Path, width: usize) -> Str
         .strip_prefix(cwd)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| fmt::shorten_home(std::path::Path::new(path)));
-    if rel.chars().count() <= width {
-        rel
-    } else {
-        let tail: String = rel
-            .chars()
-            .rev()
-            .take(width - 1)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("…{tail}")
-    }
+    rel.clip_start(width)
 }
 
 impl Panel for FilesPanel {
@@ -194,9 +183,8 @@ impl Panel for FilesPanel {
             .take(take)
             .map(|f| {
                 let mut spans = vec![Span::raw(format!(
-                    " {:<w$} ",
-                    short_path(&f.path, &state.session.cwd, name_w),
-                    w = name_w
+                    " {} ",
+                    short_path(&f.path, &state.session.cwd, name_w).pad_cells(name_w)
                 ))];
                 // What the file occupies in the window now (reads + edits
                 // written), from the residency model; `—` when nothing of it

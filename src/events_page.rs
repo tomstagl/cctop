@@ -5,6 +5,7 @@
 //! Command shapes, tool and file names, counts and times only: no prompt, no
 //! output, no argument of a command.
 
+use crate::cells::Cells;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -244,7 +245,7 @@ fn headline(all: &[failures::Failed], w: &Words, open: &[&Cause]) -> String {
             // Its own line has the whole name.
             [long, of(&format!("still open: {what}"))]
                 .into_iter()
-                .find(|s| s.chars().count() <= HEADLINE)
+                .find(|s| s.cells() <= HEADLINE)
                 .unwrap_or_else(|| of("one thing is still open"))
         }
         many => of(&format!("{} things are still open", many.len())),

@@ -8,6 +8,7 @@
 //! from; verdicts are wrapped, never cut. Labels are terminal text beside
 //! whole-cell charts.
 
+use crate::cells::Cells;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -95,7 +96,7 @@ pub(super) fn chart_rows<'a>(
 }
 
 pub(super) fn width_of(spans: &[Span]) -> usize {
-    spans.iter().map(|s| s.content.chars().count()).sum()
+    spans.iter().map(|s| s.content.cells()).sum()
 }
 
 pub(super) fn pad(n: usize) -> Span<'static> {
@@ -189,7 +190,7 @@ fn names_gutter(c: &Chart) -> usize {
     c.spec
         .series
         .iter()
-        .map(|s| fmt::clip(&s.name, NAME_MAX).chars().count())
+        .map(|s| fmt::clip(&s.name, NAME_MAX).cells())
         .max()
         .unwrap_or(0)
         + 1
@@ -206,7 +207,7 @@ pub fn dims(c: &Chart, w: usize) -> Dims {
             let (_, rows) = crate::overview::default_size(&c.spec);
             y_labels(c, rows)
                 .iter()
-                .map(|l| l.chars().count() + 1)
+                .map(|l| l.cells() + 1)
                 .max()
                 .unwrap_or(GUTTER)
                 .max(GUTTER)
@@ -289,17 +290,17 @@ pub(super) fn level_tone(l: Level) -> Tone {
 /// right-aligned, the cache's figure in its verdict's colour.
 fn title_line<'a>(t: &Theme, c: &Chart, w: usize) -> Line<'a> {
     let bold = Style::default().fg(t.fg).add_modifier(Modifier::BOLD);
-    let title = c.title.chars().count();
+    let title = c.title.cells();
     if c.id == "context" {
         let right = c.note.clone().unwrap_or_default();
         let figure = fmt::clip(&c.figure, w.saturating_sub(title + 2));
-        let used = title + 2 + figure.chars().count();
-        let right = if right.chars().count() + 2 + used <= w {
+        let used = title + 2 + figure.cells();
+        let right = if right.cells() + 2 + used <= w {
             right
         } else {
             String::new()
         };
-        let gap = w.saturating_sub(used + right.chars().count());
+        let gap = w.saturating_sub(used + right.cells());
         return Line::from(vec![
             Span::styled(c.title.to_string(), bold),
             Span::raw("  "),
@@ -313,7 +314,7 @@ fn title_line<'a>(t: &Theme, c: &Chart, w: usize) -> Line<'a> {
         right.push_str(&format!(" · {l}"));
     }
     let right = fmt::clip(&right, w.saturating_sub(title + 2));
-    let gap = w.saturating_sub(title + right.chars().count());
+    let gap = w.saturating_sub(title + right.cells());
     let style = if c.id == "cache" {
         dashboard_style(t, level_tone(c.verdict.level))
     } else {
@@ -341,7 +342,7 @@ fn verdict_lines<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
         segs.push(dashboard::fg(" "));
         segs.push(dashboard::seg(todo.clone(), Tone::Bold));
     }
-    wrap(t, &segs, w, label.chars().count() + 2)
+    wrap(t, &segs, w, label.cells() + 2)
 }
 
 /// The entries of a key, wrapped at `w`, `sep` cells between them: the
@@ -353,7 +354,7 @@ fn key_lines<'a>(t: &Theme, items: &[Legend], w: usize, sep: usize) -> Vec<Line<
         let swatch = l.role != Role::Dim;
         let lead = if swatch { 2 } else { 0 };
         let text = t.coach_text(&fmt::clip(&l.text, w.saturating_sub(lead)));
-        let n = lead + text.chars().count();
+        let n = lead + text.cells();
         if used > 0 && used + sep + n > w {
             rows.push(Vec::new());
             used = 0;
@@ -420,7 +421,7 @@ pub fn turn_number_places(c: &Chart, cols: usize) -> Vec<(usize, String)> {
 fn turn_numbers<'a>(t: &Theme, c: &Chart, indent: usize, cols: usize) -> Line<'a> {
     let mut text = String::new();
     for (at, label) in turn_number_places(c, cols) {
-        text.push_str(&" ".repeat(at - text.chars().count()));
+        text.push_str(&" ".repeat(at - text.cells()));
         text.push_str(&label);
     }
     Line::from(vec![pad(indent), Span::styled(text, t.dim())])
@@ -457,7 +458,7 @@ pub fn axis_places(c: &Chart, cols: usize) -> Vec<(usize, String, Role)> {
     let mut out = vec![(0usize, first, Role::Dim)];
     let span = (x.to - x.from).max(f64::MIN_POSITIVE);
     for (v, text, role) in marks {
-        let len = text.chars().count();
+        let len = text.cells();
         if len > cols {
             continue;
         }
@@ -468,7 +469,7 @@ pub fn axis_places(c: &Chart, cols: usize) -> Vec<(usize, String, Role)> {
             at.min(cols - len)
         };
         let clear = out.iter().all(|(s, t, _)| {
-            let e = s + t.chars().count();
+            let e = s + t.cells();
             start >= e + 2 || start + len + 2 <= *s
         });
         if clear {
@@ -484,7 +485,7 @@ fn axis_row<'a>(t: &Theme, c: &Chart, indent: usize, cols: usize) -> Line<'a> {
     let mut used = 0usize;
     for (at, text, role) in axis_places(c, cols) {
         spans.push(pad(at - used));
-        used = at + text.chars().count();
+        used = at + text.cells();
         spans.push(Span::styled(t.coach_text(&text), role_style(t, role)));
     }
     Line::from(spans)
@@ -572,7 +573,7 @@ fn context_chart<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
         .collect();
     let mark = fmt::clip(&marks.join(" · "), w);
     out.push(Line::from(vec![
-        pad(w.saturating_sub(mark.chars().count())),
+        pad(w.saturating_sub(mark.cells())),
         Span::styled(t.coach_text(&mark), role_style(t, Role::Warn)),
     ]));
     let d = dims(c, w);
@@ -625,8 +626,7 @@ fn cost_per_turn<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
 /// beside its label (`stays warm 4m`) and two cells, at most [`COUNTDOWN`].
 /// The pane's `countdownWidth` is the same arithmetic.
 pub fn countdown_width(note: &str, w: usize) -> usize {
-    w.saturating_sub(note.chars().count() + 2)
-        .clamp(1, COUNTDOWN)
+    w.saturating_sub(note.cells() + 2).clamp(1, COUNTDOWN)
 }
 
 /// The cache's countdown row: `stays warm` dim, how long in bold, the bar.
@@ -669,11 +669,11 @@ fn cache<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
         )));
         for p in &c.prevent {
             let head = format!("turn {}", p.turn);
-            let indent = PREVENT_INDENT.max(head.chars().count() + 1);
+            let indent = PREVENT_INDENT.max(head.cells() + 1);
             let cause = format!("{} · {}", p.cause, fmt::tokens(p.tokens));
             out.push(Line::from(vec![
                 Span::styled(head.clone(), t.crit()),
-                pad(indent - head.chars().count()),
+                pad(indent - head.cells()),
                 Span::styled(
                     t.coach_text(&fmt::clip(&cause, w.saturating_sub(indent))),
                     t.dim(),
@@ -712,7 +712,10 @@ fn tool_calls<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
             .map(|s| fmt::clip(&s.name, NAME_MAX))
             .unwrap_or_default();
         let mut spans = vec![Span::styled(
-            t.coach_text(&format!("{name:>width$} ", width = gutter - 1)),
+            t.coach_text(&format!(
+                "{}{name} ",
+                " ".repeat((gutter - 1).saturating_sub(name.cells()))
+            )),
             t.dim(),
         )];
         spans.extend(cells);
@@ -1075,10 +1078,7 @@ mod tests {
         for top in [123.4, 1234.5, 12345.0] {
             spend.spec.y.to = top;
             let lines = gutter_rows(t, spend, dims(spend, 58));
-            let first: Vec<usize> = lines
-                .iter()
-                .map(|l| l.spans[0].content.chars().count())
-                .collect();
+            let first: Vec<usize> = lines.iter().map(|l| l.spans[0].content.cells()).collect();
             assert!(first.iter().all(|n| *n == first[0]), "{top}: {first:?}");
             let label = lines[0].spans[0].content.trim().to_string();
             assert!(label.starts_with('$') && label.len() <= 6, "{label}");

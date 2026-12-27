@@ -14,6 +14,7 @@
 //
 // Items are the binary's words (the coach object), so the dialog and the card
 // never disagree; nothing here keeps what the person or the model wrote.
+import { padCells } from '../cells';
 import type { ElementTable, RenderElement } from 'claude-code';
 import { failedBeforeAnswer, type Model } from '../model';
 import { mapAgents } from '../agentmap';
@@ -187,7 +188,7 @@ function listRows(items: readonly ActItem[], selected: ActItem | null, width_: n
     out.push(
       it.id === selected?.id ? (
         <Text key={`act-pick-${it.id}`} wrap="truncate" inverse>
-          {label.padEnd(width_)}
+          {padCells(label, width_)}
         </Text>
       ) : (
         <Button key={`act-pick-${it.id}`} label={label} plain onPress={() => actions.select(it.id)} />

@@ -4,9 +4,11 @@
 //! twin of this file, row for row; the buttons and the `›` of the tests' row
 //! are the pane's alone, because here keys do what they do.
 
+use crate::cells::Cells;
 use cctop_charts::Role;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::overview_view::{ascii, chart_rows, role_color, role_style, track_style};
 use crate::advisor::{Run, Urgency};
@@ -137,10 +139,10 @@ pub fn number_fits(p: &CoachPage, columns: u16) -> bool {
     let shown = l.shown(p);
     let turn = l.turn(shown.len());
     let width = |row: usize| {
-        let art = h.art[row].chars().count();
+        let art = h.art[row].cells();
         match row.checked_sub(LABEL_ROW).and_then(|i| h.label.get(i)) {
             // And a blank before the next bar.
-            Some(label) => art + LABEL_GAP + label.chars().count() + 1,
+            Some(label) => art + LABEL_GAP + label.cells() + 1,
             None => art,
         }
     };
@@ -188,7 +190,7 @@ pub enum Tone {
 }
 
 fn chars(s: &str) -> usize {
-    s.chars().count()
+    s.cells()
 }
 
 /// The cell of a slot's mark, right of the name: the middle of its turn, or
@@ -236,9 +238,8 @@ pub fn lane(l: &Lane, p: &CoachPage, columns: u16, width: usize) -> Vec<(String,
     });
     // Every piece at its cell: (start, runs).
     let mut pieces: Vec<(usize, Vec<(String, Tone)>)> = Vec::new();
-    let quiet: String = said.chars().take(l.quiet).collect();
-    let loud: String = said.chars().skip(l.quiet).collect();
-    let words = vec![(quiet, Tone::Quiet), (loud, Tone::Plain)];
+    let (quiet, loud) = said.split_cells(l.quiet);
+    let words = vec![(quiet.into(), Tone::Quiet), (loud.into(), Tone::Plain)];
     let n = chars(&said);
     if !is_right {
         // The words end before the mark they are about; one before it goes.
@@ -285,27 +286,36 @@ pub fn lane(l: &Lane, p: &CoachPage, columns: u16, width: usize) -> Vec<(String,
 /// Runs broken at blanks into rows of at most `w` cells, at most `most` rows,
 /// the last one cut with `…` when there is more.
 pub(super) fn wrap(runs: &[Run], w: usize, most: usize) -> Vec<Vec<Run>> {
-    let mut words: Vec<Vec<(char, bool)>> = vec![Vec::new()];
+    // Each character with whether it is bold, and the cells of the word.
+    type Word<'a> = Vec<(&'a str, bool)>;
+    let cells = |w: &[(&str, bool)]| w.iter().map(|c| c.0.cells()).sum::<usize>();
+    // What stays of `w` before a `…` in the last cell.
+    let cut = |w: &mut Word, max: usize| {
+        while cells(w) > max.saturating_sub(1) {
+            w.pop();
+        }
+        w.push(("…", false));
+    };
+    let mut words: Vec<Word> = vec![Vec::new()];
     for r in runs {
-        for c in r.text.chars() {
-            if c == ' ' {
+        for c in r.text.graphemes(true) {
+            if c == " " {
                 words.push(Vec::new());
             } else if let Some(word) = words.last_mut() {
                 word.push((c, r.bold));
             }
         }
     }
-    let mut rows: Vec<Vec<(char, bool)>> = Vec::new();
+    let mut rows: Vec<Word> = Vec::new();
     for mut word in words.into_iter().filter(|x| !x.is_empty()) {
-        if word.len() > w {
-            word.truncate(w.saturating_sub(1));
-            word.push(('…', false));
+        if cells(&word) > w {
+            cut(&mut word, w);
         }
         match rows.last_mut() {
-            Some(row) if row.len() + 1 + word.len() <= w => {
+            Some(row) if cells(row) + 1 + cells(&word) <= w => {
                 // The blank is bold between two bold words only.
                 let bold = row.last().is_some_and(|c| c.1) && word[0].1;
-                row.push((' ', bold));
+                row.push((" ", bold));
                 row.extend(word);
             }
             _ => rows.push(word),
@@ -314,8 +324,7 @@ pub(super) fn wrap(runs: &[Run], w: usize, most: usize) -> Vec<Vec<Run>> {
     if rows.len() > most {
         rows.truncate(most);
         if let Some(row) = rows.last_mut() {
-            row.truncate(w.saturating_sub(1));
-            row.push(('…', false));
+            cut(row, w);
         }
     }
     rows.into_iter()
@@ -323,7 +332,7 @@ pub(super) fn wrap(runs: &[Run], w: usize, most: usize) -> Vec<Vec<Run>> {
             let mut out: Vec<Run> = Vec::new();
             for (c, bold) in row {
                 match out.last_mut() {
-                    Some(r) if r.bold == bold => r.text.push(c),
+                    Some(r) if r.bold == bold => r.text.push_str(c),
                     _ => out.push(Run {
                         text: c.to_string(),
                         bold,
@@ -395,10 +404,51 @@ fn band_role(p: &CoachPage) -> Role {
     }
 }
 
+/// What one cell of a [`Block`] shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Glyph {
+    One(char),
+    /// A character of several code points (an emoji, a letter with a mark).
+    More(Box<str>),
+    /// The second cell of the double-width character before it.
+    Rest,
+}
+
+impl Glyph {
+    fn of(g: &str) -> Glyph {
+        let mut c = g.chars();
+        match (c.next(), c.next()) {
+            (Some(one), None) => Glyph::One(one),
+            _ => Glyph::More(g.into()),
+        }
+    }
+
+    /// The character of a cell that shows one.
+    #[cfg(test)]
+    pub(super) fn one(&self) -> char {
+        match self {
+            Glyph::One(c) => *c,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub(super) fn push_to(&self, s: &mut String) {
+        match self {
+            Glyph::One(c) => s.push(*c),
+            Glyph::More(g) => s.push_str(g),
+            Glyph::Rest => {}
+        }
+    }
+}
+
+pub(super) type Cell = (Glyph, Style);
+
+const BLANK: Glyph = Glyph::One(' ');
+
 /// A block of rows written cell by cell; what does not fit is cut.
 pub(super) struct Block {
     w: usize,
-    pub(super) rows: Vec<Vec<(char, Style)>>,
+    pub(super) rows: Vec<Vec<Cell>>,
 }
 
 impl Block {
@@ -411,15 +461,42 @@ impl Block {
 
     /// The number of a new blank row.
     pub(super) fn row(&mut self) -> usize {
-        self.rows.push(vec![(' ', Style::default()); self.w]);
+        self.rows.push(vec![(BLANK, Style::default()); self.w]);
         self.rows.len() - 1
     }
 
     pub(super) fn put(&mut self, row: usize, x: usize, text: &str, style: Style) {
-        for (i, c) in text.chars().enumerate() {
-            if let Some(cell) = self.rows[row].get_mut(x + i) {
-                *cell = (c, style);
+        let mut at = x;
+        for g in text.graphemes(true) {
+            let n = g.cells();
+            // A double-width character goes whole or not at all.
+            if n == 0 || at + n > self.w {
+                at += n;
+                continue;
             }
+            self.free(row, at);
+            self.free(row, at + n - 1);
+            let cells = &mut self.rows[row];
+            cells[at] = (Glyph::of(g), style);
+            cells[at + 1..at + n].fill((Glyph::Rest, style));
+            at += n;
+        }
+    }
+
+    /// Blanks the double-width character that has a half at `at`, before
+    /// another is written there.
+    fn free(&mut self, row: usize, at: usize) {
+        let cells = &mut self.rows[row];
+        let mut from = at;
+        while from > 0 && cells[from].0 == Glyph::Rest {
+            from -= 1;
+        }
+        let mut end = at + 1;
+        while end < cells.len() && cells[end].0 == Glyph::Rest {
+            end += 1;
+        }
+        if end - from > 1 {
+            cells[from..end].iter_mut().for_each(|c| c.0 = BLANK);
         }
     }
 
@@ -429,8 +506,8 @@ impl Block {
     }
 
     /// The rows of both, `gap` cells between them.
-    pub(super) fn beside(mut self, mut right: Block, gap: usize) -> Vec<Vec<(char, Style)>> {
-        let blank = |w| vec![(' ', Style::default()); w];
+    pub(super) fn beside(mut self, mut right: Block, gap: usize) -> Vec<Vec<Cell>> {
+        let blank = |w| vec![(BLANK, Style::default()); w];
         let n = self.rows.len().max(right.rows.len());
         self.rows.resize(n, blank(self.w));
         right.rows.resize(n, blank(right.w));
@@ -623,7 +700,7 @@ impl Draw<'_> {
         }
     }
 
-    fn rows(&self) -> Vec<Vec<(char, Style)>> {
+    fn rows(&self) -> Vec<Vec<Cell>> {
         let l = &self.l;
         let mut left = Block::new(l.left);
         let line = self.number_line();
@@ -697,7 +774,7 @@ pub(super) fn spared(mut rows: Vec<Line>, height: usize) -> Vec<Line> {
 }
 
 /// A block's row after a margin of one cell.
-pub(super) fn line_of<'a>(row: Vec<(char, Style)>) -> Line<'a> {
+pub(super) fn line_of<'a>(row: Vec<Cell>) -> Line<'a> {
     let mut spans: Vec<Span> = vec![Span::raw(" ")];
     let mut run = String::new();
     let mut style = Style::default();
@@ -706,7 +783,7 @@ pub(super) fn line_of<'a>(row: Vec<(char, Style)>) -> Line<'a> {
             spans.push(Span::styled(std::mem::take(&mut run), style));
         }
         style = s;
-        run.push(c);
+        c.push_to(&mut run);
     }
     // Blank cells at the end of a row are nothing to write.
     if style == Style::default() {
@@ -816,7 +893,7 @@ mod tests {
                 let p = page_of(s, w);
                 let lines = rows(&p, w);
                 for l in &lines {
-                    assert!(l.chars().count() < w as usize, "{name} at {w}: {l}");
+                    assert!(l.cells() < w as usize, "{name} at {w}: {l}");
                 }
                 let name = format!("coach_page_{name}_{w}");
                 insta::assert_snapshot!(name.clone(), lines.join("\n"));
