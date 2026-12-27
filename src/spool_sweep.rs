@@ -163,14 +163,16 @@ fn cleaned(spool: &[u8]) -> Option<Vec<u8>> {
 
 /// Put `new` in the place of the spool, with its old age and permissions.
 /// False, and nothing changed, when an event arrived since `read_len` bytes
-/// were read.
+/// were read. Hooks wait meanwhile, then append to the new file.
 fn replace_spool(path: &Path, read_len: u64, modified: SystemTime, new: &[u8]) -> bool {
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     let replace = || -> std::io::Result<bool> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(new)?;
         f.set_modified(modified)?;
-        let meta = std::fs::metadata(path)?;
+        let old = std::fs::File::open(path)?;
+        crate::hooks::lock(&old, libc::LOCK_EX);
+        let meta = old.metadata()?;
         f.set_permissions(meta.permissions())?;
         if meta.len() != read_len {
             return Ok(false);
@@ -214,6 +216,59 @@ mod tests {
                     + "\n"
             })
             .concat()
+    }
+
+    /// Hooks that append while the sweep rewrites, many times over: no line
+    /// is lost, and an open reader gives out each once.
+    #[test]
+    fn an_append_during_the_rewrite_is_kept() {
+        let home = tmp("append");
+        let path = spool_path(&home, "s1");
+        let old: String = (0..40).map(|_| dirty("Stop")).collect();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut w = Watcher::new(&home, "s1");
+        let seen = std::thread::scope(|s| {
+            let hooks: Vec<_> = (0..4)
+                .map(|n| {
+                    let (home, stop) = (&home, &stop);
+                    s.spawn(move || {
+                        let mut i = 0;
+                        while !stop.load(std::sync::atomic::Ordering::Relaxed) || i < 50 {
+                            let v =
+                                json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": "/x"});
+                            record(
+                                home,
+                                1_000 + n * 1_000_000 + i,
+                                &serde_json::to_vec(&v).unwrap(),
+                            )
+                            .unwrap();
+                            i += 1;
+                            std::thread::sleep(Duration::from_micros(500));
+                        }
+                        i
+                    })
+                })
+                .collect();
+            let mut swaps = 0;
+            for _ in 0..300 {
+                let Ok(spool) = std::fs::read(&path) else {
+                    continue;
+                };
+                // A rewrite that changes nothing, so every line can be counted.
+                let time = modified(&path);
+                swaps += usize::from(replace_spool(&path, spool.len() as u64, time, &spool));
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let written: i64 = hooks.into_iter().map(|h| h.join().unwrap()).sum();
+            assert!(swaps > 0, "the sweep got its turn");
+            written
+        });
+        assert_eq!(w.poll().len() as i64, seen);
+        // And the sweep itself still cleans.
+        std::fs::write(&path, old).unwrap();
+        age(&path, 11 * MINUTE);
+        assert_eq!(sweep(&home, now(), &live(&[])), ONE_CLEANED);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Set the file's modification time back by `by`.
