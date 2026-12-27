@@ -354,7 +354,7 @@ function chartItems(g: Geo, input: CoachPageInput): Item[] {
       </Text>
     </Box>
   );
-  const large = numberFits(g) ? p.headline : null;
+  const large = input.el.Raster !== undefined && numberFits(g) ? p.headline : null;
   const words = l.after ? afterWords(g) : { from: 0, words: [] };
   const chart = (
     <Box key="coach-chart" flexDirection="row" height={l.rows}>
@@ -468,8 +468,11 @@ export function renderCoachPage(p: CoachPage, columns: number, input: CoachPageI
   const { Box } = input.el;
   const g = geoOf(p, columns);
   const { l } = g;
-  const line = p.headline !== null && !numberFits(g) ? p.headline.line : null;
-  const first: Item[] = line !== null ? [{ el: textRow([boldRun(clip(line, l.left))], input.el), rows: 1 }] : l.form === 'narrow' ? [] : [{ el: textRow([seg(' ')], input.el), rows: 1, spare: 'blank' }];
+  // An app has type sizes, and its face may lack the blocks of the large number (#82).
+  const isApp = input.el.Raster === undefined;
+  const line = p.headline !== null && (isApp || !numberFits(g)) ? p.headline.line : null;
+  const { Text } = input.el;
+  const first: Item[] = line !== null && isApp ? [{ el: <Text size="title" weight="bold">{line}</Text>, rows: 1 }] : line !== null ? [{ el: textRow([boldRun(clip(line, l.left))], input.el), rows: 1 }] : l.form === 'narrow' ? [] : [{ el: textRow([seg(' ')], input.el), rows: 1, spare: 'blank' }];
   const blank = (): Item => ({ el: textRow([seg(' ')], input.el), rows: 1, spare: 'blank' });
   const chart = [...first, ...chartItems(g, input)];
   const lanes = laneItems(g, input);

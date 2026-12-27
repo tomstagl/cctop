@@ -24,7 +24,7 @@
 // pointer.
 import { padCells, splitCells } from '../cells';
 import type { ElementTable, RenderElement } from 'claude-code';
-import { canSlice, sliceCells, sliceKey, type CellPx, type Drawn, type Palette, type Picture, type PictureJob, type RasterCells, type Span } from '../charts';
+import { canSlice, sliceCells, sliceKey, type CellPx, type Drawn, type Palette, type Picture, type PictureJob, type RasterCells, type Span, type SvgPicture } from '../charts';
 import { at, formatTokensTui, rustFixed, stringAt } from './format';
 import { ACCENT, THEME, dim, seg, textRow, width, type Line, type Seg } from './frame';
 
@@ -383,9 +383,10 @@ export function pictureJobs(o: Overview, columns: number, engine?: ReadonlyMap<s
 // --------------------------------------------------------------------- draw
 
 /** The rendered pictures, by key; undefined for one not drawn yet. */
-export type Pictures = { get(key: string): Picture | undefined };
+export type Pictures = { get(key: string): Picture | SvgPicture | undefined };
 
-export type ChartElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text' | 'Button' | 'Raster' | 'Image'>;
+/** What charts are drawn with: a terminal has `Raster` and `Image`, an app `Svg` alone (its `Image` is not used). */
+export type ChartElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text' | 'Button'> & Partial<Pick<ElementTable<'terminal'>, 'Raster' | 'Image'>> & Partial<Pick<ElementTable<'desktop'>, 'Svg'>>;
 
 export type ChartsActions = {
   /** A turn number pressed under a per-turn chart: show that turn's readout. */
@@ -674,15 +675,23 @@ export const litBox = (scope: string, lit: string, isPicked: boolean): { hover: 
 });
 
 /**
- * A picture placed on whole cells, or a blank box its size until it is drawn.
+ * A picture placed on whole cells, or a blank box its size until it is drawn;
+ * in an app its words are in that box, since none may come (#82).
  * With `slices` a Raster is cut into one a turn, each in a Box of the turn's
  * scope: the Box's background shows through the empty cells (one under the
  * whole Raster, or over it, does not). An Image cannot be cut.
  */
 export function pictureEl(key: string, cols: number, rows: number, alt: string, ctx: Pick<Ctx, 'el' | 'pictures'>, slices?: SliceOptions): { el: RenderElement; cols: number; rows: number } {
-  const { Box, Raster, Image } = ctx.el;
+  const { Box, Text, Raster, Image, Svg } = ctx.el;
   const p = ctx.pictures?.get(key);
-  if (p === undefined) return { el: <Box width={cols} height={rows} flexShrink={0} />, cols, rows };
+  const isDrawn = p?.kind === 'svg' ? Svg !== undefined : p?.kind === 'image' ? Image !== undefined : p !== undefined && Raster !== undefined;
+  if (p === undefined || !isDrawn) {
+    const words = Raster === undefined && rows > 0 ? <Text wrap="wrap" maxLines={rows} dimColor>{alt}</Text> : null;
+    return { el: <Box key={key} width={cols} height={rows} flexShrink={0}>{words}</Box>, cols, rows };
+  }
+  // The box is in cells, the drawing larger than any app's: it is shrunk to the box.
+  if (p.kind === 'svg') return { el: <Box key={key} width={p.cols} height={p.rows} flexShrink={0} overflow="hidden">{Svg !== undefined && <Svg source={p.svg} alt={alt} />}</Box>, cols: p.cols, rows: p.rows };
+  if (Raster === undefined || Image === undefined) throw new Error('a terminal draws cells and pictures');
   if (p.kind === 'image') return { el: <Image key={key} source={{ png: p.png }} columns={p.cols} rows={p.rows} alt={alt} />, cols: p.cols, rows: p.rows };
   if (slices === undefined || !canSlice(p, slices.spans)) return { el: <Raster key={key} columns={p.cols} rows={p.rows} cells={p.cells} />, cols: p.cols, rows: p.rows };
   const cut = slices.spans.map((s) => {

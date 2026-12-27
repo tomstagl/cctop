@@ -432,6 +432,7 @@ function spyRenderer(): ChartRenderer & { calls: string[] } {
     },
     png: (_spec, cols, rows, cell, palette) => (calls.push(`png ${cols}x${rows} ${cell.w}x${cell.h} ${palette}`), 'WASMPNG'),
     cells: (_spec, cols, rows, palette) => (calls.push(`cells ${cols}x${rows} ${palette}`), 'WASMCELLS'),
+    svg: (_spec, cols, rows, palette) => (calls.push(`svg ${cols}x${rows} ${palette}`), '<svg />'),
   };
 }
 

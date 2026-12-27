@@ -4,7 +4,7 @@
 // the engine's own events (model.ts) and, when the binary is installed, from
 // `cctop query` through the poller (poller.ts). The views (views/*.tsx) draw
 // the model; the Overview is the default.
-import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, RenderNode, SessionMeasureInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
+import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, RenderNode, RenderSurface, SessionMeasureInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
 import {
   EVENT_ROWS,
   BREAKDOWN_DEBOUNCE_MS,
@@ -35,7 +35,7 @@ import {
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
-import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, paletteOf, pictureKey, probeOf, startCharts, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Palette, type Picture } from './charts';
+import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, paletteOf, pictureKey, probeOf, startCharts, svgPictures, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Drawn, type Palette, type Picture, type PictureJob, type SvgCache } from './charts';
 import { MOTION_AFTER_MS, MOTION_STEP_MS, burstSteps, mayMove, type Blit, type Move, type MotionEnv } from './motion';
 import { createPoller, verbArgs, writeMarker, type Poller, type PollerEngine } from './poller';
 import type { Children } from './engine';
@@ -47,7 +47,7 @@ import { agentRows, type AgentsActions } from './views/agents';
 import type { AdvisorActions } from './views/advisor-page';
 import type { EventsActions } from './views/events';
 import { renderView } from './views/index';
-import { barFacts, type OverviewActions } from './views/overview';
+import { barFacts, type OverviewActions, type OverviewCharts } from './views/overview';
 import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
 import { pageJobs, pageOf, pageTurns } from './views/overview-page';
 import { coachJobs, coachPageOf } from './views/coach-page';
@@ -168,6 +168,14 @@ let isCutHidden = false;
 // A new width waiting to hold for RESIZE_SETTLE_MS: while it is armed no
 // refresh runs, and every trigger folds into the one after it.
 let resizeTimer: Timer | null = null;
+// The surface whose width the charts are drawn for, and the draws of others since its last (`isLead`).
+let lead: RenderSurface | null = null;
+let leadMisses = 0;
+const LEAD_MISSES = 3;
+// The SVG charts of each app (#82).
+const svgs = new Map<RenderSurface, SvgCache>();
+// Why `cctop --version` did not run: an app may not let a mod start programs.
+let binaryError = '';
 // The object behind the charts on screen (the overview's or the coach's) is
 // read again with the next refresh: they came into view, or the turns that fit
 // the width changed.
@@ -368,12 +376,13 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   // Hidden, or reopened while hidden (the visibility is `unknown` then).
   const wasHidden = model.visibility === 'hidden' || model.hiddenBy !== null;
   const before = model;
+  const leads = isLead(e.surface);
   model = reduce(model, {
     type: 'render',
     at: now,
-    placement: seatOf(e.props.placement),
-    bodyColumns: e.props.bodyColumns,
-    viewportColumns: e.viewport?.columns ?? null,
+    placement: leads ? seatOf(e.props.placement) : before.placement,
+    bodyColumns: leads ? e.props.bodyColumns : (before.bodyColumns ?? e.props.bodyColumns),
+    viewportColumns: leads ? (e.viewport?.columns ?? null) : before.viewportColumns,
   });
   // The view in force (a switch from the tasks list shows here too).
   model = reduce(model, { type: 'agents.viewed', id: e.props.view?.agentId ?? null });
@@ -399,6 +408,7 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   // This tree has the final cells of a burst that hiding cut off.
   isCutHidden = false;
   if (wasHidden) unhide($);
+  if (!leads) return;
   blitted.clear();
   startBurst($);
 }
@@ -622,6 +632,37 @@ function scheduleCharts($: EngineInterface): void {
   });
 }
 
+// The charts of the page on screen at `columns`; `drawn` are the engine's own drawings.
+function jobsAt(columns: number, drawn?: ReadonlyMap<string, Drawn>): PictureJob[] {
+  const screen = screenOf(model);
+  if (screen === 'coach') {
+    const coach = coachPageOf(model.query.coach);
+    return coach === null ? [] : coachJobs(coach, columns, drawn);
+  }
+  const o = screen === null ? null : overviewOf(model.query.overview);
+  if (o === null) return [];
+  // A `cctop` without a page (before 0.12.0) keeps the overview it has, whole.
+  const page = pageOf(model.query.overview);
+  const detail = detailOf(model);
+  if (page !== null && detail === null) return pageJobs(page, columns, drawn);
+  return pictureJobs(o, columns, drawn, page === null || detail === null ? undefined : DETAILS[detail]);
+}
+
+// Whether `surface` is the one whose width the charts are asked for and drawn
+// at. One session can be in a terminal and in an app at once, each as wide as
+// it is; if every render moved that width, the two would redraw each other for
+// ever (#82). A terminal always leads; an app does until one comes, or when the
+// one that led has not drawn for LEAD_MISSES of its own draws.
+function isLead(surface: RenderSurface): boolean {
+  if (surface !== lead) {
+    leadMisses += 1;
+    if (lead !== null && surface !== 'terminal' && leadMisses <= LEAD_MISSES) return false;
+    lead = surface;
+  }
+  leadMisses = 0;
+  return true;
+}
+
 // Draws the overview's pictures that changed (spec §5.4): one wasm call per
 // picture whose spec, size, mode, palette or cell moved since it was last drawn, then
 // one redraw that carries them all with the words of the same answer. Never `$.ui.blit`
@@ -680,8 +721,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       }
     }
     const drawn = engineDrawing ? new Map(Object.entries(model.drawn)) : undefined;
-    // A `cctop` without a page (before 0.12.0) keeps the overview it has, whole.
-    const jobs = coach !== null ? coachJobs(coach, columns, drawn) : o === null ? [] : page === null ? pictureJobs(o, columns, drawn) : detail === null ? pageJobs(page, columns, drawn) : pictureJobs(o, columns, drawn, DETAILS[detail]);
+    const jobs = jobsAt(columns, drawn);
     const plan = imagePlan(jobs, modeOf(model), cell);
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
@@ -752,7 +792,8 @@ async function refreshCharts($: EngineInterface): Promise<void> {
 // that cannot be read counts as reduced motion, a focus as focused. The casts
 // are for the 2.1.332 types.
 async function motionAllowed($: EngineInterface): Promise<boolean> {
-  if (!motionOf(model).on || !model.open || model.visibility === 'hidden') return false;
+  // Only a terminal takes blits.
+  if (!motionOf(model).on || lead !== 'terminal' || !model.open || model.visibility === 'hidden') return false;
   const isNews = Object.values(model.drawn).some((d) => {
     const p = pictures.get(d.key)?.picture;
     return (d.frames ?? []).length > 0 && p?.kind === 'raster' && p.cells !== d.cells;
@@ -865,8 +906,8 @@ function stopChartTimers(): void {
 }
 
 // The pictures a render draws: the final ones, or while a chart moves the step that is on screen.
-const picturesForRender: Pictures = {
-  get: (key) => {
+const picturesForRender = {
+  get: (key: string): Picture | undefined => {
     const picture = pictures.get(key)?.picture;
     const cells = burst?.now.get(key);
     return cells === undefined || picture?.kind !== 'raster' ? picture : { ...picture, cells };
@@ -1685,8 +1726,14 @@ function detectBinary($: EngineInterface): Promise<void> {
   return $.process
     .run(['cctop', '--version'], { timeoutMs: VERSION_TIMEOUT_MS })
     .then(
-      (result): Binary => (result.exitCode === 0 ? 'present' : 'missing'),
-      (): Binary => 'missing',
+      (result): Binary => {
+        binaryError = result.exitCode === 0 ? '' : `exit ${result.exitCode}`;
+        return result.exitCode === 0 ? 'present' : 'missing';
+      },
+      (err: unknown): Binary => {
+        binaryError = (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? '';
+        return 'missing';
+      },
     )
     .then((binary) => {
       apply($, { type: 'binary', binary });
@@ -2020,16 +2067,18 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
       </Box>
     );
   }
-  // Raster and Image are the terminal's: elsewhere body 1 draws blank boxes.
-  const charts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender } : undefined;
-  probeMounted = charts !== undefined && probeShown();
+  const isTerminal = e.surface === 'terminal';
+  const charts: OverviewCharts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender } : { el: $.ui.resolve(e), pictures: appPictures(e.surface, columns) };
+  const { Image } = charts.el;
+  if (isTerminal) probeMounted = probeShown();
   const bar = viewBar($, el, columns);
   const screenRows = e.viewport?.rows;
   const height = screenRows === undefined ? undefined : screenRows - ROWS_AROUND - bar.rows;
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" {...(isTerminal ? {} : { mono: true })}>
       {bar.el}
-      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), tools: toolsActions($), events: eventsActions($), advisor: advisorActions($), ...(charts ? { charts } : {}), ...(height === undefined ? {} : { height }) })}
+      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), tools: toolsActions($), events: eventsActions($), advisor: advisorActions($), charts, ...(height === undefined ? {} : { height }) })}
+      {model.binary === 'missing' && !isTerminal && binaryError !== '' && <Text wrap="wrap">{`cctop did not start here: ${binaryError}`}</Text>}
       {model.binary === 'missing' && <Text wrap="truncate">{INSTALL_HINT}</Text>}
       {model.stale && <Text wrap="truncate">cctop query stale</Text>}
       {failedVerbs(model).map(({ verb, error }) => (
@@ -2042,13 +2091,21 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
           {verb}: {UNSUPPORTED}
         </Text>
       ))}
-      {charts && probeMounted && (
+      {isTerminal && Image !== undefined && probeMounted && (
         <Box>
-          <charts.el.Image key={PROBE_KEY} source={{ png: PROBE_PNG }} columns={1} rows={1} alt=" " />
+          <Image key={PROBE_KEY} source={{ png: PROBE_PNG }} columns={1} rows={1} alt=" " />
         </Box>
       )}
     </Box>
   );
+}
+
+// An app's charts at its own width (#82): drawn in the render, since an SVG is
+// text the wasm writes in a moment, and kept per app until they change.
+function appPictures(surface: RenderSurface, columns: number): Pictures {
+  const cache: SvgCache = svgs.get(surface) ?? new Map();
+  svgs.set(surface, cache);
+  return svgPictures(chartRenderer, jobsAt(columns), model.palette, cache);
 }
 
 // The act dialog's tree: the items and the selected one's detail, drawn by
@@ -2183,6 +2240,10 @@ export const register: Register = (on) => {
   blitted.clear();
   probeTries = 0;
   probeMounted = false;
+  lead = null;
+  leadMisses = 0;
+  svgs.clear();
+  binaryError = '';
   cellFailureLogged = false;
   paletteFailureLogged = false;
   chartsQuery = false;
@@ -2438,7 +2499,8 @@ export const register: Register = (on) => {
     const { Box, Text } = $.ui.resolve(e);
     try {
       const tree = buildPane($, e, now);
-      model = { ...model, lastTree: tree };
+      // Another surface may not have the elements of this one.
+      if (e.surface === lead) model = { ...model, lastTree: tree };
       probeAfterRender($);
       traceTree($, tree);
       return tree;
@@ -2450,7 +2512,7 @@ export const register: Register = (on) => {
           <Text color="red" wrap="truncate">
             cctop render error: {message}
           </Text>
-          {model.lastTree}
+          {e.surface === lead ? model.lastTree : null}
         </Box>
       );
     }

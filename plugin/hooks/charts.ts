@@ -158,7 +158,8 @@ export function chartsMarker(info: ChartsInfo): Record<string, string> {
 // The wasm: `alloc(len) -> ptr`, `free(ptr, len)`, `render(kind, specPtr,
 // specLen, cols, rows, scale, mode) -> ptr` to `[u32 LE len][bytes]`, the
 // caller freeing `4 + len`. Mode 0 is a PNG, mode 1 the Raster `cells` prop,
-// modes 2 and 3 the same two in the light palette.
+// modes 2 and 3 the same two in the light palette, 4 and 5 an SVG's text in
+// the dark and the light one (#82).
 // `render_cell_px(kind, specPtr, specLen, cols, rows, cellW, cellH, mode)`
 // is `render` with the cell's pixels given: the pane's PNGs go through it.
 
@@ -227,6 +228,8 @@ export type ChartRenderer = {
   png(spec: { kind: string }, cols: number, rows: number, cell: CellPx, palette?: Palette): string | null;
   /** The Raster `cells` prop: base64 of u32 triplets. */
   cells(spec: { kind: string }, cols: number, rows: number, palette?: Palette): string | null;
+  /** The text of an SVG, `cols * 16` by `rows * 32` units (#82). */
+  svg(spec: { kind: string }, cols: number, rows: number, palette?: Palette): string | null;
 };
 
 const encoder = (): { encode(s: string): Uint8Array } =>
@@ -273,6 +276,10 @@ export async function instantiateCharts(module: WebAssembly.Module): Promise<Cha
       const bytes = call(spec, (kind, sp, len) => ex.render(kind, sp, len, cols, rows, 1, 1 + light(palette)));
       return bytes === null ? null : latin1(bytes);
     },
+    svg: (spec, cols, rows, palette) => {
+      const bytes = call(spec, (kind, sp, len) => ex.render(kind, sp, len, cols, rows, PNG_SCALE, palette === 'light' ? 5 : 4));
+      return bytes === null ? null : latin1(bytes);
+    },
   };
 }
 
@@ -312,8 +319,11 @@ export function chartCells(
   return cells === null ? chart.fallback_cells : { cols, rows, cells };
 }
 
-/** A chart as the pane draws it: a PNG for an `Image`, or the cells of a `Raster`, and the box of cells it fills. */
+/** A chart as a terminal draws it: a PNG for an `Image`, or the cells of a `Raster`, and the box of cells it fills. */
 export type Picture = { kind: 'image'; png: string; cols: number; rows: number } | { kind: 'raster'; cells: string; cols: number; rows: number };
+
+/** A chart as an app draws it: the text of an `Svg` (#82), and the box of cells it fills. */
+export type SvgPicture = { kind: 'svg'; svg: string; cols: number; rows: number };
 
 /** The cells `x0..x1` of a chart that stand for turn `x`. */
 export type Span = { x: number; x0: number; x1: number };
@@ -453,6 +463,33 @@ export function drawPicture(renderer: ChartRenderer | null, job: PictureJob, mod
   if (job.fallback === undefined || job.fallback.rows > job.rows) return null;
   const fit = clipCells(job.fallback, job.cols);
   return fit === null ? null : { kind: 'raster', cells: fit.cells, cols: fit.cols, rows: fit.rows };
+}
+
+/** What an app's charts were drawn from, and the drawings: one of these for each surface. */
+export type SvgCache = Map<string, { key: string; svg: string | null }>;
+
+/**
+ * The charts of an app (#82): each job's SVG, drawn again only when its spec,
+ * box or palette moved since `cache` had it. A chart the wasm refuses, and
+ * every one without the wasm, is absent: its words stand in for it.
+ */
+export function svgPictures(renderer: ChartRenderer | null, jobs: readonly PictureJob[], palette: Palette, cache: SvgCache): { get(key: string): SvgPicture | undefined } {
+  const now = new Set(jobs.map((j) => j.key));
+  for (const key of [...cache.keys()]) if (!now.has(key)) cache.delete(key);
+  if (renderer !== null) {
+    for (const job of jobs) {
+      const key = `${JSON.stringify(job.spec)}|${job.cols}x${job.rows}|${palette}`;
+      if (cache.get(job.key)?.key !== key) cache.set(job.key, { key, svg: renderer.svg(job.spec, job.cols, job.rows, palette) });
+    }
+  }
+  const boxes = new Map(jobs.map((j) => [j.key, j]));
+  return {
+    get: (key) => {
+      const svg = cache.get(key)?.svg;
+      const box = boxes.get(key);
+      return svg === undefined || svg === null || box === undefined ? undefined : { kind: 'svg', svg, cols: box.cols, rows: box.rows };
+    },
+  };
 }
 
 /** Bytes per Raster cell: three little-endian u32s (char, fg, bg). */

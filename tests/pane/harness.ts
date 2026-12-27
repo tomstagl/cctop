@@ -36,6 +36,7 @@ import type {
   PromptFilled,
   RenderElement,
   RenderInput,
+  RenderSurface,
   RenderNode,
   ResolveInput,
   SessionInfo,
@@ -114,7 +115,8 @@ export function textOf(node: RenderNode | RenderNode[] | undefined): string {
 
 // The element table `$.ui.resolve(e)` answers: tagged factories usable through
 // `h`. Buttons keep their `onPress` in `presses` (by key) so a test can press.
-export function fakeElements(presses: Map<string, () => void>): ElementTable<'terminal'> {
+// `surface` names whose: an app's have `Svg` and no `Raster` (#82).
+export function fakeElements(presses: Map<string, () => void>, surface: RenderSurface = 'terminal'): ElementTable<'terminal'> {
   let handle = 0;
   const plain = (type: string) => (props: Props): RenderElement => {
     const { children, ...rest } = props;
@@ -149,7 +151,7 @@ export function fakeElements(presses: Map<string, () => void>): ElementTable<'te
   return {
     Box: plain('Box'),
     Text: plain('Text'),
-    Raster: picture('Raster'),
+    ...(surface === 'terminal' ? { Raster: picture('Raster') } : { Svg: picture('Svg') }),
     Image: picture('Image'),
     Button,
     Input: leaf('Input'),
@@ -499,13 +501,11 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
         views.push({ ...view });
         return { ...viewAnswer };
       },
-      // Only the terminal's table exists here: the pane draws on no other
-      // surface, and a test that asks for one should hear so.
       // 2.1.333 widened the input to a plugin's own site (`{ surface, plugin,
       // component }`); the fake reads only `surface`.
       resolve: <E extends { surface: ResolveInput['surface'] }>(e: E): Elements[E['surface']] => {
-        if (e.surface !== 'terminal') throw new Error(`fakeEngine: no element table for ${e.surface}`);
-        return elements as Elements[E['surface']];
+        const table = e.surface === 'terminal' ? elements : fakeElements(presses, e.surface);
+        return table as unknown as Elements[E['surface']];
       },
       log: (text: string) => {
         logs.push(text);
@@ -920,11 +920,14 @@ export function paneRender(
     bodyColumns?: number;
     /** The view in force (`agentId` of the agent shown); default the main conversation. */
     view?: SiteView;
+    /** Where it is drawn; default the terminal. */
+    surface?: RenderSurface;
   } = {},
 ): RenderInput<'Pane', 'terminal'> {
   const rows = extra.rows ?? 40;
   return {
-    surface: 'terminal',
+    // Typed as the terminal's: a test asks what comes back, not what goes in.
+    surface: (extra.surface ?? 'terminal') as 'terminal',
     component: 'Pane',
     requestId: id,
     viewport: { columns, rows },

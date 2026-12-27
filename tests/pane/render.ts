@@ -156,6 +156,8 @@ function layout(node: RenderNode | null | undefined, width: number): string[] {
       return layoutText(typeof p.source === 'string' ? p.source : '', p.wrap, width);
     case 'Raster':
       return rasterText(p, width);
+    case 'Svg':
+      return layoutText(`(${String(p.alt)})`, 'truncate', width);
     case 'Image': {
       // A picture: its box of cells, drawn as ▒ so a test sees where it sits.
       const cols = Math.min(width, num(p.columns));
