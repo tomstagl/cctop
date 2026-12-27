@@ -15,7 +15,9 @@ export const MARKER = `/home/user/.cctop/pane/${SESSION}.json`;
 export const MANIFEST = '/plugins/cctop/.claude-plugin/plugin.json';
 export const manifest = readFileSync(join(__dirname, '..', '..', '..', 'plugin', '.claude-plugin', 'plugin.json'), 'utf8');
 export const ok = (stdout: string): ProcessRunResult => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false });
-export const settle = () => new Promise<void>((resolve) => void setImmediate(resolve));
+export const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/** The same without a timer's wait, for tests of many steps that wait for nothing real (a wasm being compiled is). */
+export const settleFast = () => new Promise<void>((resolve) => void setImmediate(resolve));
 
 export const CHART_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'];
 export const CHART_HELP = `Commands:\n${CHART_VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n      --columns <COLUMNS>  The asker's width\n      --palette <PALETTE>  The background\n`;
@@ -48,8 +50,9 @@ export function local(): Promise<ChartRenderer> {
   return localP;
 }
 
-/** `pane` is what `cctop query config` answers for `[pane]`. */
-export function chartsBoot(env: Record<string, string>, opts: { children?: ((argv: string[]) => 'accept' | Error) | null; pane?: Record<string, unknown> } = {}) {
+/** `pane` is what `cctop query config` answers for `[pane]`; `isFast` steps with `settleFast`. */
+export function chartsBoot(env: Record<string, string>, opts: { children?: ((argv: string[]) => 'accept' | Error) | null; pane?: Record<string, unknown>; isFast?: boolean } = {}) {
+  const wait = opts.isFast === true ? settleFast : settle;
   const { full } = cols105();
   const process: Record<string, ProcessScript> = {
     'cctop --version': ok('cctop 0.12.0\n'),
@@ -72,14 +75,14 @@ export function chartsBoot(env: Record<string, string>, opts: { children?: ((arg
   register(on, {});
   const advance = async (ms: number) => {
     $.clock.tick(ms);
-    for (let i = 0; i < 8; i++) await settle();
+    for (let i = 0; i < 8; i++) await wait();
   };
   const render = () => dispatch<RenderElement>('ui.render', paneRender('cctop', surface.columns, { bodyColumns: surface.bodyColumns }));
   const open = async () => {
     await dispatch('session.start', { cwd: '/p', surface: 'terminal', isInteractive: true }, () => ({ cwd: '/p' }));
-    for (let i = 0; i < 4; i++) await settle();
+    for (let i = 0; i < 4; i++) await wait();
     await dispatch('command.run', { command: 'cctop-pane', args: 'overview', origin: 'person' });
-    for (let i = 0; i < 4; i++) await settle();
+    for (let i = 0; i < 4; i++) await wait();
     await render();
     await advance(1);
   };

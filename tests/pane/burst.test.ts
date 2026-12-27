@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { RenderElement } from 'claude-code';
-import { BODY, MARKER, chartNodes, chartsBoot, cols105, local, ok, settle, type RawOverview } from './charts-boot';
+import { BODY, MARKER, chartNodes, chartsBoot, cols105, local, ok, settleFast as settle, type RawOverview } from './charts-boot';
 import type { Drawn, Palette } from '../../plugin/hooks/charts';
 import { MOTION_AFTER_MS, MOTION_STEPS, MOTION_STEP_MS } from '../../plugin/hooks/motion';
 import { renderToText } from './render';
@@ -48,7 +48,7 @@ function rasters(tree: unknown): [string, unknown][] {
 
 /** The pane on the Overview with fixture B drawn, and everything that leaves it from here on. */
 async function boot(env: Record<string, string> = ENV, children?: null, pane?: Record<string, unknown>) {
-  const b = chartsBoot(env, { ...(children === null ? { children: null } : {}), ...(pane === undefined ? {} : { pane }) });
+  const b = chartsBoot(env, { isFast: true, ...(children === null ? { children: null } : {}), ...(pane === undefined ? {} : { pane }) });
   let ms = 0;
   const seen: { at: number; what: 'redraw' | 'blit'; key?: string; cells?: string }[] = [];
   const trees: { at: number; text: string; cells: Map<string, unknown> }[] = [];
