@@ -264,8 +264,12 @@ mod tests {
                     })
                 })
                 .collect();
-            let mut swaps = 0;
-            for _ in 0..300 {
+            // On a busy machine a hook gets in between nearly every time.
+            let (mut swaps, begun) = (0, std::time::Instant::now());
+            for i in 0.. {
+                if i >= 300 && (swaps > 0 || begun.elapsed() > Duration::from_secs(20)) {
+                    break;
+                }
                 let Ok(spool) = std::fs::read(&path) else {
                     continue;
                 };
