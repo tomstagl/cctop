@@ -162,6 +162,9 @@ let burst: Burst | null = null;
 // gives it other cells than the tree before (read on 2.1.357), so cells that
 // go back to those of the last tree would leave a blit's on screen.
 const blitted = new Set<string>();
+// Hiding the pane dropped a burst whose final cells no tree has brought: the
+// pane asks for one when it is shown again.
+let isCutHidden = false;
 // A new width waiting to hold for RESIZE_SETTLE_MS: while it is armed no
 // refresh runs, and every trigger folds into the one after it.
 let resizeTimer: Timer | null = null;
@@ -263,7 +266,7 @@ function stopHiddenTimer(): void {
 // none, the /diff wording being wrong there.
 function markHidden($: EngineInterface, by: 'render' | 'panes'): void {
   if (!model.open) return;
-  endBurst();
+  if (endBurst() !== null) isCutHidden = true;
   if (model.visibility === 'hidden') {
     // `$.ui.panes()` saying so outranks a missing render: its "shown" again
     // resumes the pane even if Claude Code asks for no tree on the way back.
@@ -298,6 +301,10 @@ function unhide($: EngineInterface): void {
   poller?.resume();
   followClock($);
   updateMarker($);
+  if (isCutHidden) {
+    isCutHidden = false;
+    requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  }
 }
 
 // Every HEARTBEAT_MS while the pane is open: the marker first (its own
@@ -387,6 +394,8 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   const waiters = renderWaiters;
   renderWaiters = [];
   for (const resolve of waiters) resolve();
+  // This tree has the final cells of a burst that hiding cut off.
+  isCutHidden = false;
   if (wasHidden) unhide($);
   blitted.clear();
   startBurst($);
@@ -1034,7 +1043,7 @@ async function readChartsEnv($: EngineInterface, config: string | undefined): Pr
 // what `readChartsEnv` already knows.
 async function readMotionEnv($: EngineInterface, charts: ChartsEnv, config: string | undefined): Promise<MotionEnv> {
   const [override, termVersion, lcTerminal] = await Promise.all([$.env.get("CCTOP_PANE_MOTION"), $.env.get("TERM_PROGRAM_VERSION"), $.env.get("LC_TERMINAL")]);
-  const { termProgram, tmux, zellij, screen } = charts;
+  const { termProgram, tmux, zellij, screen, noColor } = charts;
   return {
     ...(override ? { override } : {}),
     ...(config !== undefined ? { config } : {}),
@@ -1044,6 +1053,7 @@ async function readMotionEnv($: EngineInterface, charts: ChartsEnv, config: stri
     tmux: tmux === true,
     zellij: zellij === true,
     screen: screen === true,
+    ...(noColor === true ? { noColor } : {}),
   };
 }
 
@@ -1932,6 +1942,7 @@ function paneClosed($: EngineInterface): void {
   stopClockTimer();
   const isRenderDue = renderOwed || renderTimer !== null;
   renderOwed = false;
+  isCutHidden = false;
   stopRenderTimer();
   stopHiddenTimer();
   stopChartTimers();

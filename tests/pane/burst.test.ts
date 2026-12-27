@@ -294,6 +294,25 @@ for (const [what, end] of endings) {
   });
 }
 
+for (const [when, blits] of [['before its first step', 0], ['in the middle of a burst', 4]] as const) {
+  test(`hidden ${when} and shown again: the final cells at once`, async () => {
+    const b = await boot();
+    const panes = (isShown: boolean) => [{ id: 'cctop', title: 'cctop', isShown, isFocused: false, isPlaced: true }];
+    const a = await moved('$19.75', FIRST);
+    // The heartbeat, every 10 s, asks for the panes: it has to fall into the burst.
+    for (let n = 0; n < (blits === 0 ? 897 : 880); n++) await b.advance(10);
+    await b.answer(a);
+    while (b.blits().length < blits) await b.run(10);
+    b.$.ui.panesAnswer = panes(false);
+    await b.run(400);
+    assert.ok(b.blits().length < 8 && !b.isFinal(a), 'the burst was cut off');
+    b.$.ui.panesAnswer = panes(true);
+    // One heartbeat finds it shown.
+    await b.run(10_500);
+    assert.ok(b.isFinal(a));
+  });
+}
+
 test('reduced motion, no focus: no blit, and the final cells at once', async () => {
   type B = Awaited<ReturnType<typeof boot>>;
   const none: [string, (b: B) => void][] = [
@@ -375,13 +394,14 @@ test('[pane] motion from cctop query config reaches the pane', async () => {
   }
 });
 
-test('LC_TERMINAL and the version of tmux reach the pane', async () => {
+test('LC_TERMINAL, NO_COLOR and the version of tmux reach the pane', async () => {
   const tmux = { TERM_PROGRAM: 'tmux', TMUX: '/tmp/tmux/default,1,0' };
   const cases: [Record<string, string>, unknown][] = [
     [{ ...tmux, TERM_PROGRAM_VERSION: '3.7' }, { on: true, why: 'config' }],
     [{ ...tmux, TERM_PROGRAM_VERSION: '3.6a' }, { on: false, why: 'tmux' }],
     [tmux, { on: false, why: 'tmux' }],
     [{ ...tmux, TERM_PROGRAM_VERSION: '3.7', LC_TERMINAL: 'iTerm2' }, { on: false, why: 'iterm2' }],
+    [{ ...tmux, TERM_PROGRAM_VERSION: '3.7', NO_COLOR: '1' }, { on: false, why: 'no-color' }],
   ];
   for (const [env, says] of cases) assert.deepEqual(motion(await boot(env, undefined, setTo('on'))), says, JSON.stringify(env));
 });

@@ -29,10 +29,12 @@ export type MotionEnv = {
   tmux?: boolean;
   zellij?: boolean;
   screen?: boolean;
+  /** `NO_COLOR` is set: the person asked for a plain terminal. */
+  noColor?: boolean;
 };
 
 /** Which step of the decision spoke. */
-export type MotionWhy = 'override' | 'config' | 'pictures' | 'iterm2' | 'tmux' | 'multiplexer' | 'measured' | 'unmeasured';
+export type MotionWhy = 'no-color' | 'override' | 'config' | 'pictures' | 'iterm2' | 'tmux' | 'multiplexer' | 'measured' | 'unmeasured';
 export type MotionChoice = { on: boolean; why: MotionWhy };
 
 /** tmux draws a burst in one piece from 3.7 on; `next-3.7` was built before that. A version nobody can read is an old one. */
@@ -45,13 +47,14 @@ function isSteadyTmux(env: MotionEnv): boolean {
 
 /**
  * Whether charts may move here. Pictures never do: the engine makes no frames
- * for them. `CCTOP_PANE_MOTION` beats the terminal, for measuring one. Then
+ * for them, nor does anything with `NO_COLOR`. `CCTOP_PANE_MOTION` beats the terminal, for measuring one. Then
  * `[pane] motion = "off"`; the terminals that pay too much for it or would
  * tear, whatever the setting says; `on`; and without a word from the person
  * only a terminal that was measured.
  */
 export function motionChoice(env: MotionEnv, mode: ChartsMode): MotionChoice {
   if (mode === 'image') return { on: false, why: 'pictures' };
+  if (env.noColor === true) return { on: false, why: 'no-color' };
   if (env.override === 'on' || env.override === 'off') return { on: env.override === 'on', why: 'override' };
   if (env.config === 'off') return { on: false, why: 'config' };
   if (env.termProgram === 'iTerm.app' || env.lcTerminal === 'iTerm2') return { on: false, why: 'iterm2' };

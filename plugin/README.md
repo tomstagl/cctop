@@ -104,7 +104,8 @@ turns, so a turn reads from top to bottom: how full the context was (`•` past
 calls). A session longer than the row keeps its newest turns and one grey
 column in front, the average of the older ones, labelled with how many
 (`‹47`). The pointer over a turn, in any chart or on its number, lights that
-turn in every chart and shows it in the last line; a press on the number keeps
+turn in every chart and shows it in the last line (where charts are pictures,
+on kitty and Ghostty, only its number reacts); a press on the number keeps
 both, a second press lets go. The names at the charts and in the last lines (`1: Context`,
 `4: Cost`, `3: Cache`, `6: Tools`, `2: Limits`, `5: Work`), each with the number
 beside it, open what is behind
@@ -205,7 +206,7 @@ Terminal settings that make the pane look as designed:
 
 **The pointer.** On the Tools, Agents and Events pages a turn's bar lights with its number and with the note about it. The light is a background behind the cells, drawn by Claude Code itself; the plugin runs nothing for it. A picture cannot be cut into turns, so on kitty and Ghostty only the number and the words react. With `NO_COLOR` nothing lights on the three pages with bars.
 
-**Motion.** A chart whose values changed can ease to them in a quarter of a second, once, and is then still. It is off until you ask for it: `[pane] motion = "auto" | "on" | "off"` in `~/.config/cctop/config.toml`. `auto`, the default, is on only in terminals where its CPU was measured, and that is none yet. `on` still means off in iTerm2, in tmux before 3.7, zellij and GNU screen, with pictures, with Claude Code's reduced motion, while the window has no focus, and without the engine. `CCTOP_PANE_MOTION=on|off` wins over the setting and over the terminal, for trying it out. The new numbers never wait for it.
+**Motion.** A chart whose values changed can ease to them in a quarter of a second, once, and is then still. It is off until you ask for it: `[pane] motion = "auto" | "on" | "off"` in `~/.config/cctop/config.toml`. `auto`, the default, is on only in terminals where its CPU was measured, and that is none yet. `on` still means off in iTerm2, in tmux before 3.7, zellij and GNU screen, with pictures, with Claude Code's reduced motion, with `NO_COLOR`, while the window has no focus, and without the engine. `CCTOP_PANE_MOTION=on|off` wins over the setting and over the terminal, for trying it out, but not over `NO_COLOR`. The new numbers never wait for it.
 
 **Chart colours.** The charts have one palette for a dark background and one for a light one. The pane takes the side of Claude Code's theme (`$.config.list()` at the start and at each open, the `config.set` event while it is open); `auto` names no side and counts as dark. `cctop run` goes by the background of its own theme. Marks differ in shape as well as in colour.
 

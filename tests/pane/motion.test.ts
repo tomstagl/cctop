@@ -47,6 +47,11 @@ test('CCTOP_PANE_MOTION beats the terminal and the setting', () => {
   assert.deepEqual(cells({ override: 'auto', config: 'on' }), on('config'));
 });
 
+test('NO_COLOR turns it off, whatever else is set', () => {
+  assert.deepEqual(cells({ noColor: true, termProgram: 'WezTerm', config: 'on' }), off('no-color'));
+  assert.deepEqual(cells({ noColor: true, override: 'on' }), off('no-color'));
+});
+
 test('never with pictures', () => {
   assert.deepEqual(motionChoice({ override: 'on' }, 'image'), off('pictures'));
 });
