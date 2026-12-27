@@ -485,7 +485,13 @@ pub(crate) fn spawn_detached(command: &str) -> Option<u32> {
         .process_group(0)
         .spawn()
         .ok()
-        .map(|child| child.id())
+        .map(|mut child| {
+            let pid = child.id();
+            // An engine lives on: unwaited, the ended child would stay in the
+            // process table, and its lock would seem to be held for ever.
+            std::thread::spawn(move || child.wait());
+            pid
+        })
 }
 
 /// What `cctop run` samples while it shows a session: the servers that have a
