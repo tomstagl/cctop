@@ -23,7 +23,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,9 @@ struct Pty {
     child: Child,
     chunks: Chunks,
     home: PathBuf,
+    /// The thread that reads the master, and what tells it to stop.
+    reader: Option<std::thread::JoinHandle<()>>,
+    is_closed: Arc<AtomicBool>,
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -61,6 +64,18 @@ impl Pty {
     }
 
     fn spawn_with(home: PathBuf, args: &[&str], cols: u16, rows: u16, env: &[(&str, &str)]) -> Pty {
+        Pty::spawn_hup(home, args, cols, rows, env, true)
+    }
+
+    /// `hears_hangup`: false starts it with SIGHUP ignored, as `nohup` does.
+    fn spawn_hup(
+        home: PathBuf,
+        args: &[&str],
+        cols: u16,
+        rows: u16,
+        env: &[(&str, &str)],
+        hears_hangup: bool,
+    ) -> Pty {
         let (mut master, mut slave) = (-1, -1);
         let mut ws = libc::winsize {
             ws_row: rows,
@@ -105,7 +120,10 @@ impl Pty {
         // pty becomes the child's controlling terminal, so the `/dev/tty`
         // crossterm opens is the pty.
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
+                if !hears_hangup {
+                    libc::signal(libc::SIGHUP, libc::SIG_IGN);
+                }
                 if libc::setsid() < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -123,9 +141,24 @@ impl Pty {
         let chunks: Chunks = Arc::default();
         let mut reader = master.try_clone().unwrap();
         let sink = chunks.clone();
-        std::thread::spawn(move || {
+        let is_closed: Arc<AtomicBool> = Arc::default();
+        let stop = is_closed.clone();
+        let reader = std::thread::spawn(move || {
             let mut buf = [0u8; 65536];
             loop {
+                let mut p = libc::pollfd {
+                    fd: reader.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: one pollfd of an open descriptor.
+                let ready = unsafe { libc::poll(&mut p, 1, 50) };
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                if ready == 0 {
+                    continue;
+                }
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => sink
@@ -140,7 +173,16 @@ impl Pty {
             child,
             chunks,
             home,
+            reader: Some(reader),
+            is_closed,
         }
+    }
+
+    /// Close the master, as a terminal that goes away does.
+    fn hang_up(&mut self) {
+        self.is_closed.store(true, Ordering::SeqCst);
+        self.reader.take().unwrap().join().unwrap();
+        self.master = std::fs::File::open("/dev/null").unwrap();
     }
 
     fn send(&self, bytes: &[u8]) {
@@ -216,6 +258,66 @@ impl Drop for Pty {
             let _ = self.child.wait();
         }
         let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+/// Its terminal gone, `cctop run` ends by itself and as `q` ends it: the
+/// advisor's writer lock is released (#113). crossterm reads the end of the
+/// input for ever, at a full core.
+#[test]
+fn a_run_ends_when_its_terminal_is_gone() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for hears_hangup in [false, true] {
+        let home = temp_home();
+        const ID: &str = "a6e27091-0000-4000-8000-000000000113";
+        let write = |path: PathBuf, text: String| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let (pid, work) = (std::process::id(), home.join("work"));
+        std::fs::create_dir_all(&work).unwrap();
+        let entry = serde_json::json!({"pid": pid, "sessionId": ID, "cwd": work, "startedAt": 1,
+            "status": "idle", "updatedAt": 1});
+        write(
+            home.join(format!(".claude/sessions/{pid}.json")),
+            entry.to_string(),
+        );
+        write(
+            home.join(format!(
+                ".claude/projects/{}/{ID}.jsonl",
+                cctop::slug(&work)
+            )),
+            "{}\n".into(),
+        );
+        let args = ["run", "--session", ID];
+        let mut pty = Pty::spawn_hup(home.clone(), &args, 100, 40, &[], hears_hangup);
+        pty.settle(Duration::from_millis(500), Duration::from_secs(20));
+        let locks = || -> Vec<PathBuf> {
+            let dir = std::fs::read_dir(home.join(".cctop")).unwrap();
+            dir.filter_map(|e| Some(e.ok()?.path()))
+                .filter(|p| p.to_string_lossy().ends_with(".advisor.lock"))
+                .collect()
+        };
+        assert_eq!(locks().len(), 1, "the run holds the writer lock");
+        pty.hang_up();
+        let start = Instant::now();
+        let ended = loop {
+            if let Some(status) = pty.child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if start.elapsed() > Duration::from_secs(5) {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let left = locks();
+        if ended.is_none() {
+            let _ = pty.child.kill();
+            let _ = pty.child.wait();
+        }
+        let ended = ended.unwrap_or_else(|| panic!("still running, hangup heard: {hears_hangup}"));
+        assert!(ended.success(), "{ended}, hangup heard: {hears_hangup}");
+        assert_eq!(left, Vec::<PathBuf>::new(), "hangup heard: {hears_hangup}");
     }
 }
 

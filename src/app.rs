@@ -1361,27 +1361,174 @@ pub trait Input {
     fn next(&mut self, wait: Duration) -> std::io::Result<Option<Event>>;
 }
 
-/// The terminal's keys and resizes.
-pub struct CrosstermInput;
+/// The terminal's keys and resizes. crossterm (0.28 and 0.29) reads the end
+/// of a closed terminal's input again and again and never returns, whatever
+/// the time limit (#113): so the wait is done here, and crossterm is asked
+/// only for what is there, never of a terminal that is gone.
+pub struct CrosstermInput {
+    #[cfg(unix)]
+    tty: Option<Tty>,
+    /// crossterm may hold more events of the bytes it read last.
+    is_more: bool,
+}
+
+/// The descriptor crossterm reads: the standard input when it is a terminal,
+/// else `/dev/tty`.
+#[cfg(unix)]
+enum Tty {
+    Stdin,
+    Own(std::fs::File),
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ready {
+    Nothing,
+    Input,
+    Gone,
+    /// This descriptor cannot be waited on (`/dev/tty` on macOS).
+    Unknown,
+}
+
+#[cfg(unix)]
+impl Tty {
+    fn open() -> Option<Tty> {
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() {
+            return Some(Tty::Stdin);
+        }
+        std::fs::File::open("/dev/tty").ok().map(Tty::Own)
+    }
+
+    fn wait(&self, wait: Duration) -> Ready {
+        use std::os::fd::AsRawFd;
+        let mut p = libc::pollfd {
+            fd: match self {
+                Tty::Stdin => libc::STDIN_FILENO,
+                Tty::Own(f) => f.as_raw_fd(),
+            },
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // Rounded up: a wait under a millisecond is not none.
+        let ms = i32::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
+        // SAFETY: one pollfd of a descriptor that stays open.
+        let n = unsafe { libc::poll(&mut p, 1, ms) };
+        if n <= 0 {
+            // A signal ends the wait too: a resize is one.
+            return Ready::Nothing;
+        }
+        if p.revents & libc::POLLNVAL != 0 {
+            Ready::Unknown
+        } else if p.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+            Ready::Gone
+        } else {
+            Ready::Input
+        }
+    }
+}
+
+/// The hangup signal came.
+#[cfg(unix)]
+static HANGUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Note a hangup instead of dying of it, so the loop ends as `q` ends it.
+/// Started with it ignored (`nohup`), it stays so.
+#[cfg(unix)]
+fn note_hangup() {
+    extern "C" fn on_hangup(_: libc::c_int) {
+        HANGUP.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    let handler = on_hangup as extern "C" fn(libc::c_int);
+    // SAFETY: the handler only stores to an atomic.
+    unsafe {
+        if libc::signal(libc::SIGHUP, handler as libc::sighandler_t) == libc::SIG_IGN {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        }
+    }
+}
+
+fn terminal_gone() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "the terminal is gone")
+}
+
+impl CrosstermInput {
+    pub fn new() -> CrosstermInput {
+        CrosstermInput {
+            #[cfg(unix)]
+            tty: Tty::open(),
+            is_more: false,
+        }
+    }
+
+    /// Waits for input at most `wait`, and gives what is left to wait in
+    /// crossterm. An error once the terminal is gone.
+    #[cfg(unix)]
+    fn wait(&mut self, wait: Duration) -> std::io::Result<Duration> {
+        let Some(tty) = &self.tty else {
+            return Ok(wait);
+        };
+        // What crossterm still holds comes without a wait.
+        let wait = if self.is_more { Duration::ZERO } else { wait };
+        let ready = tty.wait(wait);
+        if ready == Ready::Gone || HANGUP.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(terminal_gone());
+        }
+        if ready == Ready::Unknown {
+            self.tty = None;
+            return Ok(wait);
+        }
+        Ok(Duration::ZERO)
+    }
+
+    #[cfg(not(unix))]
+    fn wait(&mut self, wait: Duration) -> std::io::Result<Duration> {
+        Ok(wait)
+    }
+
+    /// Whether the terminal is gone, now.
+    fn is_gone(&mut self) -> bool {
+        self.is_more = true;
+        self.wait(Duration::ZERO).is_err()
+    }
+}
+
+impl Default for CrosstermInput {
+    fn default() -> Self {
+        CrosstermInput::new()
+    }
+}
 
 impl Input for CrosstermInput {
     fn next(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
-        if event::poll(wait)? {
+        let left = self.wait(wait)?;
+        self.is_more = event::poll(left)?;
+        if self.is_more {
             return Ok(Some(event::read()?));
         }
         Ok(None)
     }
 }
 
-/// Run the interactive loop until the user quits.
+/// Run the interactive loop until the user quits or the terminal is gone.
 pub fn run_tui(mut app: App) -> std::io::Result<()> {
+    #[cfg(unix)]
+    note_hangup();
     let _guard = TerminalGuard::enter()?;
     let backend = crate::ui::quiet::QuietBackend::new(std::io::stdout());
     let mut term = Terminal::new(backend)?;
     term.clear()?;
-    run_loop(&mut app, &mut term, &mut CrosstermInput)?;
+    let mut input = CrosstermInput::new();
+    let ended = run_loop(&mut app, &mut term, &mut input);
     app.release_advisor();
-    Ok(())
+    // A frame may have met the closed terminal before the wait for input did.
+    if ended.is_err() && input.is_gone() {
+        // Dropped, it reports the cursor it cannot show on the standard
+        // error, which is that terminal too: a panic.
+        std::mem::forget(term);
+        return Ok(());
+    }
+    ended
 }
 
 /// The loop (#75): transcript lines at every wake, the collectors every
