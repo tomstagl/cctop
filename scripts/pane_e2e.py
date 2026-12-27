@@ -2159,6 +2159,11 @@ def polls(sent):
     return [line for line in sent.splitlines() if line.startswith('{"poll"')]
 
 
+def wants(sent):
+    """The want lines the pane sent to its engines."""
+    return [line for line in sent.splitlines() if line.startswith('{"want"')]
+
+
 def cpu_seconds(pid):
     """The CPU time `ps` gives a process, in seconds; 0 when it is gone."""
     out = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
@@ -2465,7 +2470,7 @@ def check_hidden(tree, binary, session, seconds):
         if age is None or age >= 30:
             problems.append(f"the marker's heartbeat is {age} s old while hidden: a reader counts it closed past 30 s")
         before = len(pane.calls().splitlines())
-        sent = len(polls(pane.serve_in()))
+        sent = len(wants(pane.serve_in()))
         pane.keys("/diff")
         shown = time.time()
         back = None
@@ -2473,8 +2478,8 @@ def check_hidden(tree, binary, session, seconds):
             later = pane.calls().splitlines()[before:]
             if any(round_verbs(line) is not None and (full is None or full <= round_verbs(line)) for line in later):
                 back = time.time() - shown
-            # The engine: a poll of every wanted verb.
-            if any('"verbs":null' in line for line in polls(pane.serve_in())[sent:]):
+            # The engine answers a want that says shown in full, at once.
+            if any('"shown":true' in line for line in wants(pane.serve_in())[sent:]):
                 back = time.time() - shown
             time.sleep(0.2)
         pane._settle(5)
