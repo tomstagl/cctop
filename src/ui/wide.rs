@@ -241,6 +241,16 @@ fn the_pane_reads_the_rows_with_double_width_names() {
             .collect();
         out.insert(name.into(), json!({"page": page, "rows": rows}));
     }
+    let t = Theme::bundled("default-dark")
+        .unwrap()
+        .for_caps(Caps::full());
+    let s = reads(&wide);
+    for w in WIDTHS {
+        let page = crate::ui::overview_page::build_page(&s, w).page;
+        let rows = texts(crate::ui::overview_page::page_rows(&t, &page, w));
+        let drawn = json!({"page": page, "rows": {(w.to_string()): rows}});
+        out.insert(format!("overview {w}"), drawn);
+    }
     let got = format!("{}\n", serde_json::to_string_pretty(&out).unwrap());
     let pin = Path::new(env!("CARGO_MANIFEST_DIR")).join(PIN);
     if std::env::var_os("CCTOP_PINS_UPDATE").is_some() {
@@ -251,4 +261,132 @@ fn the_pane_reads_the_rows_with_double_width_names() {
         std::fs::read_to_string(&pin).unwrap_or_default() == got,
         "wide-rows.json is stale: CCTOP_PINS_UPDATE=1 cargo test --lib ui::wide"
     );
+}
+
+/// The frames of `cctop run`: every panel, open and as the console's body, the
+/// prefix inspector and the session picker.
+fn frames(f: &dyn Fn(&str) -> String) -> Vec<(String, Vec<String>)> {
+    use crate::app::{render_to_string, App};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut out = Vec::new();
+    let mut agents = helpers(f);
+    for a in agents.agents.values_mut() {
+        a.agent_type = f("look");
+    }
+    for (name, state) in [
+        ("session b", state(f)),
+        ("helpers", agents),
+        ("reads", reads(f)),
+    ] {
+        let mut app = App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        app.state = state;
+        app.caps = Caps::full();
+        app.set_theme("default-dark");
+        let mut sessions =
+            crate::registry::list(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/sessions"));
+        for s in &mut sessions {
+            s.name = f("work");
+            s.cwd = format!("/p/{}", f("folder")).into();
+        }
+        let mut shot = |app: &App, what: String| {
+            let rows = render_to_string(app, 140, 50);
+            let rows = rows.lines().map(|l| l.trim_end().to_string());
+            out.push((format!("{name}, {what}"), rows.collect()));
+        };
+        let press = |app: &mut App, code: KeyCode| {
+            app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        };
+        for c in "0123456789i".chars() {
+            press(&mut app, KeyCode::Char(c));
+            shot(&app, c.to_string());
+            press(&mut app, KeyCode::Enter);
+            shot(&app, format!("{c}, enter"));
+            press(&mut app, KeyCode::Esc);
+        }
+        let mut picker = crate::ui::picker::PickerUi::load(sessions);
+        picker.show_dead = true;
+        app.state.picker = Some(picker);
+        shot(&app, "picker".into());
+    }
+    out
+}
+
+#[test]
+fn double_width_names_leave_the_frames_of_the_terminal_whole() {
+    // In a buffer the second cell of a character reads as a blank.
+    let joined = |row: &str| {
+        let mut out = String::new();
+        let mut chars = row.chars().peekable();
+        while let Some(c) = chars.next() {
+            out.push(c);
+            if ('ａ'..='ｚ').contains(&c) && chars.peek() == Some(&' ') {
+                chars.next();
+            }
+        }
+        out
+    };
+    // Tokens are estimated by the characters, so the digits may differ.
+    let shape = |row: &str| row.replace(|c: char| c.is_ascii_digit(), "0");
+    let (got, want) = (frames(&wide), frames(&|n| twin(&wide(n))));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut moved = Vec::new();
+    for ((name, rows), (_, plain)) in got.iter().zip(&want) {
+        let mut was_cut = false;
+        for (a, b) in rows.iter().map(|r| joined(r)).zip(plain) {
+            if twin(&a) != a {
+                seen.insert(name.clone());
+            }
+            let is_cut = a.contains('…') || b.contains('…');
+            let is_after = std::mem::replace(&mut was_cut, is_cut);
+            // A border holds in every row, cut or not.
+            if b.ends_with(['│', '╮', '╯', '┤']) && a.cells() != b.cells() {
+                moved.push(format!("{name}\n{a}\n{b}"));
+            }
+            if !is_cut && !is_after && shape(&twin(&a)) != shape(b) {
+                moved.push(format!("{name}\n{a}\n{b}"));
+            }
+        }
+    }
+    assert!(moved.is_empty(), "{}", moved.join("\n"));
+    for of in ["session b, picker", "reads, 7", "reads, i, enter"] {
+        assert!(seen.contains(of), "no double-width name: {of}");
+    }
+}
+
+/// The Overview and the Coach are laid out for a width, so they are no part of
+/// [`pages`]. The Overview names the file a tip is about.
+#[test]
+fn double_width_names_leave_the_overview_and_the_coach_whole() {
+    use crate::ui::{coach_page, overview_page};
+    let t = Theme::bundled("default-dark")
+        .unwrap()
+        .for_caps(Caps::full());
+    let mut wide_rows = [0, 0];
+    for w in WIDTHS {
+        let drawn = |f: &dyn Fn(&str) -> String| {
+            [state(f), reads(f)].map(|s| {
+                let over = overview_page::build_page(&s, w);
+                let coach = crate::coach_page::tests_support::page_of(&s, w);
+                [
+                    texts(overview_page::page_rows(&t, &over.page, w)),
+                    texts(coach_page::page_rows(&t, &coach, w)),
+                ]
+            })
+        };
+        let (got, want) = (drawn(&wide), drawn(&|n| twin(&wide(n))));
+        for (got, want) in got.iter().zip(&want) {
+            for (page, (got, want)) in got.iter().zip(want).enumerate() {
+                assert_eq!(got.len(), want.len());
+                for (a, b) in got.iter().zip(want) {
+                    wide_rows[page] += usize::from(twin(a) != *a);
+                    assert!(a.contains('…') || twin(a) == *b, "{w}\n{a}\n{b}");
+                }
+            }
+        }
+    }
+    // No tip of the coach names a tool or a file.
+    assert!(wide_rows[0] > 0 && wide_rows[1] == 0, "{wide_rows:?}");
 }

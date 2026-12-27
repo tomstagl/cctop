@@ -95,6 +95,22 @@ test('the page is the TUI\'s, row for row, at every width of its snapshots', asy
   }
 });
 
+test('a file with a double-width name has the rows of the TUI', async () => {
+  const pages = Object.entries(fixture<Record<string, { page: unknown; rows: Record<string, string[]> }>>('wide-rows')).filter(([name]) => name.startsWith('overview '));
+  assert.ok(pages.length > 0);
+  let wide = 0;
+  for (const [name, query] of pages) {
+    for (const [at, want] of Object.entries(query.rows)) {
+      const columns = Number(at);
+      const got = (await draw(pageOf(query)!, columns)).lines.slice(columns < 60 ? 0 : 1);
+      while (got.at(-1) === '') got.pop();
+      assert.deepEqual(got, want, name);
+      wide += got.filter((row) => /[\uff41-\uff5a]/.test(row)).length;
+    }
+  }
+  assert.ok(wide > 0, 'a row with a double-width name');
+});
+
 function modelOf(over: unknown, more: Action[] = []): Model {
   const actions: Action[] = [
     { type: 'binary', binary: 'present' },

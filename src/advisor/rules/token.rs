@@ -9,6 +9,7 @@ use super::{
     recent_turns, spoken, usd, usd_label, worth_per_turn, PriceKind,
 };
 use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, HANDOFF, PLAIN};
+use crate::cells::Cells;
 use crate::harness_facts::context_suggestions as ctx_rules;
 use crate::metrics::context::Mode;
 use crate::phase::ToolClass;
@@ -153,15 +154,14 @@ impl Rule for CacheMiss {
         let tail = format!(" · {} re-written{price}", fmt::tokens(miss.tokens));
         // The shim's figures are the content: shorten the lead-in before clipping them.
         let head = if shim
-            && 2 + "cache miss: ".chars().count() + what.chars().count() + tail.chars().count()
-                > crate::coach::WIDTH
+            && 2 + "cache miss: ".cells() + what.cells() + tail.cells() > crate::coach::WIDTH
         {
             "miss: "
         } else {
             "cache miss: "
         };
         let room = crate::coach::WIDTH
-            .saturating_sub(2 + head.chars().count() + tail.chars().count())
+            .saturating_sub(2 + head.cells() + tail.cells())
             .max(1);
         let what = if located.is_some() || shim {
             fmt::clip(&what, room)

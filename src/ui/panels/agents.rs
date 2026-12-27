@@ -158,7 +158,7 @@ impl Panel for Agents {
                 .unwrap_or_default();
             lines.push(Line::from(vec![
                 Span::styled(format!(" {glyph} "), style),
-                Span::raw(format!("{:<8} ", fmt::clip(&a.agent_type, 8))),
+                Span::raw(format!("{} ", a.agent_type.clip_cells(8).pad_cells(8))),
                 Span::styled(
                     format!("{} ", a.description.clip_cells(28).pad_cells(28)),
                     dim,

@@ -1,5 +1,6 @@
 //! `L`: pick another session from the registry.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -140,11 +141,15 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State) {
             .map(|p| format!("{p:.0} %"))
             .unwrap_or_else(|| "—".into());
         let mut line = Line::from(format!(
-            " {:<16} {:<28} {:<6} {:<10} {:>7} {:>5}",
-            fmt::clip(&s.name, 16),
-            fmt::clip(&fmt::shorten_home(&s.cwd), 28),
+            " {} {} {:<6} {} {:>7} {:>5}",
+            s.name.clip_cells(16).pad_cells(16),
+            fmt::shorten_home(&s.cwd).clip_cells(28).pad_cells(28),
             state_txt,
-            fmt::clip(r.model.as_deref().unwrap_or("—"), 10),
+            r.model
+                .as_deref()
+                .unwrap_or("—")
+                .clip_cells(10)
+                .pad_cells(10),
             up,
             ctx
         ));

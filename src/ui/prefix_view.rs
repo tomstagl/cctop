@@ -1,5 +1,6 @@
 //! Full-height prefix inspector, opened with `i` on the Context panel.
 
+use crate::cells::Cells;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -65,9 +66,9 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State) {
             "—".into()
         };
         let mut line = Line::from(format!(
-            " {:<10} {:<40} {:>8} {:>8}  {}",
+            " {:<10} {} {:>8} {:>8}  {}",
             kind,
-            fmt::clip(&r.name, 40),
+            r.name.clip_cells(40).pad_cells(40),
             bytes,
             fmt::tokens(r.tokens_est),
             note

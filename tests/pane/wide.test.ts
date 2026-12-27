@@ -24,7 +24,9 @@ const DRAW: Record<string, (page: unknown, columns: number) => RenderElement> = 
 };
 
 test('pages with double-width names have the rows of the TUI', () => {
-  const pages = fixture<Record<string, { page: unknown; rows: Record<string, string[]> }>>('wide-rows');
+  const all = fixture<Record<string, { page: unknown; rows: Record<string, string[]> }>>('wide-rows');
+  // The Overview needs its pictures: overview-page.test.ts draws it.
+  const pages = Object.fromEntries(Object.entries(all).filter(([name]) => !name.startsWith('overview ')));
   assert.deepEqual(Object.keys(pages).sort(), Object.keys(DRAW).sort());
   let wide = 0;
   for (const [name, { page, rows }] of Object.entries(pages)) {

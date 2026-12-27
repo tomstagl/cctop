@@ -1,5 +1,6 @@
 //! Full-height turn ledger overlay, opened from the Context or Tokens panel.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -211,9 +212,9 @@ fn render_detail(frame: &mut Frame, area: Rect, state: &State, turn: Option<usiz
             })
             .unwrap_or_else(|| "▶".into());
         let mut line = Line::from(format!(
-            " {:<16} {:<34} {:>8} {:>10}  {}",
-            fmt::clip(&c.name, 16),
-            fmt::clip(&c.input_summary, 34),
+            " {} {} {:>8} {:>10}  {}",
+            c.name.clip_cells(16).pad_cells(16),
+            c.input_summary.clip_cells(34).pad_cells(34),
             dur,
             fmt::tokens(c.result_tokens_est),
             if c.is_error { "✗" } else { "" }
