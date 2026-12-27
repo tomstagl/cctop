@@ -115,6 +115,9 @@ about 2.6 s a minute on top of its rows above.
   picture for a Retina screen, under 0.6 ms as an SVG. The same cells in the
   plugin's own renderer take 0.02 to 0.3 ms under Node, and 13 to 34 times that
   inside Claude Code.
+- **Building the pane** for one redraw takes the plugin about 15 ms, 42 ms at
+  most (19 redraws each at 140 and 180 columns, cells). It hands 29 KB to
+  Claude Code.
 - **Memory of the engine**: 24 MB after the first round of a session with 210
   subagents, 41 MB after 30 more, 42 MB at most.
 - **A plugin that hooks the transcript's rows** costs while you scroll: 3.5 to
