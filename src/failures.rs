@@ -923,10 +923,13 @@ impl<'a> Reader<'a> {
                 self.acts.len(),
                 (self.is_exiting, self.is_ending, self.first),
             );
+            // Nor is there an exit status of it: these are places in `acts`.
+            let status = (self.before.clone(), self.statuses.clone());
             self.at = self.cmd.len() - body.unwrap_or(rest).len();
             self.gap(true);
             self.command();
             (self.is_exiting, self.is_ending, self.first) = was;
+            (self.before, self.statuses) = status;
             self.acts.truncate(from);
             self.functions.push(word);
             return;
@@ -2091,6 +2094,23 @@ mod tests {
         assert_eq!(named(&"{ ".repeat(100)), "");
     }
 
+    /// What a function's body ran is forgotten with it, and so is its status:
+    /// the `exit` after it looked at commands that were gone.
+    #[test]
+    fn an_exit_after_a_function_does_not_look_into_it() {
+        for line in [
+            "f() { cargo test; }\nexit $?",
+            "check() { a; b; code=$?; }; check; exit $code",
+            "make; f() { a; b; c; }; exit $?",
+        ] {
+            acts(line);
+            first_of(line);
+        }
+        // The status is still that of what ran before the function.
+        let of = acts("make\nf() { a; b; }\nexit $?");
+        assert!(of[0].can_fail, "{of:?}");
+    }
+
     /// Lines nobody wrote: whatever they hold, reading them ends.
     #[test]
     fn made_up_lines_are_read_to_their_end() {
@@ -2140,6 +2160,11 @@ mod tests {
             "set -e",
             "python3 -c",
             "make",
+            "$?",
+            "rc=$?",
+            "exit $?",
+            "exit $rc",
+            "f",
         ];
         let mut seed = 7u64;
         let mut next = |n: usize| {
