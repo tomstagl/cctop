@@ -522,7 +522,8 @@ function keyLines(items: Legend[], w: number, sep: number, palette: Palette): Li
  * and the cache strip only: a threshold is a dashed line in a picture too.
  */
 function shownKey(c: Chart, items: Legend[], ctx: Ctx): Legend[] {
-  if (ctx.pictures?.get(chartKey(c.id))?.kind !== 'image') return items;
+  const kind = ctx.pictures?.get(chartKey(c.id))?.kind;
+  if (kind !== 'image' && kind !== 'svg') return items;
   return items.map((l) => (l.glyph === '┃' || (l.glyph === '━' && (c.id === 'cost_per_turn' || c.id === 'cache')) ? { ...l, glyph: '●' } : l));
 }
 
@@ -641,11 +642,12 @@ export const turnScope = (chart: string, turn: number): string => `cctop-${chart
 function numbersRow(c: Chart, indent: number, cols: number, ctx: Ctx): Block {
   const lit = LIT[ctx.palette];
   const picked = ctx.readouts[c.id];
-  const { Box, Button, Text } = ctx.el;
+  const { Box, Button, Text, Raster } = ctx.el;
   let text = '';
   for (const p of turnNumbers(c.spec, cols)) text += ' '.repeat(p.at - text.length) + p.label;
   text = text.padEnd(cols);
-  const actions = ctx.actions;
+  // An app frames every Button, wider than the turn's column: there they are words (#82).
+  const actions = Raster === undefined ? undefined : ctx.actions;
   const parts: RenderElement[] = [];
   if (indent > 0) parts.push(textRow([seg(' '.repeat(indent))], ctx.el));
   for (const a of turnAreas(c.spec, cols)) {

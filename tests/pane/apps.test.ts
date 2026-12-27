@@ -58,7 +58,7 @@ async function open(at: { surface: RenderSurface; columns: number }, opts: { was
   await step(1);
   await opened;
   await step(500);
-  return { draw, calls, step, invalidates: () => $.ui.invalidates['ui.render'] ?? 0 };
+  return { draw, dispatch, calls, step, invalidates: () => $.ui.invalidates['ui.render'] ?? 0 };
 }
 
 /** The boxes that stand for a chart, each with what is in it. */
@@ -76,6 +76,8 @@ for (const surface of APPS) {
       }
       for (const n of all(tree, 'Svg')) assert.ok(String(n.props.alt).trim() !== '');
       assert.deepEqual([...all(tree, 'Raster'), ...all(tree, 'Image')], []);
+      // VS Code frames every Button, so a turn's number in one leaves its column.
+      assert.deepEqual(all(tree, 'Button').filter((b) => /turn-/.test(String(b.props.key))), []);
       assert.equal((tree as unknown as Node).props.mono, true, 'on the cells of the app');
     });
   }
@@ -111,12 +113,48 @@ test('a terminal and an app at two widths do not redraw each other', async () =>
   assert.ok(all(wide, 'Raster').length > 0 && svgs(narrow).length > 0);
 });
 
-test('an app leads once the terminal has stopped drawing', async () => {
+const asks = (p: { calls: string[][] }): string[] => p.calls.filter((c) => c[2] === 'overview').map((c) => String(c[c.indexOf('--columns') + 1]));
+
+test('an app leads once the terminal has stopped drawing, not when it draws often', async () => {
   const p = await open({ surface: 'terminal', columns: 105 });
-  const before = p.invalidates();
-  for (let i = 0; i < 5; i++) await p.draw('desktop', 62);
-  await p.step(500);
-  assert.ok(p.invalidates() > before, 'the charts are asked for at its width');
+  for (let i = 0; i < 8; i++) await p.draw('desktop', 62);
+  await p.step(400);
+  assert.ok(!asks(p).includes('62'), 'a resized app beside a terminal');
+  await p.step(3000);
+  await p.draw('desktop', 62);
+  await p.step(400);
+  assert.equal(asks(p).at(-1), '62', 'asked for at its width');
+  await p.draw('terminal', 105);
+  await p.step(400);
+  assert.equal(asks(p).at(-1), '105', 'a terminal takes it back at once');
+});
+
+test('beside a terminal with the short form an app has its charts', async () => {
+  const p = await open({ surface: 'terminal', columns: 80 });
+  const inline = () => p.dispatch<RenderElement>('ui.render', paneRender('cctop', 80, { placement: 'inline' }));
+  await inline();
+  await p.draw('desktop', 62);
+  await inline();
+  await p.step(3000);
+  await p.draw('desktop', 62);
+  await p.step(400);
+  assert.equal(asks(p).at(-1), '62');
+  assert.ok(svgs(await p.draw('desktop', 62)).length > 0);
+  assert.equal(all(await inline(), 'Raster').length, 0);
+});
+
+test('two phones of two widths come to rest', async () => {
+  const p = await open({ surface: 'mobile', columns: 60 });
+  const both = async () => {
+    await p.draw('mobile', 60);
+    await p.draw('mobile', 90);
+    await p.step(400);
+  };
+  for (let i = 0; i < 3; i++) await both();
+  const [before, asked] = [p.invalidates(), p.calls.length];
+  for (let i = 0; i < 4; i++) await both();
+  assert.equal(p.invalidates(), before, 'no redraw asked for');
+  assert.equal(p.calls.length, asked, 'no query');
 });
 
 test('an unchanged chart keeps its SVG, a changed width gets a new one', async () => {

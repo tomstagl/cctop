@@ -171,9 +171,10 @@ let isCutHidden = false;
 // refresh runs, and every trigger folds into the one after it.
 let resizeTimer: Timer | null = null;
 // The surface whose width the charts are drawn for, and the draws of others since its last (`isLead`).
-let lead: RenderSurface | null = null;
+let lead: { surface: RenderSurface; rank: number; at: number } | null = null;
 let leadMisses = 0;
 const LEAD_MISSES = 3;
+const LEAD_GONE_MS = 2000;
 // The SVG charts of each app (#82).
 const svgs = new Map<RenderSurface, SvgCache>();
 // Asked for as the whole window (#83), and not opened another way since. Off
@@ -181,6 +182,10 @@ const svgs = new Map<RenderSurface, SvgCache>();
 // it goes: then the docked layout is drawn there, not the short form.
 let isFullAsked = false;
 let lastSeat = '';
+// The width the charts were last drawn for; what waits for a resize to settle.
+let chartsColumns: number | null = null;
+let resizeQuery = false;
+let isHeld = false;
 const FULL_MIN_ROWS = 20;
 // Why `cctop --version` did not run: an app may not let a mod start programs.
 let binaryError = '';
@@ -384,8 +389,8 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   // Hidden, or reopened while hidden (the visibility is `unknown` then).
   const wasHidden = model.visibility === 'hidden' || model.hiddenBy !== null;
   const before = model;
-  const leads = isLead(e.surface);
-  if (leads) lastSeat = e.props.placement;
+  const leads = isLead(e, now);
+  if (leads) lastSeat = isTallInline(e) ? 'tall' : e.props.placement;
   model = reduce(model, {
     type: 'render',
     at: now,
@@ -405,8 +410,12 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
     // (polled pictures are the wasm's: no process for them). An engine that draws is told the width
     // (the want carries it) and answers with the pictures.
     const draws = (model.feed.kind === 'engine' && model.engineDraws) || (model.isColumnsSupported && modeOf(model) === 'cells');
-    if (before.bodyColumns === null || draws || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns) || pageTurns(before.bodyColumns) !== pageTurns(e.props.bodyColumns)) chartsQuery = true;
-    if (before.bodyColumns === null) scheduleCharts($);
+    if (before.bodyColumns === null || draws || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns) || pageTurns(before.bodyColumns) !== pageTurns(e.props.bodyColumns)) resizeQuery = true;
+    if (before.bodyColumns === null) {
+      chartsQuery ||= resizeQuery;
+      resizeQuery = false;
+      scheduleCharts($);
+    }
     else settleResize($);
   }
   stopHiddenTimer();
@@ -601,13 +610,21 @@ function chartsChanged($: EngineInterface, before: Model): boolean {
 
 // (Re)arms the resize settle: the refresh waits until the width has held
 // RESIZE_SETTLE_MS, and one armed before it is folded into it.
+// Back at the width the charts are drawn for, with nothing else waiting, it
+// draws nothing: two phones of two widths move it to and fro at every redraw (#82).
 function settleResize($: EngineInterface): void {
   endBurst();
   resizeTimer?.cancel();
+  if (chartsTimer !== null) isHeld = true;
   chartsTimer?.cancel();
   chartsTimer = null;
   resizeTimer = $.clock.after(RESIZE_SETTLE_MS, () => {
     resizeTimer = null;
+    const isBack = model.bodyColumns === chartsColumns && !isHeld && !chartsQuery;
+    if (!isBack) chartsQuery ||= resizeQuery;
+    resizeQuery = false;
+    isHeld = false;
+    if (isBack) return;
     scheduleCharts($);
   });
 }
@@ -617,9 +634,11 @@ function settleResize($: EngineInterface): void {
 // When asked, the verb behind the charts is read first, on its own. Held while a
 // resize settles: the settle runs it.
 function scheduleCharts($: EngineInterface): void {
+  if (resizeTimer !== null) isHeld = true;
   if (chartsTimer !== null || resizeTimer !== null) return;
   chartsTimer = $.clock.after(1, () => {
     chartsTimer = null;
+    chartsColumns = model.bodyColumns;
     const ask = chartsQuery;
     chartsQuery = false;
     const draw = () => void refreshCharts($).catch((err: unknown) => $.ui.log(`cctop: charts failed: ${String(err)}`));
@@ -657,17 +676,19 @@ function jobsAt(columns: number, drawn?: ReadonlyMap<string, Drawn>): PictureJob
   return pictureJobs(o, columns, drawn, page === null || detail === null ? undefined : DETAILS[detail]);
 }
 
-// Whether `surface` is the one whose width the charts are asked for and drawn
-// at. One session can be in a terminal and in an app at once, each as wide as
-// it is; if every render moved that width, the two would redraw each other for
-// ever (#82). A terminal always leads; an app does until one comes, or when the
-// one that led has not drawn for LEAD_MISSES of its own draws.
-function isLead(surface: RenderSurface): boolean {
-  if (surface !== lead) {
+// Whether this render's surface is the one whose width the charts are asked
+// for and drawn at. One session can be in a terminal and in an app at once,
+// each as wide as it is; if every render moved that width, the two would redraw
+// each other for ever (#82). One that shows charts leads before one in the short
+// form, then a terminal before an app. Another takes over once the one that led
+// has missed LEAD_MISSES draws and LEAD_GONE_MS: an app resized alone draws often.
+function isLead(e: RenderInput<'Pane'>, now: number): boolean {
+  const rank = (seatFor(e) === 'dock' ? 2 : 0) + (e.surface === 'terminal' ? 1 : 0);
+  if (lead !== null && lead.surface !== e.surface && rank <= lead.rank) {
     leadMisses += 1;
-    if (lead !== null && surface !== 'terminal' && leadMisses <= LEAD_MISSES) return false;
-    lead = surface;
+    if (leadMisses <= LEAD_MISSES || now - lead.at < LEAD_GONE_MS) return false;
   }
+  lead = { surface: e.surface, rank, at: now };
   leadMisses = 0;
   return true;
 }
@@ -802,7 +823,7 @@ async function refreshCharts($: EngineInterface): Promise<void> {
 // are for the 2.1.332 types.
 async function motionAllowed($: EngineInterface): Promise<boolean> {
   // Only a terminal takes blits.
-  if (!motionOf(model).on || lead !== 'terminal' || !model.open || model.visibility === 'hidden') return false;
+  if (!motionOf(model).on || lead?.surface !== 'terminal' || !model.open || model.visibility === 'hidden') return false;
   const isNews = Object.values(model.drawn).some((d) => {
     const p = pictures.get(d.key)?.picture;
     return (d.frames ?? []).length > 0 && p?.kind === 'raster' && p.cells !== d.cells;
@@ -1968,7 +1989,14 @@ function persistPane($: EngineInterface): void {
 // The seat a render is drawn for.
 function seatFor(e: RenderInput<'Pane'>): Placement {
   const seat = seatOf(e.props.placement);
-  return seat === 'inline' && isFullAsked && e.props.scroll.bodyRows >= FULL_MIN_ROWS ? 'dock' : seat;
+  return seat === 'inline' && isTallInline(e) ? 'dock' : seat;
+}
+
+// The tallest seat above the prompt: more than the third an ordinary one has,
+// to which Esc brings it back.
+function isTallInline(e: RenderInput<'Pane'>): boolean {
+  const rows = e.props.scroll.bodyRows;
+  return isFullAsked && e.props.placement === 'inline' && rows >= FULL_MIN_ROWS && rows > (e.viewport?.rows ?? 0) * 0.4;
 }
 
 // Opens the pane (an open id is merely retitled) on `view` when given. Never
@@ -1979,6 +2007,8 @@ function seatFor(e: RenderInput<'Pane'>): Placement {
 async function openPane($: EngineInterface, view?: View, isFull = false): Promise<string> {
   void readPalette($);
   isFullAsked = isFull;
+  // Who drew it before it was closed may be gone.
+  if (!model.open) lead = null;
   // The whole window until Escape, which gives the pane back its dock.
   await $.ui.open({ id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND, ...(isFull ? { placement: 'full' as const } : {}) });
   const opened = model.open;
@@ -2024,6 +2054,7 @@ async function openPane($: EngineInterface, view?: View, isFull = false): Promis
   await rendered;
   updateMarker($);
   if (isFull && lastSeat === 'full' && model.visibility === 'visible') return `cctop pane fills the window (${model.bodyColumns} columns): Esc puts it back beside the transcript.`;
+  if (lastSeat === 'tall' && model.visibility === 'visible') return 'cctop pane drawn above the prompt, as tall as it goes: Esc makes it small again, /tui fullscreen gives it the whole window.';
   return outcomeText(model, label);
 }
 
@@ -2096,9 +2127,9 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   const charts: OverviewCharts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender } : { el: $.ui.resolve(e), pictures: appPictures(e.surface, columns) };
   const { Image } = charts.el;
   if (isTerminal) probeMounted = probeShown();
-  const bar = viewBar($, el, columns, e.props.placement === 'full');
+  const bar = viewBar($, el, columns, e.props.placement === 'full' || isTallInline(e));
   const screenRows = e.viewport?.rows;
-  const height = screenRows === undefined ? undefined : screenRows - ROWS_AROUND - bar.rows;
+  const height = screenRows === undefined ? undefined : (isTallInline(e) ? e.props.scroll.bodyRows : screenRows - ROWS_AROUND) - bar.rows;
   return (
     <Box flexDirection="column" {...(isTerminal ? {} : { mono: true })}>
       {bar.el}
@@ -2142,7 +2173,7 @@ function buildAct($: EngineInterface, e: RenderInput<'Pane'>): RenderElement {
 
 // The view bar, the pane's first row: `cctop  Overview  Tools  …`. The
 // current view is an inverse Text; the others are plain Buttons (a click,
-// or Enter after `ctrl+x tab` and `tab`, switches). No hotkeys: the docked
+// or Enter after `ctrl+x tab` and `tab`, switches). No hotkeys but `f`, for a pane that has the keys: the docked
 // pane never reads them (docs/claude-code-panels.md §5.5), and the band
 // above the prompt that used to carry them cost the transcript a row, so
 // the bar lives here alone. Tabs that do not fit on one line continue on
@@ -2279,6 +2310,9 @@ export const register: Register = (on) => {
   leadMisses = 0;
   isFullAsked = false;
   lastSeat = '';
+  chartsColumns = null;
+  resizeQuery = false;
+  isHeld = false;
   svgs.clear();
   binaryError = '';
   cellFailureLogged = false;
@@ -2542,7 +2576,7 @@ export const register: Register = (on) => {
     try {
       const tree = buildPane($, e, now);
       // Another surface may not have the elements of this one.
-      if (e.surface === lead) model = { ...model, lastTree: tree };
+      if (e.surface === lead?.surface) model = { ...model, lastTree: tree };
       probeAfterRender($);
       traceTree($, tree);
       return tree;
@@ -2554,7 +2588,7 @@ export const register: Register = (on) => {
           <Text color="red" wrap="truncate">
             cctop render error: {message}
           </Text>
-          {e.surface === lead ? model.lastTree : null}
+          {e.surface === lead?.surface ? model.lastTree : null}
         </Box>
       );
     }

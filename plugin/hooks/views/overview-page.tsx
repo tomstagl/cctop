@@ -411,12 +411,13 @@ export const slotScope = (x: number): string => turnScope('page', x);
  * bold. `after`: what else stands on the row.
  */
 function numbers(d: Draw, after: Placed[] = []): RenderElement {
-  const { Box, Button, Text } = d.input.el;
+  const { Box, Button, Text, Raster } = d.input.el;
   const cols = pageDims(d.p, chart(d, 'cache'), d.columns).cols;
   let text = '';
   for (const o of labelPlaces(d.p, d.l.turn)) text += ' '.repeat(Math.max(0, o.at - width(text))) + o.label;
   const chars = [...text.padEnd(cols)];
-  const actions = d.input.actions;
+  // An app frames every Button, wider than the turn's column: there they are words (#82).
+  const actions = Raster === undefined ? undefined : d.input.actions;
   const n = d.p.slots.length;
   // The newest turn's label may pass its slot: the last Box takes the rest.
   const cells = d.p.slots.map((s, i) => ({ s, label: chars.slice(i * d.l.turn, i === n - 1 ? undefined : (i + 1) * d.l.turn).join('') }));

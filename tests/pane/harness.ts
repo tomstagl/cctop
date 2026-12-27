@@ -921,6 +921,8 @@ export function paneRender(
     bodyColumns?: number;
     /** The view in force (`agentId` of the agent shown); default the main conversation. */
     view?: SiteView;
+    /** The terminal's own rows; default as many as the pane's. */
+    screenRows?: number;
     /** Where it is drawn; default the terminal. */
     surface?: RenderSurface;
   } = {},
@@ -931,7 +933,7 @@ export function paneRender(
     surface: (extra.surface ?? 'terminal') as 'terminal',
     component: 'Pane',
     requestId: id,
-    viewport: { columns, rows },
+    viewport: { columns, rows: extra.screenRows ?? rows },
     props: {
       title: extra.title ?? id,
       isFocused: extra.isFocused ?? false,

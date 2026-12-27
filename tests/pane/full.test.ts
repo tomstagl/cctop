@@ -35,7 +35,7 @@ async function boot() {
     for (let i = 0; i < 8; i++) await settle();
   };
   await step(0);
-  const draw = (columns: number, placement: Seat, rows = 50, surface: RenderSurface = 'terminal') => dispatch<RenderElement>('ui.render', paneRender('cctop', columns, { placement, rows, surface }));
+  const draw = (columns: number, placement: Seat, rows = 50, surface: RenderSurface = 'terminal', screenRows?: number) => dispatch<RenderElement>('ui.render', paneRender('cctop', columns, { placement, rows, surface, ...(screenRows === undefined ? {} : { screenRows }) }));
   const run = async (args: string, columns: number, seat: Seat, rows = 50): Promise<string> => {
     const said = dispatch<CommandRunResult>('command.run', { command: 'cctop-pane', args, origin: 'person' });
     await step(0);
@@ -90,9 +90,11 @@ for (const view of ['overview', 'coach', 'tools', 'files', 'agents', 'events', '
 
 test('off the fullscreen layout the tall seat above the prompt has the docked layout, an ordinary one the short form', async () => {
   const p = await boot();
-  await p.run('full', 120, 'inline', 40);
+  assert.match(await p.run('full', 120, 'inline', 40), /as tall as it goes: Esc makes it small again/);
+  assert.match(renderToText(await p.draw(120, 'inline', 40), 120)[0] ?? '', /Esc: back/);
   assert.match(renderToText(await p.draw(120, 'inline', 40), 120)[0] ?? '', /^cctop  Coach/);
   assert.doesNotMatch(renderToText(await p.draw(120, 'inline', 12), 120)[0] ?? '', /^cctop  Coach/, 'too few rows');
+  assert.doesNotMatch(renderToText(await p.draw(120, 'inline', 24, 'terminal', 70), 120)[0] ?? '', /^cctop  Coach/, 'a third of a tall terminal, after Esc');
   await p.run('overview', 120, 'inline', 40);
   assert.doesNotMatch(renderToText(await p.draw(120, 'inline', 40), 120)[0] ?? '', /^cctop  Coach/, 'not asked for');
 });
