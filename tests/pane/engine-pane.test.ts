@@ -585,7 +585,8 @@ test('the engine exits: the poll fallback asks --columns and still calls no wasm
 });
 
 // #112: the read under way when a number is pressed answers for the page before.
-test('polling: an answer for the page before does not make the pane draw the next page itself', async () => {
+for (const when of ['before it lands', 'while its charts are being drawn'] as const) {
+test(`polling, a number pressed ${when}: an answer for the page before does not make the pane draw the next page itself`, async () => {
   const { full, bare } = cols105();
   const r = await local();
   const drawings = new Map(pictureJobs(overviewOf(bare)!, BODY, undefined, DETAILS.context).map((j) => [j.key, { key: j.key, cols: j.cols, rows: j.rows, palette: 'dark', cells: r.cells(j.spec, j.cols, j.rows)! } as Drawn]));
@@ -608,10 +609,24 @@ test('polling: an answer for the page before does not make the pane draw the nex
   }
   await b.advance(10_000);
   assert.ok(pending.has(query), 'a round reads the page');
-  b.$.ui.press('page-open-1');
-  await b.advance(1);
-  assert.ok(pending.has(`${query} --body context`), 'the next page is read at once');
-  pending.get(query)!(later);
+  if (when === 'before it lands') {
+    b.$.ui.press('page-open-1');
+    await b.advance(1);
+    assert.ok(pending.has(`${query} --body context`), 'the next page is read at once');
+    pending.get(query)!(later);
+  } else {
+    // The drawing waits for the cell's pixels, and the press comes then.
+    const get = b.$.state.get;
+    const held: (() => void)[] = [];
+    b.$.state.get = ((q: { key: string }) => (q.key === 'cellPixels' ? new Promise<void>((go) => held.push(go)).then(() => get(q as never)) : get(q as never))) as typeof get;
+    pending.get(query)!(later);
+    for (let i = 0; i < 4 && held.length === 0; i++) await b.advance(1);
+    assert.equal(held.length, 1, 'a drawing began');
+    b.$.ui.press('page-open-1');
+    await b.advance(1);
+    b.$.state.get = get;
+    held.forEach((go) => go());
+  }
   for (let i = 0; i < 4; i++) await b.advance(1);
   assert.equal(chartsRenderer()?.renders ?? 0, 0, 'the answer for the page before draws nothing');
   pending.get(`${query} --body context`)!(context);
@@ -619,6 +634,7 @@ test('polling: an answer for the page before does not make the pane draw the nex
   assert.equal(chartsRenderer()?.renders ?? 0, 0, 'cctop drew them');
   assert.deepEqual(chartNodes(await b.render(), 'Raster').map((n) => String(n.props?.key)).sort(), [...drawings.keys()].sort());
 });
+}
 
 test('polling an older cctop: the wasm draws the next page once its answer is there', async () => {
   const { bare } = cols105();

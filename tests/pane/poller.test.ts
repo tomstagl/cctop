@@ -367,6 +367,22 @@ test('an answer that was cut off says nothing of the verbs', async () => {
   assert.equal(model().isRoundSupported, false);
 });
 
+test('a round that was cut off keeps rounds off for this binary, not for the next one', async () => {
+  const scripts = roundScripts();
+  scripts[roundKey(POLLED)] = { ...ok('{"schema":1,"ans'), isStdoutTruncated: true };
+  const { $, poller, model } = bootPoller(scripts);
+  await poller.tick();
+  await poller.tick();
+  await poller.tick();
+  assert.equal(model().isRoundSupported, false, 'the same help says nothing new');
+  Object.assign($.process.script, roundScripts(), { 'cctop query --help': ok(`${HELP_ROUND}\n  --more`) });
+  await poller.tick();
+  assert.equal(model().isRoundSupported, true);
+  const before = queries($).length;
+  await poller.tick();
+  assert.deepEqual(queries($).slice(before).map((argv) => argv[2]), ['round']);
+});
+
 test('a binary swapped for one with the round while the pane is open: rounds from the tick after the next', async () => {
   const { $, poller, model } = bootPoller(binaryScripts());
   await poller.tick();

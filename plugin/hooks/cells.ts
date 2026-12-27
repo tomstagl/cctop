@@ -2,7 +2,7 @@
 // Korean character and an emoji take two, a combining mark none. The views
 // measure, cut and pad by this, never by the number of characters, as the
 // TUI does (src/cells.rs, whose table is widths.ts).
-import { NO_CELL, TWO_CELLS } from './widths';
+import { EMOJI_STYLE, NO_CELL, TEXT_STYLE, TWO_CELLS } from './widths';
 
 // The runs as [from, to) pairs in one ascending list.
 function runs(packed: string): number[] {
@@ -14,6 +14,8 @@ function runs(packed: string): number[] {
 
 const none = runs(NO_CELL);
 const two = runs(TWO_CELLS);
+const asEmoji = runs(EMOJI_STYLE);
+const asText = runs(TEXT_STYLE);
 
 // Whether `cp` is in a run: an odd number of bounds is at or below it.
 function isIn(bounds: readonly number[], cp: number): boolean {
@@ -42,12 +44,19 @@ export function characters(text: string): string[] {
   return [...segmenter.segment(text)].map((s) => s.segment);
 }
 
+// One part of a character: what stands between two joiners.
+function partCells(points: readonly number[]): number {
+  const first = points[0] ?? 0;
+  const alone = pointCells(first);
+  if (alone === 2) return points.includes(0xfe0e) && isIn(asText, first) ? 1 : 2;
+  const isEmoji = points.some((cp) => cp === 0xfe0f || (cp >= 0x1f3fb && cp <= 0x1f3ff)) && isIn(asEmoji, first);
+  return isEmoji ? 2 : points.reduce((n, cp) => n + pointCells(cp), 0);
+}
+
 function charCells(c: string): number {
-  const points = [...c].map((x) => x.codePointAt(0) ?? 0);
-  const sum = points.reduce((n, cp) => n + pointCells(cp), 0);
-  // `❤️` asks for the emoji; a joined or tinted emoji is drawn as one.
-  if (points.includes(0xfe0f)) return 2;
-  return points.length > 1 && isIn(two, points[0] ?? 0) ? 2 : sum;
+  const parts = c.split('\u200d').map((x) => partCells([...x].map((y) => y.codePointAt(0) ?? 0)));
+  // Joined emoji are drawn as one.
+  return parts.length > 1 && parts.every((n) => n === 2) ? 2 : parts.reduce((n, x) => n + x, 0);
 }
 
 /** The cells `text` takes. */

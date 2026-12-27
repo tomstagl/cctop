@@ -173,7 +173,7 @@ let resizeTimer: Timer | null = null;
 // the width changed.
 let chartsQuery = false;
 // The reads of the charts' verb under way (`isChartRead`).
-let chartReads = new Set<object>();
+let chartRead: object | null = null;
 // A redraw a model change asked for that waits for the refresh of its charts:
 // words and charts of one answer go to the screen in one tree (#108).
 let renderOwed = false;
@@ -553,7 +553,7 @@ function modeOf(m: Model): ChartsMode {
 // charts are not drawn for this one, and the wasm would draw them for nothing
 // (#112). The engine names what it drew for (`drawnFor`), so nothing waits there.
 function isChartRead(): boolean {
-  return chartReads.size > 0 && model.feed.kind !== 'engine';
+  return chartRead !== null && model.feed.kind !== 'engine';
 }
 
 // What changed for the charts on screen, the overview's or the coach's (#88):
@@ -608,9 +608,11 @@ function scheduleCharts($: EngineInterface): void {
     // would be a second pass. An answer that changed nothing draws here too.
     const screen = screenOf(model);
     if (ask && poller && screen !== null) {
-      const [reads, read] = [chartReads, {}];
-      reads.add(read);
-      const done = () => void reads.delete(read);
+      // The newest read alone: one for a page left meanwhile holds nothing up.
+      const read = (chartRead = {});
+      const done = () => {
+        if (chartRead === read) chartRead = null;
+      };
       // Its own answer is drawn with its words, in one render.
       void poller.queryNow(screen, done).finally(() => {
         done();
@@ -645,8 +647,9 @@ async function refreshCharts($: EngineInterface): Promise<void> {
     if (screenOf(model) === null) return;
     // The cell's pixels first: every picture of this pass is drawn at them.
     const [cell, isMotion] = await Promise.all([readCellPixels($), motionAllowed($)]);
-    // A resize began while the pixels were read: the settle draws, once.
-    if (resizeTimer !== null) return;
+    // A resize began while the pixels were read: the settle draws, once. So does
+    // the read of a page opened meanwhile: this answer is of the one before (#112).
+    if (resizeTimer !== null || chartsQuery || isChartRead()) return;
     if (model.cellPx === null || model.cellPx.w !== cell.w || model.cellPx.h !== cell.h) {
       apply($, { type: 'charts.cell', cell });
       // An engine that draws pictures is told the cell (the want carries it).
@@ -2183,7 +2186,7 @@ export const register: Register = (on) => {
   cellFailureLogged = false;
   paletteFailureLogged = false;
   chartsQuery = false;
-  chartReads = new Set();
+  chartRead = null;
 
   // The command is declared once the session is ready; session.start is
   // awaited before the first prompt, so the command is listed from turn one.

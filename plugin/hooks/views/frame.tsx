@@ -89,8 +89,10 @@ export function fit(line: Line, cells: number): Line {
     } else {
       // A text the binary already clipped (`…`) grows no second ellipsis
       // when the cut lands on its first, as the TUI's `cut` collapses it.
-      push({ ...s, text: clip(s.text, room).replace(/……$/, '…') });
-      used = cells;
+      const text = clip(s.text, room).replace(/……$/, '…');
+      push({ ...s, text });
+      used += width(text);
+      break;
     }
   }
   if (used < cells) push({ text: ' '.repeat(cells - used) });

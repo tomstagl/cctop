@@ -449,7 +449,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       if (getModel().sessionId !== sessionId || generation !== gen) return false;
       if (result.isStdoutTruncated) {
         // More than the engine hands over from one process: one process a verb from here on.
-        cut = { help: null };
+        cut = { help: lastHelp };
         dispatch({ type: 'verbs', verbs: getModel().verbs, isRoundSupported: false });
         failed('round', 'the answer was cut off, asking each verb on its own');
         return false;
