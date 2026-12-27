@@ -402,6 +402,9 @@ export const PALETTES: Record<Palette, Record<'fg' | 'track' | 'plain' | 'dim' |
   light: { fg: '#222222', track: '#CCCCDD', plain: '#888888', dim: '#555555', accent: '#004477', ok: '#007700', warn: '#774400', crit: '#CC1111', s0: '#4477AA', s1: '#7744AA', s2: '#004477', sand: '#AA7722', strong: '#774400' },
 };
 
+/** The background of a turn under the pointer. On a light one `track` is too dark behind the sand of the bars. */
+export const LIT: Record<Palette, string> = { dark: PALETTES.dark.track, light: '#DDDDEE' };
+
 export const roleStyle = (role: string, palette: Palette): Omit<Seg, 'text'> => {
   if (role === 'dim') return { dim: true };
   if (role === 'fg') return {};
@@ -636,7 +639,7 @@ export const turnScope = (chart: string, turn: number): string => `cctop-${chart
  * the numbers as a plain Button that pins that turn's readout.
  */
 function numbersRow(c: Chart, indent: number, cols: number, ctx: Ctx): Block {
-  const lit = PALETTES[ctx.palette].track;
+  const lit = LIT[ctx.palette];
   const picked = ctx.readouts[c.id];
   const { Box, Button, Text } = ctx.el;
   let text = '';
@@ -704,7 +707,7 @@ function chartBand(c: Chart, d: Dims, labels: string[], ctx: Ctx, after: string[
   const slices: SliceOptions = {
     spans: turnSpans(c.spec, d.cols),
     scope: (x) => turnScope(c.id, x),
-    lit: PALETTES[ctx.palette].track,
+    lit: LIT[ctx.palette],
     ...(picked === undefined ? {} : { picked }),
   };
   const pic = pictureEl(chartKey(c.id), d.cols, d.rows, alt, ctx, areas.length > 0 ? slices : undefined);

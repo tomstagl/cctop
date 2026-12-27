@@ -6,7 +6,7 @@ import type { RenderElement, RenderNode } from 'claude-code';
 import { fakeElements, textOf } from './harness';
 import { drawPicture, imagePlan, instantiateCharts, type ChartRenderer, type ChartsMode, type Picture, type PictureJob } from '../../plugin/hooks/charts';
 import { DETAILS } from '../../plugin/hooks/model';
-import { PALETTES, overviewOf, pictureJobs, renderOverviewCharts, turnScope, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
+import { LIT, PALETTES, overviewOf, pictureJobs, renderOverviewCharts, turnScope, type ChartElements, type Pictures } from '../../plugin/hooks/views/overview-charts';
 import { pageJobs, pageLayout, pageOf, renderPage, slotScope, type Page, type PageActions } from '../../plugin/hooks/views/overview-page';
 import { renderAgentsPage, agentsPageOf } from '../../plugin/hooks/views/agents-page';
 import { renderEventsPage, eventsPageOf } from '../../plugin/hooks/views/events-page';
@@ -26,7 +26,7 @@ const presses = new Map<string, () => void>();
 const el = fakeElements(presses) as unknown as ChartElements;
 const WIDTHS = [50, 62, 80, 105, 122, 190];
 const BODIES = ['cost', 'cache', 'tools'] as const;
-const TRACK = PALETTES.dark.track;
+const TRACK = LIT.dark;
 
 let rendererP: Promise<ChartRenderer> | null = null;
 function renderer(): Promise<ChartRenderer> {
@@ -231,9 +231,10 @@ test('a lit bar can still be read', () => {
   for (const [name, palette] of Object.entries(PALETTES)) {
     for (const [role, colour] of Object.entries(palette)) {
       if (role === 'track') continue;
-      const [a, b] = [light(colour), light(palette.track)].sort((x, y) => y - x);
+      const [a, b] = [light(colour), light(LIT[name as keyof typeof LIT])].sort((x, y) => y - x);
       const contrast = (a! + 0.05) / (b! + 0.05);
-      assert.ok(contrast >= 2.2, `${name} ${role}: ${contrast.toFixed(2)}`);
+      // The sand of the bars is what most of them are made of.
+      assert.ok(contrast >= (role === 'sand' ? 2.9 : 2.2), `${name} ${role}: ${contrast.toFixed(2)}`);
     }
   }
 });

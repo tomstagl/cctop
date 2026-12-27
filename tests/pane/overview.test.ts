@@ -312,8 +312,8 @@ test('every keyed metric row is a metric id from docs/metrics.md and colours are
   visit(tree, false);
   assert.ok(texts > 20, `only ${texts} Texts`);
   // One exception: the charts' own palette (overview-charts.tsx PALETTES),
-  // so a swatch is the colour of what it names in the picture.
-  const palette = /export const PALETTES[^;]*;/;
+  // so a swatch is the colour of what it names in the picture, and the background of a lit turn (LIT).
+  const palette = /export const (PALETTES|LIT)[^;]*;/g;
   const dir = join(repo, 'plugin', 'hooks', 'views');
   for (const file of readdirSync(dir)) {
     const src = readFileSync(join(dir, file), 'utf8').replace(palette, '');

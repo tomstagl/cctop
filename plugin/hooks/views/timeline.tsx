@@ -10,7 +10,7 @@ import type { Palette } from '../charts';
 import { fileName } from './files-page';
 import { clip, dim, textRow, width, type Line, type Seg } from './frame';
 import type { ViewElements } from './overview';
-import { PALETTES, litBox, turnScope } from './overview-charts';
+import { LIT, PALETTES, litBox, turnScope } from './overview-charts';
 
 /** The cells of a turn, and of its bar. */
 const SLOT = 4;
@@ -362,7 +362,7 @@ export function litRow(line: Line, marks: readonly Mark[], page: string, palette
   for (const m of [...marks].sort((a, b) => a.x0 - b.x0)) {
     if (m.x0 > at) out.push(<Box width={m.x0 - at} flexShrink={0}>{texts(cutLine(line, at, m.x0))}</Box>);
     out.push(
-      <Box width={m.x1 - m.x0} flexShrink={0} {...litBox(turnScope(page, m.slot), PALETTES[palette].track, false)}>
+      <Box width={m.x1 - m.x0} flexShrink={0} {...litBox(turnScope(page, m.slot), LIT[palette], false)}>
         {texts(cutLine(line, m.x0, m.x1))}
       </Box>,
     );

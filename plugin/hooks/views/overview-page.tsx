@@ -11,7 +11,7 @@ import { fillTexts, type Coach } from './coach';
 import type { CoachPage, TipButton } from './coach-page';
 import { at, stringAt } from './format';
 import { ACCENT, dim, fit, seg, textRow, width, type Line, type Seg } from './frame';
-import { LEVEL, PALETTES, clipChars, drawnOf, litBox, pictureEl, roleStyle, specOf, turnScope, type ChartElements, type ChartSpec, type Dims, type Level, type Pictures } from './overview-charts';
+import { LEVEL, LIT, PALETTES, clipChars, drawnOf, litBox, pictureEl, roleStyle, specOf, turnScope, type ChartElements, type ChartSpec, type Dims, type Level, type Pictures } from './overview-charts';
 
 // ------------------------------------------------------------------ the object
 
@@ -369,7 +369,7 @@ function band(d: Draw, c: PageChart, before: Placed[][], after: Placed[][]): Ren
   const pic = pictureEl(pageKey(c.id), dims.cols, dims.rows, alt, { el: d.input.el, pictures: d.input.pictures }, {
     spans: pageSpans(d.p, d.columns),
     scope: slotScope,
-    lit: PALETTES[d.palette].track,
+    lit: LIT[d.palette],
     ...(d.input.picked === undefined ? {} : { picked: d.input.picked }),
   });
   const side = (rows: Placed[][], x: number, w: number, key: string): RenderElement => (
@@ -426,7 +426,7 @@ function numbers(d: Draw, after: Placed[] = []): RenderElement {
       {cells.map(({ s, label }, i) => {
         const style = i === n - 1 ? { bold: true } : { dimColor: true };
         return (
-          <Box key={`page-hover-${s.x}`} width={width(label)} flexShrink={0} {...litBox(slotScope(s.x), PALETTES[d.palette].track, s.x === d.input.picked)}>
+          <Box key={`page-hover-${s.x}`} width={width(label)} flexShrink={0} {...litBox(slotScope(s.x), LIT[d.palette], s.x === d.input.picked)}>
             {actions === undefined ? (
               <Text wrap="truncate" {...style}>
                 {label}
