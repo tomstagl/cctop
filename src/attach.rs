@@ -37,6 +37,8 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     // Dropping the old sources/hooks stops their tailers and watchers.
     app.sources.clear();
     app.tick_hooks.clear();
+    // Lines held back while paused are of the session before.
+    app.buffered.clear();
     app.state = fresh_state(&app.state, info);
     app.state.collect_owed = true;
     app.state.transcript = Some(transcript.to_path_buf());
@@ -102,6 +104,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     if !live {
         return;
     }
+    follow_otel(app);
 
     // The lineage chain's ancestors (PRD 4): read on a thread of their own
     // whenever the parent changes (at attach, for a derived session) and
@@ -208,8 +211,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                     .collect();
                 refresh_own_status(state, &sessions, my_pid);
                 if state.rotated_to.is_none() {
-                    state.rotated_to = rotated_entry(&sessions, my_pid, &state.session.session_id)
-                        .or_else(|| resumed_entry(&sessions, &state.session));
+                    state.rotated_to = next_entry(&sessions, my_pid, &state.session);
                 }
             }
             return true;
@@ -423,6 +425,36 @@ pub fn refresh_own_status(
     }
 }
 
+/// The entry to attach to instead of `session`: this process's own under a
+/// new id, else the session's own under a new process.
+fn next_entry(
+    sessions: &[crate::registry::Session],
+    pid: Option<u32>,
+    session: &SessionInfo,
+) -> Option<crate::registry::Session> {
+    rotated_entry(sessions, pid, &session.session_id).or_else(|| resumed_entry(sessions, session))
+}
+
+/// The exact figures the OTLP receiver has for the session on screen, where
+/// there is a receiver.
+pub fn follow_otel(app: &mut App) {
+    let Some(store) = app.otel.clone() else {
+        return;
+    };
+    app.tick_hooks.push(Box::new(move |state: &mut State| {
+        let new = {
+            let store = store.lock().unwrap();
+            let had = state.otel.as_ref();
+            let of = store.sessions.get(&state.session.session_id);
+            of.filter(|d| had != Some(d)).cloned()
+        };
+        if let Some(d) = &new {
+            state.apply_otel(d);
+        }
+        new.is_some()
+    }));
+}
+
 pub fn rotated_entry(
     sessions: &[crate::registry::Session],
     pid: Option<u32>,
@@ -615,7 +647,8 @@ mod tests {
         ended.session = SessionInfo::from_registry(&mine(OLD));
         assert!(resumed_entry(&sessions, &ended.session).is_none(), "alive");
         ended.session.alive = false;
-        let next = resumed_entry(&sessions, &ended.session).unwrap();
+        // As the loop asks: the process it ran in is gone.
+        let next = next_entry(&sessions, Some(4_194_001), &ended.session).unwrap();
         assert_eq!(next.pid, std::process::id());
         // A dead process, another session, an entry without an id.
         let mut dead = mine(OLD);
@@ -625,6 +658,28 @@ mod tests {
         assert!(resumed_entry(&sessions, &ended.session).is_none());
         ended.session.session_id = String::new();
         assert!(resumed_entry(&[mine("")], &ended.session).is_none());
+    }
+
+    /// What was fed to the app before stays with the session it was of.
+    #[test]
+    fn a_new_attach_keeps_the_receiver_and_drops_what_was_held_back() {
+        let mut app = App::new(Vec::new(), Box::new(|l, s: &mut State| s.apply(l)));
+        let store = crate::otel::Shared::default();
+        let data = crate::otel::SessionData::default();
+        store.lock().unwrap().sessions.insert(OLD.into(), data);
+        app.otel = Some(store);
+        for _ in 0..2 {
+            app.state.paused = true;
+            app.feed(crate::transcript::Line::parse("{}").unwrap());
+            let info = SessionInfo {
+                session_id: OLD.into(),
+                ..Default::default()
+            };
+            attach(&mut app, Path::new("/nonexistent/x.jsonl"), info, true);
+            assert!(app.buffered.is_empty());
+            app.tick();
+            assert!(app.state.otel.is_some(), "after an attach");
+        }
     }
 
     /// `cctop run` attached during a turn must not stay busy once Claude

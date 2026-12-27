@@ -2,6 +2,7 @@
 //! frame, and runs either the interactive terminal loop or one headless
 //! render for tests and `--once`.
 
+use crate::cells::Cells;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -147,11 +148,13 @@ pub struct App {
     pub refresh_ms: u64,
     pub help: bool,
     pub quit: bool,
-    buffered: Vec<Line>,
+    pub(crate) buffered: Vec<Line>,
     /// Applies a transcript line to every collector, and counts it.
     sink: Sink,
     /// Run before every frame: liveness, git, process stats.
     pub tick_hooks: Vec<TickHook>,
+    /// What the OTLP receiver has, for every session attached in turn.
+    pub otel: Option<crate::otel::Shared>,
     /// Transcript followers for the attached session.
     pub sources: Vec<Box<dyn LineSource>>,
     /// Session chosen in the picker, to be attached by the loop.
@@ -191,6 +194,7 @@ impl App {
             buffered: Vec::new(),
             sink,
             tick_hooks: Vec::new(),
+            otel: None,
             sources: Vec::new(),
             pending_switch: None,
             alerts: crate::alerts::Engine::default(),
@@ -336,7 +340,11 @@ impl App {
     /// Re-attach to `session`, keeping the UI preferences, and show `toast`.
     pub fn switch_to(&mut self, session: &crate::registry::Session, toast: String) {
         let info = crate::ui::state::SessionInfo::from_registry(session);
-        let transcript = crate::transcript_path(session);
+        let mut transcript = crate::transcript_path(session);
+        // Resumed from another folder it may go on in the file it had.
+        if session.session_id == self.state.session.session_id && !transcript.exists() {
+            transcript = self.state.transcript.take().unwrap_or(transcript);
+        }
         crate::attach::attach(self, &transcript, info, true);
         self.state.set_toast(toast);
     }
@@ -1042,7 +1050,7 @@ impl App {
         let w = area.width.min(72);
         let cols = w.saturating_sub(2).max(1) as usize;
         let rows = |n: usize| n.div_ceil(cols) as u16;
-        let h = (rows(text.chars().count()) + rows(110) + 4).min(area.height);
+        let h = (rows(text.cells()) + rows(110) + 4).min(area.height);
         let rect = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height - h) / 2,
@@ -1317,7 +1325,9 @@ fn leave_codes<W: Write>(w: &mut W) -> std::io::Result<()> {
         w,
         crossterm::terminal::EndSynchronizedUpdate,
         crossterm::event::DisableMouseCapture,
-        crossterm::terminal::LeaveAlternateScreen
+        crossterm::terminal::LeaveAlternateScreen,
+        // The terminal may outlive a hangup, whose `Terminal` is not dropped.
+        crossterm::cursor::Show
     )?;
     w.flush()
 }
@@ -1370,6 +1380,8 @@ pub struct CrosstermInput {
     tty: Option<Tty>,
     /// crossterm may hold more events of the bytes it read last.
     is_more: bool,
+    /// The terminal said there is input, at the last wait.
+    is_unread: bool,
 }
 
 /// The descriptor crossterm reads: the standard input when it is a terminal,
@@ -1452,12 +1464,16 @@ fn terminal_gone() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "the terminal is gone")
 }
 
+/// How long input that crossterm does not see yet is waited for.
+const UNREAD_WAIT: Duration = Duration::from_millis(50);
+
 impl CrosstermInput {
     pub fn new() -> CrosstermInput {
         CrosstermInput {
             #[cfg(unix)]
             tty: Tty::open(),
             is_more: false,
+            is_unread: false,
         }
     }
 
@@ -1465,19 +1481,26 @@ impl CrosstermInput {
     /// crossterm. An error once the terminal is gone.
     #[cfg(unix)]
     fn wait(&mut self, wait: Duration) -> std::io::Result<Duration> {
+        self.is_unread = false;
+        let is_hung_up = || HANGUP.load(std::sync::atomic::Ordering::Relaxed);
         let Some(tty) = &self.tty else {
-            return Ok(wait);
+            return if is_hung_up() {
+                Err(terminal_gone())
+            } else {
+                Ok(wait)
+            };
         };
         // What crossterm still holds comes without a wait.
         let wait = if self.is_more { Duration::ZERO } else { wait };
         let ready = tty.wait(wait);
-        if ready == Ready::Gone || HANGUP.load(std::sync::atomic::Ordering::Relaxed) {
+        if ready == Ready::Gone || is_hung_up() {
             return Err(terminal_gone());
         }
         if ready == Ready::Unknown {
             self.tty = None;
             return Ok(wait);
         }
+        self.is_unread = ready == Ready::Input;
         Ok(Duration::ZERO)
     }
 
@@ -1503,6 +1526,13 @@ impl Input for CrosstermInput {
     fn next(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
         let left = self.wait(wait)?;
         self.is_more = event::poll(left)?;
+        if !self.is_more && self.is_unread {
+            // The kernel holds input that crossterm hears of only with the next
+            // byte (edge-triggered, 1,024 bytes a read): asked again at once,
+            // it would keep this loop spinning. Not long: a terminal that goes
+            // away now is noticed by the next wait.
+            self.is_more = event::poll(wait.min(UNREAD_WAIT))?;
+        }
         if self.is_more {
             return Ok(Some(event::read()?));
         }

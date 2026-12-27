@@ -720,18 +720,8 @@ fn run(args: RunArgs) {
         match cctop::otel::serve(&addr, dump_otel) {
             Ok((store, bound)) => {
                 app.state.set_toast(format!("OTLP receiver on {bound}"));
-                app.tick_hooks.push(Box::new(move |state: &mut State| {
-                    let st = store.lock().unwrap();
-                    if let Some(d) = st.sessions.get(&state.session.session_id) {
-                        if state.otel.as_ref() != Some(d) {
-                            let d = d.clone();
-                            drop(st);
-                            state.apply_otel(&d);
-                            return true;
-                        }
-                    }
-                    false
-                }));
+                app.otel = Some(store);
+                cctop::attach::follow_otel(&mut app);
             }
             Err(e) if required => {
                 eprintln!("cctop: --otlp: {e}");

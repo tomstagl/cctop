@@ -321,6 +321,56 @@ fn a_run_ends_when_its_terminal_is_gone() {
     }
 }
 
+/// The CPU a process has used, in seconds.
+fn cpu_s(pid: u32) -> f64 {
+    #[cfg(target_os = "linux")]
+    {
+        // Its name, in brackets, may hold blanks; user and system time are
+        // the 12th and 13th field after it, in ticks.
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let fields: Vec<&str> = stat
+            .rsplit(')')
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let ticks = fields[11].parse::<f64>().unwrap() + fields[12].parse::<f64>().unwrap();
+        // SAFETY: no pointers.
+        ticks / unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let ps = Command::new("ps")
+            .args(["-o", "time=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let time = String::from_utf8(ps.stdout).unwrap();
+        time.trim()
+            .split(':')
+            .fold(0.0, |all, part| all * 60.0 + part.parse::<f64>().unwrap())
+    }
+}
+
+/// More input at once than crossterm reads in one go: on Linux it does not
+/// hear of the rest until another byte comes, and the loop must not ask for
+/// it again and again (#113).
+#[test]
+fn a_burst_of_input_does_not_keep_a_run_busy() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let session = fixture("session-a.jsonl");
+    let args = ["run", "--session", session.to_str().unwrap()];
+    let pty = Pty::spawn(temp_home(), &args, 100, 40);
+    pty.settle(Duration::from_millis(500), Duration::from_secs(20));
+    // The pointer on its way over the screen: nothing to draw.
+    pty.send("\x1b[<35;10;10M".repeat(300).as_bytes());
+    pty.settle(Duration::from_secs(1), Duration::from_secs(5));
+    std::thread::sleep(Duration::from_secs(1));
+    let before = cpu_s(pty.child.id());
+    std::thread::sleep(Duration::from_secs(3));
+    let used = cpu_s(pty.child.id()) - before;
+    assert!(used < 0.6, "{used:.2} s of CPU in 3 s without input");
+}
+
 fn idle_s() -> u64 {
     std::env::var("CCTOP_PTY_IDLE_S")
         .ok()
