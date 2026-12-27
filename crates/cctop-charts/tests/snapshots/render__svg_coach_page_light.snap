@@ -1,0 +1,21 @@
+---
+source: crates/cctop-charts/tests/render.rs
+expression: "svg.replace(\"><\", \">\\n<\")"
+---
+<svg xmlns="http://www.w3.org/2000/svg" width="336" height="144" viewBox="0 0 336 144">
+<path fill="none" stroke="#ccccdd" stroke-width="1.13" stroke-linejoin="round" stroke-linecap="round" d="M0 143.44L336 143.44"/>
+<path fill="#aa7722" d="M0 115.33L24 115.33L24 142.88L0 142.88Z"/>
+<path fill="#aa7722" d="M24 111.74L48 111.74L48 142.88L24 142.88Z"/>
+<path fill="#bb6600" d="M48 105.16L72 105.16L72 142.88L48 142.88Z"/>
+<path fill="#aa7722" d="M72 108.15L96 108.15L96 142.88L72 142.88Z"/>
+<path fill="#bb6600" d="M96 93.18L120 93.18L120 142.88L96 142.88Z"/>
+<path fill="#bb6600" d="M120 100.37L144 100.37L144 142.88L120 142.88Z"/>
+<path fill="#bb6600" d="M144 87.19L168 87.19L168 142.88L144 142.88Z"/>
+<path fill="#bb6600" d="M168 81.81L192 81.81L192 142.88L168 142.88Z"/>
+<path fill="#bb6600" d="M192 78.21L216 78.21L216 142.88L192 142.88Z"/>
+<path fill="#bb6600" d="M216 90.19L240 90.19L240 142.88L216 142.88Z"/>
+<path fill="#aa2211" d="M240 61.45L264 61.45L264 142.88L240 142.88Z"/>
+<path fill="#aa2211" d="M264 51.87L288 51.87L288 142.88L264 142.88Z"/>
+<path fill="#881111" d="M288 25.53L312 25.53L312 142.88L288 142.88Z"/>
+<path fill="#881111" d="M312 3.38L336 3.38L336 142.88L312 142.88Z"/>
+</svg>

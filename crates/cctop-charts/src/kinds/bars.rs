@@ -5,7 +5,7 @@
 //! as wide as its slot.
 
 use super::{frac, Slots};
-use crate::canvas::{polyline, rect, rounded_top, solid, vertical, Canvas, Hatch};
+use crate::canvas::{polyline, rect, rounded_top, solid, Canvas, Hatch, Ink};
 use crate::grid::Grid;
 use crate::spec::{ChartSpec, Kind, Point, Role};
 use crate::theme::{mix, Theme, STEPS};
@@ -144,12 +144,13 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
             Role::Crit => cv.hatch(shape, c, Hatch::Checker, None),
             Role::S1 => cv.hatch(shape, c, Hatch::Stripe, None),
             _ => {
-                let paint = vertical(
-                    (mix(c, (255, 255, 255), 0.25), 1.0),
-                    (mix(c, (0, 0, 0), 0.35), 1.0),
-                    top,
-                    base,
-                );
+                let paint = Ink::Vertical {
+                    top: (mix(c, (255, 255, 255), 0.25), 1.0),
+                    bottom: (mix(c, (0, 0, 0), 0.35), 1.0),
+                    y0: top,
+                    y1: base,
+                    flat: (c, 1.0),
+                };
                 cv.fill(shape, &paint);
             }
         }

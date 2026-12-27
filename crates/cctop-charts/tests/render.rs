@@ -9,9 +9,9 @@ use std::fmt::Write as _;
 
 use cctop_charts::colour::twelve_bit;
 use cctop_charts::{
-    encode_png, encode_png_limited, encode_png_small, render_cells, render_rgba, Axis, Cell,
-    ChartSpec, Forecast, Kind, Marker, Point, Rgb, Role, Series, Theme, Threshold, GLYPHS,
-    MAX_PIXELS, PALETTE_MAX, STEPS,
+    encode_png, encode_png_limited, encode_png_small, render_cells, render_rgba, render_svg, Axis,
+    Cell, ChartSpec, Forecast, Kind, Marker, Point, Rgb, Role, Series, Theme, Threshold, GLYPHS,
+    MAX_PIXELS, PALETTE_MAX, STEPS, SVG_MAX,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -1252,4 +1252,60 @@ fn two_hills_on_one_axis_agree() {
     assert_eq!(eighths(&after, 6), eighths(&hill(&turns, 2.33), 42));
     let cells = render_cells(&after, 6, 9, &Theme::DARK);
     assert_eq!(cells[8 * 6].fg, Some(Theme::DARK.accent));
+}
+
+/// Every chart as an SVG, on dark and on light (#82), an element a line.
+#[test]
+fn svg_per_chart() {
+    for (palette, theme) in PALETTES {
+        for f in poc() {
+            let (w, h) = px(&f, 1);
+            let svg = render_svg(&f.spec, w, h, &theme);
+            assert!(!svg.is_empty() && svg.len() <= SVG_MAX, "{}", f.name);
+            insta::assert_snapshot!(
+                format!("svg_{}_{palette}", f.name),
+                svg.replace("><", ">\n<")
+            );
+        }
+    }
+}
+
+/// The largest box the pane has and the longest sessions a chart shows.
+#[test]
+fn an_svg_stays_under_the_limit() {
+    for f in every() {
+        let svg = render_svg(&f.spec, 512 * 8, 64 * 16, &Theme::DARK);
+        assert!(!svg.is_empty(), "{}", f.name);
+    }
+    for kind in [Kind::Bars, Kind::Pills, Kind::TurnArea, Kind::Hill] {
+        let values: Vec<f64> = (0..500).map(|i| 0.1 + f64::from(i % 7)).collect();
+        let svg = render_svg(&per_turn(kind, &values, 8.0), 4096, 256, &Theme::DARK);
+        assert!(!svg.is_empty() && svg.len() <= SVG_MAX, "{kind:?}");
+    }
+    // Past it there is none, not half of one.
+    let many = per_turn(Kind::Bars, &vec![1.0; 5_000], 1.0);
+    assert_eq!(render_svg(&many, 4096, 256, &Theme::DARK), "");
+    assert_eq!(render_svg(&bars(&[1.0], 1.0), 0, 16, &Theme::DARK), "");
+}
+
+/// Only shapes in the theme's colours: nothing that runs, loads, blends one
+/// colour into another or moves.
+#[test]
+fn an_svg_holds_only_plain_shapes() {
+    for (_, theme) in PALETTES {
+        for f in every() {
+            let (w, h) = px(&f, 1);
+            let svg = render_svg(&f.spec, w, h, &theme);
+            for word in [
+                "radient", "script", "href", "<text", "animat", "style", "NaN", "inf",
+            ] {
+                assert!(!svg.contains(word), "{} has {word}", f.name);
+            }
+            assert_eq!(svg.matches('"').count() % 2, 0);
+        }
+    }
+    let mut nan = bars(&[1.0], 1.0);
+    nan.y.to = f64::NAN;
+    let empty = render_svg(&nan, 80, 16, &Theme::DARK);
+    assert!(empty.starts_with("<svg ") && !empty.contains("<path"));
 }

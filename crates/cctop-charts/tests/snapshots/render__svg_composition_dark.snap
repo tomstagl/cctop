@@ -1,0 +1,20 @@
+---
+source: crates/cctop-charts/tests/render.rs
+expression: "svg.replace(\"><\", \">\\n<\")"
+---
+<svg xmlns="http://www.w3.org/2000/svg" width="824" height="16" viewBox="0 0 824 16">
+<defs>
+<clipPath id="c">
+<path d="M5 3L819 3Q824 3 824 8L824 8Q824 13 819 13L5 13Q0 13 0 8L0 8Q0 3 5 3Z"/>
+</clipPath>
+<pattern id="p0" patternUnits="userSpaceOnUse" width="6" height="6">
+<path fill="#ee4444" d="M0 0h3v3h-3ZM3 3h3v3h-3Z"/>
+</pattern>
+</defs>
+<path fill="#77aacc" clip-path="url(#c)" d="M0 3L17.95 3L17.95 13L0 13Z"/>
+<path fill="#aa77ee" clip-path="url(#c)" d="M18.95 3L26.19 3L26.19 13L18.95 13Z"/>
+<path fill="#aa77ee" clip-path="url(#c)" d="M27.19 3L32.78 3L32.78 13L27.19 13Z"/>
+<path fill="#44cccc" clip-path="url(#c)" d="M33.78 3L339.31 3L339.31 13L33.78 13Z"/>
+<path fill="#333333" clip-path="url(#c)" d="M340.31 3L795.81 3L795.81 13L340.31 13Z"/>
+<path fill="url(#p0)" clip-path="url(#c)" d="M796.81 3L824 3L824 13L796.81 13Z"/>
+</svg>

@@ -12,7 +12,8 @@
 //!   light one; `mode` 1 (dark) and 3 (light) is the cells as the Raster element's
 //!   `cells` prop: standard padded base64 (ASCII) of little-endian u32
 //!   triplets `[code point, fg, bg]`, a colour `0x00RRGGBB` or `0x01000000`
-//!   for the terminal's default. Anything that fails (bad JSON, a size over
+//!   for the terminal's default. `mode` 4 (dark) and 5 (light) is the text of
+//!   an SVG (#82). Anything that fails (bad JSON, a size over
 //!   the limits) returns `len` 0.
 //! - `render_cell_px(kind, spec_ptr, spec_len, cols, rows, cell_w, cell_h,
 //!   mode) -> ptr` is `render` with the cell's pixels given (1 to 64 each),
@@ -20,7 +21,9 @@
 //!   the proportion of the terminal's cells. `render` is it at
 //!   `8*scale` × `16*scale`.
 
-use crate::{encode_cells, encode_png_limited, render_cells, render_rgba, ChartSpec, Kind, Theme};
+use crate::{
+    encode_cells, encode_png_limited, render_cells, render_rgba, render_svg, ChartSpec, Kind, Theme,
+};
 
 /// The kinds by index, in the order of [`Kind`]'s variants.
 const KINDS: [Kind; 9] = [
@@ -102,7 +105,7 @@ fn framed(bytes: Option<Vec<u8>>) -> *mut u8 {
 const CELL_PX_MAX: u32 = 64;
 
 fn draw(kind: u32, json: &[u8], cols: u32, rows: u32, scale: u32, mode: u32) -> Option<Vec<u8>> {
-    if mode % 2 == 1 {
+    if mode == 1 || mode == 3 {
         // Cells know no pixels: the scale is not read.
         return draw_px(kind, json, cols, rows, 8, 16, mode);
     }
@@ -134,16 +137,20 @@ fn draw_px(
         return None;
     }
     let theme = match mode {
-        0 | 1 => &Theme::DARK,
-        2 | 3 => &Theme::LIGHT,
+        0 | 1 | 4 => &Theme::DARK,
+        2 | 3 | 5 => &Theme::LIGHT,
         _ => return None,
     };
     match mode {
-        0 | 2 => {
+        0 | 2 | 4 | 5 => {
             if !(1..=CELL_PX_MAX).contains(&cell_w) || !(1..=CELL_PX_MAX).contains(&cell_h) {
                 return None;
             }
             let (w, h) = (cols * cell_w, rows * cell_h);
+            if mode >= 4 {
+                let svg = render_svg(&spec, w, h, theme);
+                return (!svg.is_empty()).then(|| svg.into_bytes());
+            }
             let rgba = render_rgba(&spec, w, h, theme);
             // Limited, so the pane knows the most a picture can take before
             // it draws one (`pngBound` in plugin/hooks/charts.ts).
@@ -207,7 +214,17 @@ mod tests {
         let light = draw(KIND_BARS, &json, 10, 3, 1, 2).unwrap();
         assert_eq!(ihdr(&light), (80, 48));
         assert_ne!(Some(light), draw(KIND_BARS, &json, 10, 3, 1, 0));
-        assert_eq!(draw(KIND_BARS, &json, 10, 3, 1, 4), None);
+        assert_eq!(draw(KIND_BARS, &json, 10, 3, 1, 6), None);
+    }
+
+    #[test]
+    fn modes_4_and_5_are_the_svg() {
+        let mut spec: ChartSpec = serde_json::from_slice(&bars_json()).unwrap();
+        spec.kind = Kind::Bars;
+        for (mode, theme) in [(4, &Theme::DARK), (5, &Theme::LIGHT)] {
+            let want = render_svg(&spec, 160, 96, theme).into_bytes();
+            assert_eq!(draw(KIND_BARS, &bars_json(), 10, 3, 2, mode), Some(want));
+        }
     }
 
     #[test]

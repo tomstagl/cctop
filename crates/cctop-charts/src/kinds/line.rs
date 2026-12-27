@@ -17,7 +17,7 @@
 //! picture gives it a dot.
 
 use super::{col_of, frac, row_of, value_at};
-use crate::canvas::{circle, polyline, solid, vertical, Canvas};
+use crate::canvas::{circle, polyline, solid, Canvas, Ink};
 use crate::grid::{Grid, RISE};
 use crate::spec::{ChartSpec, Point, Rgb};
 use crate::theme::Theme;
@@ -186,7 +186,13 @@ pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme, fill: AreaFi
         if let Some((l, area)) = shape(&sorted(&s.points)) {
             let colour = t.role(s.role);
             let paint = match fill {
-                AreaFill::Fade => vertical((colour, 0.6), (colour, 0.06), py(spec.y.to), h),
+                AreaFill::Fade => Ink::Vertical {
+                    top: (colour, 0.6),
+                    bottom: (colour, 0.06),
+                    y0: py(spec.y.to),
+                    y1: h,
+                    flat: (colour, 0.25),
+                },
                 AreaFill::Flat => solid(colour, 0.14),
             };
             cv.fill(polyline(&area, true), &paint);

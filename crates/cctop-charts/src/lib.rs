@@ -65,6 +65,28 @@ pub fn render_rgba(spec: &ChartSpec, px_w: u32, px_h: u32, theme: &Theme) -> Vec
     cv.into_rgba()
 }
 
+/// The most characters an SVG may have: what Claude Code's `Svg` takes.
+pub const SVG_MAX: usize = 131_072;
+
+/// The chart as the text of an SVG (#82), `px_w` × `px_h` at 1×: the shapes
+/// of [`render_rgba`] on a transparent background, without gradients. Empty
+/// when a side is 0 or the text is over [`SVG_MAX`]; a spec with a non-finite
+/// number gives an SVG with nothing in it.
+pub fn render_svg(spec: &ChartSpec, px_w: u32, px_h: u32, theme: &Theme) -> String {
+    if px_w == 0 || px_h == 0 {
+        return String::new();
+    }
+    let mut cv = canvas::Canvas::svg(px_w, px_h);
+    if spec.is_finite() {
+        kinds::picture(spec, &mut cv, theme);
+    }
+    let svg = cv.into_svg();
+    match svg.len() <= SVG_MAX {
+        true => svg,
+        false => String::new(),
+    }
+}
+
 /// `rgba` (straight RGBA, `w` × `h`) as a PNG file, pixel for pixel: one
 /// byte a pixel and a palette when it has at most [`PALETTE_MAX`] colours,
 /// four bytes a pixel otherwise. Empty when the buffer's length is not
