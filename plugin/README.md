@@ -191,7 +191,7 @@ the project's `.claude/settings.local.json` opened in your editor, a setting
 copied and `~/.claude/settings.json` opened, neither ever written; a
 key-kind nudge (stop the turn) is a step you take with Esc.
 
-`/cctop-pane [view|close]` opens the pane (optionally straight to a view — one
+`/cctop-pane [view|full|close]` opens the pane (optionally straight to a view — one
 of `coach`, `overview`, `tools`, `agents`, `files`, `events`, `advisor`), or
 closes it; with no argument it toggles.
 
@@ -205,6 +205,8 @@ Terminal settings that make the pane look as designed:
 **Pictures or cells.** The Overview's and the Coach's charts are drawn as pictures (`Image`) on kitty and Ghostty. Inside tmux only kitty draws them, with passthrough and focus events on (`set -g allow-passthrough on` and `set -g focus-events on`); a 1-cell probe picture finds out whether tmux lets them through. zellij, GNU screen, tmux from any other terminal, and every other terminal (iTerm2, WezTerm, Alacritty, Warp, Zed, JetBrains, Windows Terminal, Terminal.app, the VS Code terminal) show cells (a `Raster`) from the first frame, the same characters the terminal view draws; nothing is tried first. `CCTOP_PANE_CHARTS=image` brings the pictures back on iTerm2 (3.5+). Pictures take the proportion of the terminal's cells where Claude Code knows it. Claude Code takes at most 2 MiB of pictures in one pane. All charts fit in a pane up to 190 columns wide; in a wider one those that do not fit are drawn as cells, and which ones follows from the charts' sizes (the pane's width, the number of turns and tools), not from their values. `CCTOP_PANE_CHARTS=image|cells` forces one, and `[pane] charts = "auto" | "image" | "cells"` in `~/.config/cctop/config.toml` sets the default; the variable wins. There is no text inside any picture: labels are terminal text beside it. Pictures and cells alike are drawn by `cctop` (the engine sends only the charts that changed, at the pane's width and cell; `cctop query --columns` when polling); the bundled `charts.wasm` draws only when the installed `cctop` is older or no engine runs.
 
 **Claude Desktop and VS Code.** Where Claude Code draws the pane in an app, the charts are SVGs: the shapes of the pictures in flat colours, sharp at any size, without motion. Each app and the terminal keep their own width, so one session can be open in two of them. Where a chart cannot be drawn its words stand in its box. If the app does not let a plugin start `cctop`, the pane says so with the app's own error. Not yet checked by a person in either app (`docs/verification/pane.md`, checks 132 to 140).
+
+**The whole window.** `/cctop-pane full`, `/cctop-pane full <view>` or `Full` in the bar (`f` while the pane has the keys) gives the pane the whole terminal; Esc puts it back beside the transcript. Without `/tui fullscreen` it opens above the prompt, as tall as Claude Code allows, with the same layout. Minimised on Claude Desktop, the pane is one gauge and one number: how full the context is.
 
 **The pointer.** On the Tools, Agents and Events pages a turn's bar lights with its number and with the note about it. The light is a background behind the cells, drawn by Claude Code itself; the plugin runs nothing for it. A picture cannot be cut into turns, so on kitty and Ghostty only the number and the words react. With `NO_COLOR` nothing lights on the three pages with bars.
 

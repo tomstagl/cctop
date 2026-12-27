@@ -159,6 +159,7 @@ export function fakeElements(presses: Map<string, () => void>, surface: RenderSu
     Link: plain('Link'),
     Code,
     Client: leaf('Client'),
+    Progress: picture('Progress'),
   } as unknown as ElementTable<'terminal'>;
 }
 

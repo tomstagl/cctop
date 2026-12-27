@@ -27,6 +27,7 @@ import {
   type Action,
   type Binary,
   type Model,
+  type Placement,
   type SessionFacts,
   type TurnState,
   type View,
@@ -53,6 +54,7 @@ import { pageJobs, pageOf, pageTurns } from './views/overview-page';
 import { coachJobs, coachPageOf } from './views/coach-page';
 import type { FilesActions } from './views/files-page';
 import type { ToolsActions } from './views/tools-page';
+import { renderWidget } from './views/widget';
 
 // Re-exported so the checked-in `$` contract's own version (US-009) has one
 // source (`model.ts`, already imported by both this file and the views) and
@@ -114,7 +116,7 @@ const VIEWS: { view: View; label: string }[] = [
   { view: 'events', label: 'Events' },
   { view: 'advisor', label: 'Advisor' },
 ];
-const USAGE = `usage: /${COMMAND} [${VIEWS.map((v) => v.view).join('|')}|close]`;
+const USAGE = `usage: /${COMMAND} [${VIEWS.map((v) => v.view).join('|')}|full|close]`;
 // The `$.store` key under which `{ open, view }` survives a reload: an
 // interactive session.start reopens the pane on that view.
 const STORE_KEY = 'pane';
@@ -174,6 +176,12 @@ let leadMisses = 0;
 const LEAD_MISSES = 3;
 // The SVG charts of each app (#82).
 const svgs = new Map<RenderSurface, SvgCache>();
+// Asked for as the whole window (#83), and not opened another way since. Off
+// the fullscreen layout Claude Code seats that above the prompt, as tall as
+// it goes: then the docked layout is drawn there, not the short form.
+let isFullAsked = false;
+let lastSeat = '';
+const FULL_MIN_ROWS = 20;
 // Why `cctop --version` did not run: an app may not let a mod start programs.
 let binaryError = '';
 // The object behind the charts on screen (the overview's or the coach's) is
@@ -377,10 +385,11 @@ function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): vo
   const wasHidden = model.visibility === 'hidden' || model.hiddenBy !== null;
   const before = model;
   const leads = isLead(e.surface);
+  if (leads) lastSeat = e.props.placement;
   model = reduce(model, {
     type: 'render',
     at: now,
-    placement: leads ? seatOf(e.props.placement) : before.placement,
+    placement: leads ? seatFor(e) : before.placement,
     bodyColumns: leads ? e.props.bodyColumns : (before.bodyColumns ?? e.props.bodyColumns),
     viewportColumns: leads ? (e.viewport?.columns ?? null) : before.viewportColumns,
   });
@@ -1956,14 +1965,22 @@ function persistPane($: EngineInterface): void {
     .catch((err: unknown) => $.ui.log(`cctop: store.set failed: ${String(err)}`));
 }
 
+// The seat a render is drawn for.
+function seatFor(e: RenderInput<'Pane'>): Placement {
+  const seat = seatOf(e.props.placement);
+  return seat === 'inline' && isFullAsked && e.props.scroll.bodyRows >= FULL_MIN_ROWS ? 'dock' : seat;
+}
+
 // Opens the pane (an open id is merely retitled) on `view` when given. Never
 // asks for `focus`: the keyboard stays the person's. The timers and the
 // poller run only while the pane is open, so they start here. Resolves to
 // the sentence for the person once the engine's first render (or its
 // absence, OPEN_SETTLE_MS later) says where the pane went.
-async function openPane($: EngineInterface, view?: View): Promise<string> {
+async function openPane($: EngineInterface, view?: View, isFull = false): Promise<string> {
   void readPalette($);
-  await $.ui.open({ id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND });
+  isFullAsked = isFull;
+  // The whole window until Escape, which gives the pane back its dock.
+  await $.ui.open({ id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND, ...(isFull ? { placement: 'full' as const } : {}) });
   const opened = model.open;
   const label = view === undefined ? undefined : VIEWS.find((v) => v.view === view)?.label;
   const openedAt = opened ? model.openedAt : await clockNow($);
@@ -2006,6 +2023,7 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
   await invalidateNow($);
   await rendered;
   updateMarker($);
+  if (isFull && lastSeat === 'full' && model.visibility === 'visible') return `cctop pane fills the window (${model.bodyColumns} columns): Esc puts it back beside the transcript.`;
   return outcomeText(model, label);
 }
 
@@ -2039,6 +2057,11 @@ async function closePane($: EngineInterface): Promise<void> {
   paneClosed($);
 }
 
+// The bar's `Full window`: the person's own press, which the engine asks for.
+function openFull($: EngineInterface): void {
+  openPane($, undefined, true).catch((err: unknown) => $.ui.log(`cctop: full window failed: ${String(err)}`));
+}
+
 // A view-bar press: the view changes, the choice is remembered, the pane
 // redraws. Every view opens on its page, also from what is behind it.
 function selectView($: EngineInterface, view: View): void {
@@ -2059,7 +2082,9 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   const el = $.ui.resolve(e);
   const { Box, Text } = el;
   const columns = e.props.bodyColumns;
-  if (seatOf(e.props.placement) !== 'dock') {
+  const seat = seatFor(e);
+  if (seat === 'widget') return renderWidget(model, el);
+  if (seat !== 'dock') {
     return (
       <Box flexDirection="column">
         {renderView(model, el, columns, 'inline', now)}
@@ -2071,7 +2096,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   const charts: OverviewCharts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender } : { el: $.ui.resolve(e), pictures: appPictures(e.surface, columns) };
   const { Image } = charts.el;
   if (isTerminal) probeMounted = probeShown();
-  const bar = viewBar($, el, columns);
+  const bar = viewBar($, el, columns, e.props.placement === 'full');
   const screenRows = e.viewport?.rows;
   const height = screenRows === undefined ? undefined : screenRows - ROWS_AROUND - bar.rows;
   return (
@@ -2126,6 +2151,7 @@ function viewBar(
   $: EngineInterface,
   el: Pick<ElementTable<'terminal'>, 'Box' | 'Text' | 'Button'>,
   columns: number,
+  isFull: boolean,
 ): { el: RenderElement; rows: number } {
   const { Box, Text, Button } = el;
   const lines: RenderElement[][] = [
@@ -2165,6 +2191,13 @@ function viewBar(
     used += gap + width;
     prevActive = active;
   }
+  // The whole window, and the way back from it. `f` presses it while the pane has the keys.
+  const line = lines.at(-1);
+  const wide = isFull ? FULL_BACK : FULL_LABEL;
+  if (line !== undefined && used + 3 + wide.length + 2 <= columns) {
+    line.push(<Text wrap="truncate">{'   '}</Text>, isFull ? <Text dimColor>{wide}</Text> : <Button key="full" label={wide} plain dimColor hotkey="f" onPress={() => openFull($)} />);
+    used += 3 + wide.length + (isFull ? 0 : 3);
+  }
   // While an agent's transcript is in the main view: the way back.
   if (model.viewedAgent !== null) {
     const line = lines.at(-1);
@@ -2203,6 +2236,8 @@ function viewBar(
   );
   return { el: bar, rows: lines.length };
 }
+const FULL_LABEL = 'Full';
+const FULL_BACK = 'Esc: back';
 // The label before the first tab: whose bar this is.
 const BAR_LEAD = 'cctop';
 
@@ -2242,6 +2277,8 @@ export const register: Register = (on) => {
   probeMounted = false;
   lead = null;
   leadMisses = 0;
+  isFullAsked = false;
+  lastSeat = '';
   svgs.clear();
   binaryError = '';
   cellFailureLogged = false;
@@ -2268,7 +2305,7 @@ export const register: Register = (on) => {
     await $.command.register({
       name: COMMAND,
       description: 'Open the cctop dashboard pane',
-      argumentHint: '[view|close]',
+      argumentHint: '[view|full|close]',
       immediate: true,
     });
     const result = await next(e);
@@ -2430,6 +2467,11 @@ export const register: Register = (on) => {
         return { text: 'cctop pane closed' };
       }
       return { text: await openPane($) };
+    }
+    const full = /^full(?:\s+(\S+))?$/.exec(arg);
+    if (full !== null) {
+      const wanted = VIEWS.find((v) => v.view === full[1]);
+      return full[1] !== undefined && wanted === undefined ? { text: USAGE } : { text: await openPane($, wanted?.view, true) };
     }
     const view = VIEWS.find((v) => v.view === arg);
     if (view === undefined) return { text: USAGE };
