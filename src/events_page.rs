@@ -380,7 +380,6 @@ impl Words<'_> {
         let how = match () {
             _ if is_denied => "went through",
             _ if has_passed && is_test => "passed",
-            _ if is_helper(f.by) => "finished",
             _ => "worked",
         };
         (what, how)
@@ -887,10 +886,7 @@ mod tests {
                 starts_helper(s, "a1", &at(t, 1));
                 helper_ends(s, "a1", &at(t, 30), "failed");
             }
-            2 => {
-                starts_helper(s, "a2", &at(t, 1));
-                helper_ends(s, "a2", &at(t, 50), "completed");
-            }
+            2 => bash(s, "ok", &at(t, 9), "cargo test", PASSED, ""),
             _ => {}
         });
         let p = page(&helper);
@@ -898,7 +894,7 @@ mod tests {
             told(&p.notes),
             [
                 note(1, Stand::Solved, "A helper failed: 10:01, solved in turn 2"),
-                note(2, Stand::Fixed, "A helper finished: 10:02"),
+                note(2, Stand::Fixed, "cargo test passed: 10:02"),
             ]
         );
         assert_eq!(p.headline, "Nothing is still open");

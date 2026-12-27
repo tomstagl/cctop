@@ -4,7 +4,7 @@
 //! denials, a runner's own word for its result, the shape of a prompt. In
 //! doubt a failure is open.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use crate::phase::{classify_bash, BashClass, ToolClass};
@@ -83,7 +83,8 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
     // those that are known to have worked: the nearest is last.
     let mut ran: HashMap<String, Vec<usize>> = HashMap::new();
     let mut worked: HashMap<String, Vec<usize>> = HashMap::new();
-    // Helpers that finished and test runs that passed: the nearest is last.
+    // Test runs that passed, which make a failed helper good: the nearest is
+    // last. Another helper that finished may have done something else.
     let mut redone: Vec<usize> = Vec::new();
     let mut let_through: Vec<(String, usize)> = Vec::new();
     let mut out = Vec::new();
@@ -94,7 +95,7 @@ pub fn all(state: &State) -> Vec<Failed<'_>> {
         let word = helpers.failed_at(c).filter(|_| !failed(c));
         if !failed(c) && word.is_none() {
             let is_passed = c.is_confirmed_test() && c.test_marker == TestMarker::Passed;
-            if is_passed || helpers.has_finished(c) {
+            if is_passed {
                 redone.push(i);
             }
             for (key, is_proven) in done(c) {
@@ -238,8 +239,6 @@ pub fn open(state: &State) -> Vec<&Call> {
 struct Helpers<'a> {
     /// The word of the notification that still holds, and when it came.
     words: HashMap<&'a str, (&'a TaskStatus, Option<i64>)>,
-    /// The calls Claude waited for.
-    waited: HashSet<&'a str>,
 }
 
 impl<'a> Helpers<'a> {
@@ -249,11 +248,8 @@ impl<'a> Helpers<'a> {
             let id = a.tool_use_id.as_deref()?;
             Some((id, (&a.last_word()?.status, a.notified_at)))
         };
-        let spawns = state.tools.agent_spawns.iter();
-        let waited = spawns.filter(|s| !s.is_async && s.team_name.is_none());
         Helpers {
             words: agents.filter_map(word).collect(),
-            waited: waited.map(|s| s.tool_use_id.as_str()).collect(),
         }
     }
 
@@ -270,14 +266,6 @@ impl<'a> Helpers<'a> {
     fn ended_at(&self, c: &Call) -> Option<i64> {
         let word = self.words.get(c.id.as_str()).filter(|_| c.name == "Agent");
         word.and_then(|(_, at)| *at).or(c.finished_at)
-    }
-
-    fn has_finished(&self, c: &Call) -> bool {
-        let is_told = || match self.words.get(c.id.as_str()) {
-            Some((status, _)) => **status == TaskStatus::Completed,
-            None => self.waited.contains(c.id.as_str()),
-        };
-        c.name == "Agent" && is_told()
     }
 }
 
@@ -2598,7 +2586,7 @@ mod tests {
 
     /// Asked in the way it was before a cause had a count.
     fn open_as_before(state: &State) -> Vec<String> {
-        let mut seen: HashSet<Vec<String>> = HashSet::new();
+        let mut seen: std::collections::HashSet<Vec<String>> = Default::default();
         let open = all(state).into_iter().rev().filter(|f| {
             let keys = match f.keys.as_slice() {
                 [key] if key.is_empty() => vec![f.call.line_key.clone()],
@@ -2665,10 +2653,10 @@ mod tests {
     const PASSED: &str = "test result: ok. 3 passed; 0 failed";
 
     #[test]
-    fn a_helper_that_only_started_proves_nothing() {
+    fn another_helper_proves_nothing() {
         for (word, calls, open) in [
             ("", 1, true),
-            ("completed", 1, false),
+            ("completed", 1, true),
             ("failed", 2, true),
             ("killed", 1, true),
         ] {
@@ -2683,7 +2671,7 @@ mod tests {
         }
         let mut s = Told::new();
         s.turn(1, "go").helper("a0", "error").helper("a1", "sync");
-        assert_eq!(s.now(), [Now::Solved { turn: 1 }]);
+        assert_eq!(s.now(), [Now::Open]);
     }
 
     #[test]
@@ -2702,13 +2690,13 @@ mod tests {
         assert_eq!(s.now()[0], Now::Open, "no run that passed");
         s.turn(5, "go").sh("cargo test", PASSED, 0);
         assert_eq!(s.now(), [Now::Solved { turn: 5 }; 2]);
-        // Or one that did its work after it.
+        // Not by another one that finished: it may have done something else.
         let mut s = Told::new();
         s.turn(2, "go").helper("a1", "async").word("a1", "failed");
         s.turn(3, "go")
             .helper("a2", "async")
             .word("a2", "completed");
-        assert_eq!(s.now(), [Now::Solved { turn: 3 }]);
+        assert_eq!(s.now(), [Now::Open]);
     }
 
     #[test]
