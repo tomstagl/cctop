@@ -29,6 +29,7 @@ the same way.
 | WezTerm | `$WEZTERM_PANE` | `wezterm cli split-pane --right --percent 45 -- cctop run --session <id>` | not yet — WezTerm is not installed on the dev machine; command shape unit-tested only |
 | Kitty | `$KITTY_LISTEN_ON` | `kitten @ launch --location=vsplit cctop run --session <id>` | not yet (needs `allow_remote_control yes`) |
 | iTerm2 (inside a session) | `$ITERM_SESSION_ID` | `osascript -e 'tell application "iTerm2" … split vertically with default profile'` | not yet |
+| Ghostty 1.3+ (macOS) | `$TERM_PROGRAM=ghostty`, no multiplexer | `osascript -e 'tell application "Ghostty" … split target direction right with configuration cfg'`; the split is of the terminal whose `tty` is the session's (1.4), else the focused one, and always in half: Ghostty takes no size | Verified: pending (check 142 in docs/verification/pane.md) |
 | iTerm2 (new window) | `$TERM_PROGRAM=iTerm.app`, no `$ITERM_SESSION_ID` split context | `osascript -e 'tell application "iTerm2" to tell (create window with default profile) … write text'` | not yet |
 | Terminal.app (new window) | `$TERM_PROGRAM=Apple_Terminal` | writes `~/.cctop/run/<id>.command` (`exec cctop run --session <id>`), `open -na Terminal ~/.cctop/run/<id>.command`, then `osascript -e 'tell application "Terminal" … set bounds of front window to …'` to butt the new window against the old one | Verified: pending (see docs/verification/pane.md) |
 | Linux, `$TERMINAL` | Linux, no multiplexer, `$TERMINAL` set and on `PATH` | `$TERMINAL -e cctop run --session <id>` (`--` instead of `-e` if it is gnome-terminal; kitty's shape if it is kitty) | Verified: pending |
@@ -53,3 +54,23 @@ tmux kill-server
 
 Minimum useful pane width is 40 columns (panels collapse below ~50); 45 % of
 a 132-column window gives 59, which fits the narrow layout.
+
+## Beside every window: `kitten panel`
+
+kitty 0.42 and later on macOS (0.34 on Wayland) can dock a program at the edge
+of the screen, outside every terminal window:
+
+```
+kitten panel --edge=right --columns=80 cctop run --session <id>
+```
+
+cctop does not start this itself: it holds a part of the whole screen, for one
+session. It is not tried here; the options are in
+[kitty's documentation](https://sw.kovidgoyal.net/kitty/kittens/panel/).
+
+## Windows
+
+There is no build for Windows. cctop reads other processes, terminal modes,
+signals and file locks through Unix calls in a dozen modules, and its hooks
+are shell scripts. A build that compiles would not be one that works, and
+there is no Windows machine to find out on. In WSL the Linux build runs.
