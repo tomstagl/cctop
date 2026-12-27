@@ -744,6 +744,38 @@ fn settings_size(v: &serde_json::Value) -> Option<Size> {
     }
 }
 
+/// A model id as `modelSettings` compares it: lowercase, without a
+/// provider's prefix, a date, `[1m]` or another word after the version
+/// (measured on Claude Code 2.1.358). An id without `claude-` stays whole.
+fn canonical_model(id: &str) -> String {
+    let id = id.trim().to_ascii_lowercase();
+    let Some(i) = id.find("claude-") else {
+        return id;
+    };
+    let is_number = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    let mut kept: Vec<&str> = vec!["claude"];
+    let (mut family, mut version) = (false, false);
+    for part in id[i + "claude-".len()..].split(['-', '.', '[', ':', '@']) {
+        let number = is_number(part);
+        if (number && part.len() >= 4) || (!number && family && version) {
+            break;
+        }
+        family |= !number;
+        version |= number;
+        kept.push(part);
+    }
+    kept.join("-")
+}
+
+/// The model an alias key (`opus`, `opus[1m]`) stands for on Claude Code `version`.
+fn alias_model(key: &str, version: Option<&str>) -> Option<&'static str> {
+    let key = key.trim().to_ascii_lowercase();
+    let key = key.strip_suffix("[1m]").unwrap_or(&key);
+    let mut rows = autocompact::ALIASES.iter().filter(|(a, ..)| *a == key);
+    rows.find(|(_, since, _)| since.at_most(version))
+        .map(|(.., model)| *model)
+}
+
 /// Where a configured auto-compact window came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowSource {
@@ -907,9 +939,15 @@ impl AutocompactConfig {
         for s in settings.iter().rev() {
             if let Some(e) = s.get("env").and_then(|v| v.as_object()) {
                 for (k, v) in e {
-                    if let Some(v) = v.as_str() {
-                        merged.insert(k.clone(), v.to_string());
-                    }
+                    // A number or a boolean counts as its text (measured on
+                    // 2.1.358: `80` and `true` reach a child as such).
+                    let text = match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        serde_json::Value::Number(n) => n.to_string(),
+                        serde_json::Value::Bool(b) => b.to_string(),
+                        _ => continue,
+                    };
+                    merged.insert(k.clone(), text);
                 }
             }
         }
@@ -997,20 +1035,16 @@ impl AutocompactConfig {
         if let Some(size) = self.flag_window.as_deref().and_then(parse_size) {
             return resolve(size, WindowSource::Flag);
         }
-        let id = model.map(|m| {
-            let m = m.to_ascii_lowercase();
-            match m.find("claude-") {
-                Some(i) => m[i..].to_string(),
-                None => m,
-            }
-        });
+        let id = model.map(canonical_model);
         let model_settings = autocompact::MODEL_SETTINGS_SINCE.at_most(version);
         for file in &self.settings {
             let entry = id.as_deref().filter(|_| model_settings).and_then(|id| {
-                file.by_model
-                    .iter()
-                    .filter(|(k, _)| super::cost::covers(k, id))
-                    .max_by_key(|(k, _)| k.len())
+                // The canonical id itself wins; else the first key for it.
+                let named = |k: &str| canonical_model(alias_model(k, version).unwrap_or(k)) == id;
+                let mut keys = file.by_model.iter();
+                keys.clone()
+                    .find(|(k, _)| k == id)
+                    .or_else(|| keys.find(|(k, _)| named(k)))
             });
             if let Some((_, size)) = entry {
                 return resolve(*size, WindowSource::ModelSettings);
@@ -2341,5 +2375,74 @@ mod band_tests {
             an.slices().map(|(l, _)| l),
             ["prefix", "inputs", "results", "thinking", "harness", "prose", "other"]
         );
+    }
+
+    /// The keys and models of `claude -p /context`, logged out, on 2.1.358
+    /// (300K set under the key: whether the model's window became 300K).
+    #[test]
+    fn model_settings_keys_match_as_in_claude_code() {
+        let window = |settings: serde_json::Value, model: &str, version: &str| {
+            let s = serde_json::json!({ "modelSettings": settings });
+            AutocompactConfig::from_sources(&[&s], &Default::default(), None)
+                .window_for(Some(model), 1_000_000, Some(version))
+                .window
+        };
+        let set = |n: u64| serde_json::json!({ "autoCompactWindow": n });
+        let v = "2.1.358";
+        for (key, model, is_match) in [
+            ("claude-opus-5-5", "claude-opus-5-5", true),
+            ("claude-opus-5-5[1m]", "claude-opus-5-5", true),
+            ("claude-opus-5-5", "claude-opus-5-5[1m]", true),
+            ("claude-opus-5-5-20260101", "claude-opus-5-5", true),
+            ("claude-opus-5-5-20260101", "claude-opus-5-5-20260202", true),
+            ("CLAUDE-OPUS-5-5", "claude-opus-5-5", true),
+            ("us.anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5", true),
+            ("anthropic/claude-opus-5-5", "claude-opus-5-5", true),
+            ("claude-opus-5-5-fast", "claude-opus-5-5", true),
+            (" claude-opus-5-5 ", "claude-opus-5-5", true),
+            ("claude-opus", "claude-opus-5-5", false),
+            ("claude-opus-5", "claude-opus-5-5", false),
+            ("claude-opus-5-5", "claude-opus-5", false),
+            ("claude-opus-5", "claude-opus-5", true),
+            ("opus", "claude-opus-5-5", false),
+            ("opus", "claude-opus-5-6", true),
+            ("Opus", "claude-opus-5-6", true),
+            ("opus[1m]", "claude-opus-5-6", true),
+            ("sonnet[1m]", "claude-sonnet-5-6", true),
+            ("haiku", "claude-haiku-5-5", true),
+            ("fable", "claude-fable-5-2", true),
+            ("best", "claude-opus-5-6", true),
+            ("best", "claude-fable-5-2", false),
+            ("opusplan", "claude-sonnet-5-6", true),
+            ("opusplan", "claude-opus-5-6", false),
+            ("default", "claude-opus-5-6", false),
+        ] {
+            let got = window(serde_json::json!({ key: set(300_000) }), model, v);
+            assert_eq!(got == 300_000, is_match, "{key} for {model}: {got}");
+        }
+        // The id itself before any other name for it.
+        for other in ["opus", "claude-opus-5-6[1m]"] {
+            let both = serde_json::json!({other: set(300_000), "claude-opus-5-6": set(500_000)});
+            assert_eq!(window(both, "claude-opus-5-6", v), 500_000, "{other}");
+        }
+        // The alias meant the model before until 2.1.354.
+        let opus = || serde_json::json!({ "opus": set(300_000) });
+        assert_eq!(window(opus(), "claude-opus-5-5", "2.1.353"), 300_000);
+        assert_eq!(window(opus(), "claude-opus-5-6", "2.1.354"), 300_000);
+    }
+
+    #[test]
+    fn a_settings_env_number_or_boolean_counts_as_its_text() {
+        let config = |env: serde_json::Value| {
+            let s = serde_json::json!({ "env": env });
+            AutocompactConfig::from_sources(&[&s], &Default::default(), None)
+        };
+        let c = config(serde_json::json!({"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": 80}));
+        assert_eq!(c.pct_override, Some(80.0));
+        let c = config(serde_json::json!({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": 300000}));
+        assert_eq!(c.env_window.as_deref(), Some("300000"));
+        assert!(config(serde_json::json!({"DISABLE_AUTO_COMPACT": true})).disabled);
+        assert!(!config(serde_json::json!({"DISABLE_AUTO_COMPACT": false})).disabled);
+        assert!(!config(serde_json::json!({"DISABLE_AUTO_COMPACT": null})).disabled);
     }
 }

@@ -238,6 +238,24 @@ pub mod autocompact {
     /// `/autocompact <size>` saves to `modelSettings.<model>.autoCompactWindow`
     /// from this release; before it, to the top-level `autoCompactWindow`.
     pub const MODEL_SETTINGS_SINCE: Version = Version(2, 1, 288);
+    /// The model a `modelSettings` alias key stands for, from the release
+    /// given: the newest row that is not after the running one. Measured with
+    /// `claude -p /context`, logged out, on 2.1.353, 354, 357 and 358; the
+    /// oldest rows stand for the releases before too, which were not
+    /// measured. `ANTHROPIC_DEFAULT_*_MODEL` can point an alias elsewhere,
+    /// which is not read. `default` names no model there.
+    pub const ALIASES: &[(&str, Version, &str)] = &[
+        ("opus", Version(2, 1, 354), "claude-opus-5-6"),
+        ("opus", Version(0, 0, 0), "claude-opus-5-5"),
+        ("best", Version(2, 1, 354), "claude-opus-5-6"),
+        ("best", Version(0, 0, 0), "claude-opus-5-5"),
+        ("sonnet", Version(2, 1, 354), "claude-sonnet-5-6"),
+        ("sonnet", Version(0, 0, 0), "claude-sonnet-5-5"),
+        ("opusplan", Version(2, 1, 354), "claude-sonnet-5-6"),
+        ("opusplan", Version(0, 0, 0), "claude-sonnet-5-5"),
+        ("haiku", Version(0, 0, 0), "claude-haiku-5-5"),
+        ("fable", Version(0, 0, 0), "claude-fable-5-2"),
+    ];
     /// `CLAUDE_CODE_AUTO_COMPACT_WINDOW` reads `k` / `M` suffixes from this
     /// release; before it, a plain number of tokens only.
     pub const ENV_SUFFIX_SINCE: Version = Version(2, 1, 304);
