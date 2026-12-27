@@ -206,7 +206,8 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                     .collect();
                 refresh_own_status(state, &sessions, my_pid);
                 if state.rotated_to.is_none() {
-                    state.rotated_to = rotated_entry(&sessions, my_pid, &state.session.session_id);
+                    state.rotated_to = rotated_entry(&sessions, my_pid, &state.session.session_id)
+                        .or_else(|| resumed_entry(&sessions, &state.session));
                 }
             }
             return true;
@@ -433,6 +434,21 @@ pub fn rotated_entry(
         .cloned()
 }
 
+/// The live registry entry of an ended session that runs again: a resume
+/// keeps the session id under a new process (#110).
+pub fn resumed_entry(
+    sessions: &[crate::registry::Session],
+    session: &SessionInfo,
+) -> Option<crate::registry::Session> {
+    if session.alive || session.session_id.is_empty() {
+        return None;
+    }
+    sessions
+        .iter()
+        .find(|s| s.session_id == session.session_id && s.is_alive())
+        .cloned()
+}
+
 /// Load a fixture fully into `app` (headless): attach without followers,
 /// then feed every line.
 pub fn attach_headless(app: &mut App, transcript: &Path, info: SessionInfo) {
@@ -586,6 +602,27 @@ mod tests {
         assert!(rotated_entry(&[dead], Some(4_194_000), OLD).is_none());
         // An entry with no id (a broken file) is not a rotation either.
         assert!(rotated_entry(&[mine("")], pid, OLD).is_none());
+    }
+
+    /// A session that ended and was resumed runs in a new process under the
+    /// same id (#110): its entry is followed, once the old process is gone.
+    #[test]
+    fn resumed_entry_is_this_id_under_another_live_pid() {
+        let sessions = [registry(), vec![mine(OLD)]].concat();
+        let mut ended = State::new(crate::metrics::cost::Pricing::default());
+        ended.session = SessionInfo::from_registry(&mine(OLD));
+        assert!(resumed_entry(&sessions, &ended.session).is_none(), "alive");
+        ended.session.alive = false;
+        let next = resumed_entry(&sessions, &ended.session).unwrap();
+        assert_eq!(next.pid, std::process::id());
+        // A dead process, another session, an entry without an id.
+        let mut dead = mine(OLD);
+        dead.pid = 4_194_001;
+        assert!(resumed_entry(&[dead], &ended.session).is_none());
+        ended.session.session_id = NEW.into();
+        assert!(resumed_entry(&sessions, &ended.session).is_none());
+        ended.session.session_id = String::new();
+        assert!(resumed_entry(&[mine("")], &ended.session).is_none());
     }
 
     /// `cctop run` attached during a turn must not stay busy once Claude

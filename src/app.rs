@@ -315,13 +315,17 @@ impl App {
     /// The switch the loop owes, with the toast that explains it: the
     /// picker's choice first, else the new session id the registry shows
     /// for this session's pid (`/clear` rewrote the entry under the running
-    /// process, and the old transcript never grows again).
+    /// process, and the old transcript never grows again), or the new process
+    /// of this session, which had ended and was resumed.
     pub fn take_switch(&mut self) -> Option<(crate::registry::Session, String)> {
         if let Some(chosen) = self.pending_switch.take() {
             let toast = format!("attached to {}", chosen.name);
             return Some((chosen, toast));
         }
         let next = self.state.rotated_to.take()?;
+        if next.session_id == self.state.session.session_id {
+            return Some((next, "session resumed: live again".into()));
+        }
         let short: String = next.session_id.chars().take(8).collect();
         Some((
             next,
@@ -1647,6 +1651,12 @@ mod tests {
         assert_eq!(second.session_id, rotated.session_id);
         assert_eq!(toast, "session id changed (/clear): attached to 9d337130");
         assert!(a.take_switch().is_none(), "both consumed");
+
+        // The same id again: it ended and was resumed under another process.
+        a.state.session.session_id = rotated.session_id.clone();
+        a.state.rotated_to = Some(rotated);
+        let (_, toast) = a.take_switch().unwrap();
+        assert_eq!(toast, "session resumed: live again");
     }
 
     fn app() -> App {
