@@ -45,6 +45,8 @@ pub enum Host {
     WezTerm,
     Kitty,
     ITerm2,
+    /// Ghostty 1.3+ on macOS, split through its AppleScript commands.
+    Ghostty,
     /// Not inside a multiplexer, but iTerm2 is the terminal app: open a new
     /// window instead of splitting the (unmanaged) current one.
     ITerm2Window,
@@ -76,6 +78,7 @@ impl Host {
             Host::WezTerm => "WezTerm",
             Host::Kitty => "Kitty",
             Host::ITerm2 => "iTerm2",
+            Host::Ghostty => "Ghostty",
             Host::ITerm2Window => "iTerm2",
             Host::AppleTerminalWindow => "Terminal",
             Host::LinuxWindow(term) => term,
@@ -136,6 +139,8 @@ pub fn detect_with(
         match val("TERM_PROGRAM").as_deref() {
             Some("iTerm.app") => Some(Host::ITerm2Window),
             Some("Apple_Terminal") => Some(Host::AppleTerminalWindow),
+            // On Linux Ghostty has no command to split from outside.
+            Some("ghostty") if !linux => Some(Host::Ghostty),
             _ if linux => val("TERMINAL")
                 .into_iter()
                 .chain(LINUX_TERMINALS.iter().map(|t| t.to_string()))
@@ -177,6 +182,7 @@ pub fn command(
                 inner.replace('"', "\\\"")
             ),
         ],
+        Host::Ghostty => vec![s("osascript"), s("-e"), ghostty_script(&inner, terminal_device().as_deref())],
         Host::ITerm2Window => vec![
             s("osascript"),
             s("-e"),
@@ -230,6 +236,59 @@ pub fn command(
             }
         }
     }
+}
+
+/// Splits the Ghostty terminal that shows `tty`, else the focused one (Ghostty
+/// 1.3 does not tell a terminal's `tty`, 1.4 does). Ghostty halves the
+/// terminal: its `split` takes no size.
+fn ghostty_script(inner: &str, tty: Option<&str>) -> String {
+    let quoted = |x: &str| x.replace('\\', "\\\\").replace('"', "\\\"");
+    let find = tty.map_or(String::new(), |tty| {
+        format!(
+            "repeat with t in terminals\n\
+             try\n\
+             if tty of t is \"{}\" then set target to contents of t\n\
+             end try\n\
+             end repeat\n",
+            quoted(tty)
+        )
+    });
+    format!(
+        "tell application \"Ghostty\"\n\
+         set target to focused terminal of selected tab of front window\n\
+         {find}\
+         set cfg to new surface configuration\n\
+         set command of cfg to \"{}\"\n\
+         split target direction right with configuration cfg\n\
+         end tell",
+        quoted(inner)
+    )
+}
+
+/// The terminal device this process runs in, `/dev/ttys016`. Claude Code runs
+/// commands without one, so the first of the parents that has one counts.
+fn terminal_device() -> Option<String> {
+    let mut pid = std::process::id();
+    for _ in 0..16 {
+        let out = Command::new("ps")
+            .args(["-o", "ppid=,tty=", "-p", &pid.to_string()])
+            .output()
+            .ok()?;
+        let (parent, tty) = parent_and_tty(&String::from_utf8_lossy(&out.stdout))?;
+        if tty.is_some() {
+            return tty;
+        }
+        pid = parent;
+    }
+    None
+}
+
+/// The parent and the terminal device in a `ps -o ppid=,tty=` line; no device is `??` or `?`.
+fn parent_and_tty(line: &str) -> Option<(u32, Option<String>)> {
+    let mut words = line.split_whitespace();
+    let parent: u32 = words.next()?.parse().ok()?;
+    let tty = words.next().filter(|t| !t.starts_with('?'));
+    Some((parent, tty.map(|t| format!("/dev/{t}"))))
 }
 
 /// `~/.cctop/run/<session>.pid`: written by `cctop run` for the dashboard's
@@ -303,7 +362,7 @@ fn apple_terminal_position_script(size: u8) -> String {
 /// What to tell the user when no host is detected.
 pub fn manual_hint(cctop: &str, session: &str) -> String {
     format!(
-        "cctop split: no tmux, zellij, WezTerm, Kitty, iTerm2 or Terminal.app detected,\n\
+        "cctop split: no tmux, zellij, WezTerm, Kitty, iTerm2, Ghostty or Terminal.app detected,\n\
          and on Linux none of $TERMINAL, x-terminal-emulator, gnome-terminal, konsole,\n\
          alacritty, kitty or xterm is on PATH.\n\
          Open a second terminal and run:\n\n    {cctop} run --session {session}\n"
@@ -364,6 +423,11 @@ pub fn run(session_id: &str, size: u8) -> i32 {
         }
         Ok(st) => {
             eprintln!("cctop: {} returned {st}", argv[0]);
+            if host == Host::Ghostty {
+                // Before 1.3, with its AppleScript off, or not allowed by macOS.
+                eprintln!("{}", manual_hint("cctop", session_id));
+                return 3;
+            }
             1
         }
         Err(e) => {
@@ -426,6 +490,36 @@ mod tests {
             Some(Host::ITerm2)
         );
         assert_eq!(detect(&env(&[("TERM_PROGRAM", "vscode")])), None);
+    }
+
+    #[test]
+    fn ghostty_is_split_on_macos_only() {
+        let never = |_: &str| false;
+        let e = env(&[("TERM_PROGRAM", "ghostty")]);
+        assert_eq!(detect_with(&e, &never, false), Some(Host::Ghostty));
+        assert_eq!(detect_with(&e, &never, true), None);
+        assert!(!Host::Ghostty.opens_new_window());
+        // tmux inside Ghostty splits tmux.
+        let e = env(&[("TERM_PROGRAM", "ghostty"), ("TMUX", "/tmp/x")]);
+        assert_eq!(detect_with(&e, &never, false), Some(Host::Tmux));
+
+        let argv = command(Host::Ghostty, "cctop", "abc", 45, &env(&[]));
+        assert_eq!(argv[..2], ["osascript", "-e"]);
+        let script = ghostty_script("/a \"b\"/cctop run --session abc", Some("/dev/ttys016"));
+        assert!(script.contains("if tty of t is \"/dev/ttys016\" then set target"));
+        assert!(script.contains(r#"set command of cfg to "/a \"b\"/cctop run --session abc""#));
+        assert!(script.contains("split target direction right with configuration cfg"));
+        // Without a device the focused terminal is the one.
+        assert!(!ghostty_script("cctop", None).contains("tty of"));
+    }
+
+    #[test]
+    fn the_terminal_is_the_first_parents_that_has_one() {
+        assert_eq!(parent_and_tty("  501 ??\n"), Some((501, None)));
+        assert_eq!(parent_and_tty("  501 ?\n"), Some((501, None)));
+        let on = Some("/dev/ttys016".to_string());
+        assert_eq!(parent_and_tty(" 1 ttys016 \n"), Some((1, on)));
+        assert_eq!(parent_and_tty(""), None);
     }
 
     #[test]

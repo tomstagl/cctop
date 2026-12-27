@@ -243,7 +243,7 @@ impl Insights {
                     .filter_map(|s| median(s.user_response_times.clone()))
                     .collect(),
             ),
-            satisfied_share: (sat_total > 0).then(|| satisfied as f64 / sat_total as f64),
+            satisfied_share: (sat_total > 0).then_some(satisfied as f64 / sat_total as f64),
             outcomes,
             friction,
         }

@@ -122,7 +122,7 @@ impl Panel for Tokens {
         }
         let any_agents = breakdown.is_some_and(|b| b.any_agents);
         let any_team = breakdown.is_some_and(|b| b.team.is_some());
-        let rates = cost::rates(&state.agg, state.cost.pricing(), state.clock_ms());
+        let rates = cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
         if let Some(h) = rates.usd_per_hour {
             // The rate is the main transcript's: agents have no turn, and
             // a team's burn rate is a follow-up (team PRD §11).
@@ -214,7 +214,10 @@ impl Panel for Tokens {
             let priced: Vec<f64> = t
                 .models
                 .iter()
-                .filter_map(|m| state.cost.pricing().estimate(&t.usage, m))
+                .filter_map(|m| {
+                    let calls = state.agg.usages_of(t.number);
+                    state.cost.pricing().estimate_all(calls, m)
+                })
                 .collect();
             if let Some(c) = priced.first() {
                 s.push_str(&format!(" · {}", fmt::usd(*c)));
@@ -282,7 +285,7 @@ impl Panel for Tokens {
                 let mark = if k.approx { "≈" } else { "" };
                 if k.remaining_ms > 0 {
                     l9.push(Span::styled(
-                        format!("{mark}warm {}", fmt::duration_ms(k.remaining_ms)),
+                        format!("{mark}warm {}", state.ages().long(k.remaining_ms)),
                         state.theme.ok(),
                     ));
                 } else {
@@ -338,8 +341,7 @@ impl Panel for Tokens {
                 dim,
             ));
         }
-        // The status line says the window passed 200 k: Claude Code prices
-        // the session at its long-context rates from there.
+        // The status line says the context passed 200 k tokens.
         if state.status_facts.exceeds_200k_tokens {
             l10.push(Span::styled("  >200k", state.theme.warn()));
         }
@@ -389,6 +391,23 @@ mod tests {
             .find(|l| l.contains("weight"))
             .expect("weight row");
         assert!(row.contains(">200k"), "{out}");
+    }
+
+    /// Two requests of 60 000 tokens are two short prompts on Haiku 5.5.
+    #[test]
+    fn the_last_turn_costs_the_sum_of_its_requests() {
+        let mut app = fixture_app();
+        app.state = State::new(Pricing::bundled());
+        for id in ["m1", "m2"] {
+            app.feed(crate::transcript::Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":60000,"output_tokens":50000}}}}}}"#
+            )).unwrap());
+        }
+        app.state.open = Some(2);
+        let out = render_to_string(&app, 100, 51);
+        // 120 000 read at $0.01 and 100 000 written at $0.50; as one long
+        // prompt it was $0.26.
+        assert!(out.contains("last turn 220k · $0.05"), "{out}");
     }
 
     #[test]

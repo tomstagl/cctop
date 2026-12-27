@@ -1,0 +1,10 @@
+---
+source: src/ui/advisor_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ◆ Run the tests now
+ Claude edited 1 source file 17 minutes ago. That is 1 edit that no test has checked. A failure found now is cheap to fix: the files are still in context.
+ Next: ask Claude to run the tests and fix what fails.
+
+ What this is based on

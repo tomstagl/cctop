@@ -9,6 +9,7 @@
 // A placed row cannot be taken back, so a card is drawn live only while its
 // nudge is still the one in the slot; once it is snoozed, acted on or
 // replaced, the same id answers with one dim settled line.
+import { splitCells } from '../cells';
 import type { RenderElement } from 'claude-code';
 import { at, formatTokensTui, formatUsd, stringAt } from './format';
 import { CRIT, clip, frame, innerWidth, seg, type FrameElements, type Line } from './frame';
@@ -91,7 +92,7 @@ function cardRows(a: Advice, fire: number, inner: number, actions: CoachActions)
   const words = wrapWords(a.body, inner);
   const first = words[0];
   // One line of body: the rest of a longer one is cut with an ellipsis.
-  if (first !== undefined) rows.push({ line: [seg(words.length > 1 ? `${[...first].slice(0, inner - 1).join('')}…` : first)] });
+  if (first !== undefined) rows.push({ line: [seg(words.length > 1 ? `${splitCells(first, inner - 1)[0]}…` : first)] });
   const buttons = mainButtons(a, `placed-${fire}`, actions);
   if (buttons.length > 0) rows.push({ line: [], buttons });
   return rows;

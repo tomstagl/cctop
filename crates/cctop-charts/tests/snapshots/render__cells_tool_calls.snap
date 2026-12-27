@@ -1,23 +1,34 @@
 ---
 source: crates/cctop-charts/tests/render.rs
-expression: "pixels_text(&cells, f.cols)"
+expression: "cells_text(&cells, f.cols)"
 ---
-aabbccaaccbbccccbbcccccccccc
+██▆▆▃▃▇▇▄▄▆▆▄▄▃▃▆▆▄▄▃▃▄▄▄▄▃▃
+▂▂▃▃..▄▄▃▃▃▃▆▆▂▂▄▄▃▃▄▄▃▃▄▄▚▚
+......▃▃▄▄▂▂▃▃▃▃▂▂▄▄..▃▃▃▃..
+▆▆▄▄▂▂▃▃▂▂▃▃▂▂▃▃▃▃▂▂▂▂▂▂▂▂..
+....▃▃............▂▂........
+....................▆▆......
+
+fg
+aabbccddeebbeeccbbeecceeeecc
+ffcc..eeccccbbffeecceecceegg
+......cceeffccccffee..cccc..
+bbeeffccffccffccccffffffff..
+....cc............ff........
+....................bb......
+
+bg
+aa..........................
 ............................
-ddcceeccccccbbddccccccccccff
 ............................
-eeeeeeccccddccccddcceeccccee
 ............................
-bbccddccddccddccccddddddddee
 ............................
-eeeecceeeeeeeeeeeeddeeeeeeee
-............................
-eeeeeeeeeeeeeeeeeeeebbeeeeee
 ............................
 
-a #5fd7d7
-b #00afaf
-c #008787
-d #005f5f
-e #262626
-f #d75f5f
+a #bbeeff
+b #88ccdd
+c #4499aa
+d #aaddee
+e #66aabb
+f #338899
+g #ee4444

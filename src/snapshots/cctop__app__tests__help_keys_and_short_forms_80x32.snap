@@ -2,21 +2,21 @@
 source: src/app.rs
 expression: out
 ---
-╭coach ─  ───────────────────────────────── — · turn 0 ╮
-│ IDLE                                                 │
-├──────────────────────────────────────────────────────┤
-│ ○ cont┌ cctop keys & short forms — any key closes ───────────────────┐
-│ ○ cach│                                                              │
-│ ○ limi│  ?               key map (Console) · this help               │
-│ ○ rewo│  1-6 · a · 0     open a body (a advisor, 0 home)             │
-├───────│  Esc             home (events) · back from a panel           │
-│   quie│  Enter           the body's panel · nudge (advisor)          │
-│       │  A               ask about the panel or nudge                │
-│       │  p               pause updates                               │
-│       │  c               coach view · x snooze · e why               │
-│ next  │  + / -           render interval 100 ms … 2 s                │
-│ snooze│  q / Ctrl-C      quit (never touches the session)            │
-╰───────│                                                              │
+
+ No turn yet.
+
+ ▄▄▄▄▄▄▄┌ cctop keys & short forms — any key closes ───────────────────┐▄▄▄▄▄▄▄
+   Nothi│                                                              │
+ ▀▀▀▀▀▀▀│  ?               key map (Console) · this help               │▀▀▀▀▀▀▀
+        │  1-6 · a · 0     open a body (a advisor, 0 home)             │
+ Cache n│  Esc             home (events) · back from a panel           │
+ Tests n│  Enter           the body's panel · nudge (advisor)          │
+        │  A               ask about the panel or nudge                │
+        │  p               pause updates                               │
+        │  c               coach · e why, the lights · x snooze        │
+        │  + / -           render interval 100 ms … 2 s                │
+        │  q / Ctrl-C      quit (never touches the session)            │
+        │                                                              │
         │  what the short forms mean                                   │
         │  ctx 42%         context window used                         │
         │  5h 23%          the five-hour rate-limit window             │
@@ -33,4 +33,4 @@ expression: out
         └──────────────────────────────────────────────────────────────┘
 
 
- c dashboard  Enter act  x snooze  e why  1-4 light  q
+ c dashboard  Enter act  x snooze  e why  q

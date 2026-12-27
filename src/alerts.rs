@@ -94,6 +94,10 @@ pub struct Fired {
 
 /// Evaluate one rule: `Some(message)` while its condition holds.
 fn check(rule: RuleId, state: &State, prev_retry_ms: u64) -> Option<String> {
+    // An alert is a moment, not an age: it fires at the exact clock, not
+    // up to a step late at the stepped one the surfaces show
+    // (src/clock.rs), and its words are true when it fires.
+    let now = state.exact_clock_ms();
     let ctx = state.context();
     match rule {
         RuleId::ContextHigh => {
@@ -122,34 +126,29 @@ fn check(rule: RuleId, state: &State, prev_retry_ms: u64) -> Option<String> {
             .limits
             .as_ref()
             .and_then(|l| Some((l.exhaustion_ms?, l.five_hour_resets_at_ms?)))
-            .filter(|(ex, reset)| ex < reset)
+            .filter(|(ex, reset)| now < *ex && ex < reset)
             .map(|(ex, _)| {
                 format!(
                     "5h limit projected to run out in {} — before it resets",
-                    crate::ui::fmt::duration_ms(ex - state.clock_ms())
+                    crate::ui::fmt::duration_ms(ex - now)
                 )
             }),
         RuleId::ToolRunningLong => state
             .tools
             .running()
             .and_then(|c| Some((c, c.started_at?)))
-            .filter(|(_, st)| state.clock_ms() - st > 60_000)
+            .filter(|(_, st)| now - st > 60_000)
             .map(|(c, st)| {
                 format!(
                     "{} {} running for {}",
                     c.name,
                     c.input_summary,
-                    crate::ui::fmt::duration_ms(state.clock_ms() - st)
+                    crate::ui::fmt::duration_ms(now - st)
                 )
             }),
         RuleId::RateLimited => state.rate_limit_hit().map(|(kind, resets, _)| {
             let when = resets
-                .map(|r| {
-                    format!(
-                        " · resets in {}",
-                        crate::ui::fmt::duration_ms(r - state.clock_ms())
-                    )
-                })
+                .map(|r| format!(" · resets in {}", crate::ui::fmt::duration_ms(r - now)))
                 .unwrap_or_default();
             format!("rate limited ({}){when}", kind.replace('_', " "))
         }),
@@ -173,7 +172,7 @@ fn check(rule: RuleId, state: &State, prev_retry_ms: u64) -> Option<String> {
         RuleId::WaitingOnYou => {
             use crate::ui::state::WaitingKind;
             let w = state.waiting()?;
-            let since = state.clock_ms() - w.since_ms;
+            let since = now - w.since_ms;
             (matches!(w.kind, WaitingKind::Question | WaitingKind::Notification) && since >= 30_000)
                 .then(|| {
                     format!(
@@ -195,7 +194,7 @@ fn check(rule: RuleId, state: &State, prev_retry_ms: u64) -> Option<String> {
                 (_, true) => 120_000,
                 (_, false) => 60_000,
             };
-            let c = state.cache_clock()?;
+            let c = state.cache_clock_at(now)?;
             (asked(state) && c.remaining_ms > 0 && c.remaining_ms <= limit).then(|| {
                 format!(
                     "cache cold in {} — reply now to keep {} warm",
@@ -276,7 +275,7 @@ impl Engine {
 /// critical ones to the desktop.
 pub fn deliver(fired: &[Fired], state: &mut State, desktop: bool) {
     for f in fired {
-        state.events.note(state.clock_ms(), f.message.clone());
+        state.events.note(state.exact_clock_ms(), f.message.clone());
         state.set_toast(f.message.clone());
         if desktop && f.rule.critical() {
             desktop_notify(&f.message);
@@ -316,6 +315,32 @@ mod tests {
 
     fn fires(e: &mut Engine, s: &State, rule: RuleId) -> bool {
         e.evaluate(s).iter().any(|f| f.rule == rule)
+    }
+
+    /// The shown clock may stand up to a minute back; a wait whose start no
+    /// one recorded begins now, not there.
+    #[test]
+    fn a_wait_with_no_start_does_not_fire_at_once() {
+        let at = |s: &str| crate::metrics::cost::parse_ts_ms(s).unwrap();
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        s.session.alive = true;
+        s.apply(&Line::parse(
+            r#"{"type":"assistant","message":{"id":"m","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t1","name":"AskUserQuestion","input":{}}],"usage":{"input_tokens":1,"output_tokens":1}}}"#,
+        )
+        .unwrap());
+        s.last_line_at_ms = Some(at("2026-01-01T10:00:00Z"));
+        s.set_clock(at("2026-01-01T12:00:59Z"));
+        assert!(
+            s.exact_clock_ms() - s.clock_ms() >= 30_000,
+            "a coarse clock"
+        );
+        assert_eq!(
+            s.waiting().map(|w| w.kind),
+            Some(crate::ui::state::WaitingKind::Question)
+        );
+        assert_eq!(check(RuleId::WaitingOnYou, &s, 0), None);
+        let engine = crate::advisor::Engine::for_state(&s);
+        assert!(engine.current.iter().all(|a| a.rule != "A41"));
     }
 
     /// Every level-triggered rule fires exactly once per crossing.
@@ -382,6 +407,12 @@ mod tests {
         assert!(f.iter().any(|x| x.rule == RuleId::Limit5h95));
         assert!(f.iter().any(|x| x.rule == RuleId::ExhaustionBeforeReset));
         assert!(e.evaluate(&s).is_empty(), "steady state fires nothing");
+        // The surfaces drop the projection at their clock's next step; an
+        // alert does not fire for a moment already past (#109).
+        let mut late = Engine::default();
+        lim.exhaustion_ms = Some(s.now_ms - 1);
+        s.limits = Some(lim.clone());
+        assert!(!fires(&mut late, &s, RuleId::ExhaustionBeforeReset));
         lim.five_hour_pct = 10.0;
         lim.exhaustion_ms = None;
         s.limits = Some(lim.clone());
@@ -412,6 +443,46 @@ mod tests {
         assert!(!fires(&mut e, &s, RuleId::McpExited));
         s.mcp_exited = vec!["github".into()];
         assert!(fires(&mut e, &s, RuleId::McpExited));
+    }
+
+    /// Alerts are moments, not ages: they fire at the exact clock and say
+    /// what is true then, though the surfaces' clock moves by the minute
+    /// (src/clock.rs). A question on a 1-hour cache: waiting on you at
+    /// 31 s, not at the next minute; the T−5 countdown says what is left.
+    #[test]
+    fn alerts_read_the_exact_clock() {
+        let mut e = Engine::default();
+        let mut s = state();
+        s.apply(&Line::parse(r#"{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"go"}}"#).unwrap());
+        s.apply(&Line::parse(r#"{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"id":"q","model":"claude-opus-5","content":[{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[]}}],"usage":{"input_tokens":2,"output_tokens":1,"cache_creation_input_tokens":150000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":150000}}}}"#).unwrap());
+        assert_eq!(s.cache_ttl_ms(), 3_600_000);
+        let t0 = crate::metrics::cost::parse_ts_ms("2026-01-01T00:00:01Z").unwrap();
+        s.set_clock(t0 + 20_000);
+        assert!(!fires(&mut e, &s, RuleId::WaitingOnYou));
+        s.set_clock(t0 + 31_000);
+        assert_eq!(crate::clock::step_ms(&s), Some(crate::clock::MINUTE_MS));
+        let f = e.evaluate(&s);
+        let w = f
+            .iter()
+            .find(|x| x.rule == RuleId::WaitingOnYou)
+            .expect("waiting at 31 s");
+        assert_eq!(w.message, "Claude is waiting on you (a question) for 0:31");
+        s.set_clock(t0 + 3_600_000 - 241_000);
+        let f = e.evaluate(&s);
+        let c5 = f
+            .iter()
+            .find(|x| x.rule == RuleId::CacheCountdown5)
+            .expect("T−5");
+        assert_eq!(
+            c5.message,
+            "cache cold in 4:01 — reply now to keep 150k warm"
+        );
+        let mut st = s.clone();
+        deliver(&f, &mut st, false);
+        assert_eq!(
+            st.events.iter().last().map(|e| e.at),
+            Some(t0 + 3_600_000 - 241_000)
+        );
     }
 
     /// Exactly three desktop cases: a dead turn (a 429 included), waiting

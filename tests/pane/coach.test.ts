@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { CommandRunResult, ProcessRunResult, RenderElement, RenderNode } from 'claude-code';
 import { fakeElements, fakeEngine, fakeOn, paneRender } from './harness';
 import { body, renderToText } from './render';
-import { fixture } from './fixture';
+import { fixture, older } from './fixture';
 import { initialModel, reduce, type Action, type Model } from '../../plugin/hooks/model';
 import { register } from '../../plugin/hooks/pane';
 import {
@@ -53,15 +53,15 @@ function recorder(): { actions: CoachActions; calls: Call[] } {
     light: (id) => calls.push(['light', id]),
     next: (id) => calls.push(['next', id]),
     act: (id) => calls.push(['act', id]),
+    body: (b) => calls.push(['body', b]),
   };
   return { actions, calls };
 }
 const noActions = recorder().actions;
 
 type Raw = Record<string, unknown> & { nudge: Record<string, unknown> | null; next: Record<string, unknown> | null };
-function moment(name: (typeof MOMENTS)[number]): Raw {
-  return JSON.parse(readFileSync(join(repo, 'tests', 'pane', 'fixtures', `coach-${name}.json`), 'utf8')) as Raw;
-}
+/** As a `cctop` before the page (#88) answers it: the cards, which are behind the page's `Why?` too (coach-page.test.ts). */
+const moment = (name: (typeof MOMENTS)[number]): Raw => older<Raw>(`coach-${name}`);
 
 /** A moment with its nudge replaced by `nudge` (over the waiting moment's A41). */
 function withNudge(nudge: Record<string, unknown>, name: (typeof MOMENTS)[number] = 'waiting'): Raw {
@@ -176,7 +176,10 @@ test('every moment parses; the state line and the light rows are the object\'s s
     assert.ok(norm(rows.join(' ')).endsWith(c.footer), `${name}: the footer`);
   }
   const waiting = coachOf(moment('waiting'))!;
-  assert.equal(waiting.stateLine, '◆ WAITING 4:00 · Claude asked a question');
+  // Four minutes after the line: waiting, the shown clock moves by the
+  // minute, counted from the start of the wait, and the age prints whole
+  // minutes (src/clock.rs).
+  assert.equal(waiting.stateLine, '◆ WAITING 4m · Claude asked a question');
   assert.ok(waiting.footer.startsWith('spent so far ') && waiting.footer.endsWith(' at API prices'), waiting.footer);
   const cold = coachOf(moment('cold'))!;
   assert.equal(cold.lights[1].text, 'cold · 193k re-write');
@@ -707,4 +710,53 @@ test('a NOW nudge taking the slot raises one toast per fire and at most one per 
   await settle();
   await settle();
   assert.equal($.ui.toasts.length, 2, JSON.stringify($.ui.toasts));
+});
+
+// #73: a new turn re-reads the last coach answer for a fire the
+// one-toast-per-turn rule held back. A closed pane raises nothing: the held
+// fire is not toasted at the next turn.start.
+test('a fire held back in one turn is not toasted at the next turn while the pane is closed', async () => {
+  const raw = moment('idle');
+  const now = { ...raw, nudge: { ...raw.nudge, class: 'NOW', id: 'A47', line1: '▸ Rate limit (session) · resets 22:20', fired_at_ms: 1 } };
+  const { $, dispatch } = await boot(now);
+  assert.equal($.ui.toasts.length, 1);
+  $.process.script[`cctop query coach --session ${SESSION} --surface pane`] = ok(JSON.stringify({ ...now, nudge: { ...now.nudge, fired_at_ms: 2 } }));
+  $.clock.tick(10_000);
+  await settle();
+  await settle();
+  assert.equal($.ui.toasts.length, 1, 'held for the next turn');
+  await dispatch('ui.close', { id: 'cctop', origin: 'person' }, () => ({}));
+  await settle();
+  await dispatch('turn.start', {}, () => ({}));
+  $.clock.tick(2_000);
+  await settle();
+  await settle();
+  assert.equal($.ui.toasts.length, 1, JSON.stringify($.ui.toasts));
+});
+
+test('the context light shows a default threshold as an estimate, as the TUI does (#95)', () => {
+  // Fixture R at 2.1.353: ≈367k on a current 1M model (tests/pane/fixtures/coach-r353.json).
+  const raw = older<Raw>('coach-r353');
+  const text = flat(draw(build(raw, { coachLight: 'context' }), 72).rows);
+  assert.ok(text.includes('threshold ≈367k · ≈219k left'), text);
+  assert.ok(!text.includes('967k'), text);
+});
+
+// Issue #73: the pane's own ages follow #72's rule. While idle the shown
+// clock moves by the minute, so the nudge's age reads whole minutes and
+// moves only with the answer's clock; while busy it keeps seconds.
+test("an idle nudge's age reads whole minutes and moves only with the answer's clock", () => {
+  const at = (fired: number, step: number, busy = false): Model => {
+    let m = build(withNudge({ ...A38, fired_at_ms: fired }));
+    m = reduce(m, { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: step, from_ms: T0 - 600_000 } } });
+    return busy ? reduce(m, { type: 'turn.start', at: T0 - 1000 }) : m;
+  };
+  const head = (m: Model, now: number) => body(card(draw(m, 72, noActions, now).rows)).find((r) => r.includes('rule A38')) ?? '';
+  const idle = at(T0 - 125_000, 60_000);
+  assert.ok(head(idle, T0 + 40_000).endsWith('2m ago · rule A38'), head(idle, T0 + 40_000));
+  assert.equal(head(idle, T0 + 50_000), head(idle, T0 + 40_000), 'the same until the answer steps');
+  // 50 s by the answer's clock, 90 s by the render's: the answer's counts.
+  assert.ok(head(at(T0 - 50_000, 60_000), T0 + 40_000).endsWith('<1m ago · rule A38'), head(at(T0 - 50_000, 60_000), T0 + 40_000));
+  assert.ok(head(at(T0 - 8_000, 60_000), T0 + 40_000).endsWith('<1m ago · rule A38'));
+  assert.ok(head(at(T0 - 8_000, 1000, true), T0).endsWith('8s ago · rule A38'), head(at(T0 - 8_000, 1000, true), T0));
 });

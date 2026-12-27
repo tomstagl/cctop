@@ -12,6 +12,7 @@ pub mod witness;
 use super::Rule;
 use crate::metrics::Turn;
 use crate::ui::State;
+use crate::worth::{is_shown, Per, Worth};
 
 /// Every rule, in id order.
 pub fn all() -> Vec<Box<dyn Rule>> {
@@ -174,9 +175,12 @@ pub(crate) fn human_turns_since(state: &State, turn: usize) -> usize {
         .count()
 }
 
-/// USD for `tokens` at the current model's price of `kind`.
+/// USD for `tokens` at the current model's price of `kind`, in prompts as
+/// long as the session's last one. `tokens` says nothing about that length:
+/// it can be the sum of several requests (A17: the prefix × calls per turn).
 pub(crate) fn usd(state: &State, tokens: u64, kind: PriceKind) -> Option<f64> {
-    let p = state.cost.pricing().price(state.model()?)?;
+    let prompt = state.agg.context_size();
+    let p = state.cost.pricing().price(state.model()?)?.at(prompt);
     let per_m = match kind {
         PriceKind::CacheRead => p.cache_read(),
         PriceKind::CacheWrite => match state.agg.observed_ttl {
@@ -184,6 +188,7 @@ pub(crate) fn usd(state: &State, tokens: u64, kind: PriceKind) -> Option<f64> {
             _ => p.cache_write_5m(),
         },
         PriceKind::Input => p.input,
+        PriceKind::Output => p.output,
     };
     Some(tokens as f64 * per_m / 1e6)
 }
@@ -194,7 +199,11 @@ pub(crate) fn usd(state: &State, tokens: u64, kind: PriceKind) -> Option<f64> {
 /// observed TTL on a transcript too old to split them).
 pub(crate) fn miss_usd(state: &State, m: &crate::requests::LocatedMiss) -> Option<f64> {
     let own = Some(m.model.as_str()).filter(|s| !s.is_empty() && !s.starts_with('<'));
-    let p = state.cost.pricing().price(own.or(state.model())?)?;
+    let p = state
+        .cost
+        .pricing()
+        .price(own.or(state.model())?)?
+        .at(m.prompt_tokens);
     if m.tokens_1h + m.tokens_5m == 0 {
         let per_m = match state.agg.observed_ttl {
             Some(crate::transcript::CacheTtl::OneHour) => p.cache_write_1h(),
@@ -211,13 +220,19 @@ pub(crate) enum PriceKind {
     CacheRead,
     CacheWrite,
     Input,
+    Output,
 }
 
-/// `≈$4.7` or nothing when the model has no price.
-pub(crate) fn usd_label(state: &State, tokens: u64, kind: PriceKind) -> String {
-    usd(state, tokens, kind)
-        .map(|v| format!(" ≈{}", crate::ui::fmt::usd(v)))
-        .unwrap_or_default()
+/// ` ≈$4.70`, or nothing without a price.
+pub(crate) fn usd_label(usd: Option<f64>) -> String {
+    usd.map(|v| format!(" ≈{}", money(v))).unwrap_or_default()
+}
+
+/// What `tokens` in every request cost in a turn of the session's usual
+/// length, read from the cache.
+pub(crate) fn worth_per_turn(state: &State, tokens: u64) -> Worth {
+    let read = (tokens as f64 * calls_per_turn(state)) as u64;
+    Worth::of(usd(state, read, PriceKind::CacheRead), read, Per::Turn)
 }
 
 /// The model's short name (`opus-5`).
@@ -233,15 +248,19 @@ pub(crate) fn calls_per_turn(state: &State) -> f64 {
     crate::metrics::cost::p50_calls_per_turn(&state.agg).max(1.0)
 }
 
-/// `$0.70` (the words' money form).
+/// `$0.70`: the digits of every other surface, and those of `$0.003` that
+/// would read as none.
 pub(crate) fn money(v: f64) -> String {
-    crate::ui::fmt::usd(v)
+    match is_shown(v) {
+        true => crate::verdict::money(v),
+        false => crate::ui::fmt::usd(v),
+    }
 }
 
-/// `, about $0.70` at the current model's price of `kind`, or nothing:
-/// the words' optional price clause.
-pub(crate) fn about_usd(state: &State, tokens: u64, kind: PriceKind) -> String {
-    usd(state, tokens, kind)
+/// `, about $0.70`, or nothing without a price or under a cent: the words'
+/// optional price clause, of the figure the tip's [`Worth`] has.
+pub(crate) fn about(usd: Option<f64>) -> String {
+    usd.filter(|v| is_shown(*v))
         .map(|v| format!(", about {}", money(v)))
         .unwrap_or_default()
 }
@@ -340,6 +359,7 @@ mod tests {
             turn: Some(1),
             at: None,
             tokens: 1_000_000,
+            prompt_tokens: 1_000_000,
             tokens_1h: t1h,
             tokens_5m: t5m,
             model: model.into(),
@@ -356,6 +376,31 @@ mod tests {
         let own = miss_usd(&state, &miss("", 0, 1_000_000)).unwrap();
         assert!((own - 1.25).abs() < 1e-9, "{own}");
         assert_eq!(miss_usd(&state, &miss("no-such-model", 0, 1)), None);
+        // Haiku 5.5 pays by the whole prompt, not by the part it wrote.
+        let mut part = miss("claude-haiku-5-5", 0, 50_000);
+        part.tokens = 50_000;
+        part.prompt_tokens = 100_000;
+        let short = miss_usd(&state, &part).unwrap();
+        assert!((short - 0.00625).abs() < 1e-12, "{short}");
+        part.prompt_tokens = 100_001;
+        let long = miss_usd(&state, &part).unwrap();
+        assert!((long - 0.03125).abs() < 1e-12, "{long}");
+    }
+
+    #[test]
+    fn the_coach_prices_tokens_at_the_prompt_they_are_sent_in() {
+        let at = |context: u64| {
+            let mut s = State::new(crate::metrics::Pricing::bundled());
+            s.apply(&crate::transcript::Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"m","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":{context},"output_tokens":1}}}}}}"#
+            )).unwrap());
+            s
+        };
+        let read = |s: &State, tokens| usd(s, tokens, PriceKind::CacheRead).unwrap();
+        assert!((read(&at(100_000), 20_000) - 0.0002).abs() < 1e-12);
+        assert!((read(&at(100_001), 20_000) - 0.001).abs() < 1e-12);
+        // Six reads of a 50 000 prompt are no long prompt.
+        assert!((read(&at(50_000), 300_000) - 0.003).abs() < 1e-12);
     }
 
     #[test]
@@ -515,6 +560,564 @@ mod tests {
                     "{id}: {:?}",
                     w.body
                 );
+            }
+        }
+    }
+
+    /// Every witness state with its clock, as `docs/coach-copy.md` reads it.
+    fn witnesses() -> Vec<(&'static str, State)> {
+        let mut all = witness::all();
+        for (_, s) in &mut all {
+            s.clock_override = s.now_ms != 0;
+        }
+        all
+    }
+
+    /// #88: a clean stop on `ctx` tokens, where the tip is to start fresh.
+    fn clean_stop(ctx: u64) -> State {
+        let mut s = witness::big(ctx);
+        s.apply(&crate::transcript::Line::parse(r#"{"type":"system","subtype":"turn_duration","timestamp":"2026-01-01T10:59:59Z","durationMs":6000}"#).unwrap());
+        s
+    }
+
+    #[test]
+    fn the_hand_off_prompt_is_one() {
+        use crate::advisor::{ActionKind, HANDOFF};
+        let states = [clean_stop(420_000), witness::a42()];
+        for id in ["A23", "A42"] {
+            let rule = all().into_iter().find(|r| r.id() == id).unwrap();
+            let a = states.iter().find_map(|s| rule.evaluate(s)).unwrap();
+            assert_eq!(a.fix_prompt.as_deref(), Some(HANDOFF), "{id}");
+            assert_eq!(a.actions[0].kind, ActionKind::Prompt, "{id}");
+            assert_eq!(a.actions[0].payload, HANDOFF, "{id}");
+            assert_eq!(a.act(), (HANDOFF.to_string(), true), "{id}");
+        }
+        // Coming back to a cold cache: a note there would pay for the
+        // rebuild the tip warns of.
+        let rule = all().into_iter().find(|r| r.id() == "A30").unwrap();
+        for (_, s) in witnesses() {
+            if let Some(a) = rule.evaluate(&s) {
+                assert_eq!(
+                    (a.fix_prompt.as_deref(), a.actions[0].payload.as_str()),
+                    (None, "/clear")
+                );
+            }
+        }
+    }
+
+    /// The text of runs, without their weight.
+    fn said(runs: &[crate::advisor::Run]) -> String {
+        runs.iter().map(|r| r.text.as_str()).collect()
+    }
+
+    #[test]
+    fn every_tip_says_what_to_do_in_three_sentences() {
+        for rule in all() {
+            for w in rule.words() {
+                let at = format!("{} {:?}", rule.id(), w.variant);
+                let n = w.tip.chars().count();
+                assert!((1..=40).contains(&n), "{at}: {n} cells: {}", w.tip);
+                assert!(!w.tip.contains(['·', '{', '.']), "{at}: {}", w.tip);
+                assert!(!w.tip.contains("ctx"), "{at}: {}", w.tip);
+                for s in w.why {
+                    // A hole at the end holds a finished sentence.
+                    assert!(s.ends_with(['.', '}']), "{at}: {s:?}");
+                    assert_eq!(s.matches('*').count() % 2, 0, "{at}: {s}");
+                    assert!(!has_rule_id(s), "{at}: {s}");
+                }
+                for step in [w.before, w.then] {
+                    assert!(
+                        step.is_empty() || step.ends_with([':', '.']),
+                        "{at}: {step}"
+                    );
+                }
+            }
+        }
+        let mut fired = std::collections::BTreeSet::new();
+        for (name, s) in witnesses() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                let why = said(&a.why);
+                let at = format!("{} on {name}", a.rule);
+                assert!(!a.tip.is_empty() && why.ends_with('.'), "{at}: {why}");
+                assert!(!why.contains(['{', '}']), "{at}: {why}");
+                assert!(!why.contains("  "), "{at}: {why}");
+                fired.insert((a.rule, a.variant));
+            }
+        }
+        assert!(fired.len() >= 38, "{fired:?}");
+    }
+
+    /// The widest a hole gets: names cut at 40 cells, a million tokens, more
+    /// than $100.
+    fn widest(rule: &str, hole: &str) -> String {
+        let longest = |slot: &str| {
+            let of = PHRASES.iter().filter(|p| p.rule == rule && p.slot == slot);
+            let text = of
+                .map(|p| p.text)
+                .max_by_key(|t| t.chars().count())
+                .unwrap();
+            text.replace("{server}", &"m".repeat(24))
+        };
+        let name = "n".repeat(40);
+        let labels = || {
+            let mut l: Vec<&str> = outcome::ERROR_WORDS.iter().map(|w| w.label).collect();
+            l.sort_by_key(|l| std::cmp::Reverse(l.chars().count()));
+            format!("{} and {}", l[0], l[1])
+        };
+        match (rule, hole) {
+            ("A01", "cause" | "habit") | ("A41", "what" | "hint") | ("A42", "why") => longest(hole),
+            ("A10", "what") => format!("The command `{}`", "c".repeat(24)),
+            ("A21", "what") => "You switched from fable-5-2 to sonnet-5-5".into(),
+            ("A43", "what") => "git push --force-with-lease".into(),
+            ("A30", "after") => "After /clear it is about 1.24M.".into(),
+            ("A17", "each") => "That costs about $125.00 per turn.".into(),
+            ("A27", "interval") => "59 minutes".into(),
+            ("A27", "reads") => "writes 1.24M tokens again".into(),
+            ("A04", "size") => "about 12.4k tokens".into(),
+            (_, "tool" | "file" | "server" | "plugin" | "agent" | "hook") => name,
+            (_, "shape") => format!("cargo {}", "s".repeat(24)),
+            (_, "rule") => format!("Bash(cargo {}:*)", "s".repeat(24)),
+            (_, "usd") => ", about $125.00".into(),
+            (_, "per_call") => ", about $12.50 a call".into(),
+            (_, "price") => "Your last turn cost *$125.00*, the first one $12.46.".into(),
+            (_, "gain") => "A fresh start would save *about $118.80 per turn*.".into(),
+            (_, "gap" | "idle" | "wait" | "duration" | "left" | "early" | "since" | "ago") => {
+                "23 hours 59 minutes".into()
+            }
+            (_, "opus" | "sonnet" | "waste") | ("A48", "total") => "$125.00".into(),
+            (_, "total" | "per_turn") => "12m 30s".into(),
+            (_, "ttl") => "5-minute".into(),
+            (_, "count") => "128 tool schemas".into(),
+            (_, "files") => "128 source files".into(),
+            (_, "lines") => "12000 lines".into(),
+            (_, "edits") => "128 edits".into(),
+            (_, "share" | "used") => "100 %".into(),
+            (_, "sha") => "abcdef0".into(),
+            (_, "when") => " this turn".into(),
+            (_, "causes_short") => labels(),
+            (_, "limit") => "the weekly Sonnet limit".into(),
+            (_, "resets") => "; it resets at 14:00 (in 23 hours 59 minutes)".into(),
+            (_, "error") => "status 529, overloaded_error".into(),
+            (_, "turn" | "pr" | "chars" | "median" | "searches" | "added" | "removed") => {
+                "12345".into()
+            }
+            (_, "n" | "startups") => "128".into(),
+            _ => "1.24M".into(),
+        }
+    }
+
+    /// Tip, reason and button fit 27 rows at 62 columns (`ui::coach_page`):
+    /// at most five rows of sentences, four above a prompt.
+    #[test]
+    fn the_reason_fits_its_rows() {
+        let rows = |text: &str, w: usize| crate::verdict::words(text, w).len();
+        for rule in all() {
+            for w in rule.words() {
+                let template = w.why.join(" ");
+                let holes: Vec<(&'static str, String)> = template
+                    .split('{')
+                    .skip(1)
+                    .map(|s| s.split('}').next().unwrap())
+                    .map(|h| (&*h.to_string().leak(), widest(rule.id(), h)))
+                    .collect();
+                let why = said(&crate::advisor::sentences(&w.why, &holes));
+                let at = format!("{} {:?}: {why}", rule.id(), w.variant);
+                let most = if w.fix_prompt.is_some() { 4 } else { 5 };
+                assert!(rows(&why, 60) <= most, "{} rows, {at}", rows(&why, 60));
+                assert!(rows(&why, 48) <= 6, "{} rows, {at}", rows(&why, 48));
+            }
+        }
+        for (name, s) in witnesses() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                let why = said(&a.why);
+                let fills = a.actions.iter().any(|x| {
+                    use crate::advisor::ActionKind::*;
+                    matches!(x.kind, Prompt | Slash)
+                });
+                let most = if fills { 4 } else { 5 };
+                assert!(rows(&why, 60) <= most, "{} on {name}: {why}", a.rule);
+            }
+        }
+    }
+
+    #[test]
+    fn every_tip_has_a_next_step() {
+        use crate::advisor::sentences;
+        for (rule, (_, kind, _)) in all().iter().zip(WORTH) {
+            for w in rule.words() {
+                let at = format!("{} {:?}: {}", rule.id(), w.variant, w.next);
+                assert_eq!(w.next.matches('*').count() % 2, 0, "{at}");
+                assert!(!has_rule_id(w.next), "{at}");
+                let holes: Vec<(&'static str, String)> = match w.next.contains("{habit}") {
+                    true => vec![("habit", widest(rule.id(), "habit"))],
+                    false => Vec::new(),
+                };
+                let next = said(&sentences(&[w.next], &holes));
+                assert!(next.ends_with('.') && !next.contains("  "), "{at}");
+                let rows = crate::verdict::words(&format!("Next: {next}"), 60).len();
+                assert!((1..=2).contains(&rows), "{at}: {rows} rows");
+                let cells = w.when.chars().count();
+                assert_eq!(cells > 0, kind == '$', "{at}: {}", w.when);
+                assert!(cells <= 23, "{at}: {}", w.when);
+            }
+        }
+    }
+
+    /// What the page says to do is what its button does.
+    #[test]
+    fn the_next_step_fits_its_button() {
+        use crate::advisor::ActionKind;
+        use crate::coach_page::Press;
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, s) in witness::every_state() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                let next = said(&a.next);
+                let at = format!("{} on {name}: {next}", a.rule);
+                let Some(b) = crate::coach_page::button(&a) else {
+                    continue;
+                };
+                match b.kind {
+                    Press::CopyRule | Press::CopySetting => {
+                        assert!(next.contains("settings"), "{at}");
+                        assert!(!next.contains("sk Claude"), "{at}");
+                    }
+                    Press::Agents => assert!(next.contains("agents view"), "{at}"),
+                    Press::Fill if a.fix_prompt.is_some() => {
+                        assert!(!next.contains("settings"), "{at}")
+                    }
+                    Press::Fill if a.action_kind == ActionKind::Slash => {
+                        assert!(next.contains(b.text.trim()), "{at}: {}", b.text)
+                    }
+                    Press::Fill => {}
+                }
+                seen.insert((a.rule, b.label));
+            }
+        }
+        assert!(seen.len() >= 25, "{}: {seen:?}", seen.len());
+    }
+
+    #[test]
+    fn only_start_fresh_tips_are_fresh() {
+        for rule in all() {
+            let a = crate::advisor::Advice::new(rule.id(), rule.family(), rule.urgency());
+            let want = ["A23", "A30", "A42"].contains(&rule.id());
+            assert_eq!(a.fresh, want, "{}", rule.id());
+        }
+    }
+
+    #[test]
+    fn the_dollars_are_the_estimates() {
+        use crate::verdict::money;
+        let s = crate::overview_page::tests_support::turns(14);
+        let f = s.fresh_turn().unwrap();
+        let (price, gain) = token::fresh_sentences(&s);
+        let saves = format!(
+            "A fresh start would save *about {} per turn*.",
+            money(f.saving())
+        );
+        assert_eq!(gain, saves);
+        let first = crate::verdict::turn_costs(&s)[0].1;
+        let costs = format!(
+            "Your last turn cost *{}*, the first one {}.",
+            money(f.last),
+            money(first)
+        );
+        assert_eq!(price, costs);
+        // Without a price: tokens, and no dollar.
+        let mut s = clean_stop(420_000);
+        for t in &mut s.agg.turns {
+            t.models = vec!["no-such-model".into()];
+        }
+        assert!(s.fresh_turn().is_none());
+        let (price, gain) = token::fresh_sentences(&s);
+        assert_eq!(price, "");
+        // Its first call carried the whole chat: what a start takes is unknown.
+        assert_eq!(gain, "A fresh start re-reads *far less*.");
+        assert!(!gain.contains('$'));
+    }
+
+    #[test]
+    fn a_dearer_first_turn_is_not_named() {
+        use crate::overview_page::tests_support::session;
+        // The first turn of a long context, then a small one.
+        let mut s = session(&[900_000, 40_000]);
+        s.agg.turns[0].models = vec!["claude-opus-5".into()];
+        let costs = crate::verdict::turn_costs(&s);
+        assert!(costs[0].1 > costs[1].1, "{costs:?}");
+        let (price, gain) = token::fresh_sentences(&s);
+        assert!(price.starts_with("Your last turn cost *$"), "{price}");
+        assert!(!price.contains("first"), "{price}");
+        // Nothing to save on a small context.
+        assert_eq!(gain, "A fresh start begins at *about 20k tokens*.");
+        let mut s = session(&[30_000, 412_000]);
+        for t in &mut s.agg.turns {
+            t.models = vec!["no-such-model".into()];
+        }
+        let gain = token::fresh_sentences(&s).1;
+        assert_eq!(gain, "A fresh start begins at *about 20k tokens*.");
+    }
+
+    /// A `*` of an allow rule is a character, not a weight.
+    #[test]
+    fn a_rule_keeps_its_star() {
+        let runs = crate::advisor::sentences(
+            &["Blocked *{n} times*.", "", "Rule {rule}."],
+            &[("n", "3".into()), ("rule", "Bash(gh pr:*)".into())],
+        );
+        let run = |text: &str, bold| crate::advisor::Run {
+            text: text.into(),
+            bold,
+        };
+        let want = [
+            run("Blocked ", false),
+            run("3 times", true),
+            run(". Rule Bash(gh pr:*).", false),
+        ];
+        assert_eq!(runs, want);
+    }
+
+    /// What a tip says it saves is not what ranks it: the order stays.
+    #[test]
+    fn the_rank_is_as_before() {
+        let mut all = witness::fixtures_ended();
+        all.extend(witnesses().into_iter().map(|(n, s)| (n.to_string(), s)));
+        let order = |(name, s): &(String, State)| {
+            let e = crate::advisor::Engine::for_state(s);
+            let rules: Vec<&str> = e.current.iter().map(|a| a.rule).collect();
+            (!rules.is_empty()).then(|| format!("{name}: {}", rules.join(" ")))
+        };
+        let got: Vec<String> = all.iter().filter_map(order).collect();
+        let want = [
+            "a: A32 A23 A03",
+            "b: A10",
+            "d: A32 A01 A10",
+            "r: A02",
+            "a08_sonnet: A08",
+            "a08_fable: A08",
+            "a12: A30 A12",
+            "a16: A16",
+            "a19: A41 A19",
+            "a21: A41 A21",
+            "a21b: A41",
+            "a33: A33",
+            "a33_failed: A33",
+            "a38: A38",
+            "a43: A43",
+            "a45: A45",
+            "a47_five_hour: A47",
+            "a47_model_limit: A47",
+            "a47_spend: A47",
+            "a47_auth: A47",
+            "a47_too_long: A47",
+            "a47_server: A47",
+        ];
+        assert_eq!(got, want);
+    }
+
+    /// What each rule's figure is: dollars (`$`), a time (`t`), a hard stop
+    /// (`!`) or none (`-`), and how often it is saved.
+    const WORTH: [(&str, char, Option<Per>); 36] = {
+        use Per::*;
+        [
+            ("A01", '$', Some(Once)),
+            ("A02", '$', Some(Once)),
+            ("A03", '$', Some(Turn)),
+            ("A04", '$', Some(Once)),
+            ("A06", '!', None),
+            ("A07", '$', Some(Turn)),
+            ("A08", '$', Some(Turn)),
+            ("A09", 't', Some(Turn)),
+            ("A10", 't', Some(Once)),
+            ("A11", '$', Some(Once)),
+            ("A12", '$', Some(Once)),
+            ("A13", '!', None),
+            ("A14", '$', Some(Once)),
+            ("A16", 't', Some(Turn)),
+            ("A17", '$', Some(Turn)),
+            ("A19", '$', Some(Once)),
+            ("A21", '$', Some(Once)),
+            ("A21b", '$', Some(Once)),
+            ("A23", '$', Some(Turn)),
+            ("A25", '$', Some(Turn)),
+            ("A27", '$', Some(Hour)),
+            ("A30", '$', Some(Turn)),
+            ("A32", '!', None),
+            ("A33", '!', None),
+            ("A34", '!', None),
+            ("A36", '!', None),
+            ("A38", '!', None),
+            ("A40", '!', None),
+            ("A41", '-', None),
+            ("A42", '$', Some(Turn)),
+            ("A43", '!', None),
+            ("A44", '!', None),
+            ("A45", '!', None),
+            ("A46", '!', None),
+            ("A47", '!', None),
+            ("A48", '$', Some(Once)),
+        ]
+    };
+
+    #[test]
+    fn every_rule_is_worth_what_the_table_says() {
+        let rules = all();
+        let ids: Vec<&str> = rules.iter().map(|r| r.id()).collect();
+        assert_eq!(WORTH.map(|w| w.0).to_vec(), ids);
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, s) in witness::every_state() {
+            for (r, (id, kind, per)) in rules.iter().zip(WORTH) {
+                let Some(a) = r.evaluate(&s) else { continue };
+                let at = format!("{id} on {name}: {:?}", a.worth);
+                let got = match a.worth {
+                    Worth::Usd { .. } => '$',
+                    // Less than a cent, or an interval nobody named.
+                    Worth::Tokens { .. } if kind == '$' => continue,
+                    Worth::Nothing if kind == '$' => continue,
+                    Worth::Tokens { .. } => '#',
+                    Worth::Time { .. } => 't',
+                    Worth::Avoids => '!',
+                    Worth::Nothing => '-',
+                };
+                assert_eq!((got, a.worth.per()), (kind, per), "{at}");
+                seen.insert(id);
+            }
+        }
+        let missing: Vec<&&str> = ids.iter().filter(|id| !seen.contains(**id)).collect();
+        assert!(missing.is_empty(), "never seen: {missing:?}");
+    }
+
+    /// The figure a tip shows is the one its own words name.
+    #[test]
+    fn the_worth_is_the_figure_the_words_name() {
+        use std::collections::BTreeMap;
+        let mut named: BTreeMap<&str, usize> = BTreeMap::new();
+        for (name, s) in witness::every_state() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                let Worth::Usd { usd, .. } = a.worth else {
+                    continue;
+                };
+                let figure = a.worth.figure().unwrap();
+                let hole = |k: &str| {
+                    let found = a.holes.iter().find(|(h, _)| *h == k);
+                    found.map(|(_, v)| v.clone()).unwrap_or_default()
+                };
+                let at = format!("{} on {name}: {figure}", a.rule);
+                match a.rule {
+                    "A01" | "A02" | "A11" | "A12" | "A21" => {
+                        assert_eq!(hole("usd"), format!(", about {figure}"), "{at}")
+                    }
+                    "A19" => assert_eq!(hole("cold"), format!(", about {figure}"), "{at}"),
+                    "A48" => assert_eq!(hole("waste"), figure, "{at}"),
+                    "A14" => {
+                        let of = |k| hole(k)[1..].parse::<f64>().unwrap();
+                        let less = of("opus") - of("sonnet");
+                        assert!((less - usd).abs() < 0.0101, "{at}: {less}");
+                    }
+                    "A23" | "A42" => {
+                        let said = format!("save *about {figure} per turn*");
+                        assert!(hole("gain").contains(&said), "{at}: {}", hole("gain"));
+                    }
+                    _ => continue,
+                }
+                *named.entry(a.rule).or_default() += 1;
+            }
+        }
+        let of: Vec<&str> = named.keys().copied().collect();
+        let want = [
+            "A01", "A02", "A11", "A12", "A14", "A19", "A21", "A23", "A42", "A48",
+        ];
+        assert_eq!(of, want);
+    }
+
+    #[test]
+    fn a_loop_of_an_unknown_length_has_no_figure() {
+        let of = |command: &str| {
+            let s = witness::loops(command);
+            let rule = all().into_iter().find(|r| r.id() == "A27").unwrap();
+            let a = rule.evaluate(&s).unwrap();
+            (a, s.context().size - s.fresh_context(), s)
+        };
+        for (command, times) in [
+            ("/loop 5m", 12),
+            ("/loop 90s", 40),
+            ("/loop 1h", 1),
+            ("/loop 5s", 60),
+        ] {
+            let (a, less, s) = of(command);
+            // The cache lives five minutes here: after an hour it is written again.
+            let is_cold = command == "/loop 1h";
+            let kind = match is_cold {
+                true => PriceKind::CacheWrite,
+                false => PriceKind::CacheRead,
+            };
+            let why: String = a.why.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(why.contains("writes 412k tokens again"), is_cold, "{why}");
+            assert!(!a.headline.contains("cache-read"), "{}", a.headline);
+            let usd = usd(&s, less * times, kind);
+            let want = Worth::of(usd, less * times, Per::Hour);
+            assert_eq!(a.worth, want, "{command}");
+            assert!(matches!(want, Worth::Usd { .. }), "{command}");
+        }
+        for command in ["/loop check it", "/loop 0m", "/loop é", "/goal ship 5m"] {
+            let (a, ..) = of(command);
+            assert_eq!(a.worth, Worth::Nothing, "{command}");
+            // No word of the prompt, and no interval that nobody set.
+            let why: String = a.why.iter().map(|r| r.text.as_str()).collect();
+            for said in [&a.headline, &a.evidence, &why, &a.body] {
+                assert!(!said.contains("5m") && !said.contains("minute"), "{said}");
+                assert!(!said.contains("an hour"), "{said}");
+            }
+        }
+    }
+
+    /// A size is what a read showed; none is made up.
+    #[test]
+    fn a_file_read_again_has_no_made_up_size() {
+        let rule = || all().into_iter().find(|r| r.id() == "A04").unwrap();
+        for name in ["a04_reads", "a04_churn"] {
+            let mut s = crate::advisor_page::tests_support::named(name);
+            let known = rule().evaluate(&s).unwrap();
+            assert!(known.body.contains(" tokens"), "{}", known.body);
+            for c in &mut s.tools.calls {
+                c.paths.clear();
+            }
+            let a = rule().evaluate(&s).unwrap();
+            let why: String = a.why.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(a.worth, Worth::Nothing, "{name}");
+            for said in [&a.evidence, &why, &a.body] {
+                assert!(
+                    !said.contains("1.0k") && said.contains("whole file"),
+                    "{said}"
+                );
+            }
+        }
+    }
+
+    /// `once` and `each` in one line are two answers to one question.
+    #[test]
+    fn a_label_says_how_often_once() {
+        for (name, s) in witness::every_state() {
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                if a.worth.per() == Some(Per::Once) {
+                    assert!(!a.when.contains("each"), "{} on {name}: {}", a.rule, a.when);
+                }
+                assert!(!a.evidence.starts_with("1 calls"), "{} on {name}", a.rule);
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_price_no_tip_names_dollars() {
+        for (name, mut s) in witness::every_state() {
+            witness::unpriced(&mut s);
+            for a in all().iter().filter_map(|r| r.evaluate(&s)) {
+                // Its price comes from Claude Code's hook, or from agents
+                // on a model that has one.
+                if a.rule == "A48" || a.rule == "A14" || (a.rule, &*name) == ("A21", "a21") {
+                    continue;
+                }
+                let short = a.worth.short();
+                assert!(!short.contains('$'), "{} on {name}: {short}", a.rule);
             }
         }
     }

@@ -1,0 +1,60 @@
+{
+  "background": [],
+  "caption": {
+    "all": [
+      "What each turn cost.",
+      "Cost of each turn."
+    ],
+    "folded": [
+      "What each turn cost, turns 1 to {n} averaged.",
+      "Cost a turn, ‹{n} averaged."
+    ],
+    "keys": []
+  },
+  "helpers": [],
+  "list": [
+    "1 workflow run",
+    "Every helper, teammate and server"
+  ],
+  "none": "no helpers in these turns",
+  "runs": [
+    {
+      "cost": "≈$48.59",
+      "failed": "206 failed",
+      "run": "wf_0aa065ff-0a0",
+      "words": "sweep-4, finished, 206 failed"
+    }
+  ],
+  "turns": [
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 21.542941
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 13.208203
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 14.934537
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 14.550022
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 15.384704
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.0
+    }
+  ]
+}

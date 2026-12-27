@@ -40,12 +40,18 @@ pub struct PaneConfig {
     /// `auto` / `image` / `cells`: pictures or cell charts in the pane
     /// (`CCTOP_PANE_CHARTS` overrides it, the terminal decides under `auto`).
     pub charts: String,
+    /// `auto` / `on` / `off`: whether a chart in the pane eases to its new
+    /// values (`CCTOP_PANE_MOTION` overrides it; `auto` is on where its cost
+    /// was measured, and nowhere yet; `on` stays off in iTerm2, tmux before
+    /// 3.7, zellij and screen, and with reduced motion).
+    pub motion: String,
 }
 
 impl Default for PaneConfig {
     fn default() -> PaneConfig {
         PaneConfig {
             charts: "auto".into(),
+            motion: "auto".into(),
         }
     }
 }
@@ -130,6 +136,7 @@ mod tests {
             otlp: Some("127.0.0.1:4318".into()),
             pane: PaneConfig {
                 charts: "cells".into(),
+                motion: "on".into(),
             },
         };
         c.save_to(&path).unwrap();
@@ -144,6 +151,7 @@ mod tests {
             "a file without `view` opens the dashboard"
         );
         assert_eq!(p.pane.charts, "auto");
+        assert_eq!(p.pane.motion, "auto");
         assert_eq!(p.otlp, None, "a file without `otlp` hosts no receiver");
         assert!(
             !toml::to_string_pretty(&p).unwrap().contains("otlp"),
@@ -151,5 +159,8 @@ mod tests {
         );
         std::fs::write(&path, "[pane]\ncharts = \"image\"\n").unwrap();
         assert_eq!(Config::load_from(&path).pane.charts, "image");
+        std::fs::write(&path, "[pane]\nmotion = \"off\"\n").unwrap();
+        let p = Config::load_from(&path).pane;
+        assert_eq!((p.charts.as_str(), p.motion.as_str()), ("auto", "off"));
     }
 }

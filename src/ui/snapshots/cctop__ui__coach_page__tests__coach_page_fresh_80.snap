@@ -1,0 +1,29 @@
+---
+source: src/ui/coach_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ██████                                          ▁▁▁▁████
+     ██                                          ████████
+     ██  ██  ██   the cost                   ▇▇▇▇████████
+     ██    ██     of turn 1              ▇▇▇▇████████████    about
+     ██  ██  ██                  ▁▁▁▁████████████████████    $1.81 less
+                             ▄▄▄▄████████████████████████    per turn
+                     ▃▃▃▃▇▇▇▇████████████████████████████
+ ▂▂▂▂▂▂▂▂▃▃▃▃▅▅▅▅████████████████████████████████████████         ▂▂▂▂▂▂
+ ████████████████████████████████████████████████████████         ██████
+ $0.28                                              $2.09         ≈$0.28
+ turn 1                                           turn 14    after /clear
+
+ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+   Start fresh after this task
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Claude re-reads 412k tokens on every call. Your last turn cost $2.09, the
+ first one $0.28. A fresh start would save about $1.81 per turn.
+
+ ▎ Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next
+ ▎ step.
+ ▎ Then /clear, then start with the note.
+
+ Cache ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ◆ rebuilt, turn 6
+ Tests ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ failed ✗   ✓ 4m ago, 3 edits since

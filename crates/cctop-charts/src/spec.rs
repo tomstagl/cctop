@@ -21,12 +21,18 @@ pub enum Kind {
     Bars,
     /// The cache: one cell per turn, coloured by role.
     Pills,
-    /// Tool calls: one row per series, one cell per turn, brighter = more.
+    /// Tool calls: one row per series, one cell per turn, taller = more.
     Heat,
     /// The window's composition: one segment per series, in order.
     StackedBar,
     /// The cache countdown: one value of a whole.
     Progress,
+    /// The Overview page's context (#79): one column per turn in cells, a
+    /// smooth area as a picture.
+    TurnArea,
+    /// The Coach page's cost (#88): one column per turn, side by side, with
+    /// no gap and no marks.
+    Hill,
 }
 
 /// What a mark is drawn with; every renderer maps it to its theme's colour
@@ -45,6 +51,9 @@ pub enum Role {
     S0,
     S1,
     S2,
+    /// The page's sand to red: a step of the ramp where a kind has steps
+    /// (up to orange in a [`ChartSpec::calm`] chart), else a quiet one.
+    Warm,
 }
 
 /// A data domain. `from`/`to` are in the axis unit, not in pixels or cells.
@@ -117,6 +126,14 @@ pub struct ChartSpec {
     pub markers: Vec<Marker>,
     pub forecast: Option<Forecast>,
     pub thresholds: Vec<Threshold>,
+    /// The `x` of the slot that stands for all older turns of a per-turn
+    /// chart, their average: drawn plain and grey, whatever its role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold: Option<f64>,
+    /// Nothing is wrong with what the chart shows: `warm` stops before red,
+    /// however high a value is among its neighbours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub calm: bool,
     /// Every role the spec draws with, in first-use order (series, points,
     /// markers, forecast, thresholds): what a renderer resolves once.
     pub roles: Vec<Role>,
@@ -133,6 +150,8 @@ impl ChartSpec {
             markers: Vec::new(),
             forecast: None,
             thresholds: Vec::new(),
+            fold: None,
+            calm: false,
             roles: Vec::new(),
         }
     }
@@ -182,22 +201,29 @@ impl ChartSpec {
                 .as_ref()
                 .is_none_or(|f| p(&f.from) && p(&f.to) && f.low.is_finite() && f.high.is_finite())
             && self.thresholds.iter().all(|t| t.y.is_finite())
+            && self.fold.is_none_or(f64::is_finite)
     }
 }
 
 /// sRGB, 0–255 per channel.
 pub type Rgb = (u8, u8, u8);
 
-/// One terminal cell of a chart drawn in half-blocks. A colour of `None` is
-/// the terminal's default (nothing painted there), so an empty part of a
-/// chart shows whatever the surface sits on. By what the two halves hold:
+/// One terminal cell of a chart: a character of [`crate::GLYPHS`] and its
+/// colours. A colour of `None` is the terminal's default (nothing painted
+/// there), so an empty part of a chart shows whatever the surface sits on.
 ///
-/// | upper   | lower   | `ch` | `fg`  | `bg`  |
-/// |---------|---------|------|-------|-------|
-/// | painted | painted | `▀`  | upper | lower |
-/// | painted | empty   | `▀`  | upper | None  |
-/// | empty   | painted | `▄`  | lower | None  |
-/// | empty   | empty   | ` `  | None  | None  |
+/// | what                             | `ch`            | `fg`  | `bg`  |
+/// |----------------------------------|-----------------|-------|-------|
+/// | nothing                          | ` `             | None  | None  |
+/// | a full cell                      | `█`             | mark  | mark  |
+/// | the end of a bar or an area      | `▁`…`▇` `▏`…`▉` | mark  | None  |
+/// | a band's top inside an area      | `▁`…`▇`         | band  | area  |
+/// | an area just over a band's top   | `▀`             | area  | band  |
+/// | a marker on a one-row pill       | `▀`             | marker| pill  |
+/// | rebuilt, failed, the reserve     | `▚` `▖`         | mark  | None  |
+/// | a helper agent's turn            | `▐` `▗`         | mark  | None  |
+/// | a limit, a compaction            | `━` `┃`         | mark  | None  |
+/// | a turn past the Watch line       | `•`             | mark  | column|
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
     pub ch: char,

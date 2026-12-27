@@ -1,0 +1,23 @@
+---
+source: src/ui/agents_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ What each turn cost.
+
+                 ███
+         ▃▃▃ ▁▁▁ ███
+ ▂▂▂ ▆▆▆ ███ ███ ███
+ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███
+  1   2   3   4   5
+
+ no helpers in these turns
+
+ Team  3 teammates, 3 working, in the session total                 ≈$1367.51
+ ● member-1   Sonnet 5.5 working     50k in context                 ≈$1234.56
+ ● member-2   Sonnet 5.5 working     50k in context                  ≈$123.45
+ ● member-3   Sonnet 5.5 working     50k in context                    ≈$9.50
+
+ All 3 teammates

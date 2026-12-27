@@ -1,0 +1,21 @@
+---
+source: src/ui/files_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ◆ …/src/state.rs was read 6 times       Read most often           Reads
+   One read alone took about 22k       ◆ …/src/state.rs                6  ▆▆▆▆▆▆▆▆▆▆▆▆  ≈22k in one read
+   tokens, in turn 9.                    …/ingest/…/handler.rs         5  ▆▆▆▆▆▆▆▆▆▆▆▆  ≈6k in one read
+   Next: ask Claude to read only the     …/export/…/handler.rs         4  ▆▆▆▆▆▆▆▆▆▆▆▆  ≈6k in one read
+   lines it needs.                       …/src/hooks.rs                4  ▆▆▆▆▆▆▆▆▆▆▆▆
+                                         …/obser…eader/handler.rs      3  ▆▆▆▆▆▆▆▆▆▆▆▆  ≈6k in one read
+                                         10 more files, read up to 3 times
+   5 edits are not tested yet
+
+                                         Changed most              Lines                Added, removed
+                                         …/src/state.rs              180  ▆▆▆▆▆▆▆▆▆▆▆▆  +142  −38
+                                         …/src/hooks.rs              139  ▆▆▆▆▆▆▆▆▆▆▆▆  +88  −51
+                                         …/tests/hooks.rs            120  ▆▆▆▆▆▆▆▆▆▆▆▆  +120
+                                         …/docs/hooks.md              16  ▆▆▆▆▆▆▆▆▆▆▆▆  +14  −2
+                                         …/src/main.rs                13  ▆▆▆▆▆▆▆▆▆▆▆▆  +9  −4
+                                         2 more files changed

@@ -81,9 +81,15 @@ impl ToolUseDetail {
         }
         if has("oldString") || (has("filePath") && has("structuredPatch") && has("content")) {
             let (added, removed) = patch_lines(o.get("structuredPatch"));
+            // Without the old text the file is not new yet: Claude Code leaves
+            // it out for many edits of files that were there.
+            let is_new = match s("oldString") {
+                Some(old) => old.is_empty(),
+                None => s("type").as_deref() != Some("update"),
+            };
             let r = EditResult {
                 file_path: s("filePath").unwrap_or_default(),
-                new_file: o.get("originalFile").is_none_or(Value::is_null),
+                new_file: is_new && o.get("originalFile").is_none_or(Value::is_null),
                 stale_recovered: b("staleRecovered"),
                 user_modified: b("userModified"),
                 lines_added: added,
@@ -283,6 +289,11 @@ impl TestMarker {
                         && !l.contains(" 0 failed")
                         && (l.contains("passed") || l.starts_with("Tests:"))
                     || l.starts_with("FAIL ");
+                // Nothing ran, so nothing passed.
+                let is_empty = l.starts_with("0 passed")
+                    || l.contains(" 0 passed")
+                    || l == "# pass 0"
+                    || l.contains("[no tests to run]");
                 let passed = l.starts_with("test result: ok")
                     || l.starts_with("# pass ")
                     || l.starts_with("PASS ")
@@ -291,7 +302,7 @@ impl TestMarker {
                 if failed {
                     return TestMarker::Failed;
                 }
-                if passed {
+                if passed && !is_empty {
                     marker = TestMarker::Passed;
                 }
             }
@@ -502,6 +513,21 @@ mod tests {
             TestMarker::from_output("Tests:       3 failed, 40 passed, 43 total", ""),
             TestMarker::Failed
         );
+        // A filter that matched nothing: no test ran, so none passed.
+        let none = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 9 filtered out";
+        let some = "test result: ok. 10 passed; 0 failed; 0 ignored";
+        for (out, want) in [
+            (none.to_string(), TestMarker::None),
+            (format!("{some}\n{none}"), TestMarker::Passed),
+            ("0 passed, 0 failed".into(), TestMarker::None),
+            ("# tests 0\n# pass 0\n# fail 0".into(), TestMarker::None),
+            (
+                "ok  \tpkg/a\t0.1s [no tests to run]".into(),
+                TestMarker::None,
+            ),
+        ] {
+            assert_eq!(TestMarker::from_output(&out, ""), want, "{out}");
+        }
         assert_eq!(
             TestMarker::from_output("just some output", "warning: unused"),
             TestMarker::None
@@ -528,6 +554,29 @@ mod tests {
             panic!("{w:?}")
         };
         assert!(w.new_file);
+        for (shape, is_new) in [
+            (
+                r#""oldString":"a","newString":"b","originalFile":null"#,
+                false,
+            ),
+            (
+                r#""oldString":"","newString":"b","originalFile":null"#,
+                true,
+            ),
+            (r#""oldString":"","newString":"b","originalFile":"""#, false),
+            (
+                r#""type":"update","content":"x","originalFile":null"#,
+                false,
+            ),
+        ] {
+            let of = parse(&format!(
+                r#"{{"filePath":"/p/src/a.rs",{shape},"structuredPatch":[]}}"#
+            ));
+            let (ToolUseDetail::Edit(r) | ToolUseDetail::Write(r)) = of else {
+                panic!("{of:?}")
+            };
+            assert_eq!(r.new_file, is_new, "{shape}");
+        }
         let r = parse(
             r#"{"type":"text","file":{"filePath":"/p/src/a.rs","content":"…","numLines":120,"startLine":1,"totalLines":615}}"#,
         );

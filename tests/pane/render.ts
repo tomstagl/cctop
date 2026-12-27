@@ -2,8 +2,8 @@
 // on a terminal `columns` wide: enough of the flexbox model for the pane's
 // views (row/column Boxes, fixed widths, flexGrow, padding, Text wrapping and
 // truncation) and nothing more. Colours and styles are ignored. Widths are
-// counted in UTF-16 code units, so wide glyphs (CJK, emoji) count as one
-// column; the pane draws none.
+// counted in cells: a wide glyph (CJK, emoji) takes two columns.
+import { clipStart, splitCells, width as cellsOf } from '../../plugin/hooks/cells';
 import type { RenderElement, RenderNode } from 'claude-code';
 
 type Props = Record<string, unknown>;
@@ -67,7 +67,7 @@ function textOf(nodes: RenderNode[] | undefined): string {
 }
 
 function pad(line: string, width: number): string {
-  return line.length >= width ? line : line + ' '.repeat(width - line.length);
+  return line + ' '.repeat(Math.max(0, width - cellsOf(line)));
 }
 
 // Greedy word wrap; a word longer than the width is cut across lines.
@@ -77,16 +77,18 @@ export function softWrap(text: string, width: number): string[] {
   let line = '';
   for (const word of text.split(' ')) {
     let w = word;
-    while (w.length > width) {
+    while (cellsOf(w) > width) {
       if (line !== '') {
         lines.push(line);
         line = '';
       }
-      lines.push(w.slice(0, width));
-      w = w.slice(width);
+      const [first, rest] = splitCells(w, width);
+      if (first === '') break;
+      lines.push(first);
+      w = rest;
     }
     if (line === '') line = w;
-    else if (line.length + 1 + w.length <= width) line += ' ' + w;
+    else if (cellsOf(line) + 1 + cellsOf(w) <= width) line += ' ' + w;
     else {
       lines.push(line);
       line = w;
@@ -97,14 +99,14 @@ export function softWrap(text: string, width: number): string[] {
 }
 
 export function truncate(text: string, width: number, mode: 'start' | 'middle' | 'end'): string {
-  if (text.length <= width) return text;
+  if (cellsOf(text) <= width) return text;
   if (width <= 0) return '';
   if (width === 1) return '…';
   const keep = width - 1;
-  if (mode === 'end') return text.slice(0, keep) + '…';
-  if (mode === 'start') return '…' + text.slice(text.length - keep);
+  if (mode === 'end') return splitCells(text, keep)[0] + '…';
+  if (mode === 'start') return clipStart(text, width);
   const head = Math.ceil(keep / 2);
-  return text.slice(0, head) + '…' + text.slice(text.length - (keep - head));
+  return splitCells(text, head)[0] + clipStart(text, keep - head + 1);
 }
 
 // Text with a `wrap` prop: `wrap` (the default) soft-wraps, anything else cuts
@@ -129,7 +131,8 @@ function layout(node: RenderNode | null | undefined, width: number): string[] {
     case 'Text':
       return layoutText(textOf(el.children), p.wrap, width);
     case 'Button': {
-      const label = typeof p.label === 'string' ? p.label : textOf(el.children);
+      // Its children are drawn in the label's place.
+      const label = (el.children ?? []).length > 0 ? textOf(el.children) : typeof p.label === 'string' ? p.label : '';
       // `plain`: the engine draws `1: label` (the hotkey in the accent, a
       // colon, the label), or the label alone without a hotkey.
       if (p.plain === true) return [truncate(typeof p.hotkey === 'string' ? `${p.hotkey}: ${label}` : label, width, 'end')];
@@ -153,6 +156,8 @@ function layout(node: RenderNode | null | undefined, width: number): string[] {
       return layoutText(typeof p.source === 'string' ? p.source : '', p.wrap, width);
     case 'Raster':
       return rasterText(p, width);
+    case 'Svg':
+      return layoutText(`(${String(p.alt)})`, 'truncate', width);
     case 'Image': {
       // A picture: its box of cells, drawn as ▒ so a test sees where it sits.
       const cols = Math.min(width, num(p.columns));
@@ -182,9 +187,25 @@ export function rasterText(p: Props, width: number): string[] {
   return out;
 }
 
-// A child laid out of the flow (`position: "absolute"`) takes no room and
-// draws nothing here: the hover areas and the readouts they reveal.
+// A child laid out of the flow (`position: "absolute"`) takes no room; the
+// hover areas and the readouts they reveal draw nothing here.
 const inFlow = (n: RenderNode): boolean => propsOf(n).position !== 'absolute';
+
+// Any other is painted over its parent's rows from `top` and `left` on.
+function overlay(body: string[], children: RenderNode[], inner: number): string[] {
+  const out = [...body];
+  for (const n of children) {
+    const p = propsOf(n);
+    if (inFlow(n) || p.hover !== undefined || p.display === 'none') continue;
+    const [top, left] = [num(p.top), num(p.left)];
+    const w = Math.min(Math.max(0, inner - left), num(p.width, inner));
+    layout({ ...(n as AnyElement), props: { ...p, position: 'relative' } } as RenderNode, w).forEach((line, i) => {
+      const under = pad(out[top + i] ?? '', left);
+      out[top + i] = pad(splitCells(under, left)[0], left) + line + splitCells(under, left + cellsOf(line))[1];
+    });
+  }
+  return out;
+}
 
 function layoutBox(el: AnyElement, width: number): string[] {
   const p = el.props ?? {};
@@ -205,6 +226,7 @@ function layoutBox(el: AnyElement, width: number): string[] {
   const children = (el.children ?? []).filter(inFlow);
   const dir = p.flexDirection;
   let body = dir === 'row' || dir === 'row-reverse' ? layoutRow(dir === 'row-reverse' ? [...children].reverse() : children, inner, p) : layoutColumn(dir === 'column-reverse' ? [...children].reverse() : children, inner, p);
+  body = overlay(body, el.children ?? [], inner);
   body = [...blank(padT), ...body, ...blank(padB)];
   if (typeof p.height === 'number') body = fit(body, p.height - 2 * border);
   if (typeof p.minHeight === 'number' && body.length < p.minHeight - 2 * border) body = fit(body, p.minHeight - 2 * border);
@@ -244,7 +266,7 @@ function fixedWidth(p: Props, inner: number): number | undefined {
 function shift(lines: string[], inner: number, align: unknown): string[] {
   if (align !== 'center' && align !== 'flex-end') return lines;
   return lines.map((l) => {
-    const room = inner - l.length;
+    const room = inner - cellsOf(l);
     if (room <= 0) return l;
     return ' '.repeat(align === 'center' ? Math.floor(room / 2) : room) + l;
   });
@@ -295,7 +317,7 @@ function layoutRow(children: RenderNode[], inner: number, p: Props): string[] {
   const items: RowItem[] = children.map((node) => {
     const cp = propsOf(node);
     const fixed = fixedWidth(cp, avail);
-    const basis = fixed ?? Math.max(0, ...layout(node, avail).map((l) => l.length));
+    const basis = fixed ?? Math.max(0, ...layout(node, avail).map(cellsOf));
     return { node, basis, grow: num(cp.flexGrow), shrink: num(cp.flexShrink, 1), fixed: fixed !== undefined, width: basis };
   });
   const total = items.reduce((s, it) => s + it.basis, 0);

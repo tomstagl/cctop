@@ -1,0 +1,31 @@
+---
+source: src/ui/tools_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ Three results brought in about 54k of the 899k tokens
+ Tokens in each turn, turns 1 to 102 averaged. ██ one large result
+
+                                                                 ███
+                                                                 ▂▂▂
+                                                                 ███
+     ▃▃▃     ▃▃▃                 ▃▃▃     ▃▃▃                 ▃▃▃ ███ ▃▃▃
+ ▆▆▆ ███ ▆▆▆ ███ ▆▆▆ ▅▅▅ ▁▁▁ ▄▄▄ ███ ▆▆▆ ███     ▁▁▁ ▆▆▆     ███ ███ ███ ▆▆▆
+ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ▅▅▅ ███ ███ ▆▆▆ ███ ███ ███ ███
+ ‹102    104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120
+  │                                                               │
+  │ ● cargo test ─────────────────────────────────────────────────╯
+  │  ≈18k of output
+  ├ ● packages/server/internal/platform/observability/docs/metrics.md
+  │  ≈14k in one read, turn 3
+  ╰ ● packages/server/internal/platform/observability/src/state.rs
+     ≈22k in one read, turn 4
+
+ What to do next time
+ …/observability/docs/metrics.md    search first, then read only that part
+ …/observability/src/state.rs       read the lines you need, not the whole file
+ cargo test                         show only the tests that failed
+
+ ✗ git push denied, in turn 119
+
+ Both tools and their 354 calls

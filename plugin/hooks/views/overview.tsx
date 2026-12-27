@@ -13,10 +13,15 @@
 // needs (FR-16). Inline placement (the classic renderer's few rows above the
 // prompt) is the strip: the status line, the coach's L1 line, the act line.
 import type { ElementTable, RenderElement } from 'claude-code';
-import { TESTED_WITH, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
-import { DASH, at, formatDuration, isMissing, stringAt } from './format';
+import type { Palette } from '../charts';
+import { DETAILS, TESTED_WITH, detailOf, failedBeforeAnswer, isSupported, usageRows, type Model, type Placement, type TurnState } from '../model';
+import { coachOf, pressTip, type CoachActions } from './coach';
+import { coachPageOf, type TipButton } from './coach-page';
+import { DASH, ageCountdown, ageLong, agesOf, at, isMissing, shownClock, stringAt } from './format';
 import { ACCENT, THEME, clip, dim, fit, join, seg, textRow, width, lineWidth, type Line, type Seg } from './frame';
-import { PALETTE, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
+import { PALETTES, overviewOf, renderOverviewCharts, type ChartElements, type Pictures } from './overview-charts';
+import { backRow } from './band';
+import { bandOf, pageOf, renderPage, type Page } from './overview-page';
 
 /** The elements a view draws with, as `$.ui.resolve(e)` answers them. */
 export type ViewElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text'>;
@@ -54,7 +59,7 @@ const STATUS_MARK: Record<TurnState, string> = { busy: '●', idle: '○', waiti
 const STATUS_PILL: Record<TurnState, string> = { busy: 'BUSY', idle: 'IDLE', waiting: 'WAITING' };
 
 function turnElapsedMs(model: Model, now: number): number | null {
-  return model.turn.startedAt === null ? null : Math.max(0, now - model.turn.startedAt);
+  return model.turn.startedAt === null || model.turn.state === 'idle' ? null : Math.max(0, now - model.turn.startedAt);
 }
 
 /** The engine's own header: what the pane knows before the binary answers. */
@@ -64,7 +69,8 @@ export function header(model: Model, now: number): Header {
   return {
     status: model.turn.state,
     turn: model.turn.number,
-    elapsed: elapsed === null ? DASH : formatDuration(elapsed),
+    // Only while a turn runs, so seconds: the pane's ages follow one rule.
+    elapsed: elapsed === null ? DASH : ageLong(agesOf(model), elapsed),
     model: model.modelName ?? stringAt(summary, 'session', 'model') ?? DASH,
     mode: stringAt(summary, 'session', 'permission_mode'),
     effort: stringAt(summary, 'session', 'effort') ?? DASH,
@@ -258,8 +264,10 @@ export type OverviewActions = {
   keys(keys: boolean): void;
   /** A turn number pressed under one of the overview's per-turn charts: show that turn's readout. */
   readout(chart: string, turn: number): void;
-  /** The nudge's `open in Coach` pressed: the Coach view. */
+  /** The nudge's `open in Coach`, or the band's `Why?`, pressed: the Coach view. */
   coach?(): void;
+  /** The band's buttons (#79): the coach's own, so a fill never sends and never replaces a draft. */
+  nudge?: Pick<CoachActions, 'fill' | 'copy' | 'agents' | 'snooze'>;
 };
 
 /** What body 1 draws its charts with: the full element table (Raster, Image) and the pictures pane.tsx rendered. */
@@ -281,7 +289,7 @@ export function fitWorkspace(facts: string, items: string[], room: number): stri
   const after = facts.slice(at + mid.length);
   for (let n = items.length; n >= 0; n--) {
     const out = base + items.slice(0, n).map((i) => ` · ${i}`).join('');
-    if ([...out].length <= room || n === 0) return out + after;
+    if (width(out) <= room || n === 0) return out + after;
   }
   return facts;
 }
@@ -475,7 +483,9 @@ function ruleRow(body: Body, expanded: boolean, columns: number, el: OverviewEle
  * limits on one line — the pane's figures with no binary behind them. */
 export function engineUsageLine(model: Model, now: number): Line | null {
   if (model.usage === null) return null;
-  const rows = usageRows(model.usage, now).filter((r) => r.key !== 'cost');
+  // The countdowns by the answer's clock while idle (whole minutes, #72).
+  const ages = agesOf(model);
+  const rows = usageRows(model.usage, shownClock(model, now), (ms) => ageCountdown(ages, ms)).filter((r) => r.key !== 'cost');
   if (rows.length === 0) return null;
   return [seg(' '), ...join(rows.map((r) => [dim(`${r.label.toLowerCase()} `), seg(r.value)]), dim(' · '))];
 }
@@ -508,13 +518,13 @@ function renderInline(model: Model, el: ViewElements, columns: number, now: numb
  * nudge) pinned under them above the footer; a line until the binary has
  * answered.
  */
-function overviewBody(model: Model, el: ViewElements, columns: number, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined, pinned: RenderElement[]): RenderElement {
+function overviewBody(model: Model, el: ViewElements, columns: number, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined, pinned: RenderElement[], only?: readonly string[]): RenderElement {
   const { Box } = el;
   const o = overviewOf(model.query.overview);
   if (o === null) {
     // Drawn only when the binary has the verb (an older one draws the
     // dashboard's context rows instead): until it answers, a wait.
-    const text = 'waiting for cctop query overview…';
+    const text = failedBeforeAnswer(model, 'overview') ?? 'waiting for cctop query overview…';
     return (
       <Box flexDirection="column">
         {textRow([dim(` ${text}`)], el, 'body_context')}
@@ -529,12 +539,58 @@ function overviewBody(model: Model, el: ViewElements, columns: number, buttons: 
   const bare = { ...el, Button: buttons?.el.Button ?? el.Box, Raster: el.Box, Image: el.Box } as unknown as ChartElements;
   const actions = buttons?.actions;
   return renderOverviewCharts(o, columns, {
+    palette: model.palette,
     el: buttons?.charts?.el ?? bare,
     ...(buttons?.charts ? { pictures: buttons.charts.pictures } : {}),
     readouts: model.readouts,
     pinned,
+    ...(only === undefined ? {} : { only }),
     ...(actions ? { actions: { readout: (chart: string, turn: number) => actions.readout(chart, turn) } } : {}),
   });
+}
+
+/** The Overview page (#79), the coach's nudge as a band above it. */
+function pageBody(model: Model, d: Dashboard, page: Page, columns: number, el: ViewElements, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined): RenderElement {
+  // Without the terminal's table the pictures are blank boxes, as in `overviewBody`.
+  const bare = { ...el, Button: buttons?.el.Button ?? el.Box, Raster: el.Box, Image: el.Box } as unknown as ChartElements;
+  const actions = buttons?.actions;
+  const picked = model.readouts.page;
+  return renderPage(page, columns, {
+    el: buttons?.charts?.el ?? bare,
+    ...(buttons?.charts ? { pictures: buttons.charts.pictures } : {}),
+    palette: model.palette,
+    // The control arm of the coach's own measurement sees no nudge.
+    band: d.exposed ? bandOf(coachOf(model.query.coach), coachPageOf(model.query.coach)) : null,
+    strip: d.workflow,
+    ...(picked === undefined ? {} : { picked }),
+    ...(actions === undefined
+      ? {}
+      : {
+          actions: {
+            open: actions.open,
+            readout: (turn: number) => actions.readout('page', turn),
+            press: (b: TipButton) => actions.nudge && pressTip(b, actions.nudge),
+            snooze: (rule: string) => actions.nudge?.snooze(rule),
+            why: () => actions.coach?.(),
+          },
+        }),
+  });
+}
+
+/** What is behind one of the page's numbers: its charts as the overview drew them before #79, or the dashboard's rows; `0: overview` goes back. */
+function detailBody(model: Model, d: Dashboard, shown: Body, columns: number, el: ViewElements, buttons: { el: OverviewElements; actions: OverviewActions; charts?: OverviewCharts } | undefined): RenderElement[] {
+  const actions = buttons?.actions;
+  const Button = buttons?.el.Button;
+  const press = actions === undefined || Button === undefined ? undefined : { Button, id: 'page-back', onPress: () => actions.open('overview') };
+  const out: RenderElement[] = [backRow(shown.title, 'overview', columns, el, `rule_${shown.id}`, press)];
+  if (d.workflow !== null) out.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));
+  const detail = detailOf(model);
+  if (detail === null) {
+    shown.rows.forEach((row, i) => out.push(textRow(row.length === 0 ? [seg('')] : fit(row, columns), el, i === 0 ? `body_${shown.id}` : undefined)));
+    return out;
+  }
+  out.push(overviewBody(model, el, columns, buttons, [], DETAILS[detail]));
+  return out;
 }
 
 /** The urgency word an act line's tag opens with (`NEXT · turn 8`), and its colour. */
@@ -545,7 +601,7 @@ const URGENCY: Record<string, string> = { NOW: THEME.red, NEXT: THEME.yellow, LA
  * inverse, the nudge's short copy, `[ c  open in Coach ]` at the right — a
  * press opens the Coach view. None while the coach is quiet.
  */
-function nudgeRow(d: Dashboard, columns: number, el: OverviewElements, actions: OverviewActions | undefined): RenderElement | null {
+function nudgeRow(d: Dashboard, palette: Palette, columns: number, el: OverviewElements, actions: OverviewActions | undefined): RenderElement | null {
   if (d.act.nudge === null) return null;
   const { Box, Button, Text } = el;
   const word = d.act.tag.split(' · ')[0] ?? '';
@@ -564,7 +620,7 @@ function nudgeRow(d: Dashboard, columns: number, el: OverviewElements, actions: 
     <Box key="advice_saving" flexDirection="row">
       {textRow([...badge, ...line, seg(' '.repeat(gap))], el)}
       <Button key="nudge-coach" label="open in Coach" plain onPress={() => coach()}>
-        <Text color={PALETTE.accent} bold>
+        <Text color={PALETTES[palette].accent} bold>
           {open}
         </Text>
       </Button>
@@ -572,12 +628,15 @@ function nudgeRow(d: Dashboard, columns: number, el: OverviewElements, actions: 
   );
 }
 
+/** The bodies behind the page's numbers. */
+const PAGE_BODIES: readonly string[] = [...Object.keys(DETAILS), 'limits', 'work'];
+
 /**
- * Console: the header line, the six cells, the act line, the rule line and
- * the open body's rows. Over the charts (a binary with the overview verb)
- * the approved board's layout instead (POC 7): a blank row, the charts, the
- * coach's nudge, the footer — the view bar carries the session's facts.
- * Inline placement draws the strip (renderInline).
+ * The Overview: the page (#79), or the body behind one of its numbers. On a
+ * `cctop` that sends no page, the overview it drew before: a blank row, the
+ * charts, the coach's nudge, the footer. Without the overview verb, Console:
+ * the header line, the six cells, the act line, the rule line and the open
+ * body's rows. Inline placement draws the strip (renderInline).
  */
 export function renderOverview(
   model: Model,
@@ -605,21 +664,29 @@ export function renderOverview(
     const usage = engineUsageLine(model, now);
     if (usage !== null) body.push(textRow(fit(usage, columns), el, 'context_size'));
     const schema = schemaOf(model.query.dashboard);
-    const text = schema !== null && schema !== SCHEMA ? schemaMismatch(schema) : model.binary === 'missing' ? NEEDS_BINARY : 'waiting for cctop query dashboard…';
+    const text = schema !== null && schema !== SCHEMA ? schemaMismatch(schema) : model.binary === 'missing' ? NEEDS_BINARY : (failedBeforeAnswer(model, 'dashboard') ?? 'waiting for cctop query dashboard…');
     body.push(textRow([dim(` ${text}`)], el, 'advice_saving'));
     return <Box flexDirection="column">{body}</Box>;
   }
   const bel: OverviewElements = buttons?.el ?? { ...el, Button: el.Box as OverviewElements['Button'] };
   const actions = buttons?.actions;
+  const page = isSupported(model, 'overview') ? pageOf(model.query.overview) : null;
+  if (page !== null) {
+    const shown = d.bodies.find((b) => b.id === model.body);
+    // Only the numbers on the page open a body: any other id is the page.
+    if (shown === undefined || !PAGE_BODIES.includes(shown.id)) return pageBody(model, d, page, columns, el, buttons);
+    return <Box flexDirection="column">{detailBody(model, d, shown, columns, el, buttons)}</Box>;
+  }
   if (isSupported(model, 'overview')) {
+    // Before its first answer, or a `cctop` without a page: the charts as they were.
     body.push(textRow([seg('')], el, 'session_status'));
     // The workflow strip, verbatim, while a run is live.
     if (d.workflow !== null) body.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));
-    const nudge = nudgeRow(d, columns, bel, actions);
+    const nudge = nudgeRow(d, model.palette, columns, bel, actions);
     body.push(overviewBody(model, el, columns, buttons, nudge === null ? [] : [nudge]));
     return <Box flexDirection="column">{body}</Box>;
   }
-  const open = model.body;
+  const open = model.body === 'overview' ? 'context' : model.body;
   body.push(textRow(headerLine(d, columns), el, 'session_status'));
   // The workflow strip, verbatim, above the cells while a run is live (the TUI's row 2).
   if (d.workflow !== null) body.push(textRow(fit(d.workflow, columns), el, 'workflow_failed'));

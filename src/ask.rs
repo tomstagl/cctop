@@ -59,6 +59,10 @@ pub fn compose(state: &State, panel: u8) -> Option<String> {
                 state.tools.running().map(|c| format!(", currently in {} `{}`", c.name, c.input_summary)).unwrap_or_default()
             )
         }
+        // The large results have a prompt of their own: the page's.
+        5 if state.tools.top_ctx(1).iter().any(|c| c.result_tokens_est >= crate::files_page::BIG_READ) => {
+            crate::tools_page::page(state).advice?.button.text
+        }
         5 => {
             let by = state.tools.by_name();
             let mut rows: Vec<_> = by.values().collect();
@@ -85,6 +89,10 @@ pub fn compose(state: &State, panel: u8) -> Option<String> {
             state.procs.mcp.len(),
             state.tasks.len()
         ),
+        // The file that stands out has a prompt of its own: the page's.
+        7 if crate::advisor::rules::token::reread(&state.files).is_some() => {
+            crate::files_page::page(state).tip?.button.text
+        }
         7 => {
             let rereads: Vec<_> = state.files.files.values().filter(|f| f.reread_warning()).map(|f| f.path.clone()).collect();
             format!(
@@ -93,12 +101,18 @@ pub fn compose(state: &State, panel: u8) -> Option<String> {
                 if rereads.is_empty() { String::new() } else { format!(", re-read without edits: {}", rereads.join(", ")) }
             )
         }
+        // What is open has a prompt of its own: the page's.
+        8 if !crate::failures::open(state).is_empty() => {
+            crate::events_page::page(state).next?.button.text
+        }
         8 => {
             let recent: Vec<String> = state.events.tail(5).iter().map(|e| format!("{} {}", e.kind.label(), e.text)).collect();
             format!("cctop recent events: {}. Anything here I should act on?", recent.join(" | "))
         }
         9 => {
-            let a = state.advice.get(state.advice_index.min(state.advice.len().saturating_sub(1)))?;
+            // The tip on the screen; the coach is off: none is.
+            let shown = (!state.advice_view.is_off).then_some(&state.advice)?;
+            let a = shown.get(state.advice_index.min(shown.len().saturating_sub(1)))?;
             match a.action_kind {
                 // The fix prompt, when the rule has one, is the draft.
                 _ if a.fix_prompt.is_some() => a.fix_prompt.clone().unwrap_or_default(),

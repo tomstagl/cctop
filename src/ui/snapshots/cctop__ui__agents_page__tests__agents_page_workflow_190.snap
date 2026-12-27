@@ -1,0 +1,16 @@
+---
+source: src/ui/agents_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ What each turn cost.                                                                                                               Workflow  sweep-2, step 4: Verify, 56 failed    ≈$24.89
+
+ ███                                                                                                                                1 workflow run
+ ███
+ ███
+ ███
+ ███
+ ███
+  1
+
+ no helpers in these turns

@@ -1,0 +1,22 @@
+---
+source: src/ui/agents_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ 2 helpers failed, the last in turn 8
+ What each turn cost, turns 1 to 4 averaged.
+ ██ a helper ██ a helper that failed
+                                     ▃▃▃ ███
+                             ▃▃▃ ▅▅▅ ███ ███
+     ▄▄▄ ▂▂▂ ▅▅▅ ▆▆▆ ▇▇▇ ▄▄▄ ███ ███ ███ ███
+ ▇▇▇ ▁▁▁ ▁▁▁ ▁▁▁ ███ ▁▁▁ ▁▁▁ ▁▁▁ ▁▁▁ ▁▁▁ ▆▆▆
+ ‹4   5   6   7   8   9  10  11  12  13  14
+
+ ✗ Run suite 8 failed
+   3m 22s, ≈$0.10, turn 8
+ ✗ Run suite 4 failed
+   3m 22s, ≈$0.10, turn 4
+ ◐ Review the diff, still running
+   2m 04s, ≈$0.41 so far, turn 14
+   and 17 more finished, ≈$0.85
+
+ All 20 helpers

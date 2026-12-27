@@ -6,6 +6,7 @@
 //! colour-free (a slice carries a step, not a colour) and width-free:
 //! every line is full length and each surface cuts once at its own width.
 
+use crate::cells::Cells;
 use serde::Serialize;
 
 use crate::advisor::Engine;
@@ -64,7 +65,7 @@ pub fn text_of(line: &Line) -> String {
 
 /// Cells a line takes.
 pub fn width_of(line: &Line) -> usize {
-    line.iter().map(|s| s.text.chars().count()).sum()
+    line.iter().map(|s| s.text.cells()).sum()
 }
 
 /// Cut a line at `cells`, an ellipsis on the segment that crosses the edge.
@@ -76,7 +77,7 @@ pub fn cut(line: Line, cells: usize) -> Line {
         if used >= cells {
             break;
         }
-        let w = s.text.chars().count();
+        let w = s.text.cells();
         if used + w <= cells {
             used += w;
             out.push(s);
@@ -114,7 +115,7 @@ fn at(line: &mut Line, at: usize) {
 /// `text` right-aligned so it ends at column `end`.
 fn rt(line: &mut Line, end: usize, text: impl Into<String>, tone: Tone) {
     let text = text.into();
-    at(line, end.saturating_sub(text.chars().count()));
+    at(line, end.saturating_sub(text.cells()));
     line.push(seg(text, tone));
 }
 
@@ -140,6 +141,9 @@ pub struct PhaseCell {
     /// The turn's elapsed time, `—` before the first turn: the header's
     /// phase cell is `● WORKING 52:11`.
     pub elapsed: String,
+    /// The epoch ms the current turn started, which `elapsed` counts from
+    /// while it runs (#72); `null` before the first turn.
+    pub started_at_ms: Option<i64>,
     /// The state line's tokens after the word (the act line reads them
     /// when there is no nudge).
     pub tokens: Vec<String>,
@@ -152,6 +156,9 @@ pub struct Header {
     pub version: String,
     pub turn: usize,
     pub elapsed: String,
+    /// The epoch ms the session started, which `elapsed` counts from (#72);
+    /// `null` when unknown.
+    pub started_at_ms: Option<i64>,
     pub cwd: String,
     pub pr: Option<u64>,
     /// `<member>@<team>` when the attached session is itself a teammate
@@ -302,7 +309,7 @@ impl Composition {
         let mut keep = vec![true; items.len()];
         let mut line = render(&keep);
         for i in order {
-            if line.chars().count() <= coach::WIDTH {
+            if line.cells() <= coach::WIDTH {
                 break;
             }
             keep[i] = false;
@@ -326,7 +333,7 @@ pub fn composition_note(state: &State) -> Option<String> {
         format!(
             "{}, {} ago",
             c.source,
-            coach::ago(state.clock_ms().saturating_sub(at))
+            state.ages().ago(state.clock_ms().saturating_sub(at))
         )
     } else {
         c.source.to_string()
@@ -404,6 +411,10 @@ pub struct Dashboard {
     /// reads it through `cctop query overview`).
     #[serde(skip)]
     pub overview: Option<crate::overview::Overview>,
+    /// Body 1 shows the charts behind the page, not the page (TUI only, a
+    /// second `1`).
+    #[serde(skip)]
+    pub detail: bool,
     /// Rows of the overview scrolled off the top (TUI only).
     #[serde(skip)]
     pub scroll: usize,
@@ -451,22 +462,21 @@ pub fn snapshot(state: &State, engine: &Engine) -> Dashboard {
             .cost_combined()
             .map(|c| crate::query::CostValue::new(c, "cost_combined")),
         overview: None,
+        detail: false,
         scroll: 0,
     }
 }
 
 fn header(state: &State, c: &Coach) -> Header {
     let s = &state.session;
-    let elapsed = match (
-        s.started_at_ms.or(state.agg.turns.first().and_then(|t| {
-            t.started_at
-                .as_deref()
-                .and_then(crate::metrics::cost::parse_ts_ms)
-        })),
-        state.clock_ms(),
-    ) {
-        (Some(start), now) => fmt::duration_ms(now - start),
-        _ => "—".into(),
+    let started_at_ms = s.started_at_ms.or(state.agg.turns.first().and_then(|t| {
+        t.started_at
+            .as_deref()
+            .and_then(crate::metrics::cost::parse_ts_ms)
+    }));
+    let elapsed = match started_at_ms {
+        Some(start) => state.ages().long(state.clock_ms() - start),
+        None => "—".into(),
     };
     let word = c.state.kind.trim_start_matches("◆ ").to_string();
     let glyph = if c.state.kind.starts_with('◆') {
@@ -523,6 +533,7 @@ fn header(state: &State, c: &Coach) -> Header {
         version: s.version.clone(),
         turn: c.turn,
         elapsed,
+        started_at_ms,
         cwd,
         pr,
         team,
@@ -533,9 +544,13 @@ fn header(state: &State, c: &Coach) -> Header {
             elapsed: state
                 .agg
                 .current_turn()
-                .and_then(|t| t.elapsed_ms(state.clock_ms()))
-                .map(fmt::duration_ms)
+                .and_then(|t| state.turn_elapsed_text(t))
                 .unwrap_or_else(|| "—".into()),
+            started_at_ms: state.agg.current_turn().and_then(|t| {
+                t.started_at
+                    .as_deref()
+                    .and_then(crate::metrics::cost::parse_ts_ms)
+            }),
             tokens: c.state.tokens.clone(),
         },
         hooks: (!state.hooks_missing.is_empty())
@@ -571,7 +586,7 @@ pub fn fit_workspace(facts: &str, items: &[String], room: usize) -> String {
             out.push_str(" · ");
             out.push_str(i);
         }
-        if out.chars().count() <= room || n == 0 {
+        if out.cells() <= room || n == 0 {
             out.push_str(after);
             return out;
         }
@@ -700,11 +715,12 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
         "—".into()
     };
     let left = v.threshold.saturating_sub(v.size);
+    let mark = v.threshold_mark();
     let mut context = cell(
         '1',
         "context",
         vec![fg("ctx "), seg(pct, level_tone(ctx_level))],
-        (v.window > 0).then(|| vec![fg(format!("{} left", fmt::tokens(left)))]),
+        (v.window > 0).then(|| vec![fg(format!("{mark}{} left", fmt::tokens(left)))]),
     );
     context.composition = Composition::of(state);
     // 2 · limits: the 5-hour window and its reset.
@@ -724,7 +740,7 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
                 ),
             ],
             l.five_hour_resets_at_ms
-                .map(|r| vec![fg(format!("↻ {}", coach::short_duration(r - now)))]),
+                .map(|r| vec![fg(format!("↻ {}", state.ages().short(r - now)))]),
         ),
         None => match budget_line(state) {
             // A `--max-budget-usd` session has no status line: the budget is
@@ -771,7 +787,7 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
                 seg(
                     format!(
                         "{}{}",
-                        coach::short_duration(k.remaining_ms),
+                        state.ages().short(k.remaining_ms),
                         if k.approx { "≈" } else { "" }
                     ),
                     Tone::Ok,
@@ -788,7 +804,7 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
         None => cell('3', "cache", vec![fg("cache "), dim("—")], None),
     };
     // 4 · cost: the session's whole spend and the burn rate.
-    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), now);
+    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
     let cost = match state.cost_breakdown() {
         Some(b) => cell(
             '4',
@@ -811,7 +827,7 @@ fn cells(state: &State, c: &Coach) -> Vec<Cell> {
                 "{} {} {}",
                 if ok { "✓" } else { "✗" },
                 fmt::clip(&cmd, 10),
-                coach::short_duration(now - at)
+                state.ages().short(now - at)
             ),
             if ok { Tone::Ok } else { Tone::Crit },
         )],
@@ -860,7 +876,7 @@ fn act(state: &State, c: &Coach) -> Act {
     // A wait pre-empts everything: the person is what the session waits on.
     if let Some(w) = state.waiting() {
         use crate::ui::state::WaitingKind;
-        let since = coach::short_duration(state.clock_ms() - w.since_ms);
+        let since = state.ages().short(state.clock_ms() - w.since_ms);
         let what = match w.kind {
             WaitingKind::Permission => "permission prompt open".to_string(),
             WaitingKind::Question => "Claude asked a question".to_string(),
@@ -993,10 +1009,18 @@ fn body_context(state: &State, c: &Coach) -> Body {
         dim(" of "),
         fg(format!("{}{est}", fmt::tokens(v.window))),
         dim("   autocompact "),
-        fg(fmt::tokens(v.threshold)),
+        fg(format!(
+            "{}{}",
+            v.threshold_mark(),
+            fmt::tokens(v.threshold)
+        )),
         dim("   "),
         seg(
-            fmt::tokens(v.threshold.saturating_sub(v.size)),
+            format!(
+                "{}{}",
+                v.threshold_mark(),
+                fmt::tokens(v.threshold.saturating_sub(v.size))
+            ),
             level_tone(light(c, "context").map(|l| l.level).unwrap_or(Level::Quiet)),
         ),
         dim(" left"),
@@ -1193,7 +1217,7 @@ pub fn budget_text(
 /// The budget text for a state: burn from the trailing-window rate.
 pub fn budget_line(state: &State) -> Option<(String, f64, Option<String>)> {
     let (used, total, _) = state.budget_usd?;
-    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.clock_ms());
+    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
     let burn = rates.usd_per_hour.map(|h| h / 3_600_000.0);
     Some(budget_text(used, total, burn))
 }
@@ -1223,27 +1247,27 @@ fn body_limits(state: &State, c: &Coach) -> Body {
                 "5 hours",
                 l.five_hour_pct,
                 l.five_hour_resets_at_ms
-                    .map(|r| format!("resets {}", coach::short_duration(r - now)))
+                    .map(|r| format!("resets {}", state.ages().short(r - now)))
                     .unwrap_or_default(),
             ));
             rows.push(meter(
                 "7 days",
                 l.seven_day_pct,
                 l.seven_day_resets_at_ms
-                    .map(|r| format!("resets {}", coach::short_duration(r - now)))
+                    .map(|r| format!("resets {}", state.ages().short(r - now)))
                     .unwrap_or_default(),
             ));
             match (l.exhaustion_ms, l.five_hour_resets_at_ms) {
                 (Some(ex), Some(reset)) if ex < reset => rows.push(vec![seg(
                     format!(
                         "  exhausted in {} — before the reset",
-                        coach::short_duration(ex - now)
+                        state.ages().short(ex - now)
                     ),
                     Tone::Warn,
                 )]),
                 (Some(ex), _) => rows.push(vec![dim(format!(
                     "  exhausted in {}",
-                    coach::short_duration(ex - now)
+                    state.ages().short(ex - now)
                 ))]),
                 _ => {}
             }
@@ -1347,7 +1371,7 @@ fn body_cache(state: &State, c: &Coach) -> Body {
     rows.push(match state.cache_clock() {
         Some(k) if k.remaining_ms > 0 => vec![
             seg("  warm ", Tone::Ok),
-            seg(coach::short_duration(k.remaining_ms), Tone::Ok),
+            seg(state.ages().short(k.remaining_ms), Tone::Ok),
             dim(format!("{} left of a ", if k.approx { " ≈" } else { "" })),
             fg(ttl),
             dim(" entry"),
@@ -1412,7 +1436,6 @@ fn body_cache(state: &State, c: &Coach) -> Body {
 /// The cost body: the spend with its provenance, the token mix as bars,
 /// the rates, who spent it.
 fn body_cost(state: &State) -> Body {
-    let now = state.clock_ms();
     let u = state.agg.total;
     let mut rows: Vec<Line> = Vec::new();
     match state.cost_breakdown() {
@@ -1476,7 +1499,7 @@ fn body_cost(state: &State) -> Body {
         rows.push(l);
     }
     rows.push(Vec::new());
-    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), now);
+    let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
     let mut line: Line = Vec::new();
     match u.cache_hit_ratio() {
         Some(r) => {
@@ -1590,7 +1613,7 @@ fn body_work(state: &State, c: &Coach) -> Body {
             dim(format!(
                 "  {} {} ago  ·  {edits} edit{} since",
                 if ok { "passed" } else { "failed" },
-                coach::short_duration(now - at),
+                state.ages().short(now - at),
                 plural(edits, "", "s")
             )),
         ],
@@ -1665,12 +1688,12 @@ fn body_work(state: &State, c: &Coach) -> Body {
         ))),
         (Some(_), Some((at, _, _))) => git.push(dim(format!(
             "   nothing uncommitted · commit {} ago",
-            coach::short_duration(now - at)
+            state.ages().short(now - at)
         ))),
         (Some(_), None) => git.push(dim("   nothing uncommitted")),
         (None, Some((at, _, _))) => git.push(dim(format!(
             "   commit {} ago",
-            coach::short_duration(now - at)
+            state.ages().short(now - at)
         ))),
         (None, None) => {}
     }
@@ -1773,7 +1796,7 @@ fn body_tools(state: &State) -> Body {
             &mut l,
             62,
             t.last_call_at
-                .map(|at| coach::short_duration(now - at))
+                .map(|at| state.ages().short(now - at))
                 .unwrap_or_else(|| "—".into()),
             Tone::Dim,
         );
@@ -1806,7 +1829,7 @@ fn body_tools(state: &State) -> Body {
             fmt::clip(&c.input_summary, 24)
         )));
         totals.push(seg(
-            format!("  {}", fmt::duration_ms(now - c.started_at.unwrap_or(now))),
+            format!("  {}", state.ages().long(now - c.started_at.unwrap_or(now))),
             Tone::Bold,
         ));
     }
@@ -1917,7 +1940,8 @@ fn body_tools(state: &State) -> Body {
         }
         rows.push(l);
     }
-    let bg = state.session.background_tasks.len() + state.tasks.len();
+    // The hook's tasks are in `tasks` too, once refreshed.
+    let bg = state.tasks.len().max(state.session.background_tasks.len());
     if bg > 0 {
         rows.push(vec![dim(format!(
             "  {bg} background task{}",
@@ -1950,8 +1974,9 @@ fn body_advisor(c: &Coach, engine: &Engine) -> Body {
             if !n.line3.trim().is_empty() {
                 rows.push(vec![dim(format!("    {}", n.line3.trim()))]);
             }
-            if !n.saving.is_empty() {
-                rows.push(vec![dim(format!("    saves {}", n.saving))]);
+            let said = engine.current.first().map(|a| a.worth.said());
+            if let Some(said) = said.filter(|s| !s.is_empty()) {
+                rows.push(vec![dim(format!("    {said}"))]);
             }
             rows.push(Vec::new());
             rows.push(vec![
@@ -2105,6 +2130,33 @@ mod tests {
             remote_session_id: Some("r-1".into()),
             ..Default::default()
         }
+    }
+
+    /// The header names the starts of the two times it shows (#72).
+    #[test]
+    fn the_header_carries_the_starts_of_its_times() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let b = "fixtures/session-b.jsonl";
+        let s = settled_at(b, 214, line_ms(b, 214) + 20_000);
+        let d = snapshot(&s, &Engine::for_state(&s));
+        let ts = |t: &crate::metrics::usage::Turn| {
+            t.started_at
+                .as_deref()
+                .and_then(crate::metrics::cost::parse_ts_ms)
+        };
+        let start = s.session.started_at_ms.or(ts(&s.agg.turns[0]));
+        assert!(start.is_some());
+        assert_eq!(d.header.started_at_ms, start);
+        assert_eq!(
+            fmt::duration_ms(s.clock_ms() - start.unwrap()),
+            d.header.elapsed
+        );
+        let current = s.agg.current_turn().unwrap();
+        assert_eq!(d.header.phase.started_at_ms, ts(current));
+        assert_eq!(
+            fmt::duration_ms(s.clock_ms() - ts(current).unwrap()),
+            d.header.phase.elapsed
+        );
     }
 
     #[test]
@@ -2436,7 +2488,7 @@ mod tests {
         assert_eq!(d.act.nudge, Some("A10"));
         assert_eq!(d.act.tag, "LATER · turn 6");
         assert!(
-            text_of(&d.act.line).starts_with("▸ A shell command blocked the turn"),
+            text_of(&d.act.line).starts_with("▸ `git lorem` blocked the turn"),
             "{}",
             text_of(&d.act.line)
         );
@@ -2512,7 +2564,7 @@ mod tests {
         let c = composition_of(&d).expect("fixture D has the table");
         assert_eq!(c.source, "per /context");
         assert!(c.line.starts_with("per /context "), "{}", c.line);
-        assert!(c.line.chars().count() <= coach::WIDTH, "{}", c.line);
+        assert!(c.line.cells() <= coach::WIDTH, "{}", c.line);
         let cap = s.prefix.context_capture.as_ref().unwrap();
         assert_eq!(c.items[0].0, cap.categories[0].0);
         assert_eq!(
@@ -2555,7 +2607,7 @@ mod tests {
             ["System prompt", "Messages", "free", "buffer"]
         );
         assert_eq!(c.line, "per Claude Code sys 8.0k msgs 60k free 850k …");
-        assert!(c.line.chars().count() <= coach::WIDTH);
+        assert!(c.line.cells() <= coach::WIDTH);
         // Its age labels it on every surface (PRD 3): the dashboard query
         // carries the same note the overview's context chart draws.
         s.clock_override = true;
@@ -2603,7 +2655,7 @@ mod tests {
         let (s, e) = fixture_at("b", usize::MAX);
         let d = snapshot(&s, &e);
         let c = composition_of(&d).expect("fixture B has the table");
-        assert!(c.line.chars().count() <= coach::WIDTH, "{}", c.line);
+        assert!(c.line.cells() <= coach::WIDTH, "{}", c.line);
         assert!(
             c.line.contains(" msgs ") && c.line.contains(" free "),
             "{}",

@@ -9,7 +9,7 @@
         "tone": "fg"
       },
       {
-        "text": "A shell command blocked the turn for 9:09",
+        "text": "`git lorem` blocked the turn for 9:09",
         "tone": "bold"
       },
       {
@@ -29,7 +29,7 @@
         "tone": "fg"
       },
       {
-        "text": "A shell command blocked the turn for 9:09",
+        "text": "`git lorem` blocked the turn for 9:09",
         "tone": "bold"
       }
     ],
@@ -839,7 +839,7 @@
             "tone": "bold"
           },
           {
-            "text": "  passed 9h01 ago  ·  3 edits since",
+            "text": "  passed 9h01 ago  ·  0 edits since",
             "tone": "dim"
           }
         ],
@@ -851,10 +851,10 @@
           },
           {
             "text": "1 open",
-            "tone": "crit"
+            "tone": "fg"
           },
           {
-            "text": "   1 correction · edits 3 ✓ none 9h00 · commit 0s unchecked",
+            "text": "   1 correction · edits 0 ✓ python3 - l… 9h01 ago · commit 0s",
             "tone": "dim"
           }
         ],
@@ -1313,7 +1313,7 @@
             "tone": "ok"
           },
           {
-            "text": "A shell command blocked the turn for 9:09",
+            "text": "`git lorem` blocked the turn for 9:09",
             "tone": "bold"
           }
         ],
@@ -1331,7 +1331,7 @@
         ],
         [
           {
-            "text": "    saves ~9:09/turn",
+            "text": "    saves ~9:09 once",
             "tone": "dim"
           }
         ],
@@ -1445,7 +1445,7 @@
             "tone": "dim"
           },
           {
-            "text": "LATER A10 fired · A shell command blocked the turn for 9:09",
+            "text": "LATER A10 fired · `git lorem` blocked the turn for 9:09",
             "tone": "fg"
           }
         ],
@@ -2657,7 +2657,7 @@
         },
         {
           "text": "1 open",
-          "tone": "crit"
+          "tone": "fg"
         }
       ],
       "mid": [
@@ -2675,7 +2675,7 @@
         },
         {
           "text": "1 open",
-          "tone": "crit"
+          "tone": "fg"
         }
       ],
       "opens": "work",
@@ -2775,6 +2775,7 @@
     "phase": {
       "elapsed": "8h 40m",
       "glyph": "●",
+      "started_at_ms": 1789397296648,
       "tokens": [
         "4 calls",
         "silent 3:09",
@@ -2785,13 +2786,14 @@
     },
     "pr": 121,
     "session": "session-b",
+    "started_at_ms": 1789394570597,
     "turn": 6,
     "version": "2.1.270"
   },
   "lines": {
-    "l0": "○142k ≈$.03 · ○cache 59m · ○5h — · ●corrections 1 · ▸ queue: 'run builds and test suites longer than a …",
-    "l1": "○14% ○— ○59m ●1 open ▸",
-    "l2": "○○○●"
+    "l0": "○142k ≈$.03 · ○cache 59m · ○5h — · ○corrections 1 · ▸ queue: 'run builds and test suites longer than a …",
+    "l1": "○14% ○— ○59m ○1 open ▸",
+    "l2": "○○○○"
   },
   "schema": 2,
   "session_mode": "interactive"

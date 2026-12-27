@@ -25,7 +25,9 @@ pub fn encode_cells(cells: &[Cell]) -> Vec<u8> {
     base64(&words)
 }
 
-fn base64(data: &[u8]) -> Vec<u8> {
+/// Standard padded base64 (ASCII) of `data`: the Raster's cells and an
+/// Image's `png` are both this.
+pub fn base64(data: &[u8]) -> Vec<u8> {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {

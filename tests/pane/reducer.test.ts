@@ -6,7 +6,7 @@ import { fakeElements, fakeEngine, fakeOn, paneRender, type FakeEngine } from '.
 const SURFACE = { columns: 160, bodyColumns: 72 };
 import { renderToText } from './render';
 import { fixture } from './fixture';
-import { BREAKDOWN_DEBOUNCE_MS, breakdownDue, HISTORY_TURNS, initialModel, outcomeText, percentile, reduce, usageRows, type Action, type Model } from '../../plugin/hooks/model';
+import { BREAKDOWN_DEBOUNCE_MS, breakdownDue, HISTORY_TURNS, initialModel, outcomeText, percentile, reduce, turnRunning, usageRows, type Action, type Model } from '../../plugin/hooks/model';
 import { renderOverview } from '../../plugin/hooks/views/overview';
 import { register } from '../../plugin/hooks/pane';
 
@@ -112,7 +112,7 @@ function boot(usage?: SessionUsage) {
     else reads.breakdowns.push(args.breakdown);
     return real(args);
   };
-  const { on, dispatch } = fakeOn($, { surface: SURFACE });
+  const { on, dispatch, dispatchStream } = fakeOn($, { surface: SURFACE });
   register(on, {});
   const start = () =>
     dispatch('session.start', { cwd: '/home/user/project', surface: 'terminal', isInteractive: true }, () => ({
@@ -128,15 +128,21 @@ function boot(usage?: SessionUsage) {
   const toolCall = (name: string, core: () => ToolCallResult | Promise<ToolCallResult>) =>
     dispatch<ToolCallResult>('tool.call', { tool: name, tool_use_id: `${name}-1`, command: 'true' }, core);
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-  return { $, dispatch, reads, start, turnStart, turnComplete, toolCall, settle };
+  // One main model request of the turn, its response streamed and in.
+  const step = (index: number) =>
+    dispatchStream('turn.step', { turnId: 't1', index, model: 'claude-sonnet-5', messageCount: 2 }, [], { turnId: 't1', index, text: '', toolUses: [] });
+  return { $, dispatch, reads, start, turnStart, turnComplete, toolCall, step, settle };
 }
 
-test('usage is read once on open and once after turn.complete, and every second while busy', async () => {
-  const { $, dispatch, reads, start, turnStart, turnComplete, settle } = boot();
+test('usage is read once on open and once per main step; no timer, and nothing at turn.complete', async () => {
+  const { $, dispatch, reads, start, turnStart, turnComplete, step, settle } = boot();
   await start();
   await settle();
   assert.equal(reads.count, 0, 'nothing is read while the pane is closed');
   assert.equal($.clock.pending(), 0, 'no timer armed while idle');
+  await step(0);
+  await settle();
+  assert.equal(reads.count, 0, 'a step reads nothing while the pane is closed');
 
   await dispatch('command.run', { command: 'cctop-pane', args: '', origin: 'person' });
   await settle();
@@ -145,23 +151,26 @@ test('usage is read once on open and once after turn.complete, and every second 
   // surface's frame answers it (which stands the hidden watch down).
   $.clock.tick(1000);
   await settle();
-  assert.equal($.clock.pending(), 0, 'no timer armed while idle and open');
+  const idle = $.clock.pending();
 
   await turnStart();
   assert.equal(reads.count, 1, 'turn.start reads nothing itself');
   await settle();
-  assert.equal($.clock.pending(), 1, 'the usage timer is armed for the turn');
+  assert.equal($.clock.pending(), idle + 1, 'only the clock step is armed for the turn, no usage timer (#73)');
   $.clock.tick(3000);
   await settle();
-  assert.equal(reads.count, 4, 'one read per second while busy');
+  assert.equal(reads.count, 1, 'no reads on a timer while busy');
+  await step(0);
+  await step(1);
+  await settle();
+  assert.equal(reads.count, 3, 'one read after each main step');
 
   await turnComplete();
   await settle();
-  assert.equal(reads.count, 5, 'one read after turn.complete');
+  assert.equal(reads.count, 3, 'nothing read at turn.complete: session.measure brings the figures');
   $.clock.tick(5000);
   await settle();
-  assert.equal(reads.count, 5, 'no reads once idle');
-  assert.equal($.clock.pending(), 0, 'the timer is cancelled at turn end');
+  assert.equal(reads.count, 3, 'no reads once idle');
 });
 
 test('hooks pass every result through unchanged', async () => {
@@ -242,6 +251,8 @@ test('turn.complete records the context size for the sparkline, capped at HISTOR
   const lines = renderToText(renderOverview({ ...drawn, binary: 'present' }, fakeElements(new Map()), 80, 'dock', T0), 80);
   assert.ok(lines.some((r) => r.startsWith(' Context window  142k of 1M')), JSON.stringify(lines));
   assert.equal(reduce(opened, { type: 'overview.body', id: 'context' }), opened, 'the same body is a no-op');
+  const known = { ...opened, sessionId: 'a' };
+  assert.equal(reduce(known, { type: 'session.id', id: 'b' }).body, 'overview', 'a new session starts on the page');
 });
 
 // Issue #2: `/clear` gives the session a new id under the running pane.
@@ -249,7 +260,7 @@ test('session.id: the first id is learned, the same id is a no-op, a new id drop
   let model = run(SEQUENCE);
   model = reduce(model, { type: 'usage', usage: { startedAt: 0, context: { tokens: 90_000, window: 200_000 }, rateLimits: [] }, at: T0 });
   model = reduce(model, { type: 'binary', binary: 'present' });
-  model = reduce(model, { type: 'verbs', verbs: ['summary', 'tools'] });
+  model = reduce(model, { type: 'verbs', verbs: ['summary', 'tools'], isRoundSupported: false });
   model = reduce(model, { type: 'query', verb: 'summary', data: fixture('summary') });
   model = reduce(model, { type: 'tick', at: T0 + 3000, ok: true });
   model = reduce(model, { type: 'stale', stale: true });
@@ -283,6 +294,15 @@ test('session.id: the first id is learned, the same id is a no-op, a new id drop
   assert.equal(rotatedBusy.turn.number, 1);
   assert.equal(rotatedBusy.turn.state, 'busy');
   assert.equal(rotatedBusy.turn.startedAt, T0 + 5000);
+});
+
+test('charts.palette: a new side is a new model, the same side the same one, and a new session keeps it', () => {
+  const m = reduce(initialModel(), { type: 'session.id', id: 'session-a' });
+  assert.equal(m.palette, 'dark');
+  assert.equal(reduce(m, { type: 'charts.palette', palette: 'dark' }), m);
+  const light = reduce(m, { type: 'charts.palette', palette: 'light' });
+  assert.equal(light.palette, 'light');
+  assert.equal(reduce(light, { type: 'session.id', id: 'session-b' }).palette, 'light');
 });
 
 test('agents.run opens a run and closes it; a new session id closes it', () => {
@@ -487,4 +507,42 @@ test('the coach view opens lights and "Up next" rows in place and remembers a fi
   const rotated = reduce(a, { type: 'session.id', id: 's2' });
   assert.equal(rotated.coachNext, null);
   assert.equal(rotated.coachFilled, null);
+});
+
+test('/clear while only a background agent runs: the new session starts at turn 0; in a turn, at 1', () => {
+  const ended = run([
+    { type: 'session.id', id: 's1' },
+    { type: 'session.state', status: 'busy' },
+    { type: 'turn.start', at: T0 },
+    { type: 'turn.complete', at: T0 + 1000, durationMs: 1000, reason: 'answer' },
+  ]);
+  assert.equal(ended.turn.state, 'busy');
+  const cleared = reduce(ended, { type: 'session.id', id: 's2' });
+  assert.equal(cleared.turn.number, 0);
+  assert.equal(turnRunning(cleared), false, 'the agent is no turn');
+  const inTurn = reduce(ended, { type: 'turn.start', at: T0 + 2000 });
+  assert.equal(reduce(inTurn, { type: 'session.id', id: 's2' }).turn.number, 1);
+});
+
+test('a turn this load did not see start: running from the first state heard until its end, never again after that', () => {
+  const busy = { type: 'session.state', status: 'busy' } as const;
+  const idle = { type: 'session.state', status: 'idle' } as const;
+  const joined = run([busy]);
+  assert.equal(turnRunning(joined), true);
+  assert.equal(turnRunning(run([{ type: 'session.state', status: 'waiting' }, busy])), true, 'a prompt is part of it');
+  for (const end of [idle, { type: 'turn.stop', at: T0 }, { type: 'turn.complete', at: T0, durationMs: 1, reason: 'answer' }] as const)
+    assert.equal(turnRunning(run([end], joined)), false, end.type);
+  assert.equal(turnRunning(run([idle, busy], joined)), false, 'a command or a background agent');
+  assert.equal(turnRunning(run([idle, busy, { type: 'turn.start', at: T0 }], joined)), true);
+});
+
+test('session.state idle before or after turn.complete: idle, the last duration kept, and no new model for a state heard twice', () => {
+  const busy = run([{ type: 'session.state', status: 'busy' }, { type: 'turn.start', at: T0 }]);
+  const complete = { type: 'turn.complete', at: T0 + 1000, durationMs: 1000, reason: 'answer' } as const;
+  const idle = { type: 'session.state', status: 'idle' } as const;
+  const after = run([complete, idle], busy);
+  assert.deepEqual(run([idle, complete], busy).turn, after.turn);
+  assert.equal(after.turn.state, 'idle');
+  assert.equal(after.turn.lastDurationMs, 1000);
+  assert.equal(reduce(after, idle), after);
 });

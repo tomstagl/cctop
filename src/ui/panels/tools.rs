@@ -1,6 +1,8 @@
-//! Tools: the process table. One row per tool name, sortable and filterable,
-//! with a detail view of recent calls.
+//! Tools: the page of what filled the context and what is still broken (#89),
+//! and behind `e` the process table: one row per tool name, sortable and
+//! filterable, with a detail view of recent calls.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -69,6 +71,7 @@ impl Panel for Tools {
     fn summary(&self, state: &State) -> Option<String> {
         let ui = &state.tools_ui;
         let tail = match &ui.filter {
+            _ if !ui.table => String::new(),
             Some(f) => format!(" · f:{f}{}", if ui.editing { "▏" } else { "" }),
             None if ui.sort != ToolSort::Calls || ui.ascending => {
                 format!(
@@ -84,10 +87,18 @@ impl Panel for Tools {
     fn captures_input(&self, state: &State) -> bool {
         // While a filter exists, Esc must reach the panel (to clear it)
         // before the global Esc drops focus.
-        state.tools_ui.editing || state.tools_ui.filter.is_some()
+        let ui = &state.tools_ui;
+        ui.table && (ui.editing || ui.filter.is_some())
     }
 
     fn handle_key(&mut self, key: KeyEvent, state: &mut State) -> Handled {
+        if !state.tools_ui.table {
+            if key.code == KeyCode::Char('e') && !state.tools.calls.is_empty() {
+                state.tools_ui.table = true;
+                return Handled::Yes;
+            }
+            return Handled::No;
+        }
         let n = Self::rows(state).len();
         let in_overlay = state.overlay == Some(self.id());
         let ui = &mut state.tools_ui;
@@ -121,6 +132,7 @@ impl Panel for Tools {
             }
             // In the detail view Esc closes the view; the filter survives.
             KeyCode::Esc if ui.filter.is_some() && !in_overlay => ui.filter = None,
+            KeyCode::Esc | KeyCode::Char('e') if !in_overlay => ui.table = false,
             KeyCode::Char('j') | KeyCode::Down => {
                 ui.selected = (ui.selected + 1).min(n.saturating_sub(1))
             }
@@ -136,6 +148,17 @@ impl Panel for Tools {
     }
 
     fn render(&self, frame: &mut Frame, inner: Rect, state: &State) {
+        if !state.tools_ui.table {
+            let page = crate::tools_page::page(state);
+            let rows = crate::ui::tools_page::page_rows_in(
+                &state.theme,
+                &page,
+                inner.width,
+                inner.height as usize,
+            );
+            frame.render_widget(Paragraph::new(rows), inner);
+            return;
+        }
         let dim = state.theme.dim();
         let accent = state.theme.accent();
         let focused = state.overlay == Some(self.id());
@@ -168,7 +191,7 @@ impl Panel for Tools {
                 "▶now".to_string()
             } else {
                 t.last_call_at
-                    .map(|at| fmt::duration_ms(now - at))
+                    .map(|at| state.ages().long(now - at))
                     .unwrap_or_else(|| "—".into())
             };
             let err_style = match t.errors {
@@ -178,7 +201,11 @@ impl Panel for Tools {
             };
             let cut = if t.truncated > 0 { "⊘" } else { " " };
             let mut spans = vec![
-                Span::raw(format!(" {:<12}{:>3}  ", fmt::clip(&t.name, 12), t.calls)),
+                Span::raw(format!(
+                    " {}{:>3}  ",
+                    t.name.clip_cells(12).pad_cells(12),
+                    t.calls
+                )),
                 Span::styled(format!("{:>3}", t.errors), err_style),
                 Span::raw(format!(
                     "  {:>6} {:>6}  {:>5}  {:>8}{cut} {:>7}",
@@ -321,7 +348,7 @@ impl Panel for Tools {
         for c in calls {
             let ago = c
                 .started_at
-                .map(|s| fmt::duration_ms(now - s))
+                .map(|s| state.ages().long(now - s))
                 .unwrap_or_else(|| "—".into());
             let dur = if c.is_running() {
                 "▶now".to_string()
@@ -334,9 +361,9 @@ impl Panel for Tools {
             };
             let err = if c.is_error { "✗" } else { "" };
             let mut line = Line::from(format!(
-                " {:<8} {:<32} {:>8} {:>8}  {}",
+                " {:<8} {} {:>8} {:>8}  {}",
                 ago,
-                fmt::clip(&input, 32),
+                input.clip_cells(32).pad_cells(32),
                 dur,
                 fmt::tokens(c.result_tokens_est),
                 err
@@ -374,6 +401,13 @@ mod tests {
         app
     }
 
+    /// The panel with its table of every tool.
+    fn table(app: &mut App) {
+        app.state.open = Some(5);
+        app.handle_key(key('e'));
+        assert!(app.state.tools_ui.table);
+    }
+
     fn key(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
     }
@@ -381,7 +415,7 @@ mod tests {
     #[test]
     fn tools_panel_on_fixture() {
         let mut app = fixture_app();
-        app.state.open = Some(5);
+        table(&mut app);
         let out = render_to_string(&app, 60, 51);
         assert!(out.contains("5 Tools ─ 257 calls"), "{out}");
         assert!(
@@ -414,7 +448,7 @@ mod tests {
     #[test]
     fn skill_shell_line_only_once_a_skill_ran_a_command() {
         let mut app = fixture_app();
-        app.state.open = Some(5);
+        table(&mut app);
         assert!(!render_to_string(&app, 80, 51).contains("skill shell"));
         for (name, cmd) in [("review", "git diff"), ("review", "git log")] {
             app.state.apply_hook(&crate::hooks::HookEvent {
@@ -437,7 +471,7 @@ mod tests {
     #[test]
     fn sort_filter_and_detail_overlay() {
         let mut app = fixture_app();
-        app.state.open = Some(5);
+        table(&mut app);
         app.handle_key(key('s'));
         assert_eq!(app.state.tools_ui.sort, ToolSort::Errors);
         app.handle_key(key('S'));
@@ -471,7 +505,7 @@ mod tests {
     #[test]
     fn running_tool_shows_now() {
         let mut app = fixture_app();
-        app.state.open = Some(5);
+        table(&mut app);
         app.feed(crate::transcript::Line::parse(r#"{"type":"assistant","timestamp":"2026-08-27T10:20:00Z","message":{"id":"mrun","model":"claude-sonnet-5","content":[{"type":"tool_use","id":"trun","name":"Bash","input":{"command":"sleep 99"}}],"usage":{"output_tokens":1}}}"#).unwrap());
         app.state.session.ended_at_ms = app.state.last_line_at_ms;
         let out = render_to_string(&app, 60, 51);

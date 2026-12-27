@@ -1497,6 +1497,7 @@
     "phase": {
       "elapsed": "1h 25m",
       "glyph": "●",
+      "started_at_ms": 1789228163567,
       "tokens": [
         "silent 1h24"
       ],
@@ -1504,6 +1505,7 @@
     },
     "pr": null,
     "session": "session-w-live",
+    "started_at_ms": 1789228163567,
     "turn": 1,
     "version": "2.1.269",
     "workflow": [

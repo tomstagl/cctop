@@ -42,7 +42,8 @@ pane; **never print dashboard output into the conversation**.
      directory).
      - exit 0 → add "Meanwhile cctop is open in the right-hand terminal pane;
        press ? there for keys."
-     - exit 3 → no tmux/zellij/WezTerm/Kitty/iTerm2 detected: relay the manual
+     - exit 3 → no terminal it can split (tmux, zellij, WezTerm, Kitty, iTerm2,
+       Ghostty): relay the manual
        command it printed (`cctop run --session <id>`) for a second terminal.
      - other → relay the error text.
      Close with the status report's last line (`→ …`): it names the one thing

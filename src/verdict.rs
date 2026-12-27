@@ -7,6 +7,7 @@
 //! (`*_from`), read from the state by `*Facts::of`, so every level is
 //! testable without a transcript.
 
+use crate::cells::Cells;
 use serde::Serialize;
 
 use crate::harness_facts::autocompact;
@@ -42,6 +43,100 @@ pub struct Verdict {
     /// The verdict's id in `src/metrics/registry.rs`.
     pub metric_id: &'static str,
 }
+
+/// A chart's verdict in one short sentence, for the Overview page (#79): the
+/// level is the long verdict's, the words name the same measure.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Brief {
+    pub level: Level,
+    /// The row under the chart's title: with the `todo` at most
+    /// [`BRIEF_CELLS`] cells.
+    pub text: String,
+    /// The same beside the chart, in rows of at least [`SIDE_CELLS`] cells.
+    pub side: String,
+    /// `Do: …`, only at Watch and Act.
+    pub todo: Option<String>,
+    pub metric_id: &'static str,
+}
+
+impl Brief {
+    /// The words under the chart's title in rows of `w` cells: one where the
+    /// sentence fits, in its shorter form if need be.
+    pub fn rows(&self, w: usize) -> Vec<(String, usize)> {
+        for s in [&self.text, &self.side] {
+            let n = s.cells();
+            let row = match &self.todo {
+                Some(todo) => format!("{s} {todo}"),
+                None => s.clone(),
+            };
+            if row.cells() <= w {
+                return vec![(row, n)];
+            }
+        }
+        self.side_rows(w)
+    }
+
+    /// The words beside the chart in rows of `w` cells, each with the cell
+    /// its bold part (the `todo`) starts at. The `todo` starts a row of its
+    /// own unless that makes one row more.
+    pub fn side_rows(&self, w: usize) -> Vec<(String, usize)> {
+        let plain = |s: &str| -> Vec<(String, usize)> {
+            words(s, w)
+                .into_iter()
+                .map(|r| {
+                    let n = r.cells();
+                    (r, n)
+                })
+                .collect()
+        };
+        let Some(todo) = &self.todo else {
+            return plain(&self.side);
+        };
+        let mut apart = plain(&self.side);
+        apart.extend(words(todo, w).into_iter().map(|r| (r, 0)));
+        // One text: the bold part starts where the sentence's words end.
+        let mut left = self.side.split_whitespace().count();
+        let joined: Vec<(String, usize)> = words(&format!("{} {todo}", self.side), w)
+            .into_iter()
+            .map(|r| {
+                let here: Vec<&str> = r.split(' ').collect();
+                let n = left.min(here.len());
+                left -= n;
+                let mut at = here[..n].iter().map(|x| x.cells() + 1).sum::<usize>();
+                if n == here.len() {
+                    at -= 1;
+                }
+                (r, at)
+            })
+            .collect();
+        if joined.len() < apart.len() {
+            joined
+        } else {
+            apart
+        }
+    }
+}
+
+/// `s` in rows of at most `w` cells, broken at blanks; a longer word is cut.
+pub(crate) fn words(s: &str, w: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in s.split_whitespace() {
+        let word = fmt::clip(word, w);
+        match out.last_mut() {
+            Some(row) if row.cells() + 1 + word.cells() <= w => {
+                row.push(' ');
+                row.push_str(&word);
+            }
+            _ => out.push(word),
+        }
+    }
+    out
+}
+
+/// The cells beside `Watch  ` in a row of 60.
+pub const BRIEF_CELLS: usize = 53;
+/// The cells beside `Watch  ` in the narrowest column of words.
+pub const SIDE_CELLS: usize = 25;
 
 /// Which way a measure gets worse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -286,9 +381,9 @@ pub const SPEND_LIMIT: Threshold = Threshold {
     unit: "ratio",
     dir: Dir::Above,
     watch: Some(0.80),
-    act: None,
+    act: Some(1.0),
     source:
-        "mod-pane task 2 review; the coach's limits light is ◐ at ≥ 80 % (registry coach_limits)",
+        "mod-pane task 2 review; the coach's limits light is ◐ at ≥ 80 % and ● once it is reached (registry coach_limits)",
 };
 
 pub const SPEND_PRICED_GAP: Threshold = Threshold {
@@ -407,6 +502,13 @@ pub fn money(v: f64) -> String {
     format!("${v:.2}")
 }
 
+/// What is left of `usd` after `less`, counted from the two as they are
+/// printed: beside them it may not be a cent off.
+pub fn money_left(usd: f64, less: f64) -> String {
+    let cents = |v: f64| (v * 100.0).round();
+    money((cents(usd) - cents(less)).max(0.0) / 100.0)
+}
+
 fn verdict(level: Level, text: String, todo: Option<&str>, metric_id: &'static str) -> Verdict {
     Verdict {
         level,
@@ -435,8 +537,14 @@ pub fn window_words(n: u64) -> String {
     }
 }
 
+/// 100 only for all of it.
+fn whole_percent(r: f64) -> u64 {
+    let n = (r * 100.0).round();
+    (if r < 1.0 { n.min(99.0) } else { n }) as u64
+}
+
 fn pct(r: f64) -> String {
-    format!("{:.0} %", r * 100.0)
+    format!("{} %", whole_percent(r))
 }
 
 // -- context --------------------------------------------------------------
@@ -459,6 +567,14 @@ pub struct ContextFacts {
     pub mcp_tokens: Option<u64>,
     /// Messages ÷ the used window, per the same capture.
     pub messages_share: Option<f64>,
+    /// `≈` when the threshold is cctop's estimate of Claude Code's default.
+    pub threshold_mark: &'static str,
+    /// Autocompact is on and fires well before the window is full (a 400K
+    /// auto-compact window on a 1M model, a learned or configured
+    /// threshold): the room is counted to the threshold, not the window.
+    pub compacts_early: bool,
+    /// Autocompact is switched off: the window fills up instead.
+    pub compact_off: bool,
 }
 
 impl ContextFacts {
@@ -490,6 +606,44 @@ impl ContextFacts {
                 let u = used(&c.categories);
                 (u > 0).then(|| by("Messages").unwrap_or(0) as f64 / u as f64)
             }),
+            threshold_mark: v.threshold_mark(),
+            compacts_early: v.threshold < autocompact::threshold(v.window)
+                && !state.bands().disabled,
+            compact_off: state.bands().disabled,
+        }
+    }
+}
+
+/// What each measure of the context says; the level is the worst of them, at
+/// most the coach's light.
+struct ContextLevels {
+    by_turns: Level,
+    by_room: Level,
+    by_size: Level,
+    by_mcp: Level,
+    measured: Level,
+    level: Level,
+}
+
+impl ContextFacts {
+    fn levels(&self) -> ContextLevels {
+        let headroom = self.threshold.saturating_sub(self.size) as f64;
+        let by_turns = self
+            .turns_left
+            .map_or(Level::Good, |n| CTX_TURNS_LEFT.level(n));
+        let by_room = CTX_HEADROOM.level(headroom);
+        let by_size = CTX_SIZE.level(self.size as f64);
+        let by_mcp = self
+            .mcp_tokens
+            .map_or(Level::Good, |t| CTX_MCP.level(t as f64));
+        let measured = worst(&[by_turns, by_room, by_size, by_mcp]);
+        ContextLevels {
+            by_turns,
+            by_room,
+            by_size,
+            by_mcp,
+            measured,
+            level: measured.min(self.light),
         }
     }
 }
@@ -526,31 +680,35 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
             ID,
         );
     }
-    let headroom = f.threshold.saturating_sub(f.size) as f64;
-    let by_turns = f
-        .turns_left
-        .map_or(Level::Good, |n| CTX_TURNS_LEFT.level(n));
-    let by_room = CTX_HEADROOM.level(headroom);
-    let by_size = CTX_SIZE.level(f.size as f64);
-    let by_mcp = f
-        .mcp_tokens
-        .map_or(Level::Good, |t| CTX_MCP.level(t as f64));
-    let measured = worst(&[by_turns, by_room, by_size, by_mcp]);
-    let level = measured.min(f.light);
+    let ContextLevels {
+        by_turns,
+        by_room,
+        by_size,
+        by_mcp,
+        measured,
+        level,
+    } = f.levels();
     let size = fmt::tokens(f.size);
     let window = window_words(f.window);
+    let end = if f.compact_off {
+        "the window is full"
+    } else {
+        "Claude Code compacts on its own"
+    };
     match level {
         Level::Act => {
-            let text = if f.size >= f.threshold {
+            let text = if f.size >= f.threshold && f.compact_off {
+                format!("{size} of {window}: almost full.")
+            } else if f.size >= f.threshold {
                 format!("{size} of {window}: past the point where Claude Code compacts on its own.")
             } else {
                 match f.turns_left {
                     Some(n) => format!(
-                        "{size} of {window}: Claude Code compacts on its own in about {}.",
+                        "{size} of {window}: {end} in about {}.",
                         turns_word(n).replace(" more", "")
                     ),
                     None => format!(
-                        "{size} of {window}: inside the last {} before Claude Code compacts on its own.",
+                        "{size} of {window}: inside the last {} before {end}.",
                         fmt::tokens(autocompact::WARN_TOKENS)
                     ),
                 }
@@ -567,7 +725,7 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
                 verdict(
                     level,
                     format!(
-                        "{size} of {window}: inside the last {} before Claude Code compacts on its own.",
+                        "{size} of {window}: inside the last {} before {end}.",
                         fmt::tokens(autocompact::WARN_TOKENS)
                     ),
                     Some("Do: /compact at the next break, not mid-task."),
@@ -577,10 +735,7 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
                 let n = f.turns_left.unwrap_or(0.0);
                 verdict(
                     level,
-                    format!(
-                        "About {} before Claude Code compacts on its own.",
-                        turns_word(n)
-                    ),
+                    format!("About {} before {end}.", turns_word(n)),
                     Some("Do: /compact at the next break, not mid-task."),
                     ID,
                 )
@@ -614,9 +769,11 @@ pub fn context_from(f: &ContextFacts) -> Verdict {
                 "Plenty of room".to_string()
             };
             let mut text = match f.turns_left {
-                Some(n) => format!(
-                    "{lead}: about {} before Claude Code compacts on its own.",
-                    turns_word(n)
+                Some(n) => format!("{lead}: about {} before {end}.", turns_word(n)),
+                None if f.compacts_early => format!(
+                    "{lead}: {}{} before {end}.",
+                    f.threshold_mark,
+                    fmt::tokens(f.threshold.saturating_sub(f.size))
                 ),
                 None => format!(
                     "{lead}: {} free.",
@@ -700,7 +857,8 @@ pub struct SpendFacts {
 
 impl SpendFacts {
     pub fn of(state: &State) -> SpendFacts {
-        let rates = crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.clock_ms());
+        let rates =
+            crate::metrics::cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
         SpendFacts {
             total: state.cost_combined().map(|c| c.usd),
             per_min: rates.usd_per_hour.map(|h| h / 60.0),
@@ -837,6 +995,10 @@ pub struct CostTurnFacts {
     pub agents: std::collections::BTreeMap<usize, f64>,
     /// USD of each turn's located cache rebuilds, at the cache-write price.
     pub rebuilds: std::collections::BTreeMap<usize, f64>,
+    /// Turns whose rebuild only the API's own reason tells of: no price.
+    pub rebuilt: std::collections::BTreeSet<usize>,
+    /// The turns that made an API call, priced or not.
+    pub turns: usize,
 }
 
 /// What made the latest turns dear.
@@ -846,6 +1008,8 @@ pub enum Cause {
     Context,
     Agents(f64),
     Rebuilds(f64),
+    /// The dearer turn rebuilt the cache, for a price nobody located.
+    Rebuilt(usize),
 }
 
 impl CostTurnFacts {
@@ -856,11 +1020,14 @@ impl CostTurnFacts {
             over_200k: state.status_facts.exceeds_200k_tokens,
             agents: agent_costs(state),
             rebuilds: rebuild_costs(state),
+            rebuilt: crate::overview::rebuilt_unlocated(state),
+            turns: state.agg.turns.iter().filter(|t| t.api_calls > 0).count(),
         }
     }
 
     /// The cause of the `turns`' cost: agents or rebuilds when either is at
-    /// least [`COST_CAUSE_SHARE`] of it (the larger wins), else the context.
+    /// least [`COST_CAUSE_SHARE`] of it (the larger wins), a rebuild without
+    /// a price in the dearest of them, else the context.
     pub fn cause(&self, turns: &[(usize, f64)]) -> Cause {
         let total: f64 = turns.iter().map(|(_, c)| *c).sum();
         let sum = |m: &std::collections::BTreeMap<usize, f64>| -> f64 {
@@ -873,8 +1040,21 @@ impl CostTurnFacts {
         } else if r > 0.0 && r >= total * share {
             Cause::Rebuilds(r)
         } else {
-            Cause::Context
+            let dearest = turns.iter().max_by(|a, b| a.1.total_cmp(&b.1));
+            match dearest.filter(|(t, _)| self.rebuilt.contains(t)) {
+                Some((t, _)) => Cause::Rebuilt(*t),
+                None => Cause::Context,
+            }
         }
+    }
+
+    /// The last two turns' mean over the median of the turns before them.
+    fn ratio(&self) -> Option<f64> {
+        let (before, recent) = self.costs.split_at(self.costs.len().saturating_sub(2));
+        let mean = recent.iter().map(|c| c.1).sum::<f64>() / recent.len().max(1) as f64;
+        median(before.iter().map(|c| c.1).collect())
+            .filter(|t| *t > 0.0)
+            .map(|t| mean / t)
     }
 
     /// The median turn: what the figure calls typical.
@@ -921,12 +1101,8 @@ pub fn cost_per_turn_from(f: &CostTurnFacts) -> Verdict {
         .iter()
         .map(|(_, c)| *c)
         .collect();
-    let before: Vec<f64> = f.costs[..n.saturating_sub(2)]
-        .iter()
-        .map(|(_, c)| *c)
-        .collect();
+    let ratio = f.ratio();
     let mean = recent.iter().sum::<f64>() / recent.len() as f64;
-    let ratio = median(before).filter(|t| *t > 0.0).map(|t| mean / t);
     let level = ratio.map_or(Level::Good, |r| {
         COST_TURN_RATIO.level(r).min(COST_TURN_FLOOR.level(mean))
     });
@@ -936,10 +1112,13 @@ pub fn cost_per_turn_from(f: &CostTurnFacts) -> Verdict {
         Cause::Context => format!("every turn now re-sends {}", fmt::tokens(f.context)),
         Cause::Agents(a) => format!("helper agents account for {}", money(a)),
         Cause::Rebuilds(r) => format!("cache rebuilds account for {}", money(r)),
+        Cause::Rebuilt(t) => format!("the cache was rebuilt in turn {t}"),
     };
     let todo = |act: bool| match cause {
         Cause::Agents(_) => "Do: give helper agents narrower tasks, or a cheaper model.",
-        Cause::Rebuilds(_) => "Do: keep the cache warm; the cache chart says how.",
+        Cause::Rebuilds(_) | Cause::Rebuilt(_) => {
+            "Do: keep the cache warm; the cache chart says how."
+        }
         Cause::Context if act => "Do: /compact now, or write a hand-off note and /clear.",
         Cause::Context => "Do: /compact at the next break.",
     };
@@ -1265,6 +1444,42 @@ impl ToolFacts {
     }
 }
 
+/// What each measure of the tool calls says; the level is the worst of them.
+struct ToolLevels {
+    by_failed: Level,
+    by_hooks: Level,
+    by_reread: Level,
+    level: Level,
+}
+
+impl ToolFacts {
+    fn levels(&self) -> ToolLevels {
+        let by_failed = if self.recent_calls as f64 >= gate(&TOOLS_FAILED_FROM) {
+            TOOLS_FAILED.level(self.recent_failed as f64 / self.recent_calls as f64)
+        } else {
+            Level::Good
+        };
+        let by_hooks = self
+            .hook_ms_per_turn
+            .map_or(Level::Good, |ms| TOOLS_HOOKS.level(ms as f64));
+        let by_reread = self
+            .reread
+            .as_ref()
+            .map_or(Level::Good, |(_, n, _)| TOOLS_REREAD.level(*n as f64));
+        let by_ratio = if self.reads as f64 >= gate(&TOOLS_READS_FROM) {
+            TOOLS_READS_PER_EDIT.level(self.reads as f64 / self.edits.max(1) as f64)
+        } else {
+            Level::Good
+        };
+        ToolLevels {
+            by_failed,
+            by_hooks,
+            by_reread,
+            level: worst(&[by_failed, by_hooks, by_reread, by_ratio]),
+        }
+    }
+}
+
 /// A path's last component: the structural name the words may carry,
 /// cut at 40 cells.
 pub fn basename(path: &str) -> String {
@@ -1284,24 +1499,12 @@ pub fn tool_calls_from(f: &ToolFacts) -> Verdict {
     if f.calls == 0 {
         return verdict(Level::Good, "No tool calls yet.".into(), None, ID);
     }
-    let by_failed = if f.recent_calls as f64 >= gate(&TOOLS_FAILED_FROM) {
-        TOOLS_FAILED.level(f.recent_failed as f64 / f.recent_calls as f64)
-    } else {
-        Level::Good
-    };
-    let by_hooks = f
-        .hook_ms_per_turn
-        .map_or(Level::Good, |ms| TOOLS_HOOKS.level(ms as f64));
-    let by_reread = f
-        .reread
-        .as_ref()
-        .map_or(Level::Good, |(_, n, _)| TOOLS_REREAD.level(*n as f64));
-    let by_ratio = if f.reads as f64 >= gate(&TOOLS_READS_FROM) {
-        TOOLS_READS_PER_EDIT.level(f.reads as f64 / f.edits.max(1) as f64)
-    } else {
-        Level::Good
-    };
-    let level = worst(&[by_failed, by_hooks, by_reread, by_ratio]);
+    let ToolLevels {
+        by_failed,
+        by_hooks,
+        by_reread,
+        level,
+    } = f.levels();
     if level == Level::Good {
         return verdict(
             level,
@@ -1360,6 +1563,268 @@ pub fn tool_calls_from(f: &ToolFacts) -> Verdict {
     )
 }
 
+// -- the page's short sentences -------------------------------------------
+
+/// `text` and `side` for a chart at `level`; a `Do` only past Good.
+fn brief(level: Level, text: String, side: String, todo: &str, metric_id: &'static str) -> Brief {
+    Brief {
+        level,
+        text,
+        side,
+        todo: (level > Level::Good && !todo.is_empty()).then(|| format!("Do: {todo}.")),
+        metric_id,
+    }
+}
+
+/// The same words under the chart and beside it.
+fn brief_same(level: Level, text: impl Into<String>, todo: &str, id: &'static str) -> Brief {
+    let text = text.into();
+    brief(level, text.clone(), text, todo, id)
+}
+
+/// `97%`, as the page prints a share.
+pub fn percent(r: f64) -> String {
+    format!("{}%", whole_percent(r))
+}
+
+/// `about 12 turns`.
+pub fn about_turns(n: f64) -> String {
+    format!("about {}", turns_word(n).replace(" more", ""))
+}
+
+pub fn context_brief(f: &ContextFacts) -> Brief {
+    const ID: &str = "verdict_context";
+    if f.turns == 0 || f.size == 0 {
+        return brief_same(Level::Good, "Nothing in it yet.", "", ID);
+    }
+    let l = f.levels();
+    match l.level {
+        Level::Act => {
+            let text = match f.turns_left.filter(|_| f.size < f.threshold) {
+                _ if f.compact_off => "Almost full.",
+                Some(_) => "Auto-compact is near.",
+                None => "Auto-compact comes next.",
+            };
+            brief_same(l.level, text, "/compact now", ID)
+        }
+        Level::Watch if l.by_room >= Level::Watch => {
+            brief_same(l.level, "Almost full.", "/compact soon", ID)
+        }
+        Level::Watch if l.by_turns >= Level::Watch => {
+            brief_same(l.level, "It fills up fast.", "/compact soon", ID)
+        }
+        Level::Watch if l.by_size >= Level::Watch => brief(
+            l.level,
+            "Every call re-reads all of it.".into(),
+            "Every call re-reads it.".into(),
+            "start fresh soon",
+            ID,
+        ),
+        Level::Watch => brief_same(
+            l.level,
+            format!(
+                "MCP tools take {} a call.",
+                fmt::tokens(f.mcp_tokens.unwrap_or(0))
+            ),
+            "trim them in /mcp",
+            ID,
+        ),
+        // The light caps a worse measure: the figures, not "plenty".
+        Level::Good if l.measured > Level::Good => brief_same(
+            l.level,
+            format!(
+                "{} of {} used.",
+                fmt::tokens(f.size),
+                window_words(f.window)
+            ),
+            "",
+            ID,
+        ),
+        Level::Good => brief_same(l.level, "Plenty of room.", "", ID),
+    }
+}
+
+/// Cost is one chart on the page: the worse of the spend's and the turns'
+/// verdicts speaks, the turns' of two as bad.
+pub fn cost_brief(s: &SpendFacts, c: &CostTurnFacts) -> Brief {
+    let (spend, turns) = (spend_from(s), cost_per_turn_from(c));
+    if spend.level > turns.level {
+        return spend_brief(s, &spend);
+    }
+    let id = turns.metric_id;
+    if turns.level == Level::Good {
+        let text = match (c.costs.len(), c.typical()) {
+            // Nothing sent, or nothing it cost.
+            (0, _) if c.context == 0 || s.total.is_some_and(|t| t <= 0.0) => {
+                "Nothing spent yet.".to_string()
+            }
+            (0, _) => "No price for this model.".to_string(),
+            (1, _) if c.turns > 1 => "One priced turn so far.".to_string(),
+            (1, _) => "One turn so far.".to_string(),
+            (_, t) => format!("A typical turn is {}.", money(t.unwrap_or(0.0))),
+        };
+        return brief_same(Level::Good, text, "", id);
+    }
+    match c.cause(&c.costs[c.costs.len().saturating_sub(2)..]) {
+        Cause::Agents(a) => brief(
+            turns.level,
+            format!("Helper agents took {}.", money(a)),
+            format!("Helpers took {}.", money(a)),
+            "narrow their tasks",
+            id,
+        ),
+        Cause::Rebuilds(r) => brief(
+            turns.level,
+            format!("Cache rebuilds took {}.", money(r)),
+            format!("Rebuilds took {}.", money(r)),
+            "keep the cache warm",
+            id,
+        ),
+        Cause::Rebuilt(t) => brief_same(
+            turns.level,
+            format!("Cache rebuilt in turn {t}."),
+            "keep the cache warm",
+            id,
+        ),
+        Cause::Context => brief_same(
+            turns.level,
+            format!("Lately {:.0} times typical.", c.ratio().unwrap_or(0.0)),
+            smaller_context(turns.level),
+            id,
+        ),
+    }
+}
+
+/// What makes every next turn cheaper.
+fn smaller_context(level: Level) -> &'static str {
+    match level {
+        Level::Act => "/compact now",
+        _ => "/clear between tasks",
+    }
+}
+
+/// The spend's own sentence past Good: the budget, the account's limit, else
+/// the rate, in the order of [`spend_from`].
+fn spend_brief(s: &SpendFacts, v: &Verdict) -> Brief {
+    let of_budget = s
+        .budget
+        .filter(|(_, t)| *t > 0.0)
+        .map_or(Level::Good, |(u, t)| SPEND_BUDGET.level(u / t));
+    let halt = s.halt_min().map_or(Level::Good, |m| SPEND_HALT.level(m));
+    if let Some((used, budget)) = s.budget.filter(|_| of_budget.max(halt) == v.level) {
+        let (used, budget) = (money(used), money(budget));
+        return brief(
+            v.level,
+            format!("{used} of the {budget} budget used."),
+            format!("{used} of {budget} used."),
+            match v.level {
+                Level::Act => "finish up",
+                _ => "small steps",
+            },
+            v.metric_id,
+        );
+    }
+    if let Some((r, _)) = s
+        .spend_limit
+        .as_ref()
+        .filter(|(r, _)| SPEND_LIMIT.level(*r) == v.level)
+    {
+        return brief(
+            v.level,
+            format!("{} of the spend limit used.", percent(*r)),
+            format!("{} of the limit used.", percent(*r)),
+            "only what matters",
+            v.metric_id,
+        );
+    }
+    brief_same(
+        v.level,
+        format!("{} a minute.", money(s.per_min.unwrap_or(0.0))),
+        smaller_context(v.level),
+        v.metric_id,
+    )
+}
+
+/// `rebuilds` of the cache in the session, the last one in turn `last`, for
+/// `usd` together.
+pub fn cache_brief(
+    f: &CacheFacts,
+    rebuilds: usize,
+    last: Option<usize>,
+    usd: Option<f64>,
+) -> Brief {
+    let long = cache_from(f);
+    let (level, id) = (long.level, long.metric_id);
+    let Some(hit) = f.hit.filter(|_| f.turns > 1) else {
+        return brief_same(level, "The first turn fills it.", "", id);
+    };
+    if level > Level::Good {
+        let top = f
+            .misses
+            .iter()
+            .filter(|m| m.habit().is_some())
+            .max_by_key(|m| m.tokens);
+        let todo = match top.map(|m| (m.kind, m.field)) {
+            Some(("tools_changed", _)) => "connect MCP servers first".to_string(),
+            Some(("prefix_rewritten", _)) => "add a message, don't edit".to_string(),
+            Some(("params_changed", Some(field))) => format!("pick the {field} first"),
+            Some(("expired", _)) => "reply before it expires".to_string(),
+            _ => format!("reply within {}", f.ttl_words),
+        };
+        let text = format!("Only {} reused.", percent(hit));
+        return brief(level, text, "Too low.".into(), &todo, id);
+    }
+    let reused = format!("{} reused.", percent(hit));
+    let rebuilt = match (rebuilds, last) {
+        (0, _) | (_, None) => return brief_same(level, reused, "", id),
+        (1, Some(t)) => format!("Rebuilt once, in turn {t}"),
+        (n, Some(t)) => format!("Rebuilt {n} times, last in turn {t}"),
+    };
+    let price = usd
+        .filter(|u| rebuilds == 1 && *u >= 0.005)
+        .map_or(String::new(), |u| format!(", for {}", money(u)));
+    brief(
+        level,
+        format!("{reused} {rebuilt}{price}."),
+        format!("{rebuilt}."),
+        "",
+        id,
+    )
+}
+
+pub fn tools_brief(f: &ToolFacts) -> Brief {
+    const ID: &str = "verdict_tool_calls";
+    if f.calls == 0 {
+        return brief_same(Level::Good, "No tool calls yet.", "", ID);
+    }
+    let l = f.levels();
+    let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    if l.level == Level::Good {
+        let text = format!("{}, {} failed.", plural(f.calls, "call"), f.failed);
+        return brief_same(l.level, text, "", ID);
+    }
+    if l.by_failed == l.level {
+        let text = format!("{} of the last {} failed.", f.recent_failed, f.recent_calls);
+        return brief_same(l.level, text, "tell it why", ID);
+    }
+    if l.by_hooks == l.level {
+        let text = format!(
+            "Hooks add {} a turn.",
+            fmt::added_s(f.hook_ms_per_turn.unwrap_or(0))
+        );
+        return brief_same(l.level, text, "run them async", ID);
+    }
+    let text = match f.reread.as_ref().filter(|_| l.by_reread == l.level) {
+        Some((name, n, _)) => format!("{} read {n} times.", fmt::clip(name, 12)),
+        None => format!(
+            "{} for {}.",
+            plural(f.reads, "read"),
+            plural(f.edits, "edit")
+        ),
+    };
+    brief_same(l.level, text, "grep first", ID)
+}
+
 // -- shared ---------------------------------------------------------------
 
 /// USD of the agents each turn launched, priced.
@@ -1367,8 +1832,8 @@ pub fn agent_costs(state: &State) -> std::collections::BTreeMap<usize, f64> {
     let mut agents: std::collections::BTreeMap<usize, f64> = Default::default();
     for a in state.agents.values() {
         let (Some(turn), Some(usd)) = (
-            a.launched_turn,
-            state.cost.pricing().estimate(&a.usage, &a.model),
+            state.turn_of_agent(a),
+            state.cost.pricing().estimate_all(a.usages(), &a.model),
         ) else {
             continue;
         };
@@ -1401,7 +1866,11 @@ pub fn turn_costs(state: &State) -> Vec<(usize, f64)> {
         .iter()
         .filter(|t| t.api_calls > 0)
         .filter_map(|t| {
-            let own = state.cost.pricing().estimate(&t.usage, t.models.first()?)?;
+            let calls = state.agg.usages_of(t.number);
+            let own = state
+                .cost
+                .pricing()
+                .estimate_all(calls, t.models.first()?)?;
             Some((
                 t.number,
                 own + agents.get(&t.number).copied().unwrap_or(0.0),
@@ -1502,6 +1971,9 @@ mod tests {
             light: Level::Act,
             mcp_tokens: Some(10_000),
             messages_share: Some(0.9),
+            threshold_mark: "",
+            compacts_early: false,
+            compact_off: false,
         }
     }
 
@@ -1519,6 +1991,27 @@ mod tests {
             v.todo.as_deref(),
             Some("Do: /compact when you finish this task, not mid-way.")
         );
+    }
+
+    #[test]
+    fn room_is_counted_to_an_early_threshold() {
+        let mut f = ctx();
+        f.size = 148_000;
+        f.threshold = 367_000;
+        f.turns_left = None;
+        f.light = Level::Good;
+        f.mcp_tokens = None;
+        f.messages_share = None;
+        f.threshold_mark = "≈";
+        f.compacts_early = true;
+        assert_eq!(
+            context_from(&f).text,
+            "Plenty of room: ≈219k before Claude Code compacts on its own."
+        );
+        f.compacts_early = false;
+        f.threshold_mark = "";
+        f.threshold = 967_000;
+        assert_eq!(context_from(&f).text, "Plenty of room: 852k free.");
     }
 
     /// Far from autocompact, Good offers no Do; the coach's light caps the
@@ -1712,6 +2205,8 @@ mod tests {
             over_200k: false,
             agents: Default::default(),
             rebuilds: Default::default(),
+            rebuilt: Default::default(),
+            turns: v.len(),
         }
     }
 
@@ -1973,5 +2468,301 @@ mod tests {
             assert!(v.todo.is_none(), "{v:?}");
             assert!(!v.text.contains("NaN") && !v.text.contains("inf"), "{v:?}");
         }
+    }
+
+    // -- the page's short sentences (#79) ----------------------------------
+
+    use crate::copy_docs::{examples, Facts};
+
+    /// Every shape `docs/verdicts.md` lists, and the largest numbers a real
+    /// session brings; every spend with every cost per turn.
+    fn briefs() -> Vec<(String, Level, Brief)> {
+        let mut rows: Vec<(String, Facts)> = examples()
+            .into_iter()
+            .map(|r| (r.scenario.to_string(), r.facts))
+            .collect();
+        let big = |s: &str, f| (s.to_string(), f);
+        for (used, budget) in [(125.0, 150.0), (149.99, 150.0)] {
+            rows.push(big(
+                "a large budget",
+                Facts::Spend(SpendFacts {
+                    total: Some(used),
+                    budget: Some((used, budget)),
+                    ..Default::default()
+                }),
+            ));
+        }
+        rows.push(big(
+            "the limit reached",
+            Facts::Spend(SpendFacts {
+                total: Some(500.0),
+                spend_limit: Some((1.0, "spend $500 / $500".into())),
+                ..Default::default()
+            }),
+        ));
+        rows.push(big(
+            "very dear turns",
+            Facts::CostTurn(CostTurnFacts {
+                costs: vec![(1, 0.5), (2, 0.5), (3, 0.5), (4, 62.0), (5, 63.0)],
+                ..Default::default()
+            }),
+        ));
+        for (hit, turn) in [(1.0, 234), (0.95, 1234)] {
+            let miss = Miss {
+                turn,
+                kind: "expired",
+                field: None,
+                mcp: false,
+                tokens: 180_000,
+            };
+            rows.push(big(
+                "a dear rebuild",
+                Facts::Cache(CacheFacts {
+                    turns: 300,
+                    hit: Some(hit),
+                    misses: vec![miss.clone()],
+                    avoidable_usd: Some(12.25),
+                    ttl_words: "1 hour",
+                    shown_from: None,
+                }),
+            ));
+            rows.push(big(
+                "many rebuilds",
+                Facts::Cache(CacheFacts {
+                    turns: 300,
+                    hit: Some(hit),
+                    misses: vec![miss; 12],
+                    avoidable_usd: Some(125.0),
+                    ttl_words: "1 hour",
+                    shown_from: None,
+                }),
+            ));
+        }
+        for (kind, field, mcp) in [
+            ("tools_changed", None, true),
+            ("prefix_rewritten", None, false),
+            ("params_changed", Some("model"), false),
+            ("params_changed", Some("effort"), false),
+            ("expired", None, false),
+            ("system_changed", None, false),
+        ] {
+            rows.push(big(
+                kind,
+                Facts::Cache(CacheFacts {
+                    turns: 12,
+                    hit: Some(0.4),
+                    misses: vec![Miss {
+                        turn: 6,
+                        kind,
+                        field,
+                        mcp,
+                        tokens: 9,
+                    }],
+                    avoidable_usd: None,
+                    ttl_words: "5 minutes",
+                    shown_from: None,
+                }),
+            ));
+        }
+        let calls = ToolFacts {
+            calls: 12_345,
+            failed: 1_234,
+            ..Default::default()
+        };
+        for f in [
+            calls.clone(),
+            ToolFacts {
+                recent_calls: 140,
+                recent_failed: 45,
+                ..calls.clone()
+            },
+            ToolFacts {
+                hook_ms_per_turn: Some(12_500),
+                ..calls.clone()
+            },
+            ToolFacts {
+                reread: Some(("a_very_long_file_name.test.ts".into(), 14, 0)),
+                ..calls.clone()
+            },
+            ToolFacts {
+                reads: 1_240,
+                edits: 104,
+                ..calls
+            },
+        ] {
+            rows.push(big("many calls", Facts::Tools(f)));
+        }
+        let mut out: Vec<(String, Level, Brief)> = rows
+            .iter()
+            .map(|(s, f)| (s.clone(), f.verdict().level, f.brief()))
+            .collect();
+        for (a, s) in &rows {
+            for (b, c) in &rows {
+                if let (Facts::Spend(s), Facts::CostTurn(c)) = (s, c) {
+                    let level = spend_from(s).level.max(cost_per_turn_from(c).level);
+                    out.push((format!("{a} / {b}"), level, cost_brief(s, c)));
+                }
+            }
+        }
+        out
+    }
+
+    fn cells(s: &str) -> usize {
+        s.cells()
+    }
+
+    /// Auto-compact switched off: neither form may announce it.
+    #[test]
+    fn nothing_compacts_on_its_own_while_auto_compact_is_off() {
+        let base = || ContextFacts {
+            compact_off: true,
+            light: Level::Act,
+            ..ctx()
+        };
+        let near = |size: u64, turns_left| ContextFacts {
+            size,
+            turns_left,
+            ..base()
+        };
+        let threshold = ctx().threshold;
+        for f in [
+            near(threshold + 1, None),
+            near(threshold - 5_000, None),
+            near(threshold - 5_000, Some(2.0)),
+            near(threshold / 2, Some(8.0)),
+            near(threshold / 4, Some(60.0)),
+            ContextFacts {
+                compacts_early: false,
+                ..near(1_000, None)
+            },
+        ] {
+            let (long, short) = (context_from(&f), context_brief(&f));
+            for text in [&long.text, &short.text, &short.side] {
+                let said = text.to_lowercase();
+                assert!(
+                    !said.contains("auto-compact") && !said.contains("compacts on its own"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    /// The figure beside the chart says how many turns are left; the sentence
+    /// says something else.
+    #[test]
+    fn the_context_sentence_leaves_the_turns_to_the_figure() {
+        for n in [1.0, 3.0, 8.0, 12.0] {
+            let b = context_brief(&ContextFacts {
+                turns_left: Some(n),
+                light: Level::Act,
+                ..ctx()
+            });
+            assert!(b.level > Level::Good, "{n}");
+            assert!(!b.text.contains("turn"), "{n}: {}", b.text);
+        }
+    }
+
+    #[test]
+    fn a_spend_limit_that_is_used_up_is_act_everywhere() {
+        let f = |used: f64| SpendFacts {
+            total: Some(500.0),
+            spend_limit: Some((used, "spend $500 / $500".into())),
+            ..Default::default()
+        };
+        for (used, level) in [(0.79, Level::Good), (0.8, Level::Watch), (1.0, Level::Act)] {
+            assert_eq!(spend_from(&f(used)).level, level, "{used}");
+            let b = cost_brief(&f(used), &CostTurnFacts::default());
+            assert_eq!(b.level, level, "{used}");
+        }
+    }
+
+    #[test]
+    fn one_priced_turn_of_several_is_not_one_turn() {
+        let f = |turns| CostTurnFacts {
+            costs: vec![(turns, 0.5)],
+            turns,
+            ..Default::default()
+        };
+        let said = |n| cost_brief(&SpendFacts::default(), &f(n)).text;
+        assert_eq!(said(1), "One turn so far.");
+        assert_eq!(said(5), "One priced turn so far.");
+    }
+
+    /// 99.7 % is not all of it, on the page and behind `3` alike.
+    #[test]
+    fn a_share_is_rounded_one_way() {
+        for (r, n) in [(0.0, "0"), (0.975, "98"), (0.997, "99"), (1.0, "100")] {
+            assert_eq!(percent(r), format!("{n}%"));
+            assert_eq!(pct(r), format!("{n} %"));
+        }
+    }
+
+    #[test]
+    fn a_good_brief_has_no_do() {
+        for (what, _, b) in briefs() {
+            match b.level {
+                Level::Good => assert_eq!(b.todo, None, "{what}"),
+                _ => assert!(
+                    b.todo.as_deref().is_some_and(|t| t.starts_with("Do: ")),
+                    "{what}: {b:?}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn briefs_keep_the_verdicts_level() {
+        for (what, level, b) in briefs() {
+            assert_eq!(b.level, level, "{what}: {b:?}");
+        }
+    }
+
+    /// The rows of [`BRIEF_CELLS`] and [`SIDE_CELLS`] hold every sentence, so
+    /// the page's height never depends on the numbers: one row under a
+    /// chart; beside it three for context and cost, two each for the cache
+    /// and the tools.
+    #[test]
+    fn briefs_fit_their_rows() {
+        for (what, _, b) in briefs() {
+            let todo = b.todo.as_deref().unwrap_or("");
+            let row = cells(&b.text) + if todo.is_empty() { 0 } else { 1 + cells(todo) };
+            assert!(row <= BRIEF_CELLS, "{what}: {row} cells: {b:?}");
+            let rows = b.side_rows(SIDE_CELLS);
+            let most = match b.metric_id {
+                "verdict_cache" | "verdict_tool_calls" => 2,
+                _ => 3,
+            };
+            assert!(rows.len() <= most, "{what}: {rows:?}");
+            for (r, _) in &rows {
+                assert!(cells(r) <= SIDE_CELLS, "{what}: {rows:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn beside_a_chart_the_do_has_a_row_of_its_own_where_that_costs_none() {
+        let b = |side: &str, todo: &str| Brief {
+            level: Level::Watch,
+            text: String::new(),
+            side: side.into(),
+            todo: Some(todo.into()),
+            metric_id: "",
+        };
+        let rows = |b: Brief| -> Vec<(String, usize)> { b.side_rows(24) };
+        assert_eq!(
+            rows(b("Almost full.", "Do: /compact soon.")),
+            [
+                ("Almost full.".into(), 12),
+                ("Do: /compact soon.".into(), 0)
+            ]
+        );
+        // Two rows for the Do alone: it goes on after the sentence instead.
+        assert_eq!(
+            rows(b("Too low.", "Do: connect MCP servers first.")),
+            [
+                ("Too low. Do: connect MCP".into(), 9),
+                ("servers first.".into(), 0)
+            ]
+        );
     }
 }

@@ -6,6 +6,7 @@
 //! notification into a run's verdict: its state, window, per-phase figures,
 //! a cause per failed agent and the fix lines (spec §4.1, §4.3).
 
+use crate::cells::Cells;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -488,7 +489,7 @@ pub fn verdict(
             results: p.results,
             failed: p.failed,
             failed_usd: usd_sum(failed.iter().map(|id| cost_of(id))),
-            waste_pct: (cost > 0.0).then(|| waste / cost),
+            waste_pct: (cost > 0.0).then_some(waste / cost),
             causes,
             pointer,
             pointer_stale,
@@ -497,7 +498,7 @@ pub fn verdict(
 
     // The run's figures.
     let run_usd = usd_sum(member_rows.iter().map(|r| r.cost.usd));
-    let share = |x: f64| (run_usd > 0.0).then(|| x / run_usd);
+    let share = |x: f64| (run_usd > 0.0).then_some(x / run_usd);
     let waste_usd = usd_sum(member_rows.iter().map(|r| r.waste.map_or(0.0, |w| w.usd)));
     // As `agent_ledger::totals` sums `Totals.cold_start_usd`.
     let cold_start_usd = usd_sum(
@@ -517,7 +518,7 @@ pub fn verdict(
                 .filter(|c| c.at_ms.is_some_and(|t| t >= start && t <= end))
                 .filter_map(|c| pricing.estimate(&c.usage, &c.model)),
         );
-        (main >= 0.01).then(|| run_usd / main)
+        (main >= 0.01).then_some(run_usd / main)
     });
 
     // The fix lines: the two causes with the most agents.
@@ -697,10 +698,10 @@ pub fn group_text(g: &crate::agent_ledger::WorkflowGroup) -> String {
         String::new()
     };
     let row = format!(
-        " {} {:<11} {:<12}{failed}  {cost}  {}",
+        " {} {:<11} {}{failed}  {cost}  {}",
         g.verdict.state.glyph(),
         fmt::clip(&g.run, 11),
-        fmt::clip(g.name.as_deref().unwrap_or(""), 12),
+        g.name.as_deref().unwrap_or("").clip_cells(12).pad_cells(12),
         parts.join(" · ")
     );
     fmt::clip(&row, crate::ui::agents_view::WIDTH)
@@ -715,16 +716,15 @@ fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = indent.to_string();
     let mut empty = true;
-    for word in text.split_whitespace() {
-        let mut word: Vec<char> = word.chars().collect();
+    for mut word in text.split_whitespace() {
         loop {
-            let used = line.chars().count();
-            let need = word.len() + usize::from(!empty);
+            let used = line.cells();
+            let need = word.cells() + usize::from(!empty);
             if used + need <= width {
                 if !empty {
                     line.push(' ');
                 }
-                line.extend(word.iter());
+                line.push_str(word);
                 empty = false;
                 break;
             }
@@ -735,8 +735,15 @@ fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {
             }
             // A word wider than a whole row: break it.
             let room = width.saturating_sub(used).max(1);
-            let rest = word.split_off(room.min(word.len()));
-            line.extend(word.iter());
+            let (mut head, mut rest) = word.split_cells(room);
+            if head.is_empty() {
+                // Not even one character fits: over the edge rather than for ever.
+                (head, rest) = word.split_cells(room + 1);
+            }
+            if head.is_empty() {
+                (head, rest) = (word, "");
+            }
+            line.push_str(head);
             out.push(std::mem::replace(&mut line, hang.clone()));
             word = rest;
             if word.is_empty() {
@@ -788,9 +795,15 @@ pub fn detail_lines(g: &crate::agent_ledger::WorkflowGroup, width: usize) -> Vec
     let cols =
         |title: &str, start: &str, res: &str, f: &str, fusd: &str, waste: &str, cause: &str| {
             if wide {
-                format!(" {title:<12} {start:>5} {res:>5} {f:>4} {fusd:>7} {waste:>6}  {cause}")
+                format!(
+                    " {} {start:>5} {res:>5} {f:>4} {fusd:>7} {waste:>6}  {cause}",
+                    title.pad_cells(12)
+                )
             } else {
-                format!(" {title:<12} {start:>5} {res:>5} {f:>4}  {cause}")
+                format!(
+                    " {} {start:>5} {res:>5} {f:>4}  {cause}",
+                    title.pad_cells(12)
+                )
             }
         };
     let mut heads = cols("phase", "start", "res", "✗", "✗$", "waste", "cause");
@@ -872,10 +885,11 @@ fn strip_parts(g: &crate::agent_ledger::WorkflowGroup) -> (String, String, Strin
         None => ("—".to_string(), 0, 0, 0, String::new()),
     };
     (
-        format!("▸ {title:<10} {results}/{started}"),
+        format!("▸ {} {results}/{started}", title.pad_cells(10)),
         format!(" ✗{failed}"),
         format!(
-            " {cause:<8} {} {}×main  {}",
+            " {} {} {}×main  {}",
+            cause.pad_cells(8),
             run_usd(g, "$"),
             overhead_text(v),
             g.name.as_deref().unwrap_or(&g.run)
@@ -886,7 +900,7 @@ fn strip_parts(g: &crate::agent_ledger::WorkflowGroup) -> (String, String, Strin
 
 /// Whether a run belongs on the strip: `Live`, or `Stalled` for less than
 /// [`STALLED_DROP_MS`].
-fn on_strip(g: &crate::agent_ledger::WorkflowGroup, now: i64) -> bool {
+pub(crate) fn on_strip(g: &crate::agent_ledger::WorkflowGroup, now: i64) -> bool {
     match g.verdict.state {
         RunState::Live => true,
         RunState::Stalled => g
@@ -1558,7 +1572,7 @@ mod tests {
             20,
             "   ",
         );
-        assert!(rows.iter().all(|r| r.chars().count() <= 20), "{rows:#?}");
+        assert!(rows.iter().all(|r| r.cells() <= 20), "{rows:#?}");
         assert!(
             rows[1..].iter().all(|r| r.starts_with("     ")),
             "{rows:#?}"
@@ -1659,10 +1673,7 @@ mod tests {
         g.failed = 234;
         g.verdict.failed = 234;
         let row = group_text(&g);
-        assert!(
-            row.chars().count() <= crate::ui::agents_view::WIDTH,
-            "{row}"
-        );
+        assert!(row.cells() <= crate::ui::agents_view::WIDTH, "{row}");
         assert!(row.contains(" ✗234  ≈$"), "{row}");
         assert!(!row.contains("failed"), "✗n says it once: {row}");
         assert!(row.starts_with(" ✓ wf_0aa065ff cctop-resea…"), "{row}");
@@ -1687,10 +1698,7 @@ mod tests {
         );
         assert!(narrow[2].starts_with(" phase "), "{narrow:#?}");
         for r in &narrow[..2] {
-            assert!(
-                r.chars().count() <= DETAIL_NARROW && !r.ends_with(' '),
-                "{r:?}"
-            );
+            assert!(r.cells() <= DETAIL_NARROW && !r.ends_with(' '), "{r:?}");
         }
         // The wide layout keeps its one header row.
         let wide = detail_lines(&g, DETAIL_WIDE);
@@ -1716,7 +1724,7 @@ mod tests {
         for w in [DETAIL_WIDE, DETAIL_NARROW] {
             let head = &heads(&g, w);
             assert!(head.ends_with("cause  empty 3"), "{head}");
-            assert!(head.chars().count() <= w, "{head}");
+            assert!(head.cells() <= w, "{head}");
         }
     }
 

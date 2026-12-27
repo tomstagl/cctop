@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { AgentInfo, ProcessRunResult, RenderElement, RenderNode } from 'claude-code';
 import { fakeElements, fakeEngine, fakeOn, paneRender } from './harness';
 import { body, renderToText } from './render';
-import { QUERY_FIXTURES, fixture } from './fixture';
+import { QUERY_FIXTURES, fixture, older } from './fixture';
 import { initialModel, reduce, type Action, type Model } from '../../plugin/hooks/model';
 import { register } from '../../plugin/hooks/pane';
 import { ACT_ID, ACT_ROWS, actItems, allowDiff, renderAct, selectedItem, type ActActions } from '../../plugin/hooks/views/act';
@@ -19,7 +19,7 @@ const presses = new Map<string, () => void>();
 const el = fakeElements(presses);
 
 function coachFixture(name: string): Record<string, unknown> & { nudge: Record<string, unknown> | null; next: Record<string, unknown> | null } {
-  return JSON.parse(readFileSync(join(repo, 'tests', 'pane', 'fixtures', `coach-${name}.json`), 'utf8'));
+  return older(`coach-${name}`);
 }
 
 const A38 = {
@@ -95,6 +95,7 @@ function recorder(): { actions: ActActions; calls: Call[] } {
     light: (id) => calls.push(['light', id]),
     next: (id) => calls.push(['next', id]),
     act: (id) => calls.push(['act', id]),
+    body: (b) => calls.push(['body', b]),
     select: (id) => calls.push(['select', id]),
     jump: (id) => calls.push(['jump', id]),
   };

@@ -1,0 +1,17 @@
+---
+source: src/ui/tools_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ The tools added about 22k tokens, no large result among them
+ Tokens the tools added in each turn.
+
+                 ███
+             ▆▆▆ ███
+         ▅▅▅ ███ ███
+     ▃▃▃ ███ ███ ███
+ ▂▂▂ ███ ███ ███ ███
+ ███ ███ ███ ███ ███
+  1   2   3   4   5
+
+ 1 tool and its 11 calls

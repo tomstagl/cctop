@@ -3,7 +3,7 @@ name = "cctop-charts"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "cctop's chart renderer: one chart spec drawn as half-block terminal cells or as an antialiased picture"
+description = "cctop's chart renderer: one chart spec drawn as terminal cells or as an antialiased picture"
 license = "MIT"
 repository = "https://github.com/tomstagl/cctop"
 

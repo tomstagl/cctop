@@ -23,6 +23,7 @@
       "launched_turn": null,
       "model": "claude-sonnet-5",
       "returned_tokens": null,
+      "started_at_ms": 1788375838464,
       "state": "done",
       "status": null,
       "tokens": {

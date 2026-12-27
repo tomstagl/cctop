@@ -46,7 +46,7 @@ impl Panel for LimitsPanel {
                     format!(
                         " · resets {} (in {})",
                         fmt::clock_hhmm(r),
-                        fmt::duration_ms(r - now)
+                        state.ages().long(r - now)
                     ),
                     dim,
                 ));
@@ -92,7 +92,7 @@ impl Panel for LimitsPanel {
             ));
             if let Some(r) = resets {
                 spans.push(Span::styled(
-                    format!("  ↺ {}", fmt::duration_ms(r - now)),
+                    format!("  ↺ {}", state.ages().long(r - now)),
                     dim,
                 ));
             }
@@ -101,10 +101,10 @@ impl Panel for LimitsPanel {
         let mut lines = vec![row("5 h", l.five_hour_pct, l.five_hour_resets_at_ms)];
 
         let mut l2 = vec![Span::raw("      ")];
-        match crate::metrics::limits::exhaustion(&state.limits_series_5h, now) {
+        match l.exhaustion_ms {
             Some(ex) => {
                 l2.push(Span::styled(
-                    format!("at this rate: exhausted in {}", fmt::duration_ms(ex - now)),
+                    format!("at this rate: exhausted in {}", state.ages().long(ex - now)),
                     dim,
                 ));
                 match l.five_hour_resets_at_ms {
@@ -119,7 +119,7 @@ impl Panel for LimitsPanel {
                     None => {}
                 }
             }
-            None => l2.push(Span::styled("projection — (need 3 samples in 30 min)", dim)),
+            None => l2.push(Span::styled("projection — (needs 3 min of samples)", dim)),
         }
         let others = state.other_live_sessions;
         if others > 0 {
@@ -161,7 +161,7 @@ impl Panel for LimitsPanel {
                         name.as_str()
                     };
                     let since = if *since > 0 {
-                        format!(" {}", fmt::duration_ms(now - since))
+                        format!(" {}", state.ages().long(now - since))
                     } else {
                         String::new()
                     };
@@ -311,6 +311,10 @@ mod tests {
         let mut app = fixture_app();
         app.state.open = Some(3);
         let now = app.state.clock_ms();
+        // Busy, so times print with their seconds.
+        app.state.clock_override = true;
+        app.state.session.status = crate::ui::state::SessionStatus::Busy;
+        app.state.set_clock(now);
         app.state.limits = Some(Limits {
             five_hour_pct: 62.0,
             seven_day_pct: 23.0,
@@ -323,6 +327,7 @@ mod tests {
         app.state.limits_series_5h = (0..10)
             .map(|i| (now - (9 - i) * 60_000, 53.0 + i as f64))
             .collect();
+        app.state.set_clock(now);
         app.state.other_live_sessions = 2;
         let out = render_to_string(&app, 64, 60);
         assert!(
@@ -338,9 +343,27 @@ mod tests {
         app.state.limits_series_5h = (0..10)
             .map(|i| (now - (9 - i) * 60_000, 61.0 + i as f64 * 0.1))
             .collect();
+        app.state.set_clock(now);
         let out = render_to_string(&app, 64, 60);
         assert!(out.contains(", after reset ✓"), "{out}");
         app.state.limits_series_5h.truncate(2);
+        app.state.set_clock(now);
         assert!(render_to_string(&app, 64, 60).contains("projection —"));
+    }
+
+    /// One projection (#109): the panel prints the moment the tip reads.
+    #[test]
+    fn the_panel_says_what_the_tip_says() {
+        let mut app = fixture_app();
+        app.state.open = Some(3);
+        let now = app.state.clock_ms();
+        app.state.limits = Some(Limits {
+            five_hour_pct: 62.0,
+            exhaustion_ms: Some(now + 600_000),
+            ..Default::default()
+        });
+        assert!(app.state.limits_series_5h.is_empty());
+        let out = render_to_string(&app, 64, 60);
+        assert!(out.contains("exhausted in 10:00"), "{out}");
     }
 }

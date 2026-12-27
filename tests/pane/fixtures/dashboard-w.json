@@ -839,7 +839,7 @@
             "tone": "bold"
           },
           {
-            "text": "  ·  9 unchecked edits",
+            "text": "  ·  0 unchecked edits",
             "tone": "dim"
           }
         ],
@@ -850,11 +850,11 @@
             "tone": "dim"
           },
           {
-            "text": "9 unchecked",
-            "tone": "warn"
+            "text": "ok",
+            "tone": "fg"
           },
           {
-            "text": "   edits 9 ✓ none 15h36",
+            "text": "   edits 0 ✓ none",
             "tone": "dim"
           }
         ],
@@ -2631,8 +2631,8 @@
           "tone": "fg"
         },
         {
-          "text": "9 unchecked",
-          "tone": "warn"
+          "text": "ok",
+          "tone": "fg"
         }
       ],
       "mid": [
@@ -2653,8 +2653,8 @@
           "tone": "fg"
         },
         {
-          "text": "9 unchecked",
-          "tone": "warn"
+          "text": "ok",
+          "tone": "fg"
         }
       ],
       "opens": "work",
@@ -2709,18 +2709,20 @@
     "phase": {
       "elapsed": "0:00",
       "glyph": "●",
+      "started_at_ms": 1789290377136,
       "tokens": [],
       "word": "EXPLORING"
     },
     "pr": null,
     "session": "session-w",
+    "started_at_ms": 1789228163567,
     "turn": 1,
     "version": "2.1.269"
   },
   "lines": {
-    "l0": "◐757k ≈$.22 · ○cache 13m · ○5h — · ◐edits 9",
-    "l1": "◐76% ○— ○13m ◐9 unchecked",
-    "l2": "◐○○◐"
+    "l0": "◐757k ≈$.22 · ○cache 13m · ○5h — · ○edits 0",
+    "l1": "◐76% ○— ○13m ○ok",
+    "l2": "◐○○○"
   },
   "schema": 2,
   "session_mode": "machine"

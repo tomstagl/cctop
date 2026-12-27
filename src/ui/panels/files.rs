@@ -1,5 +1,7 @@
-//! Files: blast radius and wasted re-reads.
+//! Files: the page of what was read too often and what changed (#91), and
+//! behind `e` every file: blast radius and wasted re-reads.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -51,19 +53,7 @@ pub(crate) fn short_path(path: &str, cwd: &std::path::Path, width: usize) -> Str
         .strip_prefix(cwd)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| fmt::shorten_home(std::path::Path::new(path)));
-    if rel.chars().count() <= width {
-        rel
-    } else {
-        let tail: String = rel
-            .chars()
-            .rev()
-            .take(width - 1)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("…{tail}")
-    }
+    rel.clip_start(width)
 }
 
 impl Panel for FilesPanel {
@@ -78,6 +68,7 @@ impl Panel for FilesPanel {
         let (a, d) = state.files.total_lines();
         let git = state.files.files.values().any(|f| f.lines_added.is_some());
         let sort = match state.files_sort {
+            _ if !state.files_ui.every => "",
             FileSort::LastTouch => "",
             FileSort::Touches => " · ↕touches",
             FileSort::Lines => " · ↕lines",
@@ -92,14 +83,43 @@ impl Panel for FilesPanel {
     }
 
     fn handle_key(&mut self, key: KeyEvent, state: &mut State) -> Handled {
-        if key.code == KeyCode::Char('s') {
-            state.files_sort = state.files_sort.next();
-            return Handled::Yes;
+        let ui = &mut state.files_ui;
+        if !ui.every {
+            if key.code == KeyCode::Char('e') && !state.files.files.is_empty() {
+                ui.every = true;
+                return Handled::Yes;
+            }
+            return Handled::No;
         }
-        Handled::No
+        // From the row the last frame drew: a resize may have moved the end.
+        let (max, at) = (ui.top_max.get(), ui.top.min(ui.top_max.get()));
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('e') => *ui = Default::default(),
+            KeyCode::Char('j') | KeyCode::Down => ui.top = (at + 1).min(max),
+            KeyCode::Char('k') | KeyCode::Up => ui.top = at.saturating_sub(1),
+            KeyCode::PageDown => ui.top = (at + 10).min(max),
+            KeyCode::PageUp => ui.top = at.saturating_sub(10),
+            KeyCode::Char('s') => {
+                state.files_sort = state.files_sort.next();
+                ui.top = 0;
+            }
+            _ => return Handled::No,
+        }
+        Handled::Yes
     }
 
     fn render(&self, frame: &mut Frame, inner: Rect, state: &State) {
+        if !state.files_ui.every {
+            let page = crate::files_page::page(state);
+            let rows = crate::ui::files_page::page_rows_in(
+                &state.theme,
+                &page,
+                inner.width,
+                inner.height as usize,
+            );
+            frame.render_widget(Paragraph::new(rows), inner);
+            return;
+        }
         let dim = state.theme.dim();
         let tokens = Self::tokens_by_path(state);
         let rows = Self::rows(state, &tokens);
@@ -110,7 +130,7 @@ impl Panel for FilesPanel {
             );
             return;
         }
-        let name_w = (inner.width as usize).saturating_sub(44).clamp(8, 40);
+        let name_w = (inner.width as usize).saturating_sub(45).clamp(8, 40);
         // The commit line: what is not committed, and how long ago the last
         // commit was.
         let mut status: Vec<Span> = Vec::new();
@@ -129,7 +149,7 @@ impl Panel for FilesPanel {
                 format!(
                     " · last commit {} {} ago / {edits} edit{} ago",
                     fmt::clip(&sha, 7),
-                    fmt::duration_ms(state.clock_ms() - at),
+                    state.ages().long(state.clock_ms() - at),
                     if edits == 1 { "" } else { "s" }
                 ),
                 dim,
@@ -154,15 +174,17 @@ impl Panel for FilesPanel {
             ));
         }
         let status_line = (!status.is_empty()).then(|| Line::from(status));
-        let take = inner.height as usize - status_line.is_some() as usize;
+        let take = (inner.height as usize).saturating_sub(status_line.is_some() as usize);
+        let max = rows.len().saturating_sub(take);
+        state.files_ui.top_max.set(max);
         let mut lines: Vec<Line> = rows
             .iter()
+            .skip(state.files_ui.top.min(max))
             .take(take)
             .map(|f| {
                 let mut spans = vec![Span::raw(format!(
-                    " {:<w$} ",
-                    short_path(&f.path, &state.session.cwd, name_w),
-                    w = name_w
+                    " {} ",
+                    short_path(&f.path, &state.session.cwd, name_w).pad_cells(name_w)
                 ))];
                 // What the file occupies in the window now (reads + edits
                 // written), from the residency model; `—` when nothing of it
@@ -187,7 +209,7 @@ impl Panel for FilesPanel {
                         spans.push(Span::styled(format!("+{a:<4}"), state.theme.ok()));
                         spans.push(Span::styled(format!("−{d:<4}"), state.theme.crit()));
                     }
-                    _ => spans.push(Span::styled("—        ", dim)),
+                    _ => spans.push(Span::styled("—         ", dim)),
                 }
                 if f.reread_warning() {
                     spans.push(Span::styled(" re-read ⚠", state.theme.warn()));
@@ -246,16 +268,34 @@ mod tests {
         app
     }
 
+    /// The panel with its table of every file.
+    fn every_file(app: &mut App) {
+        app.state.open = Some(7);
+        app.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+    }
+
     #[test]
     fn files_panel_on_fixture() {
         let mut app = fixture_app();
-        app.state.open = Some(7);
+        every_file(&mut app);
         let out = render_to_string(&app, 60, 70);
         assert!(out.contains("7 Files ─ 4 touched"), "{out}");
         assert!(out.contains("src/ad450c.rs"), "{out}");
         assert!(out.contains("W×1"), "{out}");
         assert!(out.contains("R×1"), "{out}");
         assert!(out.contains("—"), "no git: dash");
+    }
+
+    #[test]
+    fn a_row_with_line_counts_fits_64_columns() {
+        let mut app = fixture_app();
+        every_file(&mut app);
+        let f = app.state.files.files.values_mut().next().unwrap();
+        (f.reads, f.edits, f.writes) = (6, 1, 0);
+        (f.lines_added, f.lines_removed) = (Some(119), Some(4));
+        f.edits_this_turn = 1;
+        let out = render_to_string(&app, 64, 70);
+        assert!(out.contains("+119 −4    ×1 this turn"), "{out}");
     }
 
     #[test]
@@ -272,7 +312,7 @@ mod tests {
         }
         app.state.session.ended_at_ms = app.state.last_line_at_ms;
         app.state.uncommitted = Some((412, 87, 9));
-        app.state.open = Some(7);
+        every_file(&mut app);
         let out = render_to_string(&app, 140, 80);
         assert!(out.contains("uncommitted +412 −87 across 9 files"), "{out}");
         assert!(out.contains("· last commit 1d70205 "), "{out}");
@@ -283,7 +323,7 @@ mod tests {
     #[test]
     fn reread_warning_git_lines_and_sort() {
         let mut app = fixture_app();
-        app.state.open = Some(7);
+        every_file(&mut app);
         for i in 0..3 {
             app.feed(Line::parse(&format!(r#"{{"type":"assistant","timestamp":"2026-08-27T10:2{i}:00Z","message":{{"id":"rr{i}","model":"m","content":[{{"type":"tool_use","id":"rr{i}","name":"Read","input":{{"file_path":"/home/user/project/src/render.rs"}}}}],"usage":{{}}}}}}"#)).unwrap());
             // A read counts once its result shows the whole file came back.

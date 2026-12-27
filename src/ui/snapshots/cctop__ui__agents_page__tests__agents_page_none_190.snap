@@ -1,0 +1,16 @@
+---
+source: src/ui/agents_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ What each turn cost.
+
+                 ███
+         ▃▃▃ ▁▁▁ ███
+ ▂▂▂ ▆▆▆ ███ ███ ███
+ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███
+  1   2   3   4   5
+
+ no helpers in these turns

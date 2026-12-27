@@ -1,0 +1,16 @@
+---
+source: src/ui/events_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ No tool call has failed
+ Tool calls in each turn.
+
+         ███
+     ▅▅▅ ███
+ ▂▂▂ ███ ███     ▂▂▂
+ ███ ███ ███     ███
+ ███ ███ ███ ▆▆▆ ███
+ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███
+  1   2   3   4   5

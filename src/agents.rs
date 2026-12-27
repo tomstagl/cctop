@@ -2,7 +2,9 @@
 //! `<projects>/<slug>/<sessionId>/subagents/agent-<id>.jsonl` with an
 //! `agent-<id>.meta.json` describing type, model and description.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc as std_mpsc;
 
@@ -11,7 +13,7 @@ use serde::Deserialize;
 
 use crate::metrics::cost::parse_ts_ms;
 use crate::metrics::Usage;
-use crate::tail::{parse_file, Tailer};
+use crate::tail::Tailer;
 use crate::transcript::{AssistantBlock, Line, TaskNotification};
 
 /// After this long with no new lines, an agent whose last event was a
@@ -101,6 +103,11 @@ pub struct Agent {
     /// word on the status and what came back; `None` until it lands (or
     /// when the transcript was cut before it).
     pub notified: Option<TaskNotification>,
+    /// When that word first came (epoch ms).
+    pub notified_at: Option<i64>,
+    /// When it was last given something to do (epoch ms): a line of its
+    /// transcript from outside that answers no call.
+    pub last_prompt_at: Option<i64>,
     /// Length of a synchronous `Agent` result's content, when the launch
     /// was not `async_launched`.
     pub sync_result_chars: Option<usize>,
@@ -166,6 +173,8 @@ impl Agent {
             tool_use_id: meta.tool_use_id,
             launched_turn: None,
             notified: None,
+            notified_at: None,
+            last_prompt_at: None,
             sync_result_chars: None,
             started_at: None,
             finished_at: None,
@@ -229,6 +238,11 @@ impl Agent {
             a.push(l);
         }
         a
+    }
+
+    /// The usage of each of its own calls, in order.
+    pub fn usages(&self) -> impl Iterator<Item = &Usage> {
+        self.calls.iter().map(|c| &c.usage)
     }
 
     pub fn push(&mut self, line: &Line) {
@@ -321,6 +335,12 @@ impl Agent {
                     self.pending_tool_uses = self.pending_tool_uses.saturating_sub(results.len());
                     self.last_was_error_result = results.last().is_some_and(|r| r.is_error);
                     self.last_assistant_ended_with_text = false;
+                } else if at.is_some() && !u.is_interrupt() {
+                    self.last_prompt_at = at;
+                    // How the round before ended says nothing of this one.
+                    self.last_assistant_ended_with_text = false;
+                    self.last_stop_reason = None;
+                    self.last_was_error_result = false;
                 }
             }
             _ => {}
@@ -419,9 +439,28 @@ impl Agent {
         State::Running
     }
 
+    /// The notification that still holds: an agent Claude wrote to after it
+    /// goes on, and says itself how it stands until the next one.
+    pub fn last_word(&self) -> Option<&TaskNotification> {
+        self.notified.as_ref().filter(|_| !self.has_gone_on())
+    }
+
+    fn has_gone_on(&self) -> bool {
+        let both = self.last_prompt_at.zip(self.notified_at);
+        both.is_some_and(|(prompt, at)| prompt > at)
+    }
+
+    /// Its first line, or the prompt it goes on from.
+    pub fn round_started_at(&self) -> Option<i64> {
+        match self.has_gone_on() {
+            true => self.last_prompt_at,
+            false => self.started_at,
+        }
+    }
+
     pub fn elapsed_ms(&self, now_ms: i64) -> Option<i64> {
         let end = self.finished_at.unwrap_or(now_ms);
-        self.started_at.map(|s| (end - s).max(0))
+        self.round_started_at().map(|s| (end - s).max(0))
     }
 }
 
@@ -655,26 +694,85 @@ pub fn id_from_path(p: &Path) -> Option<String> {
     (p.extension().is_some_and(|e| e == "jsonl")).then(|| id.to_string())
 }
 
+fn meta_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("agent-{id}.meta.json"))
+}
+
 fn read_meta(dir: &Path, id: &str) -> Meta {
-    std::fs::read_to_string(dir.join(format!("agent-{id}.meta.json")))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+    parse_meta(std::fs::read_to_string(meta_path(dir, id)).ok().as_deref())
+}
+
+fn parse_meta(text: Option<&str>) -> Meta {
+    text.and_then(|t| serde_json::from_str(t).ok())
         .unwrap_or_default()
 }
 
 /// Read all agents under `session_dir/subagents` once (no following),
 /// workflow agents included.
 pub fn load(session_dir: &Path) -> BTreeMap<String, Agent> {
-    let dir = session_dir.join("subagents");
-    let mut out = BTreeMap::new();
-    for (p, id, run) in agent_files(&dir) {
-        let lines = parse_file(&p).unwrap_or_default();
-        let meta_dir = p.parent().unwrap_or(&dir);
-        let mut a = Agent::from_lines(&id, read_meta(meta_dir, &id), &lines);
-        a.workflow = run;
-        out.insert(id, a);
+    Collector::default().read(session_dir)
+}
+
+/// Reads the agents of one session again and again: of a transcript it has
+/// read before, only what is new.
+#[derive(Debug, Default)]
+pub struct Collector {
+    files: HashMap<PathBuf, Followed>,
+}
+
+#[derive(Debug)]
+struct Followed {
+    lines: crate::tail::Reader,
+    /// The meta file the agent was made with: it can land after the transcript.
+    meta: Option<String>,
+    agent: Agent,
+}
+
+impl Followed {
+    fn new(path: &Path, id: &str, meta: Option<String>) -> Followed {
+        Followed {
+            lines: crate::tail::Reader::new(path),
+            agent: Agent::new(id, parse_meta(meta.as_deref())),
+            meta,
+        }
     }
-    out
+
+    fn read(&mut self) -> Result<(), crate::tail::Rewound> {
+        let agent = &mut self.agent;
+        self.lines.read(|line| {
+            agent.push(&line);
+            ControlFlow::Continue(())
+        })
+    }
+}
+
+impl Collector {
+    pub fn read(&mut self, session_dir: &Path) -> BTreeMap<String, Agent> {
+        let dir = session_dir.join("subagents");
+        let mut out = BTreeMap::new();
+        let files = agent_files(&dir);
+        let there: std::collections::HashSet<&PathBuf> = files.iter().map(|(p, ..)| p).collect();
+        self.files.retain(|p, _| there.contains(p));
+        for (path, id, run) in files {
+            let meta = std::fs::read_to_string(meta_path(path.parent().unwrap_or(&dir), &id)).ok();
+            let file = match self.files.entry(path.clone()) {
+                Entry::Occupied(e) if e.get().meta == meta && !e.get().lines.is_replaced() => {
+                    e.into_mut()
+                }
+                e => e
+                    .insert_entry(Followed::new(&path, &id, meta.clone()))
+                    .into_mut(),
+            };
+            if file.read().is_err() {
+                *file = Followed::new(&path, &id, meta);
+                let _ = file.read();
+            }
+            let mut a = file.agent.clone();
+            a.workflow = run;
+            out.insert(id, a);
+        }
+        out
+    }
 }
 
 /// Live view of `session_dir/subagents`: discovers new agent transcripts and
@@ -692,7 +790,7 @@ impl AgentWatcher {
         let dir = session_dir.join("subagents");
         let (tx, rx) = std_mpsc::channel();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if res.is_ok() {
+            if crate::tail::is_change(res) {
                 let _ = tx.send(());
             }
         })
@@ -901,6 +999,24 @@ mod tests {
 
     fn session_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-a")
+    }
+
+    #[test]
+    fn a_collector_forgets_a_deleted_transcript() {
+        let dir = std::env::temp_dir().join(format!("cctop-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("subagents")).unwrap();
+        let path = |id: &str| dir.join(format!("subagents/agent-{id}.jsonl"));
+        for id in ["a", "b"] {
+            std::fs::write(path(id), "{}\n").unwrap();
+        }
+        let mut c = Collector::default();
+        assert_eq!(c.read(&dir).len(), 2);
+        std::fs::remove_file(path("a")).unwrap();
+        assert_eq!(c.read(&dir).len(), 1);
+        assert_eq!(c.files.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(c.read(&dir).is_empty() && c.files.is_empty());
     }
 
     #[test]

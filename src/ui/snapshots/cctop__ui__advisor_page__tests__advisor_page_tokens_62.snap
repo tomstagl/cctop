@@ -1,0 +1,27 @@
+---
+source: src/ui/advisor_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ about
+ ██████      ██████  ██████  ██      ██
+     ██      ██  ██  ██  ██  ████  ████
+ ██████      ██████  ██████  ██  ██  ██
+     ██          ██  ██  ██  ██      ██
+ ██████  ██  ██████  ██████  ██      ██
+ fewer tokens per turn if you start fresh
+
+ Your last turn                                  4.53M tokens
+ ████████████████████████████████████████████████████████████
+ ████████████████████████████████████████████████████████████
+ ████████████████████████████████████████████████████████████
+
+ A turn after /clear                             ≈554k tokens
+ ███████
+ ███████  ≈3.98M saved
+ ███████
+
+ ◆ Start fresh before the next task
+ Next: ask for a hand-off note, then type /clear.
+
+ Later: compact with a focus at the next stop

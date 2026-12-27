@@ -1,5 +1,8 @@
-//! Agents & MCP: subagents, MCP server processes, background tasks.
+//! Agents & MCP: the page of who works for you, on what and for how much
+//! (#90), and behind `e` the list of the subagents, the MCP servers'
+//! processes and the background tasks.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -53,13 +56,20 @@ impl Panel for Agents {
         if state.overlay == Some(self.id()) {
             return crate::ui::agents_view::handle_key(key, state);
         }
+        let ui = &mut state.agents_ui;
         match key.code {
-            KeyCode::Enter => {
-                crate::ui::agents_view::open(state);
-                Handled::Yes
+            KeyCode::Enter => crate::ui::agents_view::open(state),
+            KeyCode::Char('e') => ui.list = !ui.list,
+            KeyCode::Esc if ui.list => ui.list = false,
+            KeyCode::Char('j') | KeyCode::Down if !ui.list && ui.top_max.get() > 0 => {
+                ui.top = (ui.top + 1).min(ui.top_max.get())
             }
-            _ => Handled::No,
+            KeyCode::Char('k') | KeyCode::Up if !ui.list && ui.top_max.get() > 0 => {
+                ui.top = ui.top.min(ui.top_max.get()).saturating_sub(1)
+            }
+            _ => return Handled::No,
         }
+        Handled::Yes
     }
 
     fn has_overlay(&self) -> bool {
@@ -71,6 +81,20 @@ impl Panel for Agents {
     }
 
     fn render(&self, frame: &mut Frame, inner: Rect, state: &State) {
+        let ui = &state.agents_ui;
+        if !ui.list {
+            let page = crate::agents_page::page(state);
+            let (rows, max) = crate::ui::agents_page::page_rows_at(
+                &state.theme,
+                &page,
+                inner.width,
+                inner.height as usize,
+                ui.top,
+            );
+            ui.top_max.set(max);
+            frame.render_widget(Paragraph::new(rows), inner);
+            return;
+        }
         let dim = state.theme.dim();
         let accent = state.theme.accent();
         let now = state.clock_ms();
@@ -84,7 +108,7 @@ impl Panel for Agents {
                 dim
             };
             lines.push(Line::from(vec![
-                Span::raw(format!(" wf  {:<14} ", fmt::clip(&j.run, 14))),
+                Span::raw(format!(" wf  {} ", j.run.clip_cells(14).pad_cells(14))),
                 Span::styled(
                     format!(
                         "{} launched · {} done · {} failed",
@@ -117,12 +141,13 @@ impl Panel for Agents {
         agents.sort_by_key(|a| std::cmp::Reverse(a.started_at));
         let journal = crate::agent_ledger::JournalWord::of_state(state);
         for a in agents {
-            let (glyph, style) = match crate::agent_ledger::effective_state(&journal, a, now) {
+            let (glyph, style) = match crate::agent_ledger::effective_state(state, &journal, a) {
                 AgentState::Running => ("◐", accent),
                 AgentState::Done => ("✓", state.theme.ok()),
                 AgentState::Failed => ("✗", state.theme.crit()),
             };
-            let elapsed = a.elapsed_ms(now).map(fmt::duration_ms).unwrap_or_default();
+            let end = state.call_end_of(a).map_or(now, |(_, end)| end);
+            let elapsed = a.elapsed_ms(end).map(fmt::duration_ms).unwrap_or_default();
             let model = fmt::model_family(&a.model);
             // A fork's inherited context: the cache read of its first own
             // call (`fork-context-ref.contextLength` is not tokens).
@@ -133,8 +158,11 @@ impl Panel for Agents {
                 .unwrap_or_default();
             lines.push(Line::from(vec![
                 Span::styled(format!(" {glyph} "), style),
-                Span::raw(format!("{:<8} ", fmt::clip(&a.agent_type, 8))),
-                Span::styled(format!("{:<28} ", fmt::clip(&a.description, 28)), dim),
+                Span::raw(format!("{} ", a.agent_type.clip_cells(8).pad_cells(8))),
+                Span::styled(
+                    format!("{} ", a.description.clip_cells(28).pad_cells(28)),
+                    dim,
+                ),
                 Span::raw(format!(
                     "{:>5} {:>5} {}{inherited}",
                     elapsed,
@@ -156,8 +184,13 @@ impl Panel for Agents {
                     Some(p) => format!("p95 {}", fmt::short_ms(p)),
                     None => String::new(),
                 },
-                Some(at) => format!("idle {}", fmt::duration_ms(now - at)),
-                None => format!("idle {}", fmt::duration_ms(m.elapsed_s as i64 * 1000)),
+                Some(at) => format!("idle {}", state.ages().long(now - at)),
+                None => {
+                    let age = m
+                        .started_ms
+                        .map_or(m.elapsed_s as i64 * 1000, |at| now - at);
+                    format!("idle {}", state.ages().long(age))
+                }
             };
             let restarts = if m.restarts > 0 {
                 format!(" ↻{}", m.restarts)
@@ -165,7 +198,7 @@ impl Panel for Agents {
                 String::new()
             };
             lines.push(Line::from(vec![
-                Span::raw(format!(" mcp {:<12} ", fmt::clip(&m.name, 12))),
+                Span::raw(format!(" mcp {} ", m.name.clip_cells(12).pad_cells(12))),
                 Span::styled(
                     format!(
                         "pid {:<6} {:>7}  {:>2} calls  {tail}{restarts}",
@@ -182,9 +215,9 @@ impl Panel for Agents {
             ]));
         }
         for name in &state.procs.mcp_missing {
-            if state.mcp_exited.contains(name) {
+            if state.mcp_exited.contains(name) || state.procs.mcp_stopped.contains(name) {
                 lines.push(Line::from(Span::styled(
-                    format!(" mcp {:<12} exited", fmt::clip(name, 12)),
+                    format!(" mcp {} exited", name.clip_cells(12).pad_cells(12)),
                     state.theme.crit(),
                 )));
             }
@@ -227,15 +260,18 @@ impl Panel for Agents {
 
         // Background tasks.
         for t in &state.tasks {
-            let elapsed = fmt::duration_ms(now - t.started_at_ms);
+            let elapsed = state.ages().long(now - t.started_at_ms);
             let status = t
                 .status
                 .as_deref()
                 .map(|s| format!(" {s}"))
                 .unwrap_or_default();
             lines.push(Line::from(vec![
-                Span::raw(format!(" bg  {:<6} ", fmt::clip(&t.kind, 6))),
-                Span::styled(format!("{:<28} ", fmt::clip(&t.description, 28)), dim),
+                Span::raw(format!(" bg  {} ", t.kind.clip_cells(6).pad_cells(6))),
+                Span::styled(
+                    format!("{} ", t.description.clip_cells(28).pad_cells(28)),
+                    dim,
+                ),
                 Span::raw(format!(
                     "{:>5}  task {}{status}",
                     elapsed,
@@ -262,6 +298,7 @@ mod tests {
     use crate::procs::{McpServer, Snapshot};
     use crate::transcript::parse_file;
     use crate::ui::state::{SessionInfo, State};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
     fn fixture_app() -> App {
@@ -280,10 +317,17 @@ mod tests {
         app
     }
 
+    /// The panel with its list.
+    fn list(app: &mut App) {
+        app.state.open = Some(6);
+        app.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        assert!(app.state.agents_ui.list);
+    }
+
     #[test]
     fn agents_panel_on_fixture() {
         let mut app = fixture_app();
-        app.state.open = Some(6);
+        list(&mut app);
         let out = render_to_string(&app, 72, 70);
         assert!(out.contains("6 Agents & MCP ─ 0/1 agents"), "{out}");
         assert!(
@@ -296,10 +340,49 @@ mod tests {
         assert!(out.contains("sonnet ↰62k"), "{out}");
     }
 
+    /// Review of #75, 4 and its fresh review, 5: an MCP server never called
+    /// shows its age at the shown clock, from when it started: while the
+    /// clock moves by the minute it reads whole minutes and moves with
+    /// that clock, not each second ps elapsed moves, nor at each server's
+    /// own phase.
+    #[test]
+    fn an_uncalled_mcp_servers_age_moves_with_the_shown_clock() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let b = "fixtures/session-b.jsonl";
+        let row = |elapsed_s: u64| {
+            let mut app = fixture_app();
+            app.state = settled_at(b, 738, line_ms(b, 738) + 120_000);
+            assert!(app.state.ages().minutes);
+            list(&mut app);
+            let started = app.state.clock_ms() - 125_000;
+            app.state.procs = Snapshot {
+                mcp: vec![McpServer {
+                    name: "quiet-server".into(),
+                    pid: 9001,
+                    rss_bytes: 41 << 20,
+                    cpu_pct: 0.0,
+                    elapsed_s,
+                    restarts: 0,
+                    started_ms: Some(started),
+                }],
+                ..Default::default()
+            };
+            let out = render_to_string(&app, 72, 70);
+            out.lines()
+                .find(|l| l.contains("quiet-server"))
+                .unwrap_or_else(|| panic!("{out}"))
+                .to_string()
+        };
+        assert!(!row(125).contains("2:05"), "{}", row(125));
+        // ps sampled later, past the next minute: the shown clock has not
+        // stepped, so the row reads the same.
+        assert_eq!(row(125), row(185), "it moves with the shown clock");
+    }
+
     #[test]
     fn mcp_rows_show_calls_idle_and_exit() {
         let mut app = fixture_app();
-        app.state.open = Some(6);
+        list(&mut app);
         let now = app.state.clock_ms();
         app.state.procs = Snapshot {
             mcp: vec![
@@ -310,6 +393,7 @@ mod tests {
                     cpu_pct: 0.0,
                     elapsed_s: 900,
                     restarts: 0,
+                    started_ms: None,
                 },
                 McpServer {
                     name: "playwright".into(),
@@ -318,6 +402,7 @@ mod tests {
                     cpu_pct: 0.0,
                     elapsed_s: 720,
                     restarts: 2,
+                    started_ms: None,
                 },
             ],
             mcp_missing: vec!["github".into()],

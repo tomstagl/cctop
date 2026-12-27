@@ -73,7 +73,8 @@ case "$self_check" in
   "") fail "no 'cctop: plugin … self-check' line" ;;
   *) fail "$self_check" ;;
 esac
-refused=$(grep -i 'refused' "$log" | grep -v 'auto-mode' || true)
+# `refused=0` is the MCP plugin sync's own count, not a refusal.
+refused=$(grep -i 'refused' "$log" | grep -vE 'auto-mode|refused=0([^0-9]|$)' || true)
 if [ -z "$refused" ]; then pass "nothing refused"; else fail "refused: $(echo "$refused" | head -3)"; fi
 hook_failed=$(grep 'hook failed' "$log" || true)
 if [ -z "$hook_failed" ]; then pass "no hook failed"; else fail "hook failed: $(echo "$hook_failed" | head -3)"; fi
@@ -141,9 +142,11 @@ else
 fi
 
 # --- 4. the version pins -------------------------------------------------------
+pins_warning=""
 if ./scripts/check-plugin-types.sh >"$work/types.txt" 2>&1; then
   pass "check-plugin-types ($(grep -c warning "$work/types.txt") warning(s))"
-  grep warning "$work/types.txt" >&2 || true
+  pins_warning=$(grep warning "$work/types.txt" | sed 's/^check-plugin-types: //' || true)
+  [ -z "$pins_warning" ] || echo "check-contract: $pins_warning" >&2
 else
   fail "check-plugin-types: $(grep -m1 'check-plugin-types:' "$work/types.txt" | sed 's/^check-plugin-types: //')"
   cat "$work/types.txt" >&2
@@ -168,6 +171,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo
     echo "$result"
     echo
+    [ -z "$pins_warning" ] || printf '%s\n\n' "$pins_warning"
     echo '`docs/verification/pane.md` §A carries the same line; a person copies it there when recording a run.'
   } >>"$GITHUB_STEP_SUMMARY"
 fi

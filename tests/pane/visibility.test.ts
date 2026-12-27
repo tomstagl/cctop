@@ -136,10 +136,12 @@ test('a pane the surface stops drawing turns hidden after HIDDEN_AFTER_MS, and a
   assert.equal(marker()?.visibility, 'hidden');
 
   // Every further change re-arms the watch without repeating the status.
+  const asked = $.process.calls.length;
   await dispatch('session.compact', { trigger: 'auto', messages: [] }, () => ({}));
   $.clock.tick(HIDDEN_AFTER_MS + 1000);
   await settle();
   assert.deepEqual($.ui.statuses, [HIDDEN_STATUS], 'said once');
+  assert.equal($.process.calls.length, asked, 'nothing is started while hidden (#73)');
 
   // /diff hidden again: the dock mounts the pane and asks for its tree.
   surface.hidden = false;

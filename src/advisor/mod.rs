@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::ui::State;
+use crate::worth::Worth;
 
+/// What ranks the tips. What a surface prints is [`Advice::worth`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Saving {
     /// Tokens saved per remaining turn.
@@ -30,6 +32,9 @@ pub enum Saving {
     OneOff(u64),
     /// Wall-clock seconds saved per remaining turn.
     Seconds(u64),
+    /// The same in whole minutes: a wait read while the clock moves by
+    /// the minute (src/clock.rs).
+    Minutes(u64),
     /// Avoids a hard stop (rate limit, lost context); ranked above tokens.
     Avoids,
 }
@@ -44,19 +49,9 @@ impl Saving {
             Saving::Avoids => u64::MAX,
             // A second of waiting ≈ 2k tokens of value, so the two compare.
             Saving::Seconds(s) => s.saturating_mul(2_000).saturating_mul(n),
+            Saving::Minutes(m) => m.saturating_mul(120_000).saturating_mul(n),
             Saving::Tokens(t) => t.saturating_mul(n),
             Saving::OneOff(t) => t,
-        }
-    }
-
-    pub fn label(self) -> String {
-        match self {
-            Saving::Tokens(t) => format!("~{}/turn", crate::ui::fmt::tokens(t)),
-            Saving::OneOff(t) => format!("~{} once", crate::ui::fmt::tokens(t)),
-            Saving::Seconds(s) => {
-                format!("~{}/turn", crate::ui::fmt::duration_ms(s as i64 * 1000))
-            }
-            Saving::Avoids => "avoids a hard stop".into(),
         }
     }
 }
@@ -189,6 +184,20 @@ impl Action {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Words {
     pub variant: &'static str,
+    /// The Coach page's band (#88): what to do, at most 40 cells.
+    pub tip: &'static str,
+    /// The Advisor page's next step (#93): one sentence, `*…*` is bold.
+    pub next: &'static str,
+    /// When the saving comes, beside the page's large number: at most 23
+    /// cells, empty for a tip without a figure.
+    pub when: &'static str,
+    /// Its three sentences: what happens, what that costs, what you gain.
+    /// `*…*` is bold.
+    pub why: [&'static str; 3],
+    /// A step the person takes before the prompt, or nothing.
+    pub before: &'static str,
+    /// ... and one after it.
+    pub then: &'static str,
     /// What happened, why it costs, what to do: two or three plain
     /// sentences.
     pub body: &'static str,
@@ -197,6 +206,66 @@ pub struct Words {
     /// When the nudge goes away, in words.
     pub foot: &'static str,
 }
+
+/// What [`Words`] leave unsaid: a rule without a step around its prompt.
+pub const PLAIN: Words = Words {
+    variant: "",
+    tip: "",
+    next: "",
+    when: "",
+    why: [""; 3],
+    before: "",
+    then: "",
+    body: "",
+    fix_prompt: None,
+    foot: "",
+};
+
+/// The rules whose tip is to start fresh: they alone show what a turn costs
+/// after `/clear`.
+const START_FRESH: [&str; 3] = ["A23", "A30", "A42"];
+
+/// Holes that are finished sentences with bold parts of their own; a `*` in
+/// any other hole is a character (`Bash(gh pr:*)`).
+const MARKED: [&str; 2] = ["price", "gain"];
+
+/// A piece of a sentence in one weight.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Run {
+    pub text: String,
+    pub bold: bool,
+}
+
+/// Sentences with their holes filled, as runs; an empty one is left out.
+pub fn sentences(templates: &[&str], holes: &[(&'static str, String)]) -> Vec<Run> {
+    const STAR: &str = "\u{1}";
+    let holes: Vec<(&'static str, String)> = holes
+        .iter()
+        .map(|(k, v)| match MARKED.contains(k) {
+            true => (*k, v.clone()),
+            false => (*k, v.replace('*', STAR)),
+        })
+        .collect();
+    let filled: Vec<String> = templates
+        .iter()
+        .map(|t| fill(t, &holes).trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let text = filled.join(" ");
+    text.split('*')
+        .enumerate()
+        .filter(|(_, t)| !t.is_empty())
+        .map(|(i, t)| Run {
+            text: t.replace(STAR, "*"),
+            bold: i % 2 == 1,
+        })
+        .collect()
+}
+
+/// The prompt of the tips to start fresh; the note is what the next session
+/// starts with.
+pub const HANDOFF: &str =
+    "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.";
 
 /// `template` with each `{name}` replaced by its hole's value. A missing
 /// hole is a bug in the rule: it fails tests (debug builds) and is left
@@ -258,6 +327,8 @@ pub struct Advice {
     pub action_text: String,
     pub action_kind: ActionKind,
     pub saving: Saving,
+    /// What following it saves, as every surface says it.
+    pub worth: Worth,
     /// Key into the explanation text ([`rules::explain`]).
     pub doc_key: &'static str,
     /// Human turn the rule first fired in (filled by the engine).
@@ -294,6 +365,17 @@ pub struct Advice {
     pub actions: Vec<Action>,
     /// When it goes away, in words.
     pub foot: String,
+    /// The Coach page's words ([`Words`]): the band's title, the sentences
+    /// under it, the steps around the prompt.
+    pub tip: &'static str,
+    /// The Advisor page's: the next step, and when the saving comes.
+    pub next: Vec<Run>,
+    pub when: &'static str,
+    pub why: Vec<Run>,
+    pub before: &'static str,
+    pub then: &'static str,
+    /// Whether the tip is to start fresh.
+    pub fresh: bool,
 }
 
 /// The words for `variant`; an unknown one gets the default (`""`) words,
@@ -330,6 +412,12 @@ impl Advice {
             self.body = fill(w.body, &self.holes);
             self.fix_prompt = w.fix_prompt.map(|f| fill(f, &self.holes));
             self.foot = fill(w.foot, &self.holes);
+            self.tip = w.tip;
+            self.next = sentences(&[w.next], &self.holes);
+            self.when = w.when;
+            self.why = sentences(&w.why, &self.holes);
+            self.before = w.before;
+            self.then = w.then;
         }
         let primary = Action::primary(self.action_kind, &self.action_text);
         let fix = self.fix_prompt.as_ref().map(|f| {
@@ -410,6 +498,7 @@ impl Advice {
             action_text: String::new(),
             action_kind: ActionKind::Advice,
             saving: Saving::Tokens(0),
+            worth: Worth::Nothing,
             doc_key: rule,
             since_turn: 0,
             window_turns: 1,
@@ -428,6 +517,13 @@ impl Advice {
             fix_prompt: None,
             actions: Vec::new(),
             foot: String::new(),
+            tip: "",
+            next: Vec::new(),
+            when: "",
+            why: Vec::new(),
+            before: "",
+            then: "",
+            fresh: START_FRESH.contains(&rule),
         }
     }
 }
@@ -872,6 +968,7 @@ impl Engine {
         if state.session.pid.is_some() && !state.session.session_id.is_empty() {
             if let Some(home) = default_home() {
                 e.attach(&home, &state.session.session_id, false);
+                e.pending_requests(state.agg.human_turns());
             }
         }
         e.evaluate(state);
@@ -1447,21 +1544,7 @@ impl Engine {
                 text.push('\n');
                 if std::fs::write(&req, text).is_ok() {
                     // Reflect it locally so this reader's own output agrees.
-                    self.snoozed.insert(
-                        rule,
-                        Snooze {
-                            until_turn: (!session_wide).then_some(turn + 5),
-                            count: if session_wide { 3 } else { 1 },
-                        },
-                    );
-                    self.current.retain(|a| a.rule != rule);
-                    if self
-                        .occupant
-                        .as_ref()
-                        .is_some_and(|o| o.advice.rule == rule)
-                    {
-                        self.occupant = None;
-                    }
+                    self.quiet(rule, session_wide, turn);
                     format!("{rule} snooze queued for the running dashboard")
                 } else {
                     format!("{rule}: could not queue the snooze")
@@ -1479,6 +1562,48 @@ impl Engine {
         }
     }
 
+    /// A snooze that waits for the writer is one already, for this reader.
+    fn quiet(&mut self, rule: &'static str, session_wide: bool, turn: usize) {
+        let before = self.snoozed.get(rule).map_or(0, |s| s.count);
+        let count = if session_wide {
+            3
+        } else {
+            before.saturating_add(1)
+        };
+        let until_turn = (count < 3).then_some(turn + 5);
+        self.snoozed.insert(rule, Snooze { until_turn, count });
+        self.current.retain(|a| a.rule != rule);
+        if self
+            .occupant
+            .as_ref()
+            .is_some_and(|o| o.advice.rule == rule)
+        {
+            self.occupant = None;
+        }
+    }
+
+    /// The snoozes the running dashboard has yet to read: until then every
+    /// other reader would still show the tip.
+    fn pending_requests(&mut self, turn: usize) {
+        let path = self.path.as_ref().filter(|_| !self.writer);
+        let Some(path) = path.filter(|p| lock_alive(&lock_path(p))) else {
+            return;
+        };
+        let text = std::fs::read_to_string(requests_path(path)).unwrap_or_default();
+        for (rule, session_wide) in self.requests_in(&text) {
+            self.quiet(rule, session_wide, turn);
+        }
+    }
+
+    fn requests_in(&self, text: &str) -> Vec<(&'static str, bool)> {
+        let of = |line: &str| {
+            let v: serde_json::Value = serde_json::from_str(line).ok()?;
+            let session = v.get("session").and_then(|s| s.as_bool()).unwrap_or(false);
+            Some((self.rule_id(v.get("rule")?.as_str()?)?, session))
+        };
+        text.lines().filter_map(of).collect()
+    }
+
     /// The writer applies the snoozes readers queued.
     pub fn poll_requests(&mut self, turn: usize, now: i64) -> Vec<String> {
         let mut out = Vec::new();
@@ -1490,15 +1615,7 @@ impl Engine {
             return out;
         };
         let _ = std::fs::remove_file(&req);
-        for line in text.lines().filter(|l| !l.trim().is_empty()) {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-                continue;
-            };
-            let rule = v.get("rule").and_then(|r| r.as_str()).unwrap_or("");
-            let Some(id) = self.rules.iter().map(|r| r.id()).find(|id| *id == rule) else {
-                continue;
-            };
-            let session_wide = v.get("session").and_then(|s| s.as_bool()).unwrap_or(false);
+        for (id, session_wide) in self.requests_in(&text) {
             out.push(if session_wide {
                 self.snooze_session(id, now)
             } else {
@@ -1625,6 +1742,7 @@ pub mod tests_support {
         body: "a test rule fired",
         fix_prompt: None,
         foot: "goes away when the test says so",
+        ..PLAIN
     }];
 
     /// A state with `n` human turns, one small API call each, one minute
@@ -1742,12 +1860,14 @@ mod tests {
                 body: "waited {age} s",
                 fix_prompt: Some("fix after {age} s"),
                 foot: "since {age} s",
+                ..PLAIN
             },
             Words {
                 variant: "other",
                 body: "the other case",
                 fix_prompt: None,
                 foot: "",
+                ..PLAIN
             },
         ];
         struct Aging;
@@ -1799,12 +1919,14 @@ mod tests {
                 body: "the special case",
                 fix_prompt: None,
                 foot: "",
+                ..PLAIN
             },
             Words {
                 variant: "",
                 body: "the default case",
                 fix_prompt: None,
                 foot: "",
+                ..PLAIN
             },
         ];
         assert_eq!(
@@ -2322,6 +2444,13 @@ mod tests {
             Some(9),
             "the file is the writer's"
         );
+        // So does the next one, before the writer has read it.
+        let mut next = mk();
+        next.attach(&home, "s1", false);
+        next.pending_requests(6);
+        assert_eq!(next.snoozed(), vec![("A", None)]);
+        next.evaluate(&state_with_turns(6));
+        assert!(next.current.is_empty() && next.occupant.is_none());
         let applied = e.poll_requests(6, 0);
         assert_eq!(applied, vec!["A snoozed for the session".to_string()]);
         e.save();
@@ -2429,12 +2558,14 @@ mod tests {
                 body: "{n} things.",
                 fix_prompt: Some("Fix {n}."),
                 foot: "goes away",
+                ..PLAIN
             },
             Words {
                 variant: "bare",
                 body: "{n} other things.",
                 fix_prompt: None,
                 foot: "goes away later",
+                ..PLAIN
             },
         ];
         let mk = |kind: ActionKind, text: &str, variant: &'static str| {

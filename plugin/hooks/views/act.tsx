@@ -14,8 +14,9 @@
 //
 // Items are the binary's words (the coach object), so the dialog and the card
 // never disagree; nothing here keeps what the person or the model wrote.
+import { padCells } from '../cells';
 import type { ElementTable, RenderElement } from 'claude-code';
-import type { Model } from '../model';
+import { failedBeforeAnswer, type Model } from '../model';
 import { mapAgents } from '../agentmap';
 import { agentRows } from './agents';
 import { at } from './format';
@@ -187,7 +188,7 @@ function listRows(items: readonly ActItem[], selected: ActItem | null, width_: n
     out.push(
       it.id === selected?.id ? (
         <Text key={`act-pick-${it.id}`} wrap="truncate" inverse>
-          {label.padEnd(width_)}
+          {padCells(label, width_)}
         </Text>
       ) : (
         <Button key={`act-pick-${it.id}`} label={label} plain onPress={() => actions.select(it.id)} />
@@ -210,7 +211,7 @@ export function renderAct(model: Model, el: ActElements, columns: number, action
   const header = textRow(fit(head, columns), el);
   if (model.binary === 'missing') return <Box flexDirection="column">{header}<Text wrap="truncate">{NEEDS_BINARY}</Text></Box>;
   if (selected === null) {
-    const waiting = c === null ? 'waiting for cctop query coach…' : 'nothing to act on · the coach has no nudge';
+    const waiting = c === null ? (failedBeforeAnswer(model, 'coach') ?? 'waiting for cctop query coach…') : 'nothing to act on · the coach has no nudge';
     return <Box flexDirection="column">{header}<Text wrap="truncate" dimColor>{waiting}</Text></Box>;
   }
   const side = columns >= ACT_SIDE_COLUMNS;

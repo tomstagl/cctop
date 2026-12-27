@@ -8,7 +8,7 @@ expression: "render_to_string(&app, 56, 20)"
 │ ◐ context  193k ▇▇▁▁▁▁▁▁▁▁ 19% · ≈$.11/call          │
 │ ○ cache    warm 59m (1h) ≈                           │
 │ ○ limits   — no status line                          │
-│ ◐ rework   edits 1 ✓ none 5m                         │
+│ ○ rework   edits 0 ✓ none                            │
 ├──────────────────────────────────────────────────────┤
 │   quiet · nothing to act on · 0 nudges this hour     │
 │                                                      │

@@ -43,6 +43,10 @@ enum Command {
     /// reader that found it stale.
     #[command(hide = true)]
     BaselineRefresh,
+    /// Delete old hook spools and clean those of ended sessions; started
+    /// detached once a day by `hook` and `run`.
+    #[command(hide = true)]
+    SpoolSweep,
     /// Status-line entry point: tee the status JSON, then run the original command.
     StatuslineShim {
         /// The original status-line command and its arguments (after `--`).
@@ -55,6 +59,9 @@ enum Command {
     Pane(PaneArgs),
     /// Serve the query interface as MCP tools over stdio.
     Mcp,
+    /// Answer the query verbs for one session over stdin and stdout, sending
+    /// only what changed (the pane's engine).
+    Serve(ServeArgs),
     /// Print the current Advisor recommendations.
     Advise(AdviseArgs),
     /// Replay transcripts through the coach and count fires per rule.
@@ -108,6 +115,21 @@ struct QueryArgs {
     /// the coach's fire records when no dashboard runs.
     #[arg(long, global = true, value_parser = ["query", "pane"])]
     surface: Option<String>,
+    /// The asker's width: the pane's body columns make the overview and the
+    /// coach keep the turns that fit it and carry
+    /// each chart on the screen (the Overview page, or a `--body`) drawn as cells at
+    /// the size the pane draws it there (`drawn`, `bar_drawn`); `coach --line` fits its line to it (L0 at
+    /// ≥ 80, L1 at ≥ 40, L2 below; 80 when not given).
+    #[arg(long, global = true, value_parser = clap::value_parser!(u16).range(1..=1024))]
+    columns: Option<u16>,
+    /// What is open: a detail of the Overview, or the coach. With `--columns`
+    /// its charts are drawn instead of the Overview page's.
+    #[arg(long, global = true, value_parser = cctop::pane_draw::BODIES)]
+    body: Option<String>,
+    /// The background the asker's charts sit on: the overview's cells are
+    /// drawn in the palette for it.
+    #[arg(long, global = true, default_value = "dark", value_parser = ["dark", "light"])]
+    palette: String,
 }
 
 #[derive(Subcommand, Debug, Clone)]
@@ -122,10 +144,21 @@ enum QueryWhat {
     },
     /// Per-tool statistics and the largest results.
     Tools,
+    /// The Tools page: what each turn's tools added, the largest results, what
+    /// is still broken.
+    ToolsPage,
     /// Files touched.
     Files,
+    /// The Files page: read most often, changed most.
+    FilesPage,
+    /// The Agents page: what each turn's helpers cost, the team, workflow runs,
+    /// what runs in the background, servers that need you.
+    AgentsPage,
     /// Subagents, MCP servers, background tasks.
     Agents,
+    /// The Advisor page: what the best tip saves, its next step, and every tip
+    /// with its evidence.
+    AdvisorPage,
     /// Ranked Advisor recommendations with explanations.
     Advice,
     /// The Console object: header, six cells, the act line, eight bodies.
@@ -138,14 +171,21 @@ enum QueryWhat {
               value_parser = clap::value_parser!(u64).range(1..))]
         max_turns: u64,
     },
-    /// The coach object: state line, four lights, the nudge, next, snoozed.
+    /// Several verbs over one load, in one object: `answers` and `errors`.
+    Round {
+        /// The verbs, comma separated (those that need no argument).
+        #[arg(long, value_delimiter = ',', required = true)]
+        verbs: Vec<String>,
+        /// The overview's per-turn charts keep this many of the latest turns.
+        #[arg(long, default_value_t = cctop::overview::DEFAULT_MAX_TURNS as u64,
+              value_parser = clap::value_parser!(u64).range(1..))]
+        max_turns: u64,
+    },
+    /// The coach object: state line, four lights, the nudge, next, snoozed, and the page (what each turn cost, one tip, cache and tests).
     Coach {
         /// Print the one-line status form instead of JSON.
         #[arg(long)]
         line: bool,
-        /// Columns for `--line` (L0 at ≥ 80, L1 at ≥ 40, L2 below).
-        #[arg(long, default_value_t = 80)]
-        columns: usize,
         /// Snooze this rule for five turns first (queued while the
         /// dashboard runs).
         #[arg(long, value_name = "RULE")]
@@ -161,6 +201,8 @@ enum QueryWhat {
     /// The sessions this one was derived from and continued in, with the
     /// chain's cost.
     Lineage,
+    /// The Events page: when trouble began, what made it good, what is still open.
+    EventsPage,
     /// Event log.
     Events {
         /// Only events newer than this (e.g. 10m, 2h).
@@ -169,7 +211,7 @@ enum QueryWhat {
     },
     /// Definition of a metric id (see docs/metrics.md).
     Explain { metric_id: String },
-    /// The settings the pane reads from config.toml (`[pane] charts`).
+    /// The settings the pane reads from config.toml (`[pane] charts` and `motion`).
     Config,
     /// Medians over your last 7 days of sessions.
     Baseline,
@@ -219,6 +261,16 @@ struct SplitArgs {
     /// Width of the new pane as a percentage.
     #[arg(long, default_value = "45", value_parser = clap::value_parser!(u8).range(10..=90))]
     size: u8,
+}
+
+#[derive(Args, Debug, Clone)]
+struct ServeArgs {
+    /// Session id / name / pid, or a path to a fixture `.jsonl`.
+    #[arg(long, required = true)]
+    session: String,
+    /// The surface asking (`pane` for the function-hooks pane).
+    #[arg(long, value_parser = ["query", "pane"])]
+    surface: Option<String>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -419,10 +471,12 @@ fn main() {
                 );
             }
         }
+        Command::SpoolSweep => cctop::spool_sweep::run(),
         Command::StatuslineShim { original } => {
             let original: Vec<String> = original.into_iter().skip_while(|a| a == "--").collect();
             std::process::exit(cctop::status::run_shim(&original));
         }
+        Command::Serve(a) => serve(a),
         Command::Mcp => {
             if let Err(e) = cctop::mcp::run_stdio() {
                 eprintln!("cctop mcp: {e}");
@@ -584,7 +638,7 @@ fn run(args: RunArgs) {
         Box::new(|line, state: &mut State| state.apply(line)),
     );
     app.desktop_notify = notify;
-    app.state.now_ms = app::now_ms();
+    app.state.set_clock(app::now_ms());
     // Preferences and terminal capabilities.
     let mut config = cctop::config::Config::load();
     if let Some(v) = view {
@@ -619,8 +673,6 @@ fn run(args: RunArgs) {
             app.state.now_ms,
         ));
     }
-    cctop::hooks::prune(&cctop::status::cctop_dir(), app.state.now_ms);
-    cctop::context_spool::prune(&cctop::status::cctop_dir(), app.state.now_ms);
 
     if headless.once {
         match headless.lines {
@@ -655,6 +707,7 @@ fn run(args: RunArgs) {
     }
 
     app.persist_config = true;
+    cctop::spool_sweep::start_daily(&cctop::status::cctop_dir());
     // `~/.cctop/run/<session>.pid` for the TUI's lifetime, so `cctop split`
     // can refuse to open a second dashboard for the same session; the
     // guard removes it on return.
@@ -667,16 +720,8 @@ fn run(args: RunArgs) {
         match cctop::otel::serve(&addr, dump_otel) {
             Ok((store, bound)) => {
                 app.state.set_toast(format!("OTLP receiver on {bound}"));
-                app.tick_hooks.push(Box::new(move |state: &mut State| {
-                    let st = store.lock().unwrap();
-                    if let Some(d) = st.sessions.get(&state.session.session_id) {
-                        if state.otel.as_ref() != Some(d) {
-                            let d = d.clone();
-                            drop(st);
-                            state.apply_otel(&d);
-                        }
-                    }
-                }));
+                app.otel = Some(store);
+                cctop::attach::follow_otel(&mut app);
             }
             Err(e) if required => {
                 eprintln!("cctop: --otlp: {e}");
@@ -718,6 +763,25 @@ fn load_state_lines(attach: &Attach, lines: Option<usize>) -> cctop::ui::State {
     }
 }
 
+fn serve(a: ServeArgs) {
+    if let Some(s) = &a.surface {
+        cctop::advisor::set_reader_surface(s);
+    }
+    let target = cctop::load::Target {
+        session: Some(a.session),
+        ..Default::default()
+    };
+    // A broken stdout is an exit like the others (a write error, one line
+    // on stderr), not death by SIGPIPE, which main restores for `query`.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+    let stdin = std::io::BufReader::new(std::io::stdin());
+    let exit = cctop::serve::run(target, stdin, std::io::stdout().lock());
+    eprintln!("cctop serve: {}", exit.reason());
+}
+
 fn query(q: QueryArgs) {
     use cctop::query as qy;
     if let Some(s) = &q.surface {
@@ -726,47 +790,68 @@ fn query(q: QueryArgs) {
     let out = match &q.what {
         QueryWhat::Explain { metric_id } => qy::explain(metric_id),
         QueryWhat::Config => qy::config(&cctop::config::Config::load()),
-        QueryWhat::Lineage => qy::lineage(&load_state(&q.attach)),
-        QueryWhat::Coach {
-            line: true,
-            columns,
-            ..
-        } => {
+        QueryWhat::Lineage => qy::lineage(&load_state_lines(&q.attach, q.lines)),
+        QueryWhat::Coach { line: true, .. } => {
             let state = load_state_lines(&q.attach, q.lines);
-            emit(&format!("{}\n", qy::coach_line(&state, *columns)));
+            let columns = q.columns.map_or(80, usize::from);
+            emit(&format!("{}\n", qy::coach_line(&state, columns)));
             return;
         }
         what => {
             let mut state = load_state_lines(&q.attach, q.lines);
-            let engine = cctop::advisor::Engine::for_state(&state);
-            state.advice = engine.current.clone();
-            state.advice_view.has_occupant = engine.occupant.is_some();
+            qy::take_advice(&mut state);
+            let palette = match q.palette.as_str() {
+                "light" => cctop::overview::Palette::Light,
+                _ => cctop::overview::Palette::Dark,
+            };
+            let screen = cctop::pane_draw::Screen::of(q.body.as_deref()).unwrap_or_default();
+            let mut draw = q
+                .columns
+                .map(|c| cctop::pane_draw::PaneDraw::new(c, None, 0, palette, screen));
             match what {
+                QueryWhat::Round { verbs, max_turns } => {
+                    let round = qy::answer_round_drawn(
+                        &mut state,
+                        verbs,
+                        *max_turns as usize,
+                        palette,
+                        draw.as_mut(),
+                    );
+                    // Not indented: the pane takes at most 4 MiB from a process.
+                    emit(&format!("{round}\n"));
+                    return;
+                }
                 QueryWhat::Summary => qy::summary(&state),
                 QueryWhat::Ledger { last } => qy::ledger_json(&state, *last),
                 QueryWhat::Tools => qy::tools(&state),
+                QueryWhat::ToolsPage => qy::tools_page(&state),
                 QueryWhat::Files => qy::files(&state),
+                QueryWhat::FilesPage => qy::files_page(&state),
+                QueryWhat::AgentsPage => qy::agents_page(&state),
                 QueryWhat::Agents => qy::agents(&state),
+                QueryWhat::AdvisorPage => qy::advisor_page(&state),
                 QueryWhat::Advice => qy::advice(&state),
                 QueryWhat::Dashboard => qy::dashboard(&state),
                 QueryWhat::Overview { max_turns } => {
                     state.refresh_lineage();
-                    qy::overview(&state, *max_turns as usize)
+                    qy::overview_drawn(&state, *max_turns as usize, palette, draw.as_mut())
                 }
                 QueryWhat::Coach {
                     snooze,
                     snooze_session,
                     ..
-                } => qy::coach(
+                } => qy::coach_drawn(
                     &state,
                     snooze
                         .as_deref()
                         .map(|r| (r, false))
                         .or_else(|| snooze_session.as_deref().map(|r| (r, true))),
+                    draw.as_mut(),
                 ),
                 QueryWhat::Prefix => qy::prefix(&state),
                 QueryWhat::Sources => qy::sources(&state),
                 QueryWhat::Baseline => qy::baseline(state.baseline.as_ref()),
+                QueryWhat::EventsPage => qy::events_page(&state),
                 QueryWhat::Events { since } => {
                     let since_ms = match since.as_deref() {
                         Some(s) => match qy::parse_since(s) {
@@ -829,11 +914,10 @@ fn advise(a: AdviseArgs) {
         if !x.action_text.is_empty() {
             println!("   {}: {}", x.action_kind.label(), x.action_text);
         }
-        println!(
-            "   saving:   {} · retires on {}",
-            x.saving.label(),
-            x.retires_on
-        );
+        if !x.worth.short().is_empty() {
+            println!("   saving:   {}", x.worth.short());
+        }
+        println!("   retires:  on {}", x.retires_on);
     }
     for (rule, why) in &engine.suppressed {
         println!("   held back: {rule} ({why})");

@@ -34,7 +34,8 @@
       "number": "55m",
       "source": "transcript",
       "text": "warm 55m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789399913666
     },
     {
       "alt": null,
@@ -54,7 +55,7 @@
     {
       "alt": null,
       "approx": false,
-      "figure": 1.0,
+      "figure": 0.0,
       "glyph": "○",
       "id": "rework",
       "level": "quiet",
@@ -63,15 +64,15 @@
         "fails: Other 2",
         "rewind 0 checkpoints this turn"
       ],
-      "number": "1 unchecked",
+      "number": "ok",
       "source": "transcript",
-      "text": "edits 1 ✓ none 7m",
-      "unit": "unchecked"
+      "text": "edits 0 ✓ python3 - l… 8m ago",
+      "unit": "ok"
     }
   ],
   "lines": {
-    "l0": "●333k ≈$.18 · ○cache 55m · ○5h — · ○edits 1 · ▸ clean stop: /compact <focus>, or hand-off + /clear",
-    "l1": "●33% ○— ○55m ○1 unchecked ▸",
+    "l0": "●333k ≈$.18 · ○cache 55m · ○5h — · ○edits 0 · ▸ clean stop: /compact <focus>, or hand-off + /clear",
+    "l1": "●33% ○— ○55m ○ok ▸",
     "l2": "●○○○"
   },
   "model": "claude-opus-5",
@@ -83,14 +84,14 @@
         "payload": "/context"
       }
     ],
-    "body": "Every request starts with the same 49k tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about $0.86 a turn at 35 calls per turn. The largest part is built-in tools (schemas) (12k tokens). /context shows what fills it, and i on cctop's Context panel breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
+    "body": "Every request starts with the same 49k tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about $0.86 a turn at 35 calls per turn. The largest part is built-in tools (schemas) (12k tokens). /context shows what fills it, and i on the Context panel of cctop run breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
     "class": "LATER",
     "evidence": [
       "largest: built-in tools (schemas) (12k)"
     ],
     "family": "prefix-tip",
     "fix_prompt": null,
-    "foot": "goes away when you open the breakdown (i or m on Context)",
+    "foot": "goes away when you open the breakdown (i or m on Context in cctop run)",
     "headline": "Fixed prefix 49k tokens ≈$0.86/turn at 35 calls",
     "id": "A17",
     "name": "Heavy always-on context",
@@ -104,6 +105,11 @@
     "action_text": "/compact ",
     "actions": [
       {
+        "kind": "prompt",
+        "label": "Put the fix prompt in the box",
+        "payload": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
+      },
+      {
         "kind": "slash",
         "label": "Put /compact in the box",
         "payload": "/compact "
@@ -112,25 +118,230 @@
     "body": "At 333k tokens every call re-reads the whole context: about $0.18 a call and $6.33 a turn at this session's 35 calls per turn, against $2.25 a turn at 100k. The next 30 calls cost about $5.42. This is a clean stop: /compact with a focus, or a hand-off note and /clear, brings it back down.",
     "class": "NEXT",
     "evidence": [
-      "35 calls per turn on this session · next 30 calls ≈$5.4"
+      "35 calls a turn, ≈$2.2 at 100k · next 30 calls ≈$5.4"
     ],
     "explain": "Every API call re-reads the whole context at the cache-read price, and a turn is many calls. Past 300 k on a 1M window each call costs several times what it did at 100 k, so a clean stop (end_turn, nothing in the background) is the moment to /compact with a focus or to write a hand-off note and /clear. The projection uses this session's own calls per turn, never a constant.",
     "family": "context-reset",
     "fired_at_ms": 1789396553739,
-    "fix_prompt": null,
+    "fix_prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
     "foot": "goes away after a /compact or /clear",
-    "headline": "ctx 333k → ≈$.18/call, ≈$6.3/turn (was ≈$2.2)",
+    "headline": "ctx 333k → ≈$.18/call, ≈$6.3/usual turn",
     "id": "A23",
-    "line1": "▸ ctx 333k → ≈$.18/call, ≈$6.3/turn (was ≈$2.2)",
+    "line1": "▸ ctx 333k → ≈$.18/call, ≈$6.3/usual turn",
     "line2": "  clean stop: /compact <focus>, or hand-off + /clear",
     "line3": "  NEXT · since turn 4 · +2 queued (n)",
     "name": "The context is getting expensive",
     "queued": 2,
     "retires_on": "a /compact or /clear",
-    "saving": "~8.16M/turn",
+    "saving": "≈$5.16/turn",
     "since_turn": 4
   },
   "nudges_this_hour": 1,
+  "page": {
+    "after": {
+      "name": "after /clear",
+      "value": "≈$4.10",
+      "words": [
+        "about",
+        "$5.16 less",
+        "per turn"
+      ]
+    },
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": [],
+      "text": "never rebuilt, 99% reused"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 2.305902
+                },
+                {
+                  "x": 2.0,
+                  "y": 5.9486715
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.3335055
+                },
+                {
+                  "x": 4.0,
+                  "y": 9.2632675
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 4.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 9.2632675,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      },
+      {
+        "id": "after",
+        "spec": {
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "accent"
+          ],
+          "series": [
+            {
+              "name": "after /clear",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 4.1040435
+                }
+              ],
+              "role": "accent"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 1.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 9.2632675,
+            "unit": "USD"
+          }
+        },
+        "title": "After /clear"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$2.31"
+      },
+      {
+        "name": "turn 4",
+        "value": "$9.26"
+      }
+    ],
+    "headline": {
+      "art": [
+        "██  ██        ",
+        "██  ██        ",
+        "██████  ██  ██",
+        "    ██    ██  ",
+        "    ██  ██  ██"
+      ],
+      "label": [
+        "the cost",
+        "of turn 1"
+      ],
+      "line": "4× the cost of turn 1"
+    },
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      }
+    ],
+    "tests": {
+      "marks": [
+        {
+          "glyph": "✓",
+          "role": "ok",
+          "x": 4.0
+        }
+      ],
+      "name": "Tests",
+      "quiet": 0,
+      "short": [
+        "8m ago"
+      ],
+      "text": "8m ago"
+    },
+    "tip": {
+      "before": "",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step."
+      },
+      "class": "NEXT",
+      "prompt": "Write a short hand-off note to HANDOFF.md: goal, decisions, open items, next step.",
+      "rule": "A23",
+      "side": "",
+      "then": "Then /clear, then start with the note.",
+      "title": "Start fresh after this task",
+      "why": [
+        {
+          "bold": false,
+          "text": "Claude re-reads "
+        },
+        {
+          "bold": true,
+          "text": "333k tokens"
+        },
+        {
+          "bold": false,
+          "text": " on every call. Your last turn cost "
+        },
+        {
+          "bold": true,
+          "text": "$9.26"
+        },
+        {
+          "bold": false,
+          "text": ", the first one $2.31. A fresh start would save "
+        },
+        {
+          "bold": true,
+          "text": "about $5.16 per turn"
+        },
+        {
+          "bold": false,
+          "text": "."
+        }
+      ]
+    },
+    "waiting": "act"
+  },
   "queued": 2,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
   "recent": [],
@@ -143,6 +354,7 @@
   "state": {
     "kind": "IDLE",
     "line": "IDLE 4m · python3 - lor… ok 8m ago",
+    "since_ms": 1789396313739,
     "tokens": [
       "4m",
       "python3 - lor… ok 8m ago"

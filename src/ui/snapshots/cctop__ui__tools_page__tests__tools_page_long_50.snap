@@ -1,0 +1,26 @@
+---
+source: src/ui/tools_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ Three results brought in about 54k of the 899k
+ tokens
+ Tokens a turn, ‹109 averaged. ██ large
+                                     ███
+                                     ▇▇▇
+ ▁▁▁ ▅▅▅ ▁▁▁ ▅▅▅         ▁▁▁     ▅▅▅ ███ ▅▅▅ ▁▁▁
+ ███ ███ ███ ███ ▃▃▃ ▆▆▆ ███ ▄▄▄ ███ ███ ███ ███
+ ‹109    111 112 113 114 115 116 117 118 119 120
+
+ ● …/platform/observability/docs/metrics.md
+   ≈14k in one read, turn 3
+   search first, then read only that part
+ ● …/internal/platform/observability/src/state.rs
+   ≈22k in one read, turn 4
+   read the lines you need, not the whole file
+ ● cargo test
+   ≈18k of output, turn 118
+   show only the tests that failed
+
+ ✗ git push denied, in turn 119
+
+ Both tools and their 354 calls

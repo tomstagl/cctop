@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { RenderElement, RenderNode, SessionUsage } from 'claude-code';
 import { fakeElements, textOf } from './harness';
 import { renderToText } from './render';
-import { fixture } from './fixture';
+import { fixture, older } from './fixture';
 import { initialModel, reduce, type Action, type Binary, type Model } from '../../plugin/hooks/model';
 import {
   ACT_FULL,
@@ -22,7 +22,7 @@ import {
   wrap,
   type OverviewActions,
 } from '../../plugin/hooks/views/overview';
-import { PALETTE } from '../../plugin/hooks/views/overview-charts';
+import { PALETTES } from '../../plugin/hooks/views/overview-charts';
 
 // Console (PRD dashboard-v2 §4) from the fixtures: `cctop query dashboard`
 // (schema 2) on fixture A (tests/pane/fixtures/dashboard.json) and fixture B
@@ -53,7 +53,7 @@ function build(opts: Options = {}): Model {
   // the cells and the bodies as the TUI opens it (events, the way home) —
   // the TUI snapshots these rows are compared with. With the verb the
   // Overview is the charts (POC 7), tested below and in overview-charts.test.ts.
-  actions.push({ type: 'verbs', verbs: ['summary', 'dashboard', 'coach', 'tools', 'files', 'agents', 'advice', 'events'] });
+  actions.push({ type: 'verbs', verbs: ['summary', 'dashboard', 'coach', 'tools', 'files', 'agents', 'advice', 'events'], isRoundSupported: false });
   actions.push({ type: 'overview.body', id: opts.body ?? 'events' });
   return actions.reduce(reduce, initialModel());
 }
@@ -160,7 +160,7 @@ test('a binary without the overview verb draws body 1 from the dashboard\'s cont
   const dash = fixture<{ bodies: { id: string; rows: { text: string }[][] }[] }>('dashboard');
   const ctx = dash.bodies.find((b) => b.id === 'context')!;
   const first = ctx.rows.find((r) => r.length > 0)!.map((s) => s.text).join('').trim();
-  const model = reduce(build({ body: 'context' }), { type: 'verbs', verbs: ['summary', 'dashboard', 'coach'] });
+  const model = reduce(build({ body: 'context' }), { type: 'verbs', verbs: ['summary', 'dashboard', 'coach'], isRoundSupported: false });
   const lines = raw(model, 100);
   assert.ok(!lines.some((l) => l.includes('overview:')), JSON.stringify(lines));
   has(lines, first.slice(0, 30));
@@ -311,9 +311,9 @@ test('every keyed metric row is a metric id from docs/metrics.md and colours are
   };
   visit(tree, false);
   assert.ok(texts > 20, `only ${texts} Texts`);
-  // One exception: the charts' own palette (overview-charts.tsx PALETTE),
-  // so a swatch is the colour of what it names in the picture.
-  const palette = /export const PALETTE[^}]*\}/;
+  // One exception: the charts' own palette (overview-charts.tsx PALETTES),
+  // so a swatch is the colour of what it names in the picture, and the background of a lit turn (LIT).
+  const palette = /export const (PALETTES|LIT)[^;]*;/g;
   const dir = join(repo, 'plugin', 'hooks', 'views');
   for (const file of readdirSync(dir)) {
     const src = readFileSync(join(dir, file), 'utf8').replace(palette, '');
@@ -321,13 +321,22 @@ test('every keyed metric row is a metric id from docs/metrics.md and colours are
   }
 });
 
-test('the charts\' palette is the pictures\' own (crates/cctop-charts Theme::DARK)', () => {
+test('the key\'s palettes are the charts\' own (crates/cctop-charts Theme::DARK and LIGHT)', () => {
   const theme = readFileSync(join(repo, 'crates', 'cctop-charts', 'src', 'theme.rs'), 'utf8');
-  const dark = theme.slice(theme.indexOf('pub const DARK'), theme.indexOf('pub const CELLS'));
-  for (const [role, hex] of Object.entries(PALETTE)) {
-    const m = new RegExp(`\\b${role}: \\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\\)`).exec(dark);
-    assert.ok(m !== null, role);
-    assert.equal(hex.toUpperCase(), `#${m[1]}${m[2]}${m[3]}`, role);
+  const at = (name: string) => theme.indexOf(`pub const ${name}`);
+  const sides = { dark: theme.slice(at('DARK'), at('LIGHT')), light: theme.slice(at('LIGHT'), theme.indexOf('pub fn of')) };
+  for (const [side, src] of Object.entries(sides)) {
+    const palette = PALETTES[side as 'dark' | 'light'];
+    assert.deepEqual(Object.keys(palette).sort(), ['accent', 'crit', 'dim', 'fg', 'ok', 'plain', 's0', 's1', 's2', 'sand', 'strong', 'track', 'warn'], side);
+    // The Tools page's two (timeline.rs, `color`): sand and orange, on a light background `warn` for the stronger.
+    const ramp = (name: string) => new RegExp(`${name}: \\[([^\\]]*)\\]`).exec(src)![1]!.match(/\((0x[0-9A-F]{2}(, )?){3}\)/g)!.map((c) => `#${c.replace(/0x|[(), ]/g, '')}`);
+    const { sand, strong, ...roles } = palette;
+    assert.deepEqual([sand, strong], [ramp('warm_ramp')[1], side === 'dark' ? ramp('calm_ramp')[3] : palette.warn], side);
+    for (const [role, hex] of Object.entries(roles)) {
+      const m = new RegExp(`\\b${role}: \\(0x([0-9A-F]{2}), 0x([0-9A-F]{2}), 0x([0-9A-F]{2})\\)`).exec(src);
+      assert.ok(m !== null, `${side} ${role}`);
+      assert.equal(hex.toUpperCase(), `#${m[1]}${m[2]}${m[3]}`, `${side} ${role}`);
+    }
   }
 });
 
@@ -454,11 +463,11 @@ test('the rules badge renders row-identical on both surfaces and is absent witho
 
 // Spec §5.2 / POC 7: the Overview opens on the charts (body 1), the act line
 // (the nudge) pinned under them above the footer; `0` still goes home.
-test('the Overview is the charts (POC 7): a blank row, the charts, the nudge under them above the footer', () => {
+test('an older cctop without a page: the Overview is the charts as before, a blank row, the charts, the nudge under them above the footer', () => {
   const base = [
     { type: 'binary', binary: 'present' },
     { type: 'query', verb: 'dashboard', data: fixture('dashboard-b') },
-    { type: 'query', verb: 'overview', data: fixture('overview-b') },
+    { type: 'query', verb: 'overview', data: older('overview-b') },
   ].reduce((m, a) => reduce(m, a as Action), initialModel());
   // Whatever body Console last had open.
   for (const model of [base, reduce(base, { type: 'overview.body', id: 'limits' })]) {
@@ -468,7 +477,7 @@ test('the Overview is the charts (POC 7): a blank row, the charts, the nudge und
     assert.ok(lines[1]?.startsWith(' Context window'), lines[1]);
     assert.ok(!lines.some((l) => l.startsWith('─── ') || l.includes('0: home')), 'no Console rule line');
     // The nudge: its urgency, its short copy, the way to the Coach view.
-    const nudge = lines.findIndex((l) => l.startsWith('  LATER  A shell command blocked the turn for 9:09'));
+    const nudge = lines.findIndex((l) => l.startsWith('  LATER  `git lorem` blocked the turn for 9:09'));
     assert.ok(nudge > 1 && nudge < lines.length - 1, JSON.stringify(lines.slice(-4)));
     assert.ok(lines[nudge]!.includes('open in Coach'), lines[nudge]);
     assert.equal(lines.at(-1), ' spent so far $18.75 at API prices');
@@ -485,10 +494,22 @@ test('without the terminal\'s table the turn numbers stay Buttons', () => {
   const model = [
     { type: 'binary', binary: 'present' },
     { type: 'query', verb: 'dashboard', data: fixture('dashboard-b') },
-    { type: 'query', verb: 'overview', data: fixture('overview-b') },
+    { type: 'query', verb: 'overview', data: older('overview-b') },
   ].reduce((m, a) => reduce(m, a as Action), initialModel());
   const actions = { open: () => undefined, keys: () => undefined, readout: () => undefined };
   const tree = renderOverview(model, el, 105, 'dock', NOW, { el, actions });
   assert.ok(buttons(tree).some((b) => b.props?.key === 'turn-cost_per_turn-3'));
   has(renderToText(tree, 105), /│ +1  2  3  4  5  6$/);
+});
+
+// Issue #73: the rate-limit countdown is the pane's own age: under a minute
+// it reads `<1m` while idle (#72's rule), seconds while busy.
+test('a rate-limit countdown under a minute reads <1m while idle', () => {
+  const usage: SessionUsage = { startedAt: T0 - 60_000, context: { tokens: 1000, window: 200_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 42, resetsAt: new Date(T0 + 30_000).toISOString() }] };
+  const base = reduce(reduce(initialModel(), { type: 'binary', binary: 'present' }), { type: 'usage', usage, at: T0 });
+  const idle = reduce(base, { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: 60_000, from_ms: T0 - 600_000 } } });
+  const busy = reduce(reduce(base, { type: 'turn.start', at: T0 - 1000 }), { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: 1000, from_ms: T0 } } });
+  const line = (m: Model, now: number) => renderToText(renderOverview(m, el, 72, 'inline', now), 72).join('\n');
+  assert.ok(line(idle, T0 + 20_000).includes('resets in <1m'), line(idle, T0 + 20_000));
+  assert.ok(line(busy, T0).includes('resets in 30s'), line(busy, T0));
 });

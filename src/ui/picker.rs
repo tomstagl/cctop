@@ -1,5 +1,6 @@
 //! `L`: pick another session from the registry.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -39,9 +40,9 @@ impl PickerUi {
                     .and_then(|l| l.model.display_name.clone().or(l.model.id.clone()));
                 let context_pct = status.latest.as_ref().and_then(|l| {
                     let cw = &l.context_window;
-                    (cw.context_window_size > 0).then(|| {
-                        cw.total_input_tokens as f64 / cw.context_window_size as f64 * 100.0
-                    })
+                    (cw.context_window_size > 0).then_some(
+                        cw.total_input_tokens as f64 / cw.context_window_size as f64 * 100.0,
+                    )
                 });
                 Row {
                     alive: s.is_alive(),
@@ -94,7 +95,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State) {
     let Some(ui) = &state.picker else { return };
     let rows = ui.visible();
     let w = area.width.min(96);
-    let h = (rows.len() as u16 + 4).clamp(5, area.height);
+    let h = (rows.len() as u16 + 4).max(5).min(area.height);
     let rect = Rect::new(
         area.x + (area.width - w) / 2,
         area.y + (area.height - h) / 2,
@@ -140,11 +141,15 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State) {
             .map(|p| format!("{p:.0} %"))
             .unwrap_or_else(|| "—".into());
         let mut line = Line::from(format!(
-            " {:<16} {:<28} {:<6} {:<10} {:>7} {:>5}",
-            fmt::clip(&s.name, 16),
-            fmt::clip(&fmt::shorten_home(&s.cwd), 28),
+            " {} {} {:<6} {} {:>7} {:>5}",
+            s.name.clip_cells(16).pad_cells(16),
+            fmt::shorten_home(&s.cwd).clip_cells(28).pad_cells(28),
             state_txt,
-            fmt::clip(r.model.as_deref().unwrap_or("—"), 10),
+            r.model
+                .as_deref()
+                .unwrap_or("—")
+                .clip_cells(10)
+                .pad_cells(10),
             up,
             ctx
         ));

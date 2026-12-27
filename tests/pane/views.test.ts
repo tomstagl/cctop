@@ -6,7 +6,7 @@ import type { RenderElement, RenderNode } from 'claude-code';
 import { fakeElements, textOf } from './harness';
 import { body, frameTitles, isBorder, renderToText } from './render';
 import { fixture } from './fixture';
-import { initialModel, reduce, type Action, type Binary, type Model, type QueryVerb, type View } from '../../plugin/hooks/model';
+import { failedVerbs, initialModel, reduce, type Action, type Binary, type Model, type QueryVerb, type View } from '../../plugin/hooks/model';
 import { NEEDS_BINARY } from '../../plugin/hooks/views/overview';
 import { renderView } from '../../plugin/hooks/views/index';
 import { renderTools } from '../../plugin/hooks/views/tools';
@@ -454,6 +454,40 @@ test('files: lines ± when git knows them and the re-read marker', () => {
   assert.deepEqual(rows('files', build({ query: { files: [] } }), 50).slice(1), ['no files touched yet']);
 });
 
+test('a verb that failed before its first answer: its view says so, not that there is nothing', () => {
+  const failed = (verb: QueryVerb, view: View, query: Partial<Record<QueryVerb, unknown>> = {}) => {
+    const model = reduce({ ...build({ query }), view }, { type: 'query.failed', verb, error: 'exit 1: boom' });
+    return { ...model, query: Object.fromEntries(Object.entries(model.query).filter(([v]) => v !== verb)) };
+  };
+  const text = (verb: QueryVerb) => `cctop query ${verb} failed`;
+  const files = rawRows('files', failed('files', 'files'), 60);
+  has(files, text('files'));
+  assert.ok(!files.some((r) => r.includes('no files touched yet') || r.includes('0 touched')), JSON.stringify(files));
+  const events = rawRows('events', failed('events', 'events'), 60);
+  has(events, text('events'));
+  assert.ok(!events.some((r) => r.includes('no events yet')), JSON.stringify(events));
+  const tools = rows('tools', failed('tools', 'tools'), 60);
+  has(tools, text('tools'));
+  assert.ok(!tools.some((r) => r.includes('no tool calls yet')), JSON.stringify(tools));
+  has(rows('agents', failed('agents', 'agents'), 60), text('agents'));
+  has(rows('advisor', failed('advice', 'advisor'), 60), text('advice'));
+  // With an earlier answer the view keeps it; the footer names the failure.
+  const kept = reduce(build(), { type: 'query.failed', verb: 'files', error: 'exit 1: boom' });
+  has(rows('files', kept, 80), /fc57f7\.rs\s+R×1/);
+});
+
+test('a failed verb that is no longer asked for leaves the footer', () => {
+  // Branch review, finding 7: the Overview's query failed once, then Coach
+  // showed "overview: query failed" until the Overview answered again.
+  const shown: Model = { ...build(), open: true, view: 'overview', placement: 'dock' };
+  const failed = reduce(shown, { type: 'query.failed', verb: 'overview', error: 'exit 1: boom' });
+  assert.deepEqual(failedVerbs(failed).map((f) => f.verb), ['overview']);
+  assert.deepEqual(failedVerbs({ ...failed, view: 'coach' }), []);
+  // A verb every view polls stays named wherever it is.
+  const tools = reduce({ ...failed, view: 'coach' }, { type: 'query.failed', verb: 'tools', error: 'exit 1: boom' });
+  assert.deepEqual(failedVerbs(tools).map((f) => f.verb), ['tools']);
+});
+
 test('events: kinds carry the TUI colours', () => {
   const data = [
     { at_ms: T0, kind: 'tool', text: 'Read x ▶' },
@@ -620,4 +654,15 @@ test('agents at 70 columns: the title drops depth before no background; 80 keeps
   assert.deepEqual(frameTitles(rawRows('agents', model, 80)), [`6 Agents & MCP ─ 1 agents · ${line}`]);
   const plain = { ...agents, limits: { line: '0 / 10 running · depth ≤ 2' } };
   assert.deepEqual(frameTitles(rawRows('agents', build({ query: { agents: plain } }), 70)), ['6 Agents & MCP ─ 1 agents · 0 / 10 running']);
+});
+
+// Issue #73: a background task's elapsed is the pane's own age: whole
+// minutes while idle (#72's rule), seconds while a main turn runs.
+test('an idle background task\'s elapsed reads whole minutes', () => {
+  const data = { ...fixture<Record<string, unknown>>('agents'), tasks: [{ id: 'b7f3a9c0ff', kind: 'bash', description: 'cargo build', started_at_ms: T0 - 252_000, status: 'running' }] };
+  const busy = reduce(build({ query: { agents: data } }), { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: 1000, from_ms: T0 } } });
+  const idle = reduce(reduce(busy, { type: 'turn.complete', at: T0, durationMs: 1, reason: 'answer' }), { type: 'query', verb: 'summary', data: { clock: { now_ms: T0, step_ms: 60_000, from_ms: T0 - 600_000 } } });
+  const task = (m: Model, now: number) => body(renderToText(renderAgents({ ...m, view: 'agents' }, el, 80, now), 80)).find((r) => r.startsWith('bg')) ?? '';
+  assert.match(task(idle, T0 + 30_000), /\s4m\s+b7f3a9c0 running$/);
+  assert.match(task(busy, T0), /\s4:12\s+b7f3a9c0 running$/);
 });

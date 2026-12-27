@@ -65,7 +65,7 @@ impl Usage {
     /// Share of input served from cache; `None` when nothing was sent.
     pub fn cache_hit_ratio(&self) -> Option<f64> {
         let denom = self.total_input();
-        (denom > 0).then(|| self.cache_read as f64 / denom as f64)
+        (denom > 0).then_some(self.cache_read as f64 / denom as f64)
     }
 
     pub fn add(&mut self, o: &Usage) {
@@ -389,6 +389,9 @@ pub struct Aggregate {
     pub drop_marks: Vec<(usize, DropMark)>,
     /// The Claude Code version that wrote the transcript (first seen).
     pub version: Option<String>,
+    /// The Claude Code version of the newest line that carries one: a
+    /// resumed session runs on the Claude Code that resumed it.
+    pub latest_version: Option<String>,
     /// The transcript's own `sessionId` (first seen): a fixture has no
     /// registry entry, so this is where its id comes from.
     pub session_id: Option<String>,
@@ -477,6 +480,18 @@ impl Aggregate {
         self.turns.last()
     }
 
+    /// The calls of turn `number`, in order (`calls` is ordered by turn).
+    pub fn calls_of(&self, number: usize) -> &[CallRecord] {
+        let start = self.calls.partition_point(|c| c.turn < number);
+        let end = self.calls.partition_point(|c| c.turn <= number);
+        &self.calls[start..end]
+    }
+
+    /// The usage of each call of turn `number`.
+    pub fn usages_of(&self, number: usize) -> impl Iterator<Item = &Usage> {
+        self.calls_of(number).iter().map(|c| &c.usage)
+    }
+
     /// Context size the model last saw (0 before any call).
     pub fn context_size(&self) -> u64 {
         self.turns
@@ -492,8 +507,13 @@ impl Aggregate {
     }
 
     pub fn push(&mut self, line: &Line) {
-        if self.version.is_none() {
-            self.version = line.version().map(str::to_string);
+        if let Some(v) = line.version() {
+            if self.version.is_none() {
+                self.version = Some(v.to_string());
+            }
+            if self.latest_version.as_deref() != Some(v) {
+                self.latest_version = Some(v.to_string());
+            }
         }
         if self.session_id.is_none() {
             self.session_id = line.session_id().map(str::to_string);

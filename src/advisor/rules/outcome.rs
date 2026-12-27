@@ -8,13 +8,14 @@
 //! interrupt marker, an API-error line, a git operation — never a keyword
 //! in prompt text.
 
-use super::{count, phrase, spoken, PriceKind};
-use crate::advisor::{ActionKind, Advice, Rule, Saving, Ttl, Urgency, Words};
-use crate::phase::{BashClass, ToolClass};
+use super::{count, phrase, PriceKind};
+use crate::advisor::{ActionKind, Advice, Rule, Saving, Ttl, Urgency, Words, HANDOFF, PLAIN};
+use crate::phase::{classify_bash, BashClass, ToolClass};
 use crate::tools::Call;
 use crate::transcript::DenialKind;
 use crate::ui::fmt;
 use crate::ui::state::{State, WaitingKind};
+use crate::worth::Worth;
 
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
@@ -39,37 +40,23 @@ fn is_doc(path: &str) -> bool {
     crate::phase::is_doc_path(path)
 }
 
-use crate::tools::{call_shape, command_core, command_shape};
+use crate::failures::key_of;
+use crate::tools::{call_shape, command_core};
 
-/// Source edits (Edit / Write / MultiEdit / NotebookEdit / implement-class
-/// Bash) on non-doc paths after `since_ms`.
-fn source_edits_since(state: &State, since_ms: i64) -> Vec<&Call> {
-    state
-        .tools
-        .calls
-        .iter()
-        .filter(|c| c.class == ToolClass::Implement)
-        .filter(|c| c.started_at.is_some_and(|s| s > since_ms))
-        .filter(|c| c.paths.is_empty() || c.paths.iter().any(|p| !is_doc(p)))
-        .collect()
-}
+/// How many of a failure's causes the Coach page names.
+const CAUSES_SHORT: usize = 2;
 
-/// Commands whose shape alone runs nothing: what they run is in their
-/// arguments (`npx vitest run`, `python -m pytest`), which a shape drops.
-const BARE_RUNNERS: &[&str] = &[
-    "npx", "bunx", "pnpx", "uvx", "python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl",
-    "php", "poetry", "pipenv", "env", "time", "nice", "sudo", "xargs", "exec",
-];
+/// What A32 and the Tools page ask Claude for after a test run that failed.
+pub(crate) const RUN_TESTS_PROMPT: &str = "Run {test} and fix any failures before continuing.";
+/// What A45 and the Tools page say about a command the settings deny.
+pub(crate) const DENIED_PROMPT: &str = "You can't run `{shape}` here (it's denied by my settings). Use another way or tell me what you need.";
 
 /// What a fix prompt calls a test command whose shape would not run it.
-const THE_TESTS: &str = "the tests";
+pub(crate) const THE_TESTS: &str = "the tests";
 
-/// The test command this session runs: the last confirmed check, else the
-/// last test-class Bash; its shape (`cargo test`, `make check`), never its
-/// arguments. A shape that would not run the command when typed (a bare
-/// runner like `npx`, or a script reached by a path, cut to its basename)
-/// is "the tests": the fix prompts go to Claude, who ran the command.
-fn known_test(state: &State) -> Option<String> {
+/// The test command this session runs ([`test_name`]): the last confirmed
+/// check, else the last test-class Bash.
+pub(crate) fn known_test(state: &State) -> Option<String> {
     let tests = || {
         state
             .tools
@@ -78,10 +65,19 @@ fn known_test(state: &State) -> Option<String> {
             .rev()
             .filter(|c| c.name == "Bash" && c.bash_class == Some(BashClass::Test))
     };
-    let c = tests()
+    tests()
         .find(|c| c.is_confirmed_test())
-        .or_else(|| tests().next())?;
-    let shape = command_shape(&c.input_summary);
+        .or_else(|| tests().next())
+        .and_then(test_name)
+}
+
+/// What a test run is called: its shape (`cargo test`, `make check`), never
+/// its arguments. A shape that is no test command by itself (what `uv run`, `npx`
+/// or `docker compose` runs is in the arguments a shape drops), or a script
+/// reached by a path, cut to its basename, is "the tests": the fix prompts go
+/// to Claude, who ran the command.
+pub(crate) fn test_name(c: &Call) -> Option<String> {
+    let shape = call_shape(c);
     if shape.is_empty() {
         return None;
     }
@@ -89,7 +85,7 @@ fn known_test(state: &State) -> Option<String> {
         .into_iter()
         .find(|w| !crate::tools::is_env_assignment(w))
         .unwrap_or("");
-    let bare = !shape.contains(' ') && BARE_RUNNERS.contains(&shape.as_str());
+    let bare = classify_bash(&shape) != BashClass::Test;
     Some(if bare || argv0.contains('/') {
         THE_TESTS.to_string()
     } else {
@@ -112,30 +108,6 @@ fn turn_calls(state: &State) -> Vec<&Call> {
         .iter()
         .filter(|c| c.turn == turn)
         .collect()
-}
-
-/// The key retries and blocks are counted by (`gh pr view` and `gh pr
-/// create` are different commands): the tool name, or argv0 and up to two
-/// word-like subcommands. Internal only: every word the coach shows names
-/// a command by [`call_shape`].
-fn retry_key(c: &Call) -> String {
-    if c.name != "Bash" {
-        return fmt::clip(&c.name, 40);
-    }
-    let mut words = crate::tools::shell_words(command_core(&c.input_summary))
-        .into_iter()
-        .skip_while(|w| crate::tools::is_env_assignment(w));
-    let Some(name) = words.next().filter(|w| !w.contains(['"', '\''])) else {
-        return String::new();
-    };
-    let mut out: Vec<String> = vec![crate::tools::argv0_name(name)];
-    out.extend(
-        words
-            .take(2)
-            .take_while(|w| crate::tools::is_subcommand(w))
-            .map(str::to_string),
-    );
-    out.join(" ")
 }
 
 /// The fixed words for one error class (mod-pane spec §5.6): its key, the
@@ -339,7 +311,7 @@ fn and_list(items: &[&str]) -> String {
 }
 
 /// The first letter in upper case.
-fn sentence(s: &str) -> String {
+pub(crate) fn sentence(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
@@ -361,9 +333,17 @@ impl Rule for VerifyGap {
         &[
             Words {
                 variant: "",
+                tip: "Run the tests now",
+                next: "Ask Claude to run the tests and fix what fails.",
+                why: [
+                    "Claude edited {files} {ago} ago.",
+                    "That is *{edits}* that no test has checked.",
+                    "A failure found now is cheap to fix: the files are still in context.",
+                ],
                 body: "Claude edited {files} {ago} ago ({edits} over {calls} calls) and nothing has run a test or a build since. The later a failure shows up, the more of the work has to be redone; a test run now is cheap and the files are still in context.",
-                fix_prompt: Some("Run {test} and fix any failures before continuing."),
+                fix_prompt: Some(RUN_TESTS_PROMPT),
                 foot: "goes away after a test run or a read of an edited file",
+                ..PLAIN
             },
         ]
     }
@@ -376,7 +356,7 @@ impl Rule for VerifyGap {
     fn fire(&self, state: &State) -> Option<Advice> {
         let test = known_test(state)?;
         let since = state.last_check().map(|(_, _, at)| at).unwrap_or(i64::MIN);
-        let edits = source_edits_since(state, since);
+        let edits = state.source_edits_since(since);
         let first = edits.iter().filter_map(|c| c.started_at).min()?;
         // Never while the last call is test-class (a check is under way).
         if state
@@ -419,20 +399,21 @@ impl Rule for VerifyGap {
         a.evidence = format!(
             "{} edits since the last check · {} · {} calls",
             edits.len(),
-            fmt::duration_ms(now - first),
+            state.ages().long(now - first),
             calls_since
         );
         a.action = format!("queue: 'run {test}, fix failures' or /goal");
-        a.action_text = format!("Run {test} and fix any failures before continuing.");
+        a.action_text = RUN_TESTS_PROMPT.replace("{test}", &test);
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a test run or a read of an edited file";
         a.mark = state.tools.calls.len() as u64;
         a.hole(
             "files",
             count(files.len().max(1), "source file", "source files"),
         );
-        a.hole("ago", spoken(now - first));
+        a.hole("ago", state.ages().spoken(now - first));
         a.hole("edits", count(edits.len(), "edit", "edits"));
         a.hole("calls", calls_since.to_string());
         a.hole("test", test.clone());
@@ -440,7 +421,8 @@ impl Rule for VerifyGap {
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
         let since = fired.mark as usize;
-        let edited: Vec<&str> = source_edits_since(state, i64::MIN)
+        let edited: Vec<&str> = state
+            .source_edits_since(i64::MIN)
             .into_iter()
             .flat_map(|c| c.paths.iter().map(String::as_str))
             .collect();
@@ -468,15 +450,31 @@ impl Rule for CommitUnchecked {
         &[
             Words {
                 variant: "",
+                tip: "Test the commit before you push",
+                next: "Ask Claude to run the tests and fix what fails.",
+                why: [
+                    "Commit {sha} has *{edits}* that no test checked.",
+                    "If it breaks, the fix is a second commit or a force-push.",
+                    "Tested now, you can still amend it.",
+                ],
                 body: "Commit {sha} went in with {edits} that no test checked. The next push runs CI on it, and a fix then arrives as a second commit or a force-push; running the tests now and amending is cheaper.",
                 fix_prompt: Some("Run {test}; if anything fails, fix it and amend the commit before pushing."),
                 foot: "goes away at the next commit",
+                ..PLAIN
             },
             Words {
                 variant: "failed",
+                tip: "Test the commit before you push",
+                next: "Ask Claude to run the tests and fix what fails.",
+                why: [
+                    "Commit {sha} went in right after a *failing test*.",
+                    "If it breaks, the fix is a second commit or a force-push.",
+                    "Tested now, you can still amend it.",
+                ],
                 body: "Commit {sha} went in right after a failing test, with {edits} unchecked. The next push runs CI on it, and a fix then arrives as a second commit or a force-push; running the tests now and amending is cheaper.",
                 fix_prompt: Some("Run {test}; if anything fails, fix it and amend the commit before pushing."),
                 foot: "goes away at the next commit",
+                ..PLAIN
             },
         ]
     }
@@ -512,7 +510,8 @@ impl Rule for CommitUnchecked {
             .filter_map(|c| c.started_at)
             .max()
             .unwrap_or(prev);
-        let edits: Vec<&Call> = source_edits_since(state, verified_at)
+        let edits: Vec<&Call> = state
+            .source_edits_since(verified_at)
             .into_iter()
             .filter(|c| c.started_at.is_some_and(|s| s < *at))
             .collect();
@@ -539,6 +538,7 @@ impl Rule for CommitUnchecked {
             format!("Run {test}; if anything fails, fix it and amend the commit before pushing.");
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "the next commit";
         a.mark = commits.len() as u64;
         if failed {
@@ -571,9 +571,17 @@ impl Rule for PlanFirst {
         &[
             Words {
                 variant: "",
+                tip: "Ask for a plan first",
+                next: "Ask Claude for a plan before it edits.",
+                why: [
+                    "Your last prompt is long ({chars} characters) and plan mode is off.",
+                    "Claude acts on its first reading of it.",
+                    "A plan costs one short turn, and you can correct it.",
+                ],
                 body: "Your last prompt is feature-sized ({chars} characters, {files}) and plan mode is off, so Claude acts on its first reading of it. Plan mode (Shift+Tab) or a 'plan first' line costs one short turn and gives you a checklist to correct before any file changes.",
                 fix_prompt: Some("Plan first: list the steps and the files you will touch, then wait for my go."),
                 foot: "goes away when Claude asks, plans or edits",
+                ..PLAIN
             },
         ]
     }
@@ -620,6 +628,7 @@ impl Rule for PlanFirst {
             "Plan first: list the steps and the files you will touch, then wait for my go.".into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.next_row_only = true;
         a.retires_on = "an AskUserQuestion, a plan mode entry or an edit";
         a.hole("chars", s.chars.to_string());
@@ -648,9 +657,18 @@ impl Rule for CorrectionStreak {
         &[
             Words {
                 variant: "",
+                tip: "Rewind and say it again",
+                next: "Press *Esc* twice, then say the task again.",
+                why: [
+                    "You corrected Claude *{n} times* in a row.",
+                    "Each correction patches a wrong picture of the task.",
+                    "Back at turn {turn}, Claude can restate the task first.",
+                ],
+                before: "Press Esc twice to rewind first, then:",
                 body: "You corrected Claude {n} times in a row ({kinds}) on the same work: its picture of the task has drifted and each steer patches it. Rewind with Esc Esc (or /rewind) to turn {turn}, which restores the conversation and the files, then send the prompt below so Claude states the task back before changing anything.{bash}",
                 fix_prompt: Some("Before you change anything, tell me in two lines what you think I want, and wait for my answer."),
                 foot: "goes away after a /rewind",
+                ..PLAIN
             },
         ]
     }
@@ -741,6 +759,7 @@ impl Rule for CorrectionStreak {
         a.action_kind = ActionKind::Key;
         a.action_text = "Esc Esc".into();
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a /rewind";
         a.mark = state.clock_ms() as u64;
         a.hole("n", corrections.to_string());
@@ -781,9 +800,18 @@ impl Rule for FailureCascade {
         &[
             Words {
                 variant: "",
+                tip: "Stop the retries",
+                next: "Press *Esc*, then say what is missing.",
+                why: [
+                    "Claude keeps repeating calls that fail: {causes_short}.",
+                    "Each retry re-sends *{ctx}* tokens{per_call}.",
+                    "The missing fact ends it.",
+                ],
+                before: "Press Esc first, then:",
                 body: "Claude keeps repeating calls that fail the same way: {causes}. Each retry re-sends the whole {ctx}-token context{per_call}, and the next one fails too until something changes.",
                 fix_prompt: Some("Stop retrying. {facts} {fixes}."),
                 foot: "goes away when the failing command succeeds",
+                ..PLAIN
             },
         ]
     }
@@ -820,7 +848,7 @@ impl Rule for FailureCascade {
         }
         let mut by_key: std::collections::BTreeMap<String, usize> = Default::default();
         for c in &run {
-            *by_key.entry(retry_key(c)).or_default() += 1;
+            *by_key.entry(key_of(c)).or_default() += 1;
         }
         if !by_key.values().any(|n| *n >= 2) {
             return None;
@@ -854,6 +882,7 @@ impl Rule for FailureCascade {
         a.action_kind = ActionKind::Key;
         a.action_text = "Esc".into();
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a successful call of the failing command";
         a.mark = state.tools.calls.len() as u64;
         // Fixed words per error class, never the output: one evidence row
@@ -880,6 +909,10 @@ impl Rule for FailureCascade {
             .map(|v| format!(", about {} a call", super::money(v)))
             .unwrap_or_default();
         a.hole("causes", and_list(&labels));
+        a.hole(
+            "causes_short",
+            and_list(&labels[..labels.len().min(CAUSES_SHORT)]),
+        );
         a.hole("ctx", fmt::tokens(ctx));
         a.hole("per_call", per_call);
         a.hole("facts", format!("{}.", sentence(&and_list(&labels))));
@@ -890,14 +923,14 @@ impl Rule for FailureCascade {
         let failing: Vec<String> = turn_calls(state)
             .iter()
             .filter(|c| c.is_error)
-            .map(|c| retry_key(c))
+            .map(|c| key_of(c))
             .collect();
         state
             .tools
             .calls
             .iter()
             .skip(fired.mark as usize)
-            .any(|c| c.finished_at.is_some() && !c.is_error && failing.contains(&retry_key(c)))
+            .any(|c| c.finished_at.is_some() && !c.is_error && failing.contains(&key_of(c)))
     }
 }
 
@@ -915,9 +948,17 @@ impl Rule for ReviewBeforeMerge {
         &[
             Words {
                 variant: "",
+                tip: "Get a review before you merge",
+                next: "Type */code-review*.",
+                why: [
+                    "PR #{pr} changes {files} (+{added}/−{removed}) and has *no review*.",
+                    "The session that wrote it misses its own assumptions.",
+                    "/code-review looks at it with fresh eyes.",
+                ],
                 body: "PR #{pr} is open with +{added}/−{removed} lines in {files} and no review this session. /code-review checks the change in a fresh context that hasn't seen the reasoning behind it, so it catches what the writing session assumed. Run it before gh pr merge.",
                 fix_prompt: None,
                 foot: "goes away after a review or the merge",
+                ..PLAIN
             },
         ]
     }
@@ -988,6 +1029,7 @@ impl Rule for ReviewBeforeMerge {
         a.action_text = "/code-review".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a review marker or the merge";
         a.mark = pr;
         a.hole("pr", pr.to_string());
@@ -1029,9 +1071,17 @@ impl Rule for WaitingOnYou {
     fn words(&self) -> &'static [Words] {
         &[Words {
             variant: "",
+            tip: "Answer Claude",
+            next: "Answer what Claude asked, above the prompt.",
+            why: [
+                "{what} *{since}* ago.",
+                "Nothing moves until you answer.",
+                "{hint}",
+            ],
             body: "{what} {since} ago, and nothing moves until you answer.{cache} {hint}",
             fix_prompt: None,
             foot: "goes away when you reply",
+            ..PLAIN
         }]
     }
     fn family(&self) -> &'static str {
@@ -1058,14 +1108,15 @@ impl Rule for WaitingOnYou {
             WaitingKind::Elicitation => format!("MCP {server} is asking you"),
         };
         let mut a = Advice::new("A41", "waiting", Urgency::Now);
-        a.headline = format!("◆ WAITING {} · {what}", crate::coach::short_duration(since));
+        let ages = state.ages();
+        a.headline = format!("◆ WAITING {} · {what}", ages.short(since));
         let cache = state
             .cache_clock()
             .filter(|c| c.remaining_ms > 0 && c.remaining_ms < 600_000);
         a.action = match cache {
             Some(c) => format!(
                 "reply now · cache warm {} · cold restart ≈{}",
-                crate::coach::short_duration(c.remaining_ms),
+                ages.short(c.remaining_ms),
                 fmt::tokens(state.context().size)
             ),
             None => "reply now · a one-word answer unblocks the task".into(),
@@ -1075,7 +1126,12 @@ impl Rule for WaitingOnYou {
         } else {
             "or /btw <question> if you need a detail first".into()
         };
-        a.saving = Saving::Seconds((since / 1000) as u64);
+        // How long Claude has waited is not what an answer saves: no worth.
+        a.saving = if ages.minutes {
+            Saving::Minutes((since / 60_000) as u64)
+        } else {
+            Saving::Seconds((since / 1000) as u64)
+        };
         a.retires_on = "your reply";
         a.hole(
             "what",
@@ -1092,14 +1148,14 @@ impl Rule for WaitingOnYou {
             )
             .replace("{server}", &server),
         );
-        a.hole("since", spoken(since));
+        a.hole("since", ages.spoken(since));
         a.hole(
             "cache",
             cache
                 .map(|c| {
                     format!(
                         " The cache stays warm for {} more; after that, the reply writes {} tokens again.",
-                        spoken(c.remaining_ms),
+                        ages.spoken(c.remaining_ms),
                         fmt::tokens(state.context().size)
                     )
                 })
@@ -1144,9 +1200,19 @@ impl Rule for Checkpoint {
         &[
             Words {
                 variant: "",
+                tip: "Start fresh before the next task",
+                next: "Ask for a hand-off note, then type */clear*.",
+                when: "if you start fresh",
+                why: [
+                    "{why}. Claude re-reads *{ctx} tokens* on every call.",
+                    "{price}",
+                    "{gain}",
+                ],
+                then: "Then /clear, then start with the note.",
                 body: "{why} with {ctx} tokens in context. If the next task is unrelated, every call would keep re-reading all of it; a fresh session starts at about {fresh}, {times}× less per call. Ask for a hand-off note, /rename this session, then /clear.",
-                fix_prompt: Some("Write a short hand-off note for the next session: what is done, what is still open, and the files that matter."),
+                fix_prompt: Some(HANDOFF),
                 foot: "goes away after a /clear",
+                ..PLAIN
             },
         ]
     }
@@ -1190,7 +1256,7 @@ impl Rule for Checkpoint {
         } else {
             "the turn ended with a question"
         };
-        let fresh = state.context().prefix.max(20_000);
+        let fresh = state.fresh_context();
         let mut a = Advice::new("A42", "context-reset", Urgency::Next);
         a.headline = format!(
             "checkpoint · ctx {} · next task unrelated?",
@@ -1205,6 +1271,7 @@ impl Rule for Checkpoint {
         a.action_text = "/clear".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Tokens(ctx.saturating_sub(fresh));
+        a.worth = Worth::fresh(state);
         a.retires_on = "a /clear";
         a.hole(
             "why",
@@ -1223,6 +1290,9 @@ impl Rule for Checkpoint {
         a.hole("ctx", fmt::tokens(ctx));
         a.hole("fresh", fmt::tokens(fresh));
         a.hole("times", (ctx / fresh).max(1).to_string());
+        let (price, gain) = super::token::fresh_sentences(state);
+        a.hole("price", price);
+        a.hole("gain", gain);
         a.mark = state
             .agg
             .boundaries
@@ -1255,9 +1325,17 @@ impl Rule for DestructiveGit {
         &[
             Words {
                 variant: "",
+                tip: "Check that nothing was lost",
+                next: "Ask Claude what can still be saved.",
+                why: [
+                    "Claude ran *{what}* with uncommitted changes.",
+                    "Rewind does not bring back what a shell command removed.",
+                    "git reflog and git stash list show what can still be saved.",
+                ],
                 body: "Claude ran {what} on a tree with uncommitted changes. Rewind restores only the files Claude changed with Edit and Write, not what a shell command did, so lost work may not come back that way; git reflog and git stash list are where it may still be.",
                 fix_prompt: Some("Stop. Before any other git command, show me git status, git stash list and the last 10 entries of git reflog."),
                 foot: "goes away at the end of the turn",
+                ..PLAIN
             },
         ]
     }
@@ -1286,6 +1364,7 @@ impl Rule for DestructiveGit {
         a.action_kind = ActionKind::Advice;
         a.hole("what", what.clone());
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "turn end";
         Some(a)
     }
@@ -1304,9 +1383,17 @@ impl Rule for StaleCollision {
         &[
             Words {
                 variant: "",
+                tip: "Say whose edit counts",
+                next: "Say which version of the file wins.",
+                why: [
+                    "You and Claude both changed *{file}* this turn.",
+                    "One of you works from an old copy, so a change can get lost.",
+                    "Say which version wins, and nothing is dropped.",
+                ],
                 body: "You changed {file} in your editor while Claude was editing it this turn ({ide} by you, {claude} by Claude). One of you is working from an old copy, so the next edit can fail or quietly drop your change. Say which version wins before the next edit.",
                 fix_prompt: Some("The file {file} was also changed in my editor — re-read it and keep my version where they differ."),
                 foot: "goes away after a re-read or another edit of the file",
+                ..PLAIN
             },
         ]
     }
@@ -1350,6 +1437,7 @@ impl Rule for StaleCollision {
         a.action_text = format!("The file {name} was also changed in my editor — re-read it and keep my version where they differ.");
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a re-read or a further edit of the file";
         a.hole("file", super::ident(name));
         a.hole("ide", count(f.ide_edits, "edit", "edits"));
@@ -1386,15 +1474,31 @@ impl Rule for DenialStreak {
         &[
             Words {
                 variant: "deny",
+                tip: "Tell Claude another way",
+                next: "Tell Claude what you need instead.",
+                why: [
+                    "Your settings deny *{shape}*.",
+                    "Claude cannot run it, however it tries.",
+                    "Another way, or what you need, ends that.",
+                ],
                 body: "{shape} is denied by a permissions.deny rule in your settings, so Claude cannot run it however it tries. Tell it the alternative, or what you need instead.",
-                fix_prompt: Some("You can't run `{shape}` here (it's denied by my settings). Use another way or tell me what you need."),
+                fix_prompt: Some(DENIED_PROMPT),
                 foot: "goes away at the end of the turn",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Allow the blocked command",
+                next: "Add the rule to your settings.",
+                why: [
+                    "Auto mode blocked {shape} *{n} times*{when}.",
+                    "Three blocks in a row pause it.",
+                    "With the rule {rule} it goes through.",
+                ],
                 body: "Auto mode blocked {shape} {n} times{when}, and three blocks in a row pause it; Claude will keep trying variants. Allow the command once in your settings and it goes through. The rule: {rule}",
                 fix_prompt: None,
                 foot: "goes away when the command succeeds or the rule appears in permissions.allow",
+                ..PLAIN
             },
         ]
     }
@@ -1426,12 +1530,10 @@ impl Rule for DenialStreak {
             a.headline = format!("{} is denied by your rules", call_shape(c));
             a.evidence = "a permissions.deny rule in settings".into();
             a.action = "tell Claude the alternative — it cannot run this".into();
-            a.action_text = format!(
-                "You can't run `{}` here (it's denied by my settings). Use another way or tell me what you need.",
-                call_shape(c)
-            );
+            a.action_text = DENIED_PROMPT.replace("{shape}", &call_shape(c));
             a.action_kind = ActionKind::Prompt;
             a.saving = Saving::Avoids;
+            a.worth = Worth::Avoids;
             a.retires_on = "turn end";
             a.mark = state.tools.calls.len() as u64;
             a.variant = "deny";
@@ -1450,19 +1552,19 @@ impl Rule for DenialStreak {
             .collect();
         let mut by_key: std::collections::BTreeMap<String, usize> = Default::default();
         for c in &blocked {
-            *by_key.entry(retry_key(c)).or_default() += 1;
+            *by_key.entry(key_of(c)).or_default() += 1;
         }
         let (k, n) = by_key
             .into_iter()
             .filter(|(_, n)| *n >= 2)
             .max_by_key(|(_, n)| *n)?;
-        let last = blocked.iter().rev().find(|c| retry_key(c) == k)?;
+        let last = blocked.iter().rev().find(|c| key_of(c) == k)?;
         let p = call_shape(last);
         // The rule: Claude Code's own suggestion when the spool carried it,
         // else the prefix; never bare `Bash`, never a rule already allowed.
         let key = crate::ui::state::permission_key(
             &last.name,
-            (last.name == "Bash").then(|| command_core(&last.input_summary)),
+            (last.name == "Bash").then_some(p.as_str()),
         );
         let suggested = state
             .session
@@ -1470,10 +1572,10 @@ impl Rule for DenialStreak {
             .get(&key)
             .and_then(|a| a.rule.clone())
             .filter(|r| r.contains('('));
+        // Never another tool's bare name: it allows all of that tool.
         let rule = match suggested {
             Some(r) => r,
-            None if key.starts_with("Bash(") => super::fallback_bash_rule(&key)?,
-            None => key.clone(),
+            None => super::fallback_bash_rule(&key)?,
         };
         if rule == "Bash" || state.allow_rules.contains(&rule) {
             return None;
@@ -1493,6 +1595,7 @@ impl Rule for DenialStreak {
         a.action_text = rule;
         a.action_kind = ActionKind::AllowRule;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a successful call of the shape or the rule in permissions.allow";
         a.mark = state.tools.calls.len() as u64;
         Some(a)
@@ -1514,7 +1617,7 @@ impl Rule for DenialStreak {
                     && c.denial.is_none()
                     && (if c.name == "Bash" {
                         call_shape(c) == shape
-                            || retry_key(c) == shape
+                            || key_of(c) == shape
                             || command_core(&c.input_summary).starts_with(&shape)
                     } else {
                         c.name == shape
@@ -1538,9 +1641,17 @@ impl Rule for LongContextDrift {
         &[
             Words {
                 variant: "",
+                tip: "Repeat your constraints",
+                next: "Repeat the three rules that matter most.",
+                why: [
+                    "Your long prompt in turn {turn} is *{back}* tokens back.",
+                    "At {ctx} tokens Claude pays less attention to it.",
+                    "Repeating the three that matter costs little.",
+                ],
                 body: "The context is at {ctx} tokens and the constraints in your long prompt at turn {turn} are {back} tokens back. Nothing has re-injected them since, and on a long context Claude's attention to them fades. Restating the three that matter costs less than the drift.",
                 fix_prompt: Some("Before continuing, restate the constraints I gave earlier and keep to them."),
                 foot: "goes away when you restate them or CLAUDE.md is re-read",
+                ..PLAIN
             },
         ]
     }
@@ -1590,6 +1701,7 @@ impl Rule for LongContextDrift {
             "Before continuing, restate the constraints I gave earlier and keep to them.".into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.next_row_only = true;
         a.retires_on = "a restated prompt or an instructions attachment";
         a.hole("ctx", fmt::tokens(v.size));
@@ -1615,39 +1727,87 @@ impl Rule for TurnDied {
         &[
             Words {
                 variant: "rate_limit",
+                tip: "Wait for the reset",
+                next: "Wait for the reset, then send it again.",
+                why: [
+                    "The turn ended on {limit}{resets}.",
+                    "Sending again now hits *the same limit*.",
+                    "After the reset the same message goes through.",
+                ],
                 body: "The turn ended on {limit}, not on a reply{resets}. Sending again now only runs into the same limit: wait for the reset.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "rate_limit_model",
+                tip: "Wait, or switch the model",
+                next: "Wait, or type */model* and pick another.",
+                why: [
+                    "The turn ended on {limit}{resets}.",
+                    "Sending again now hits *the same limit*.",
+                    "Another model has its own weekly limit.",
+                ],
                 body: "The turn ended on {limit}, not on a reply{resets}. Sending again now runs into the same limit: wait for the reset, or switch to another model with /model, which has its own weekly limit.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "spend",
+                tip: "Raise the spend limit",
+                next: "Raise the limit, then send it again.",
+                why: [
+                    "The spend limit is reached.",
+                    "*Nothing runs* until it is raised or you switch account.",
+                    "After that, send your message again.",
+                ],
                 body: "The spend limit is reached, so nothing runs until it is raised or you switch account. Sending again now only hits the same wall.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "auth",
+                tip: "Log in again",
+                next: "Type */login*.",
+                why: [
+                    "Claude Code could not log in.",
+                    "*Nothing runs* until that works.",
+                    "/login or a valid API key fixes it.",
+                ],
                 body: "Authentication failed, so nothing runs. Log in again with /login, or check the API key.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "too_long",
+                tip: "Make the context smaller",
+                next: "Type */compact* or */clear*.",
+                why: [
+                    "The context is bigger than the model's window.",
+                    "The request was refused, and *the next one will be too*.",
+                    "/compact or /clear lets it through.",
+                ],
                 body: "The context is bigger than the model's window, so the request was refused. Only /compact or /clear lets the next message through.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Wait a minute, then send again",
+                next: "Wait a minute, then send it again.",
+                why: [
+                    "The turn ended on an API error ({error}).",
+                    "Your message got *no reply*.",
+                    "Claude Code retries server errors by itself.",
+                ],
                 body: "The turn ended on an API error ({error}), not on a reply. Claude Code retries server errors by itself; wait a minute, then send again.",
                 fix_prompt: None,
                 foot: "goes away after the next successful call",
+                ..PLAIN
             },
         ]
     }
@@ -1701,7 +1861,7 @@ impl Rule for TurnDied {
                             fmt::clock_hhmm(r),
                             // Whole minutes down, as the headline's
                             // `short_duration`: one card, one time.
-                            spoken(match (r - now).max(0) {
+                            state.ages().spoken(match (r - now).max(0) {
                                 left if left >= 90_000 => left - left % 60_000,
                                 left => left,
                             })
@@ -1714,7 +1874,7 @@ impl Rule for TurnDied {
                     Some(r) => format!(
                         "{lead} · resets {} (in {})",
                         fmt::clock_hhmm(r),
-                        crate::coach::short_duration(r - now)
+                        state.ages().short(r - now)
                     ),
                     None => lead,
                 },
@@ -1794,6 +1954,7 @@ impl Rule for TurnDied {
         };
         a.action_text = text;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "the next successful API call";
         a.mark = state.agg.api_calls() as u64;
         Some(a)
@@ -1919,6 +2080,22 @@ mod tests {
             ("python -m pytest tests/", "the tests"),
             ("./node_modules/.bin/vitest run", "the tests"),
             ("pytest -q", "pytest"),
+            ("npm run test:unit", "the tests"),
+            ("npm test", "npm test"),
+            ("uv run pytest", "the tests"),
+            ("docker compose run web pytest", "the tests"),
+            ("docker exec web pytest", "the tests"),
+            ("pnpm run vitest", "the tests"),
+            ("pnpm exec vitest", "the tests"),
+            ("yarn run jest", "the tests"),
+            ("bun run vitest", "the tests"),
+            ("deno task jest", "the tests"),
+            ("timeout 60 pytest", "pytest"),
+            ("cargo build && cargo test", "the tests"),
+            ("yarn jest --ci", "yarn jest"),
+            ("bun test", "bun test"),
+            ("go test ./...", "go test"),
+            ("make check", "make check"),
         ]
         .into_iter()
         .enumerate()
@@ -2664,6 +2841,33 @@ mod tests {
         edit(&mut other, "e1", "2026-01-01T10:01:00Z", "/p/src/x.rs");
         other.apply(&Line::parse(r#"{"type":"attachment","timestamp":"2026-01-01T10:01:30Z","attachment":{"type":"edited_text_file","filename":"/p/src/y.rs","snippet":""}}"#).unwrap());
         assert!(StaleCollision.evaluate(&other).is_none());
+    }
+
+    /// The rule allows the command the headline names, and holds no piece of
+    /// an argument (#89).
+    #[test]
+    fn a45_the_rule_is_for_the_named_command() {
+        for (cmd, shape) in [
+            ("cd /p\ngit commit -m 'feat && hunter2 x'", "git commit"),
+            ("cd /p\nmake deploy && git push", "make deploy"),
+            ("cd /p\ngit push", "git push"),
+            ("cd /p; git push", "git push"),
+            ("# Deploy\ngit push origin", "git push"),
+            ("cd /p && git push", "git push"),
+        ] {
+            let mut s = fresh();
+            for (id, at) in [("a", "10"), ("b", "20")] {
+                crate::advisor::rules::witness::automode_blocked(
+                    &mut s,
+                    id,
+                    &format!("2026-01-01T10:00:{at}Z"),
+                    &cmd.replace('\n', "\\n"),
+                );
+            }
+            let a = DenialStreak.evaluate(&s).expect(cmd);
+            assert!(a.headline.contains(shape), "{cmd}: {}", a.headline);
+            assert_eq!(a.action_text, format!("Bash({shape}:*)"), "{cmd}");
+        }
     }
 
     #[test]

@@ -10,6 +10,12 @@
 #   scripts/pane-fixtures.sh fixtures/session-w.jsonl w   # → <verb>-w.json (a completed workflow run)
 #   CCTOP_FAKE_NOW=$(cat fixtures/session-w-live.now) \
 #     scripts/pane-fixtures.sh fixtures/session-w-live.jsonl wlive   # → <verb>-wlive.json
+#   scripts/pane-fixtures.sh fixtures/session-r.jsonl r353 2.1.353   # → <verb>-r353.json
+#
+# A third argument reads a copy of the session with every `version` set to it
+# (the copy is thrown away): fixture R at 2.1.353 is a current 1M model on a
+# Claude Code whose default auto-compact window is 400K, so its threshold is
+# the estimate ≈367k (#95; src/load.rs `AtVersion` makes the same copy).
 #
 # Fixture W's live cut is read at its own clock (`session-w-live.now`, the
 # one the TUI's fixture-W snapshots use), so its dashboard carries the
@@ -24,7 +30,18 @@ session=${1:-fixtures/session-a.jsonl}
 suffix=${2:+-$2}
 out=tests/pane/fixtures
 mkdir -p "$out"
-for verb in summary dashboard overview tools files agents advice coach events; do
+if [[ -n "${3:-}" ]]; then
+  at=$(mktemp -d)
+  trap 'rm -rf "$at"' EXIT
+  python3 - "$session" "$at/$(basename "$session")" "$3" <<'EOF'
+import re, sys
+src, dst, version = sys.argv[1:]
+text = open(src).read()
+open(dst, "w").write(re.sub(r'"version":"[^"]*"', f'"version":"{version}"', text))
+EOF
+  session="$at/$(basename "$session")"
+fi
+for verb in summary dashboard overview tools-page tools files-page files agents-page agents advisor-page advice coach events-page events; do
   cargo run -q -- query "$verb" --session "$session" > "$out/$verb$suffix.json"
   echo "$out/$verb$suffix.json"
 done
@@ -67,6 +84,15 @@ print()
   echo "$out/overview-cells-b.json"
 fi
 
+# Fixture B's overview as a binary with `--columns` answers a 105-column pane
+# body (#77): every chart also drawn as cells at the box the pane draws it in
+# (`drawn`, `bar_drawn`); tests/pane checks the pane mounts these with no wasm
+# call. `--max-turns 16` is what the pane sends beside it (`maxTurnsFor(105)`).
+if [[ "$session" == fixtures/session-b.jsonl ]]; then
+  cargo run -q -- query overview --session "$session" --columns 105 --max-turns 16 > "$out/overview-cols105-b.json"
+  echo "$out/overview-cols105-b.json"
+fi
+
 # The overview object at length (`overview<suffix>.json` above is each
 # fixture's at the binary's default): a synthetic 300-turn session at the turns that fit a
 # 105-column pane body (two cells a turn beside the names and totals: `--max-turns 16`), for the "last N
@@ -92,6 +118,21 @@ EOF
   rm -f "$long"
   rmdir "$tmp"
   echo "$out/overview-long.json"
+fi
+
+# A made-up session whose tip is to start fresh (#88, scripts/coach-session.py):
+# the Coach page with the block after /clear, a failed and a passed test run,
+# and the Advisor page with the same saving (#93).
+if [[ "$session" == fixtures/session-b.jsonl ]]; then
+  tmp=$(mktemp -d)
+  scripts/coach-session.py "$tmp/session-fresh.jsonl"
+  for verb in coach advisor-page; do
+    cargo run -q -- query "$verb" --session "$tmp/session-fresh.jsonl" > "$out/$verb-fresh.json"
+  done
+  rm -f "$tmp/session-fresh.jsonl"
+  rmdir "$tmp"
+  echo "$out/coach-fresh.json"
+  echo "$out/advisor-page-fresh.json"
 fi
 
 # The six moments of fixture B: name, line count, seconds after that line.

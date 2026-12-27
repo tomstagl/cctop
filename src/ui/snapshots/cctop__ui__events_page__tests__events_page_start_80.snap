@@ -1,0 +1,7 @@
+---
+source: src/ui/events_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ──────────────────────────────────────────────────────────────────────────────
+ turn 1 has not started yet

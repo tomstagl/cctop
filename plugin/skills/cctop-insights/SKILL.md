@@ -15,12 +15,16 @@ All commands accept `--session <id|name|pid>` (default: the session you are in, 
 |---|---|
 | Overall state right now | `cctop query summary` |
 | Which turns cost what | `cctop query ledger --last 20` |
+| Which results filled the context, what is still broken | `cctop query tools-page` |
 | Tool usage, slow/noisy tools, context pushed by results | `cctop query tools` |
-| Files touched, re-reads | `cctop query files` |
+| Files touched, re-reads, lines changed | `cctop query files-page` (what stands out), `cctop query files` (every file) |
+| Which subagents failed or still run, what each turn's cost, whether the team is in the total, which servers need a login | `cctop query agents-page` |
 | Subagents (cost, what came back, wasted spend and why), MCP servers, background tasks | `cctop query agents` |
 | What should I do now / next (the coach: four lights, the one nudge, what is next or snoozed) | `cctop query coach` |
+| What the best tip would save, in dollars or tokens, and its next step | `cctop query advisor-page` |
 | Current ranked recommendations with evidence and explanation | `cctop query advice` |
 | What is in the fixed prefix (CLAUDE.md, tool schemas, MCP) | `cctop query prefix` |
+| What is still open, when trouble began, what made it good | `cctop query events-page` |
 | Recent events (tools, hooks, permissions, compactions) | `cctop query events --since 10m` |
 | Definition, formula and caveats of a metric | `cctop query explain <metric_id>` |
 | Compare to the user's own recent sessions | `cctop query baseline` |

@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use crate::advisor;
 use crate::ledger;
 use crate::metrics::{cost, registry};
+use crate::overview::Palette;
+use crate::pane_draw::PaneDraw;
 use crate::ui::fmt;
 use crate::ui::State;
 use crate::workflow_runs;
@@ -81,7 +83,7 @@ pub fn summary(state: &State) -> Value {
 fn summary_object(state: &State) -> Value {
     let ctx = state.context();
     let u = state.agg.total;
-    let rates = cost::rates(&state.agg, state.cost.pricing(), state.clock_ms());
+    let rates = cost::rates(&state.agg, state.cost.pricing(), state.minute_ms());
     let cost_v = match state.cost.current() {
         Some(c) => m(c.usd, "USD", "cost", c.approx),
         None => missing("no priced model or cost-state yet"),
@@ -106,7 +108,7 @@ fn summary_object(state: &State) -> Value {
         None => missing(INSTALL_HINT),
     };
     let current = state.agg.current_turn();
-    json!({
+    let mut v = json!({
         "session": {
             "name": state.session.name,
             "session_id": state.session.session_id,
@@ -135,7 +137,7 @@ fn summary_object(state: &State) -> Value {
             "ratio": m(ctx.ratio(), "ratio", "context_size", !ctx.window_exact),
             "prefix": m(ctx.prefix, "tokens", "context_prefix", false),
             "velocity": m(ctx.velocity, "tokens/turn", "context_velocity", false),
-            "turns_until_compaction": ctx.turns_until_compaction().map(|n| m(n, "turns", "turns_until_compaction", !ctx.threshold_learned)),
+            "turns_until_compaction": ctx.turns_until_compaction().map(|n| m(n, "turns", "turns_until_compaction", !ctx.threshold_known())),
             "compactions": m(ctx.compactions.len(), "count", "compactions", false),
         },
         "tokens": {
@@ -201,7 +203,19 @@ fn summary_object(state: &State) -> Value {
             }),
             None => missing("run cctop with --otlp and export telemetry (cctop install --otel)"),
         },
-    })
+    });
+    // The clock the ages above were read at (src/clock.rs) and the moment
+    // the current turn's elapsed time counts from (#72).
+    v["clock"] = json!({
+        "now_ms": state.clock_ms(),
+        "step_ms": crate::clock::step_ms(state),
+        "from_ms": state.clock_from_ms(),
+    });
+    v["current_turn_started_at_ms"] = current
+        .and_then(|t| t.started_at.as_deref())
+        .and_then(cost::parse_ts_ms)
+        .into();
+    v
 }
 
 /// What the status line carries beyond the numbers: the workspace (the
@@ -268,6 +282,7 @@ pub fn cache_object(state: &State) -> Value {
         "warm": state.cache_warm().map(|(w, a)| m(w, "bool", "cache_warm", a)),
         "ttl": m(ttl, "enum", "cache_ttl", !c.from_shim),
         "expires_in": clock.map(|k| m(k.remaining_ms, "ms", "cache_expires_in", k.approx)),
+        "expires_at_ms": state.cache_expires_at_ms(),
         "recache_tokens_if_cold": if c.from_shim { m(c.recache_tokens_if_cold, "tokens", "cache_recache_if_cold", false) } else { m(state.context().size, "tokens", "cache_recache_if_cold", true) },
         "misses": if c.from_shim { m(c.misses, "count", "cache_misses", false) } else { missing(INSTALL_HINT) },
         "expected_rebuilds": c.from_shim.then_some(c.expected_rebuilds),
@@ -462,6 +477,26 @@ pub fn files(state: &State) -> Value {
     )
 }
 
+/// The Tools page (`crate::tools_page`), as `cctop run` and the pane draw it.
+pub fn tools_page(state: &State) -> Value {
+    serde_json::to_value(crate::tools_page::page(state)).unwrap_or(Value::Null)
+}
+
+/// The Files page (`crate::files_page`), as `cctop run` and the pane draw it.
+pub fn files_page(state: &State) -> Value {
+    serde_json::to_value(crate::files_page::page(state)).unwrap_or(Value::Null)
+}
+
+/// The Agents page (`crate::agents_page`), as `cctop run` and the pane draw it.
+pub fn agents_page(state: &State) -> Value {
+    serde_json::to_value(crate::agents_page::page(state)).unwrap_or(Value::Null)
+}
+
+/// The Events page (`crate::events_page`), as `cctop run` and the pane draw it.
+pub fn events_page(state: &State) -> Value {
+    serde_json::to_value(crate::events_page::page(state)).unwrap_or(Value::Null)
+}
+
 pub fn agents(state: &State) -> Value {
     use crate::agent_ledger::{self, Sort};
     let rows = agent_ledger::rows(state, Sort::Spend, false);
@@ -478,6 +513,7 @@ pub fn agents(state: &State) -> Value {
                 "state": format!("{:?}", r.state).to_lowercase(),
                 "status": r.status.as_ref().map(|s| json!({"value": s.as_str(), "unit": "enum", "metric_id": "agent_status", "approx": false})),
                 "elapsed": r.elapsed_ms.map(|e| m(e, "ms", "agent_state", false)),
+                "started_at_ms": r.started_at,
                 "tokens": m(r.tokens, "tokens", "agent_tokens", false),
                 "cost": CostValue::new(r.cost, "agent_cost"),
                 "returned_tokens": r.returned_tokens.map(|t| m(t, "tokens", "agent_returned", true)),
@@ -611,6 +647,10 @@ pub fn agents(state: &State) -> Value {
         "tool_search_loads": state.tools.tool_search_loads,
         "tasks": tasks,
     });
+    // Only where there is one: older readers know no such key.
+    if !state.procs.mcp_stopped.is_empty() {
+        out["mcp_stopped"] = json!(state.procs.mcp_stopped);
+    }
     if let Some(t) = team_totals {
         let waste_by_reason: serde_json::Map<String, Value> = crate::team::WasteReason::ALL
             .iter()
@@ -643,6 +683,7 @@ fn teammate_json(r: &crate::agent_ledger::TeammateRow) -> Value {
         "path": r.path,
         "state": r.state,
         "elapsed": r.elapsed_ms.map(|e| m(e, "ms", "teammate_state", false)),
+        "started_at_ms": r.started_at,
         "context": r.path.is_some().then(|| m(r.context, "tokens", "teammate_context", false)),
         "tokens": r.path.is_some().then(|| m(r.tokens, "tokens", "teammate_tokens", false)),
         "cost": r.cost.map(|c| CostValue::new(c, "teammate_cost")),
@@ -677,7 +718,7 @@ pub fn advice_item(x: &advisor::Advice) -> Value {
         "action": x.action,
         "action_text": x.action_text,
         "action_kind": x.action_kind.label(),
-        "saving": x.saving.label(),
+        "saving": x.worth.short(),
         "since_turn": x.since_turn,
         "window_turns": x.window_turns,
         "retires_on": x.retires_on,
@@ -693,12 +734,29 @@ pub fn advice(state: &State) -> Value {
     advice_of(&engine)
 }
 
+/// The Advisor page (`crate::advisor_page`), as `cctop run` and the pane draw it.
+pub fn advisor_page(state: &State) -> Value {
+    let engine = advisor::Engine::for_state(state);
+    let tips = crate::advisor_page::Tips::of_engine(&engine);
+    serde_json::to_value(crate::advisor_page::page(state, &tips)).unwrap_or(Value::Null)
+}
+
 /// `cctop query coach`: the coach object (state line, four lights, the
 /// nudge, next, snoozed, recent), every one-line form cut at 52 cells and
 /// the nudge's full words (name, body, evidence, fix prompt, actions,
 /// foot) uncut. `snooze`
 /// applies (or queues, while the dashboard runs) a snooze first.
 pub fn coach(state: &State, snooze: Option<(&str, bool)>) -> Value {
+    coach_drawn(state, snooze, None)
+}
+
+/// [`coach`] with its page at the pane's width when a [`PaneDraw`] is given
+/// and, while that screen is open, its charts drawn (#88).
+pub fn coach_drawn(
+    state: &State,
+    snooze: Option<(&str, bool)>,
+    draw: Option<&mut PaneDraw>,
+) -> Value {
     let mut engine = advisor::Engine::for_state(state);
     let mut message = None;
     if let Some((rule, session_wide)) = snooze {
@@ -710,7 +768,12 @@ pub fn coach(state: &State, snooze: Option<(&str, bool)>) -> Value {
         });
         engine.evaluate(state);
     }
-    let mut v = serde_json::to_value(crate::coach::snapshot(state, &engine)).unwrap_or(Value::Null);
+    let columns = draw.as_ref().map(|d| d.columns());
+    let mut coach = crate::coach::snapshot_at(state, &engine, columns);
+    if let Some(draw) = draw.filter(|d| d.screen().verb() == "coach") {
+        draw.draw_coach(&mut coach.page);
+    }
+    let mut v = serde_json::to_value(coach).unwrap_or(Value::Null);
     if let Some(m) = message {
         v["snooze"] = json!(m);
     }
@@ -780,15 +843,177 @@ pub fn dashboard(state: &State) -> Value {
 /// chain cost (PRD 4) is [`State::chain_usd`]: the caller reads the
 /// ancestors first ([`State::refresh_lineage`]).
 pub fn overview(state: &State, max_turns: usize) -> Value {
-    let o = crate::overview::build_with(
+    overview_drawn(state, max_turns, Palette::Dark, None)
+}
+
+/// [`overview`] with each chart on the screen also drawn at the pane's box
+/// (`drawn`, `bar_drawn`) when a [`PaneDraw`] is given (`cctop query --columns`,
+/// `cctop serve`, #77); `palette` is what `fallback_cells` are drawn in.
+pub fn overview_drawn(
+    state: &State,
+    max_turns: usize,
+    palette: Palette,
+    draw: Option<&mut PaneDraw>,
+) -> Value {
+    let mut o = crate::overview::build_with(
         state,
         &crate::overview::Options {
             max_turns,
+            // At a known width the page keeps the turns that fit it.
+            page_slots: draw
+                .as_ref()
+                .map(|d| crate::ui::overview_page::page_turns(d.columns())),
             chain_usd: state.chain_usd(),
             fallback_cells: true,
+            palette,
         },
     );
+    if let Some(draw) = draw.filter(|d| d.screen().verb() == "overview") {
+        draw.draw(&mut o);
+    }
     serde_json::to_value(o).unwrap_or(Value::Null)
+}
+
+/// The engine's word on the state, as `summary` counts it.
+pub fn take_advice(state: &mut State) {
+    let engine = advisor::Engine::for_state(state);
+    state.advice = engine.current.clone();
+    state.advice_view.has_occupant = engine.occupant.is_some();
+}
+
+/// Every verb [`answer`] knows. A verb answers only when it is here, so the
+/// tests that read this list (`tests/clock_steps.rs` compares every verb 10 s
+/// apart, `clock::FIELDS` may name only these) cannot miss a new one.
+pub const VERBS: [&str; 19] = [
+    "summary",
+    "ledger",
+    "dashboard",
+    "overview",
+    "coach",
+    "tools-page",
+    "tools",
+    "files",
+    "files-page",
+    "agents-page",
+    "agents",
+    "advisor-page",
+    "advice",
+    "events-page",
+    "events",
+    "prefix",
+    "sources",
+    "lineage",
+    "baseline",
+];
+
+/// What a verb without arguments answers. The overview shows the chain's cost
+/// only when its ancestors were read ([`State::refresh_lineage`]).
+pub fn answer(state: &State, verb: &str, max_turns: usize) -> Result<Value, String> {
+    answer_drawn(state, verb, max_turns, Palette::Dark, None)
+}
+
+/// [`answer`], the overview or the coach drawn by `draw` when given
+/// ([`overview_drawn`], [`coach_drawn`]).
+pub fn answer_drawn(
+    state: &State,
+    verb: &str,
+    max_turns: usize,
+    palette: Palette,
+    draw: Option<&mut PaneDraw>,
+) -> Result<Value, String> {
+    if !VERBS.contains(&verb) {
+        return Err(format!("{verb}: no such verb in this cctop version"));
+    }
+    Ok(match verb {
+        "summary" => summary(state),
+        "ledger" => ledger_json(state, None),
+        "tools-page" => tools_page(state),
+        "tools" => tools(state),
+        "files" => files(state),
+        "files-page" => files_page(state),
+        "agents-page" => agents_page(state),
+        "agents" => agents(state),
+        "advisor-page" => advisor_page(state),
+        "advice" => advice(state),
+        "dashboard" => dashboard(state),
+        "overview" => overview_drawn(state, max_turns, palette, draw),
+        "coach" => coach_drawn(state, None, draw),
+        "prefix" => prefix(state),
+        "sources" => sources(state),
+        "lineage" => lineage(state),
+        "events-page" => events_page(state),
+        "events" => events(state, None),
+        "baseline" => baseline(state.baseline.as_ref()),
+        _ => unreachable!("{verb} is in VERBS but has no answer"),
+    })
+}
+
+/// `cctop query round`: several verbs over one load. `answers` holds what each
+/// verb prints on its own, `errors` why one did not answer.
+pub fn round(verbs: &[String], mut answer: impl FnMut(&str) -> Result<Value, String>) -> Value {
+    let (mut answers, mut errors) = (serde_json::Map::new(), serde_json::Map::new());
+    for verb in verbs {
+        // A verb that panics costs only itself, as when it ran on its own.
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(verb))) {
+            Ok(Ok(v)) => answers.insert(verb.clone(), v),
+            Ok(Err(e)) => errors.insert(verb.clone(), json!(e)),
+            Err(_) => errors.insert(verb.clone(), json!("panicked")),
+        };
+    }
+    json!({"schema": 1, "answers": answers, "errors": errors})
+}
+
+/// Several verbs over one state, as `cctop query round` prints them: the
+/// lineage is read once, before the overview, and only when it is asked.
+/// `cctop query round` and `cctop serve` both answer through this.
+pub fn answer_round(state: &mut State, verbs: &[String], max_turns: usize) -> Value {
+    answer_round_with(state, verbs, max_turns, State::refresh_lineage)
+}
+
+/// [`answer_round`] with the open screen drawn by `draw` when given
+/// ([`answer_drawn`]): `cctop query round --columns` and `cctop serve`.
+pub fn answer_round_drawn(
+    state: &mut State,
+    verbs: &[String],
+    max_turns: usize,
+    palette: Palette,
+    draw: Option<&mut PaneDraw>,
+) -> Value {
+    answer_round_drawn_with(
+        state,
+        verbs,
+        max_turns,
+        palette,
+        draw,
+        State::refresh_lineage,
+    )
+}
+
+/// [`answer_round`] with the lineage read given (tests read a folder of their own).
+pub fn answer_round_with(
+    state: &mut State,
+    verbs: &[String],
+    max_turns: usize,
+    read_lineage: impl FnMut(&mut State),
+) -> Value {
+    answer_round_drawn_with(state, verbs, max_turns, Palette::Dark, None, read_lineage)
+}
+
+fn answer_round_drawn_with(
+    state: &mut State,
+    verbs: &[String],
+    max_turns: usize,
+    palette: Palette,
+    mut draw: Option<&mut PaneDraw>,
+    mut read_lineage: impl FnMut(&mut State),
+) -> Value {
+    if verbs.iter().any(|v| v == "overview") {
+        read_lineage(state);
+    }
+    let state = &*state;
+    round(verbs, |verb| {
+        answer_drawn(state, verb, max_turns, palette, draw.as_deref_mut())
+    })
 }
 
 /// The `--max-budget-usd` budget with its ratio and halt ETA (`null` without one).
@@ -934,9 +1159,9 @@ pub fn baseline(b: Option<&crate::baseline::Baseline>) -> Value {
     }
 }
 
-/// `cctop query config`: the config the pane reads (`[pane] charts`).
+/// `cctop query config`: the config the pane reads (`[pane] charts` and `motion`).
 pub fn config(config: &crate::config::Config) -> Value {
-    json!({"schema": 1, "pane": {"charts": config.pane.charts}})
+    json!({"schema": 1, "pane": {"charts": config.pane.charts, "motion": config.pane.motion}})
 }
 
 pub fn explain(metric_id: &str) -> Value {
@@ -972,6 +1197,16 @@ pub fn tokens_label(v: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_names_the_panes_motion() {
+        let mut c = crate::config::Config::default();
+        c.pane.motion = "off".into();
+        assert_eq!(
+            config(&c),
+            json!({"schema": 1, "pane": {"charts": "auto", "motion": "off"}})
+        );
+    }
     use crate::ui::state::tests_support::fixture_state;
 
     fn state() -> State {
@@ -986,6 +1221,130 @@ mod tests {
                 .as_path(),
         );
         s
+    }
+
+    /// A round reads the lineage only when the overview is asked, and once,
+    /// before it; each answer is what the verb answers on its own.
+    #[test]
+    fn answer_round_reads_the_lineage_only_for_the_overview() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-s.jsonl");
+        let load = || {
+            crate::load::state_from(&path, crate::ui::state::SessionInfo::from_transcript(&path))
+        };
+        let root = std::env::temp_dir().join(format!("cctop-round-lineage-{}", std::process::id()));
+        let read =
+            |s: &mut State| s.refresh_lineage_with(&root, &mut crate::lineage::Cache::in_memory());
+        let mut s = load();
+        assert!(s.lineage_due().is_some(), "fixture S is derived");
+        let v = answer_round_with(&mut s, &["summary".into()], 50, read);
+        assert!(s.ancestors_usd.is_none());
+        assert_eq!(v["answers"]["summary"], answer(&s, "summary", 50).unwrap());
+        assert_eq!(v["schema"], 1);
+        let mut reads = 0;
+        let v = answer_round_with(&mut s, &["summary".into(), "overview".into()], 50, |s| {
+            reads += 1;
+            read(s)
+        });
+        assert_eq!(reads, 1);
+        assert!(s.ancestors_usd.is_some());
+        assert!(s.lineage_due().is_none());
+        assert_eq!(
+            v["answers"]["overview"],
+            answer(&s, "overview", 50).unwrap()
+        );
+        assert_eq!(v["answers"]["summary"], answer(&s, "summary", 50).unwrap());
+        assert!(v["errors"].as_object().unwrap().is_empty());
+    }
+
+    /// Every listed verb has an answer, and nothing else answers.
+    #[test]
+    fn every_listed_verb_answers_and_no_other() {
+        let s = state();
+        for verb in VERBS {
+            assert!(answer(&s, verb, 20).is_ok(), "{verb}");
+        }
+        assert!(answer(&s, "round", 20).is_err());
+        assert!(answer(&s, "nope", 20).is_err());
+    }
+
+    /// `summary.clock` and the epoch moments beside the ages (#72).
+    #[test]
+    fn summary_carries_the_clock_and_the_moments_beside_its_ages() {
+        use crate::clock::tests_support::{dead, line_ms, settled_at};
+        let int = |v: &Value| v.as_i64().unwrap_or_else(|| panic!("{v}"));
+        let r = "fixtures/session-r.jsonl";
+        let v = summary(&settled_at(r, usize::MAX, line_ms(r, usize::MAX) + 30_000));
+        assert_eq!(v["clock"]["step_ms"], 5000);
+        assert_eq!(
+            int(&v["cache"]["expires_at_ms"]) - int(&v["clock"]["now_ms"]),
+            int(&v["cache"]["expires_in"]["value"])
+        );
+        let b = "fixtures/session-b.jsonl";
+        let v = summary(&settled_at(b, 214, line_ms(b, 214) + 20_000));
+        assert_eq!(v["clock"]["step_ms"], 1000);
+        assert_eq!(
+            int(&v["current_turn_started_at_ms"]) + int(&v["current_turn_elapsed"]["value"]),
+            int(&v["clock"]["now_ms"])
+        );
+        let s = dead(b);
+        let v = summary(&s);
+        assert!(v["clock"]["step_ms"].is_null(), "{}", v["clock"]);
+        assert_eq!(int(&v["clock"]["now_ms"]), s.last_line_at_ms.unwrap());
+    }
+
+    /// Every agent and teammate row names its start beside its elapsed time.
+    #[test]
+    fn agent_rows_carry_their_start() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let int = |v: &Value| v.as_i64().unwrap_or_else(|| panic!("{v}"));
+        let mut running = 0;
+        for name in [
+            "fixtures/session-d.jsonl",
+            "fixtures/session-c.jsonl",
+            "fixtures/session-w.jsonl",
+        ] {
+            let s = settled_at(name, usize::MAX, line_ms(name, usize::MAX) + 20_000);
+            let now = s.clock_ms();
+            let v = agents(&s);
+            let rows = v["agents"]
+                .as_array()
+                .into_iter()
+                .chain(v["teammates"].as_array())
+                .flatten();
+            for row in rows {
+                if row["elapsed"].is_null() {
+                    continue;
+                }
+                let start = int(&row["started_at_ms"]);
+                let elapsed = int(&row["elapsed"]["value"]);
+                assert!(start + elapsed <= now, "{name}: {row}");
+                if start + elapsed == now {
+                    running += 1;
+                }
+            }
+        }
+        assert!(running > 0, "no running row to check against the clock");
+    }
+
+    #[test]
+    fn a_verb_that_panics_or_fails_costs_only_itself() {
+        let verbs = ["tools", "files", "agents"].map(String::from);
+        let mut asked = Vec::new();
+        let r = round(&verbs, |verb| {
+            asked.push(verb.to_string());
+            match verb {
+                "tools" => panic!("a bug in one verb"),
+                "files" => Err("no files".into()),
+                _ => Ok(json!({"n": 1})),
+            }
+        });
+        assert_eq!(asked, verbs);
+        assert_eq!(
+            r,
+            json!({"schema": 1, "answers": {"agents": {"n": 1}},
+                "errors": {"tools": "panicked", "files": "no files"}})
+        );
     }
 
     /// The no-prose rule (mod-pane US-001): a session whose prompt and tool
@@ -1062,6 +1421,8 @@ mod tests {
                 assert!(!f.contains(secret), "{secret} in {f}");
             }
         }
+        // The page's sentences are among what is searched.
+        assert_eq!(coach["page"]["tip"]["title"], "Stop the retries");
         for (verb, v) in [("coach", coach.clone()), ("advice", advice(&s))] {
             let text = v.to_string();
             for secret in [
@@ -1678,5 +2039,173 @@ mod tests {
         assert_eq!(v["budget_usd"]["total"]["metric_id"], "budget_usd");
         // Absent where the session has no budget.
         assert!(dashboard(&state()).get("budget_usd").is_none());
+    }
+}
+
+#[cfg(test)]
+mod autocompact_surfaces {
+    use super::*;
+    use crate::ui::state::SessionInfo;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("fixtures/{name}.jsonl"))
+    }
+    fn text(segments: &Value) -> String {
+        segments
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["text"].as_str())
+            .collect()
+    }
+    fn context_body(d: &Value) -> (usize, &Value) {
+        d["bodies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b["id"] == "context")
+            .unwrap()
+    }
+    fn row1(d: &Value) -> String {
+        text(&context_body(d).1["rows"][0])
+    }
+    fn context_light_line(d: &Value) -> String {
+        let l = d["lights"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == "context")
+            .unwrap();
+        l["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l.as_str())
+            .find(|l| l.starts_with("threshold "))
+            .unwrap()
+            .to_string()
+    }
+    fn chart<'a>(d: &'a Value, id: &str) -> &'a Value {
+        d["charts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_surfaces_show_one_threshold_marked_as_an_estimate() {
+        let (at, s) = crate::load::test_support::state_at("session-r", "2.1.353");
+        let dash = answer(&s, "dashboard", 30).unwrap();
+        assert!(
+            row1(&dash).contains("autocompact ≈367k   ≈219k left"),
+            "{}",
+            row1(&dash)
+        );
+        let cell = text(&dash["cells"][0]["label"]);
+        assert!(cell.ends_with("≈219k left"), "{cell}");
+        let coach = answer(&s, "coach", 30).unwrap();
+        let line = context_light_line(&coach);
+        assert!(
+            line.starts_with("threshold ≈367k · ≈219k left · "),
+            "{line}"
+        );
+        let ov = answer(&s, "overview", 30).unwrap();
+        let t = &chart(&ov, "context")["spec"]["thresholds"][0];
+        assert_eq!(
+            (t["name"].as_str(), t["y"].as_f64()),
+            (Some("auto-compact ≈"), Some(367_000.0))
+        );
+        // The TUI draws the same cell and chart, and its panel names the
+        // source.
+        let mut app = crate::app::App::new(
+            crate::ui::panels::all(),
+            Box::new(|l, s: &mut State| s.apply(l)),
+        );
+        crate::attach::attach_headless(&mut app, &at.path, SessionInfo::from_fixture(&at.path));
+        app.state.console_body = Some(context_body(&dash).0);
+        app.state.console_detail = true;
+        let screen = crate::app::render_to_string(&app, 120, 40);
+        assert!(screen.contains("1: ctx 15% · ≈219k left"), "{screen}");
+        assert!(screen.contains("auto-compact ≈ 367k"), "{screen}");
+        app.state.console_body = None;
+        app.state.open = Some(1);
+        let screen = crate::app::render_to_string(&app, 120, 51);
+        assert!(
+            screen.contains("autocompact ≈367k (auto, estimate)"),
+            "{screen}"
+        );
+        // The same fixture as committed (2.1.310): the model's own window,
+        // no mark.
+        let s = crate::load::state_from(
+            &fixture("session-r"),
+            SessionInfo::from_fixture(&fixture("session-r")),
+        );
+        let dash = answer(&s, "dashboard", 30).unwrap();
+        let r = row1(&dash);
+        assert!(r.contains("autocompact 967k   ") && !r.contains('≈'), "{r}");
+        assert!(!text(&dash["cells"][0]["label"]).contains('≈'));
+        assert!(
+            context_light_line(&answer(&s, "coach", 30).unwrap()).starts_with("threshold 967k · ")
+        );
+        let ov = answer(&s, "overview", 30).unwrap();
+        assert_eq!(
+            chart(&ov, "context")["spec"]["thresholds"][0]["name"].as_str(),
+            Some("auto-compact")
+        );
+    }
+}
+
+#[cfg(test)]
+mod savings {
+    use super::*;
+
+    /// #93: whatever names a tip names one saving.
+    #[test]
+    fn one_tip_one_saving() {
+        use crate::advisor::rules::witness;
+        let mut sessions = witness::every_state();
+        for (name, s) in witness::every_state() {
+            let mut s = s;
+            witness::unpriced(&mut s);
+            sessions.push((format!("{name} without a price"), s));
+        }
+        let mut told = std::collections::BTreeMap::new();
+        for (name, s) in sessions {
+            let engine = advisor::Engine::for_state(&s);
+            let advice = advice_of(&engine);
+            let coach = crate::coach::snapshot(&s, &engine);
+            let dashboard =
+                serde_json::to_string(&crate::dashboard::snapshot(&s, &engine)).unwrap();
+            // A hard stop is avoided, not saved.
+            assert!(!dashboard.contains("saves avoids"), "{name}");
+            let Some(n) = &coach.nudge else { continue };
+            let a = &engine.current[0];
+            assert_eq!(n.saving, a.worth.short(), "{name}");
+            assert_eq!(advice["primary"]["saving"], n.saving, "{name}");
+            assert_eq!(advice["items"][0]["saving"], n.saving, "{name}");
+            let said = a.worth.said();
+            assert!(dashboard.contains(&said), "{name}: {said}");
+            let is_said = dashboard.contains("\"    saves ") || said == "avoids a hard stop";
+            assert_eq!(is_said, !said.is_empty(), "{name}: {said}");
+            if let Some(after) = &coach.page.after {
+                let usd = a.worth.figure().unwrap();
+                assert!(usd.starts_with('$'), "{name}: {usd}");
+                assert_eq!(after.words[1], format!("{usd} less"), "{name}");
+                *told.entry("after /clear").or_insert(0) += 1;
+            }
+            let kind = match a.worth {
+                crate::worth::Worth::Usd { .. } => "dollars",
+                crate::worth::Worth::Tokens { .. } => "tokens",
+                crate::worth::Worth::Time { .. } => "time",
+                crate::worth::Worth::Avoids => "a hard stop",
+                crate::worth::Worth::Nothing => "nothing",
+            };
+            *told.entry(kind).or_insert(0) += 1;
+        }
+        assert_eq!(told.len(), 6, "{told:?}");
+        assert!(told["dollars"] >= 3 && told["tokens"] >= 1, "{told:?}");
     }
 }

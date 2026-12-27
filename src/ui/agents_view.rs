@@ -4,6 +4,7 @@
 //! draw the same figures; workflow runs fold into one group row each, and
 //! Enter on one opens its detail (workflows spec §4.5).
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -30,6 +31,12 @@ pub const WIDTH: usize = 60;
 
 #[derive(Debug, Clone, Default)]
 pub struct AgentsUi {
+    /// `e`: the panel's list, with the servers' processes; else the page (#90).
+    pub list: bool,
+    /// The page's first row on the screen, and how far it goes (what the last
+    /// frame found).
+    pub top: usize,
+    pub top_max: std::cell::Cell<usize>,
     pub sort: Sort,
     pub ascending: bool,
     pub selected: usize,
@@ -258,9 +265,9 @@ pub fn agent_line(r: &AgentRow) -> String {
         .unwrap_or_default();
     fmt::clip(
         &format!(
-            " {glyph} {:<8} {:<6} {:>6} {:>5} {cost} {ret}  {waste}{inherited}",
-            fmt::clip(&r.agent_type, 8),
-            fmt::clip(&fmt::model_family(&r.model), 6),
+            " {glyph} {} {} {:>6} {:>5} {cost} {ret}  {waste}{inherited}",
+            r.agent_type.clip_cells(8).pad_cells(8),
+            fmt::model_family(&r.model).clip_cells(6).pad_cells(6),
             elapsed(r.elapsed_ms),
             fmt::tokens(r.tokens),
         ),
@@ -288,15 +295,10 @@ fn group_spans(text: String, failed: usize, theme: &crate::theme::Theme) -> Vec<
 /// `s` in `width` cells; a long `copied …` keeps its tail, so the line
 /// number stays on screen.
 fn status_fit(s: &str, width: usize) -> String {
-    let n = s.chars().count();
+    let n = s.cells();
     match s.strip_prefix("copied ") {
         Some(path) if n > width => {
-            let keep = width.saturating_sub("copied …".chars().count());
-            let tail: String = path
-                .chars()
-                .skip(path.chars().count() - keep.min(path.chars().count()))
-                .collect();
-            format!("copied …{tail}")
+            format!("copied {}", path.clip_start(width.saturating_sub(7)))
         }
         _ => fmt::clip(s, width),
     }
@@ -308,13 +310,10 @@ fn status_fit(s: &str, width: usize) -> String {
 /// no figures to align, only the word.
 pub fn teammate_line(r: &TeammateRow) -> String {
     let glyph = r.state.glyph();
-    let name = fmt::clip(&r.name, 8);
-    let model = fmt::clip(&fmt::model_family(&r.model), 6);
+    let name = r.name.clip_cells(8).pad_cells(8);
+    let model = fmt::model_family(&r.model).clip_cells(6).pad_cells(6);
     if r.state == Liveness::Missing {
-        return fmt::clip(
-            &format!(" {glyph} {name:<8} {model:<6}  no transcript"),
-            WIDTH,
-        );
+        return fmt::clip(&format!(" {glyph} {name} {model}  no transcript"), WIDTH);
     }
     let cost = match r.cost {
         Some(c) if c.approx => format!("≈{}", cents(c.usd).trim()),
@@ -324,7 +323,7 @@ pub fn teammate_line(r: &TeammateRow) -> String {
     let (human, machine) = r.turns;
     let status = r.status_word().unwrap_or_default();
     let line = format!(
-        " {glyph} {name:<8} {model:<6} {:>6} {:>5} {:>6} {cost:>6} {:>4} {status}",
+        " {glyph} {name} {model} {:>6} {:>5} {:>6} {cost:>6} {:>4} {status}",
         elapsed(r.elapsed_ms),
         fmt::tokens(r.context),
         fmt::tokens(r.tokens),
@@ -394,7 +393,7 @@ pub fn header_line(t: &agent_ledger::Totals, limits: Option<&crate::pane::AgentL
     };
     // The limits make room for themselves: spend and waste keep the width
     // they had.
-    let width = WIDTH + running.chars().count() - plain.chars().count();
+    let width = WIDTH + running.cells() - plain.cells();
     let mut s = format!(" Agents ─ {} · {running} · {spend}", t.agents);
     if t.waste_usd > 0.0 {
         let share = if t.cost.usd > 0.0 {
@@ -1116,6 +1115,7 @@ mod tests {
         let app = fixture_app("session-c");
         let mut app = app;
         app.state.open = Some(6);
+        app.handle_key(key('e'));
         let out = render_to_string(&app, 80, 30);
         assert!(out.contains("✓ fork"), "{out}");
         assert!(out.contains("↰62k"), "{out}");
@@ -1246,7 +1246,7 @@ mod tests {
     fn a_long_copied_path_keeps_its_line_number() {
         let s = format!("copied /{}/sweep.js:144", "d".repeat(80));
         let fit = status_fit(&s, 40);
-        assert_eq!(fit.chars().count(), 40, "{fit}");
+        assert_eq!(fit.cells(), 40, "{fit}");
         assert!(
             fit.starts_with("copied …") && fit.ends_with("sweep.js:144"),
             "{fit}"

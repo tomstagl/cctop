@@ -1,0 +1,15 @@
+---
+source: src/ui/tools_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ The tools added about 16k tokens, no large result among them                                                                       ✗ cargo test failed, in turn 7, 2 more open
+ Tokens the tools added in each turn.
+                                                                                                                                    Both tools and their 11 calls
+ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███
+ ███ ███ ███ ███ ███ ███ ███ ███
+  1   2   3   4   5   6   7   8

@@ -1,0 +1,27 @@
+---
+source: src/ui/events_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ 7 things are still open
+ Tool calls in each turn. ▚▚ failed, open
+
+             ▚▚▚
+     ▚▚▚     ███
+     ███     ███
+     ███     ███
+ ▚▚▚ ███     ███
+ ███ ███     ███
+ ███ ███ ▁▁▁ ███ ▚▚▚ ▄▄▄
+  1   2   3   4   5   6
+                  │
+                  ├ ✗ lorem_i denied
+                  │   14:34, needs your approval
+                  ├ ✗ rm denied
+                  │   14:35, denied by your settings
+                  ╰ ✗ git lorem denied
+                      14:45, needs your approval
+
+   and 4 more still open
+
+ Next: ask Claude to run git lorem again, and allow it this time.

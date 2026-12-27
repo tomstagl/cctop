@@ -3,10 +3,11 @@
 //! timings (A06, A09, A10, A13, A16).
 
 use super::{count, percent, recent_turns, spoken};
-use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words};
+use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, PLAIN};
 use crate::harness_facts::autocompact;
 use crate::ui::fmt;
 use crate::ui::State;
+use crate::worth::{Per, Worth};
 
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
@@ -16,6 +17,18 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(RateLimitPacing),
         Box::new(HookOverhead),
     ]
+}
+
+/// A measured time that stands still; none of it is nothing to save.
+fn time(ms: i64, per: Per) -> Worth {
+    match ms {
+        ..=0 => Worth::Nothing,
+        ms => Worth::Time {
+            ms,
+            per,
+            minutes: false,
+        },
+    }
 }
 
 /// A06 — a compaction happened (exact `compact_boundary`; inferred from the
@@ -33,15 +46,31 @@ impl Rule for PostCompaction {
         &[
             Words {
                 variant: "retrigger",
+                tip: "Compact with a focus at the next stop",
+                next: "Type */compact* and name what must stay.",
+                why: [
+                    "The last compaction left {after} tokens, close to the limit of {threshold}.",
+                    "The chat is shortened again *within a few turns*, and detail is lost each time.",
+                    "Naming a focus keeps what matters.",
+                ],
                 body: "After the last compaction {after} tokens were left, close to the {threshold} threshold, so it will compact again within a few turns{approx}. Each compaction spends output on a summary and loses detail Claude then re-reads. At the next clean stop, /compact with a focus keeps what matters; a hand-off note and /clear is cheaper still.",
                 fix_prompt: None,
                 foot: "goes away after a /compact or /clear",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Compact with a focus at the next stop",
+                next: "Type */compact* and name what must stay.",
+                why: [
+                    "This chat was shortened *{n} times*, last from {before} to {after} tokens.",
+                    "Detail is lost each time, and Claude reads files again.",
+                    "Naming a focus keeps what matters.",
+                ],
                 body: "This session compacted {n} times, the last from {before} to {after} tokens{approx}. Each compaction spends output on a summary and loses detail Claude then re-reads. At the next clean stop, /compact with a focus keeps what matters; two compactions usually cost more than a hand-off note and a fresh session.",
                 fix_prompt: None,
                 foot: "goes away after a /compact or /clear",
+                ..PLAIN
             },
         ]
     }
@@ -62,8 +91,9 @@ impl Rule for PostCompaction {
         let mut a = Advice::new("A06", "post-compaction", Urgency::Next);
         a.headline = if retrigger {
             format!(
-                "Compaction will re-trigger: {} left after it, threshold {}{approx}",
+                "Compaction will re-trigger: {} left after it, threshold {}{}{approx}",
                 fmt::tokens(last.after),
+                v.threshold_mark(),
                 fmt::tokens(v.threshold)
             )
         } else {
@@ -82,6 +112,7 @@ impl Rule for PostCompaction {
         a.action_text = "/compact ".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a /compact or /clear";
         a.mark = boundaries_and_compacts(state);
         if retrigger {
@@ -90,7 +121,10 @@ impl Rule for PostCompaction {
         a.hole("n", v.compactions.len().to_string());
         a.hole("before", fmt::tokens(last.before));
         a.hole("after", fmt::tokens(last.after));
-        a.hole("threshold", fmt::tokens(v.threshold));
+        a.hole(
+            "threshold",
+            format!("{}{}", v.threshold_mark(), fmt::tokens(v.threshold)),
+        );
         a.hole(
             "approx",
             if v.compactions_heuristic {
@@ -143,9 +177,17 @@ impl Rule for PermissionWaits {
         &[
             Words {
                 variant: "",
+                tip: "Allow this command for good",
+                next: "Add the rule to your settings.",
+                why: [
+                    "You approved {shape} {count}.",
+                    "Claude waited *{wait}* in all.",
+                    "With the rule {rule} it stops asking.",
+                ],
                 body: "Claude stopped and waited for you {count} on {shape}, {wait} in all. Allow it once in your settings and it stops asking. The rule: {rule}",
                 fix_prompt: None,
                 foot: "goes away when the rule appears in permissions.allow",
+                ..PLAIN
             },
         ]
     }
@@ -192,15 +234,17 @@ impl Rule for PermissionWaits {
             None => super::ident(key),
         };
         // Claude Code's own suggestion, else the key's own words when its
-        // shape kept them all; a key whose shape lost words gets no rule.
+        // shape kept them all; a key whose shape lost words gets no rule,
+        // and neither does another tool: its bare name allows all of it
+        // (every domain, every file), and the spool keeps no suggestion.
         let rule = match ask.rule.clone().filter(|r| r.contains('(')) {
             Some(r) => r,
-            None if key.starts_with("Bash(") => super::fallback_bash_rule(key)?,
-            None => key.clone(),
+            None => super::fallback_bash_rule(key)?,
         };
         if state.allow_rules.iter().any(|r| r == &rule) {
             return None;
         }
+        let per_turn = wait_ms.max(0) as u64 / state.agg.human_turns().max(1) as u64;
         let per_turn_s = wait_ms as u64 / 1000 / state.agg.human_turns().max(1) as u64;
         let mut a = Advice::new("A09", "permission-wait", Urgency::Next);
         a.headline = format!(
@@ -239,6 +283,7 @@ impl Rule for PermissionWaits {
         a.action_text = rule;
         a.action_kind = ActionKind::AllowRule;
         a.saving = Saving::Seconds(per_turn_s.max(1));
+        a.worth = time(per_turn as i64, Per::Turn);
         a.retires_on = "the rule appearing in permissions.allow";
         Some(a)
     }
@@ -261,9 +306,17 @@ impl Rule for LongForeground {
         &[
             Words {
                 variant: "",
+                tip: "Run long commands in the background",
+                next: "Ask for long commands in the background.",
+                why: [
+                    "{what} ran for *{duration}* in the foreground.",
+                    "Claude waited and did nothing else.",
+                    "In the background it keeps working and hears when the command ends.",
+                ],
                 body: "{what} ran in the foreground for {duration} and Claude waited for it. Builds and test suites that take more than a minute can run in the background: Claude keeps working and hears when they finish.",
                 fix_prompt: Some("Run builds and test suites longer than a minute in the background and keep working meanwhile."),
                 foot: "goes away when Claude backgrounds a command, or after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -303,7 +356,7 @@ impl Rule for LongForeground {
             } else {
                 "A shell command".to_string()
             },
-            fmt::duration_ms(ms)
+            state.ages().long(ms)
         );
         a.evidence = "a foreground Bash call longer than a minute; Claude waited for it".into();
         a.action =
@@ -313,6 +366,11 @@ impl Rule for LongForeground {
                 .into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Seconds((ms / 1000) as u64);
+        a.worth = Worth::Time {
+            ms,
+            per: Per::Once,
+            minutes: state.ages().minutes,
+        };
         a.window_turns = 5;
         a.mark = background_calls(state);
         a.hole(
@@ -323,7 +381,7 @@ impl Rule for LongForeground {
                 format!("The command `{shape}`")
             },
         );
-        a.hole("duration", spoken(ms));
+        a.hole("duration", state.ages().spoken(ms));
         Some(a)
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
@@ -354,15 +412,31 @@ impl Rule for RateLimitPacing {
         &[
             Words {
                 variant: "",
+                tip: "Slow down before the 5-hour limit",
+                next: "Type */model sonnet* for the easy parts.",
+                why: [
+                    "{used} of the 5-hour limit is used.",
+                    "At this pace you reach it in *{left}*, {early} before it resets.",
+                    "Sonnet roughly doubles the time left.",
+                ],
                 body: "{used} of the 5-hour limit is used. At this pace it runs out {early} before it resets, and the session stalls until then. Sonnet roughly doubles the time left and /effort medium shortens answers on top; switching the model rebuilds the cache once.",
                 fix_prompt: None,
                 foot: "goes away when you move to a cheaper model or effort",
+                ..PLAIN
             },
             Words {
                 variant: "cheap",
+                tip: "Slow down before the 5-hour limit",
+                next: "Type */effort medium*.",
+                why: [
+                    "{used} of the 5-hour limit is used.",
+                    "At this pace you reach it in *{left}*, {early} before it resets.",
+                    "/effort medium makes it last longer.",
+                ],
                 body: "{used} of the 5-hour limit is used. At this pace it runs out {early} before it resets, and the session stalls until then. /effort medium shortens answers; moving exploration to subagents, or pausing heavy work until the reset, also helps.",
                 fix_prompt: None,
                 foot: "goes away when you move to a cheaper model or effort",
+                ..PLAIN
             },
         ]
     }
@@ -398,7 +472,7 @@ impl Rule for RateLimitPacing {
         a.evidence = format!(
             "{:.0} % used, exhausted in {}{}",
             l.five_hour_pct,
-            fmt::duration_ms(ex - state.clock_ms()),
+            state.ages().long(ex - state.clock_ms()),
             if l.exhaustion_in_active_hours == Some(false) {
                 " · past your usual hours"
             } else {
@@ -412,6 +486,7 @@ impl Rule for RateLimitPacing {
         a.action_text = lever.0.into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Avoids;
+        a.worth = Worth::Avoids;
         a.retires_on = "a cheaper model or effort";
         if lever.0 == "/model sonnet" {
             a.actions.push(crate::advisor::Action::new(
@@ -424,6 +499,7 @@ impl Rule for RateLimitPacing {
         }
         a.hole("used", percent(l.five_hour_pct));
         a.hole("early", spoken(reset - ex));
+        a.hole("left", state.ages().spoken(ex - state.clock_ms()));
         a.mark = (crate::harness_facts::usage_weight::tier(model) * 10.0) as u64;
         Some(a)
     }
@@ -448,9 +524,17 @@ impl Rule for HookOverhead {
         &[
             Words {
                 variant: "",
+                tip: "Make the slowest hook asynchronous",
+                next: "Make that hook asynchronous in your settings.",
+                why: [
+                    "Hooks add *{per_turn}* to every turn, {share} of its time.",
+                    "The slowest is {hook}, {total} in all.",
+                    "Asynchronous, it no longer holds up the turn.",
+                ],
                 body: "Hooks add {per_turn} to every turn, {share} of turn time over the last {turns}; the slowest is {hook}, {total} in all. Hooks run inside the turn: make that one asynchronous (\"async\": true) or narrow its matcher to the tools and paths it needs.",
                 fix_prompt: None,
                 foot: "goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -507,6 +591,7 @@ impl Rule for HookOverhead {
         a.action_text = "\"async\": true".into();
         a.action_kind = ActionKind::Setting;
         a.saving = Saving::Seconds((per_turn / 1000).max(1));
+        a.worth = time(per_turn as i64, Per::Turn);
         a.window_turns = turns.len();
         a.hole("per_turn", fmt::short_ms(per_turn));
         a.hole("share", percent(hook as f64 / total as f64 * 100.0));
@@ -563,6 +648,31 @@ mod tests {
     }
 
     #[test]
+    fn a06_marks_an_estimated_threshold_as_the_other_surfaces_do() {
+        // 2.1.353, Opus 5.5: a /compact at 420k leaves 360k, close to the
+        // default ≈367k (a manual compaction teaches nothing), so it will
+        // re-trigger. The threshold is cctop's estimate: ≈, as the
+        // dashboard, coach and overview print it (#95).
+        let line = |l: String| Line::parse(&l).unwrap();
+        let call = |at: &str, id: &str, read: u64| {
+            line(format!(
+                r#"{{"type":"assistant","version":"2.1.353","timestamp":"2026-01-01T00:00:{at}Z","message":{{"id":"{id}","model":"claude-opus-5-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":5,"cache_read_input_tokens":{read},"output_tokens":10}}}}}}"#
+            ))
+        };
+        let mut s = State::new(Pricing::bundled());
+        s.apply(&call("01", "m1", 300_000));
+        s.apply(&line(r#"{"type":"system","subtype":"compact_boundary","version":"2.1.353","timestamp":"2026-01-01T00:00:02Z","compactMetadata":{"trigger":"manual","preTokens":420000,"postTokens":360000,"durationMs":9000}}"#.into()));
+        s.apply(&call("03", "m2", 360_000));
+        assert!(s.context().threshold_estimate());
+        let a = PostCompaction.evaluate(&s).expect("fires");
+        assert_eq!(
+            a.headline,
+            "Compaction will re-trigger: 360k left after it, threshold ≈367k"
+        );
+        assert!(a.holes.contains(&("threshold", "≈367k".to_string())));
+    }
+
+    #[test]
     fn a09_permission_waits_use_claude_codes_rule_and_never_bare_bash() {
         assert!(
             PermissionWaits.evaluate(&witness::a09_two()).is_none(),
@@ -575,7 +685,7 @@ mod tests {
         assert!(a.evidence_rows.iter().all(|r| !r.contains("who decided")));
         assert_eq!(
             a.action_text, "Bash(gh api:*)",
-            "Claude Code's own suggestion, verbatim"
+            "the suggestion the state carries, else the shape's own"
         );
         assert_eq!(a.action_kind, ActionKind::AllowRule);
         // The full words: the rule to copy, named in the body.
@@ -614,6 +724,26 @@ mod tests {
         }
         bare.session.permission_wait_ms = 200_000;
         assert!(PermissionWaits.evaluate(&bare).is_none(), "never bare Bash");
+        // The spool keeps no suggested rule content (#68): a WebFetch or
+        // Read prompt has no rule narrower than the whole tool, so none.
+        for tool in ["WebFetch", "Read"] {
+            let mut other = State::new(Pricing::bundled());
+            for _ in 0..3 {
+                other.apply_hook(
+                    &crate::hooks::HookEvent::from_stdin(
+                        0,
+                        serde_json::json!({"session_id":"s","hook_event_name":"PermissionRequest","tool_name":tool,
+                            "permission_suggestions":[{"type":"addRules","rules":[{"toolName":tool,"ruleContent":"domain:x"}]}]}),
+                    )
+                    .unwrap(),
+                );
+            }
+            other.session.permission_wait_ms = 200_000;
+            assert!(
+                PermissionWaits.evaluate(&other).is_none(),
+                "never bare {tool}"
+            );
+        }
     }
 
     #[test]

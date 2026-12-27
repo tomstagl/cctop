@@ -1,5 +1,6 @@
 //! The panel contract and the shared frame drawing every panel uses.
 
+use crate::cells::Cells;
 use crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -89,7 +90,7 @@ pub fn draw_frame(frame: &mut Frame, area: Rect, panel: &dyn Panel, state: &Stat
         // Collapsed: "├─1 Context ─────── 67 % ┤"-style single line.
         let mut spans = vec![Span::styled(t.hline(), border)];
         spans.extend(title.spans);
-        let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+        let used: usize = spans.iter().map(|s| s.content.cells()).sum();
         let fill = (area.width as usize).saturating_sub(used);
         spans.push(Span::styled(t.hline().repeat(fill), border));
         frame.render_widget(Paragraph::new(Line::from(spans)), area);

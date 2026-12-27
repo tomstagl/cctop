@@ -13,7 +13,7 @@ use crate::ui::state::{SessionInfo, State};
 fn fresh_state(prev: &State, info: SessionInfo) -> State {
     let mut s = State::new(crate::metrics::Pricing::load());
     s.session = info;
-    s.now_ms = crate::app::now_ms();
+    s.set_clock(crate::app::now_ms());
     s.view = prev.view;
     s.tokens_include_agents = prev.tokens_include_agents;
     s.baseline = prev.baseline.clone();
@@ -37,39 +37,55 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     // Dropping the old sources/hooks stops their tailers and watchers.
     app.sources.clear();
     app.tick_hooks.clear();
+    // Lines held back while paused are of the session before.
+    app.buffered.clear();
     app.state = fresh_state(&app.state, info);
+    app.state.collect_owed = true;
     app.state.transcript = Some(transcript.to_path_buf());
     let session_dir = transcript.with_extension("");
 
     // Liveness + git every 5 s.
     let mut last_git = Instant::now() - Duration::from_secs(10);
-    let base_commit = crate::files::head_commit(&app.state.session.cwd);
+    let mut lines = crate::load::GitLines::default();
     app.tick_hooks.push(Box::new(move |state: &mut State| {
+        let before = (state.session.alive, state.session.ended_at_ms);
         state.session.refresh_alive(state.now_ms);
-        if !state.session.alive && state.session.ended_at_ms.is_none() {
-            state.session.ended_at_ms = state.last_line_at_ms;
-        }
-        if last_git.elapsed() >= Duration::from_secs(5) && state.work_dir().is_dir() {
-            last_git = Instant::now();
-            if let Some(g) = crate::git::info(state.work_dir()) {
-                state.session.git_branch = g.branch;
-                state.session.git_dirty = g.dirty;
+        state.note_end();
+        let mut changed = before != (state.session.alive, state.session.ended_at_ms);
+        // Every 5 s, and at once for a file edited for the first time.
+        let is_due =
+            last_git.elapsed() >= Duration::from_secs(5) || state.files.has_uncounted_edit();
+        if is_due {
+            // Until a line names the folder there is nothing to wait for.
+            if !state.session.cwd.as_os_str().is_empty() {
+                last_git = Instant::now();
             }
-            if let Some(base) = &base_commit {
-                // The repo the session started in: `CwdChanged` moves the
-                // branch display and Bash paths, not the diff base or the
-                // folder the file paths are relative to.
-                let cwd = state.session.cwd.clone();
-                let ns = crate::files::numstat(&cwd, base);
-                state.files.apply_numstat(&cwd, &ns);
-                let head = crate::files::numstat(&cwd, "HEAD");
-                state.uncommitted = Some((
-                    head.iter().map(|(_, a, _)| a).sum(),
-                    head.iter().map(|(_, _, d)| d).sum(),
-                    head.len(),
-                ));
+            if state.work_dir().is_dir() {
+                changed = true;
+                if let Some(g) = crate::git::info(state.work_dir()) {
+                    state.session.git_branch = g.branch;
+                    state.session.git_dirty = g.dirty;
+                }
+            }
+            // The repo the session started in: `CwdChanged` moves the branch
+            // display and Bash paths, not the diff base or the folder the
+            // file paths are relative to. Read without the folder too: the
+            // page says why there are no counts.
+            let was = state.files.counts;
+            lines.read(state);
+            changed |= state.files.counts != was;
+            if state.files.counts.is_answer() {
+                let head = crate::files::numstat(&state.session.cwd, "HEAD");
+                state.uncommitted = head.map(|head| {
+                    (
+                        head.iter().map(|(_, a, _)| a).sum(),
+                        head.iter().map(|(_, _, d)| d).sum(),
+                        head.len(),
+                    )
+                });
             }
         }
+        changed
     }));
 
     // CLAUDE.md files and memory index for the prefix inspector, every 30 s.
@@ -80,12 +96,15 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             last_scan = Instant::now();
             let cwd = state.session.cwd.clone();
             state.prefix.scan(&cwd, home.as_deref());
+            return true;
         }
+        false
     }));
 
     if !live {
         return;
     }
+    follow_otel(app);
 
     // The lineage chain's ancestors (PRD 4): read on a thread of their own
     // whenever the parent changes (at attach, for a derived session) and
@@ -96,19 +115,23 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     let mut failed: Option<String> = None;
     app.tick_hooks.push(Box::new(move |state: &mut State| {
         use std::sync::mpsc::TryRecvError;
+        let mut changed = false;
         if let Some((parent, rx)) = &reading {
             match rx.try_recv() {
-                Ok(usd) => state.ancestors_usd = Some((parent.clone(), usd, crate::app::now_ms())),
-                Err(TryRecvError::Empty) => return,
+                Ok(usd) => {
+                    state.ancestors_usd = Some((parent.clone(), usd, crate::app::real_now_ms()))
+                }
+                Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => failed = Some(parent.clone()),
             }
             reading = None;
+            changed = true;
         }
         let Some(ask) = state.lineage_due() else {
-            return;
+            return changed;
         };
         let Some(parent) = ask.parent.clone().filter(|p| failed.as_ref() != Some(p)) else {
-            return;
+            return changed;
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
@@ -120,27 +143,41 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             });
         match spawned {
             Ok(_) => reading = Some((parent, rx)),
-            Err(_) => failed = Some(parent),
+            Err(_) => {
+                failed = Some(parent);
+                changed = true;
+            }
         }
+        changed
     }));
 
     // Process tree once a second.
     if let Some(pid) = app.state.session.pid {
         let configs = crate::procs::mcp_configs(&app.state.session.cwd);
         let mut sampler = crate::procs::Sampler::default();
+        let mut servers =
+            crate::servers::Servers::of(&crate::status::cctop_dir(), &app.state.session);
         let mut last = Instant::now() - Duration::from_secs(5);
         app.tick_hooks.push(Box::new(move |state: &mut State| {
             if last.elapsed() < Duration::from_secs(1) {
-                return;
+                return false;
             }
             last = Instant::now();
-            let snap = sampler.snapshot(&crate::procs::Ps, pid, &configs);
+            let mut snap = sampler.snapshot(&crate::procs::Ps, pid, &configs);
+            // A server's age is drawn from its start, at the shown clock.
+            for m in snap.mcp.iter_mut() {
+                m.started_ms = Some(state.now_ms - m.elapsed_s as i64 * 1000);
+            }
+            if let Some(servers) = &mut servers {
+                servers.note(&mut snap, state.now_ms);
+            }
             if let Some(m) = &snap.main {
                 state.session.cpu_pct = Some(m.cpu_pct);
                 state.session.rss_bytes = Some(m.rss_bytes);
             }
             state.mcp_exited = sampler.exited.clone();
             state.procs = snap;
+            true
         }));
     }
     // The registry every 2 s: other live sessions (they share the rate
@@ -172,19 +209,24 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                         )
                     })
                     .collect();
+                refresh_own_status(state, &sessions, my_pid);
                 if state.rotated_to.is_none() {
-                    state.rotated_to = rotated_entry(&sessions, my_pid, &state.session.session_id);
+                    state.rotated_to = next_entry(&sessions, my_pid, &state.session);
                 }
             }
+            return true;
         }
+        false
     }));
     // Hook spool.
     let cctop_home = crate::status::cctop_dir();
     let mut hooks = crate::hooks::Watcher::new(&cctop_home, &app.state.session.session_id);
     app.tick_hooks.push(Box::new(move |state: &mut State| {
-        for ev in hooks.poll() {
-            state.apply_hook(&ev);
+        let events = hooks.poll();
+        for ev in &events {
+            state.apply_hook(ev);
         }
+        !events.is_empty()
     }));
     // The pane marker's `facts` (data rules, screen reader): the pane
     // rewrites them when they change, so they are read again every few seconds.
@@ -194,7 +236,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         if facts_at.elapsed() >= Duration::from_secs(3) {
             facts_at = Instant::now();
             state.load_pane_facts();
+            return true;
         }
+        false
     }));
     if let Some(v) = crate::claude_home::read() {
         app.state.apply_claude_home(&v);
@@ -202,6 +246,17 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     if app.state.session.pid.is_some() {
         app.state.load_autocompact();
         app.state.load_hooks_missing();
+        // `/autocompact <size>` saves to the settings and applies at once;
+        // `cctop query` and the pane read them on every load, the TUI here.
+        let mut read_at = Instant::now();
+        app.tick_hooks.push(Box::new(move |state: &mut State| {
+            if read_at.elapsed() >= Duration::from_secs(5) {
+                read_at = Instant::now();
+                state.refresh_autocompact();
+                return true;
+            }
+            false
+        }));
     }
     // `~/.claude/usage-data`: Claude Code's own analysis, at attach and
     // whenever `/insights` writes a new file.
@@ -212,7 +267,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
             if last.elapsed() >= Duration::from_secs(30) {
                 last = Instant::now();
                 state.refresh_insights(&dir);
+                return true;
             }
+            false
         }));
     }
     // The advisor's snoozes and fire records, shared with `query` and the
@@ -225,7 +282,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         let mut last = Instant::now() - Duration::from_secs(10);
         app.tick_hooks.push(Box::new(move |state: &mut State| {
             if last.elapsed() < Duration::from_secs(2) {
-                return;
+                return false;
             }
             last = Instant::now();
             let rows = tailer.poll();
@@ -233,6 +290,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                 let (id, cwd) = (state.session.session_id.clone(), state.session.cwd.clone());
                 state.history.absorb(&rows, &id, &cwd);
             }
+            !rows.is_empty()
         }));
     }
     // Status-line samples.
@@ -241,8 +299,10 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
         if status.poll() {
             if let Some(s) = status.latest.as_ref() {
                 state.apply_status(s, &status.series_5h);
+                return true;
             }
         }
+        false
     }));
     // The pane's context-breakdown spool.
     app.tick_hooks
@@ -255,7 +315,9 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                 last = Instant::now();
                 let dir_tasks = crate::tasks::load(&dir);
                 state.refresh_tasks(dir_tasks);
+                return true;
             }
+            false
         }));
     }
     // Subagents (workflow agents included), their journals, the team.
@@ -263,10 +325,13 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     let subagents_dir = session_dir.join("subagents");
     let mut last_journal = Instant::now() - Duration::from_secs(10);
     app.tick_hooks.push(Box::new(move |state: &mut State| {
+        let mut changed = false;
         if agents.poll() || state.agents.len() < agents.agents.len() {
             state.merge_agents(&agents.agents);
+            changed = true;
         }
         if last_journal.elapsed() >= Duration::from_secs(5) {
+            changed = true;
             last_journal = Instant::now();
             state.workflow_journals = crate::agents::workflow_journals(&subagents_dir);
             state.workflow_records = crate::workflow_runs::read_records(
@@ -275,6 +340,7 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
                 &state.workflow_records,
             );
         }
+        changed
     }));
     if let Some(teams) = crate::agents::teams_dir() {
         app.state.teammates = crate::agents::teammates(&teams, &app.state.session.session_id);
@@ -299,12 +365,18 @@ pub fn attach(app: &mut App, transcript: &Path, info: SessionInfo, live: bool) {
     let mut idle_seen = std::collections::HashMap::new();
     app.tick_hooks.push(Box::new(move |state: &mut State| {
         let now = state.clock_ms();
-        team.poll(&mut state.team, &state.tools.agent_spawns, now);
+        let mut changed = team.poll(&mut state.team, &state.tools.agent_spawns, now);
         // `TeammateIdle` is spooled under the teammate's own session id.
         if let Some(t) = state.team.as_mut() {
+            // A spool that grew is read again: it may move an idle mark.
+            let seen_before = idle_seen.clone();
             t.note_idle_from_spools(&idle_spool_dir, &mut idle_seen);
+            changed |= idle_seen != seen_before;
         }
+        // The hook spool's idle marks reach the state through the hook
+        // collector, which reports them in the same collect.
         state.sync_teammate_idle();
+        changed
     }));
     // The transcript itself.
     if let Ok(t) = crate::tail::Tailer::open(transcript) {
@@ -319,7 +391,9 @@ fn spool_hook(home: &Path, session_id: &str) -> crate::app::TickHook {
     Box::new(move |state: &mut State| {
         if let Some(s) = spool.poll() {
             state.apply_context_spool(s);
+            return true;
         }
+        false
     })
 }
 
@@ -327,6 +401,60 @@ fn spool_hook(home: &Path, session_id: &str) -> crate::app::TickHook {
 /// `session_id`: `/clear` starts a new transcript and rewrites
 /// `sessions/<pid>.json` in place, and nothing else announces it. None for
 /// a fixture (no pid), an unchanged id, a gone entry or a dead process.
+/// This pid's own entry, read again: its status and since when, and its
+/// name. The clock step and the ages read the status (#72), so a TUI that
+/// attached during a turn must see the turn end, as the query path does
+/// every round. A missing entry (the process ended) is no longer busy; our
+/// pid under another id is a rotation, which re-attaches, so it is left be.
+/// A dead process's leftover file counts as missing.
+pub fn refresh_own_status(
+    state: &mut State,
+    sessions: &[crate::registry::Session],
+    pid: Option<u32>,
+) {
+    let Some(pid) = pid else { return };
+    match sessions.iter().find(|s| s.pid == pid && s.is_alive()) {
+        Some(s) if s.session_id == state.session.session_id => {
+            let info = SessionInfo::from_registry(s);
+            state.session.status = info.status;
+            state.session.status_since_ms = info.status_since_ms;
+            state.session.name = info.name;
+        }
+        Some(_) => {}
+        None => state.session.status = crate::ui::state::SessionStatus::Unknown,
+    }
+}
+
+/// The entry to attach to instead of `session`: this process's own under a
+/// new id, else the session's own under a new process.
+fn next_entry(
+    sessions: &[crate::registry::Session],
+    pid: Option<u32>,
+    session: &SessionInfo,
+) -> Option<crate::registry::Session> {
+    rotated_entry(sessions, pid, &session.session_id).or_else(|| resumed_entry(sessions, session))
+}
+
+/// The exact figures the OTLP receiver has for the session on screen, where
+/// there is a receiver.
+pub fn follow_otel(app: &mut App) {
+    let Some(store) = app.otel.clone() else {
+        return;
+    };
+    app.tick_hooks.push(Box::new(move |state: &mut State| {
+        let new = {
+            let store = store.lock().unwrap();
+            let had = state.otel.as_ref();
+            let of = store.sessions.get(&state.session.session_id);
+            of.filter(|d| had != Some(d)).cloned()
+        };
+        if let Some(d) = &new {
+            state.apply_otel(d);
+        }
+        new.is_some()
+    }));
+}
+
 pub fn rotated_entry(
     sessions: &[crate::registry::Session],
     pid: Option<u32>,
@@ -337,6 +465,21 @@ pub fn rotated_entry(
         .iter()
         .find(|s| s.pid == pid && !s.session_id.is_empty() && s.session_id != session_id)
         .filter(|s| s.is_alive())
+        .cloned()
+}
+
+/// The live registry entry of an ended session that runs again: a resume
+/// keeps the session id under a new process (#110).
+pub fn resumed_entry(
+    sessions: &[crate::registry::Session],
+    session: &SessionInfo,
+) -> Option<crate::registry::Session> {
+    if session.alive || session.session_id.is_empty() {
+        return None;
+    }
+    sessions
+        .iter()
+        .find(|s| s.session_id == session.session_id && s.is_alive())
         .cloned()
 }
 
@@ -367,9 +510,7 @@ pub fn attach_headless_prefix(app: &mut App, transcript: &Path, info: SessionInf
         &app.state.workflow_journals,
         &[],
     );
-    if app.state.session.ended_at_ms.is_none() && !app.state.session.alive {
-        app.state.session.ended_at_ms = app.state.last_line_at_ms;
-    }
+    app.state.note_end();
     app.state.team = crate::load::load_team(transcript, &app.state);
     if let Some(t) = app.state.team.as_mut() {
         t.note_idle_from_spools(
@@ -378,6 +519,11 @@ pub fn attach_headless_prefix(app: &mut App, transcript: &Path, info: SessionInf
         );
     }
     app.state.sync_teammate_idle();
+    if n == usize::MAX {
+        let home = crate::status::cctop_dir();
+        let mut servers = crate::servers::Servers::of(&home, &app.state.session);
+        crate::load::servers_and_tasks(&mut app.state, servers.as_mut());
+    }
     app.tick();
 }
 
@@ -405,6 +551,23 @@ mod tests {
     const OLD: &str = "b34fc081-f0e9-48ae-9c1a-552587db6403";
     const NEW: &str = "9d337130-79ad-4df0-8bd5-1365210208b1";
 
+    /// What `cctop query` counts, `cctop run` counts too until `a` is pressed.
+    #[test]
+    fn helpers_and_team_are_counted_from_the_start() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-d.jsonl");
+        let info = SessionInfo::from_fixture(&path);
+        let mut app = App::new(
+            Vec::new(),
+            Box::new(|l: &crate::transcript::Line, s: &mut State| s.apply(l)),
+        );
+        attach(&mut app, &path, info.clone(), false);
+        let query = State::new(crate::metrics::Pricing::bundled());
+        assert_eq!(app.state.tokens_include_agents, query.tokens_include_agents);
+        app.state.tokens_include_agents = false;
+        attach(&mut app, &path, info, false);
+        assert!(!app.state.tokens_include_agents, "a choice stays");
+    }
+
     /// After a session-id change `attach` builds the watcher for the new id:
     /// the hook reads that id's spool, not the old one's.
     #[test]
@@ -418,7 +581,7 @@ mod tests {
         std::fs::write(crate::context_spool::path_in(&home, NEW), body(22)).unwrap();
         for (id, want) in [(OLD, 11), (NEW, 22)] {
             let mut state = State::new(crate::metrics::cost::Pricing::default());
-            spool_hook(&home, id)(&mut state);
+            let _ = spool_hook(&home, id)(&mut state);
             assert_eq!(
                 state.context_spool.unwrap().capture.used_tokens,
                 want,
@@ -426,6 +589,32 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// The page of `cctop run` is the query's where the session's folder is
+    /// gone, and where the transcript names none.
+    #[test]
+    fn a_session_without_its_folder_says_so_as_the_query_does() {
+        let dir = std::env::temp_dir().join(format!("cctop-attach-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = dir.join("gone");
+        for cwd in [format!(r#""cwd":"{}","#, gone.display()), String::new()] {
+            let edit = format!(
+                r#"{{"type":"assistant",{cwd}"timestamp":"2026-01-01T10:01:00.000Z","message":{{"id":"m","model":"claude-opus-5","content":[{{"type":"tool_use","id":"t","name":"Edit","input":{{"file_path":"{}/a.rs","old_string":"a","new_string":"b"}}}}],"usage":{{"output_tokens":1}}}}}}"#,
+                gone.display()
+            );
+            let path = dir.join("session.jsonl");
+            std::fs::write(&path, edit + "\n").unwrap();
+            let info = || SessionInfo::from_fixture(&path);
+            let mut app = App::new(Vec::new(), Box::new(|l, s: &mut State| s.apply(l)));
+            attach_headless(&mut app, &path, info());
+            let ours = crate::files_page::page(&app.state);
+            let query = crate::files_page::page(&crate::load::state_from(&path, info()));
+            assert_eq!(ours, query, "{cwd}");
+            let why = ours.changed.unwrap().why;
+            assert_eq!(why, Some("No line counts: the session's folder is gone."));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -447,5 +636,191 @@ mod tests {
         assert!(rotated_entry(&[dead], Some(4_194_000), OLD).is_none());
         // An entry with no id (a broken file) is not a rotation either.
         assert!(rotated_entry(&[mine("")], pid, OLD).is_none());
+    }
+
+    /// A session that ended and was resumed runs in a new process under the
+    /// same id (#110): its entry is followed, once the old process is gone.
+    #[test]
+    fn resumed_entry_is_this_id_under_another_live_pid() {
+        let sessions = [registry(), vec![mine(OLD)]].concat();
+        let mut ended = State::new(crate::metrics::cost::Pricing::default());
+        ended.session = SessionInfo::from_registry(&mine(OLD));
+        assert!(resumed_entry(&sessions, &ended.session).is_none(), "alive");
+        ended.session.alive = false;
+        // As the loop asks: the process it ran in is gone.
+        let next = next_entry(&sessions, Some(4_194_001), &ended.session).unwrap();
+        assert_eq!(next.pid, std::process::id());
+        // A dead process, another session, an entry without an id.
+        let mut dead = mine(OLD);
+        dead.pid = 4_194_001;
+        assert!(resumed_entry(&[dead], &ended.session).is_none());
+        ended.session.session_id = NEW.into();
+        assert!(resumed_entry(&sessions, &ended.session).is_none());
+        ended.session.session_id = String::new();
+        assert!(resumed_entry(&[mine("")], &ended.session).is_none());
+    }
+
+    /// What was fed to the app before stays with the session it was of.
+    #[test]
+    fn a_new_attach_keeps_the_receiver_and_drops_what_was_held_back() {
+        let mut app = App::new(Vec::new(), Box::new(|l, s: &mut State| s.apply(l)));
+        let store = crate::otel::Shared::default();
+        let data = crate::otel::SessionData::default();
+        store.lock().unwrap().sessions.insert(OLD.into(), data);
+        app.otel = Some(store);
+        for _ in 0..2 {
+            app.state.paused = true;
+            app.feed(crate::transcript::Line::parse("{}").unwrap());
+            let info = SessionInfo {
+                session_id: OLD.into(),
+                ..Default::default()
+            };
+            attach(&mut app, Path::new("/nonexistent/x.jsonl"), info, true);
+            assert!(app.buffered.is_empty());
+            app.tick();
+            assert!(app.state.otel.is_some(), "after an attach");
+        }
+    }
+
+    /// `cctop run` attached during a turn must not stay busy once Claude
+    /// Code's own entry says idle: the clock step and the ages follow it,
+    /// as on the query path that reads the registry every round (#72).
+    #[test]
+    fn the_own_entry_refreshes_the_status_the_clock_reads() {
+        use crate::ui::state::{SessionInfo, SessionStatus};
+        let pid = Some(std::process::id());
+        let with = |raw: &str, since: u64| {
+            let mut s = mine(OLD);
+            s.status_raw = raw.into();
+            s.status_updated_at = since;
+            s
+        };
+        let busy_state = || {
+            let mut state = State::new(crate::metrics::cost::Pricing::default());
+            state.session = SessionInfo::from_registry(&with("busy", 1_000));
+            assert!(crate::clock::busy(&state));
+            state
+        };
+
+        let mut state = busy_state();
+        refresh_own_status(&mut state, &[with("idle", 2_000)], pid);
+        assert_eq!(state.session.status, SessionStatus::Idle);
+        assert_eq!(state.session.status_since_ms, Some(2_000));
+        assert!(!crate::clock::busy(&state));
+
+        // The entry is gone (the process ended): no longer busy either.
+        let mut state = busy_state();
+        refresh_own_status(&mut state, &[], pid);
+        assert_eq!(state.session.status, SessionStatus::Unknown);
+
+        // Our pid under a new id (a rotation, which re-attaches): untouched.
+        let mut rotated = with("idle", 2_000);
+        rotated.session_id = NEW.into();
+        let mut state = busy_state();
+        refresh_own_status(&mut state, &[rotated], pid);
+        assert_eq!(state.session.status, SessionStatus::Busy);
+        assert_eq!(state.session.status_since_ms, Some(1_000));
+        // A fixture (no pid) is never touched.
+        let mut state = busy_state();
+        refresh_own_status(&mut state, &[], None);
+        assert_eq!(state.session.status, SessionStatus::Busy);
+    }
+
+    /// A transcript read a part at a time, as a large one is by the tailer.
+    struct Parts(std::collections::VecDeque<Vec<crate::transcript::Line>>);
+    impl LineSource for Parts {
+        fn drain(&mut self) -> Vec<crate::transcript::Line> {
+            self.0.pop_front().unwrap_or_default()
+        }
+    }
+
+    fn in_parts(name: &str, parts: usize) -> (PathBuf, App) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join(name);
+        let mut app = App::new(Vec::new(), Box::new(|l, s: &mut State| s.apply(l)));
+        attach(&mut app, &path, SessionInfo::from_fixture(&path), false);
+        let lines = crate::transcript::parse_file(&path).unwrap();
+        let size = lines.len().div_ceil(parts);
+        let parts = lines.chunks(size).map(<[_]>::to_vec).collect();
+        app.sources.push(Box::new(Parts(parts)));
+        (path, app)
+    }
+
+    #[test]
+    fn an_ended_session_read_in_parts_ends_at_its_last_line() {
+        let (path, mut app) = in_parts("session-b.jsonl", 4);
+        app.collect();
+        let mut ends = Vec::new();
+        while app.pull_lines() {
+            let s = &app.state;
+            assert_eq!(s.session.ended_at_ms, s.last_line_at_ms);
+            assert_eq!(s.clock_ms(), s.last_line_at_ms.unwrap());
+            ends.push(s.session.ended_at_ms);
+            app.collect();
+        }
+        assert_eq!(ends.len(), 4);
+        assert!(ends.windows(2).all(|w| w[0] < w[1]), "{ends:?}");
+        let query = crate::load::state_from(&path, SessionInfo::from_fixture(&path));
+        assert_eq!(app.state.session.ended_at_ms, query.session.ended_at_ms);
+    }
+
+    #[test]
+    fn an_ended_session_reads_as_the_query_does() {
+        for name in ["session-b.jsonl", "session-r.jsonl", "session-t.jsonl"] {
+            let (path, mut app) = in_parts(name, 3);
+            app.collect();
+            while app.pull_lines() {
+                app.collect();
+            }
+            let query = crate::load::state_from(&path, SessionInfo::from_fixture(&path));
+            let cache = |s: &State| {
+                let c = s.cache_clock().unwrap();
+                (c.remaining_ms, c.approx, s.cache_expires_at_ms())
+            };
+            assert!(cache(&query).0 > 0, "{name}: a cache time to compare");
+            assert_eq!(cache(&app.state), cache(&query), "{name}");
+            let spend = |s: &State| {
+                let v = crate::query::overview(s, 60);
+                (
+                    v["charts"][1]["figure"].clone(),
+                    v["charts"][1]["spec"]["forecast"].clone(),
+                )
+            };
+            assert!(spend(&query).1.is_object(), "{name}: a forecast to compare");
+            assert_eq!(spend(&app.state), spend(&query), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_session_that_ends_while_watched_ends_at_its_last_line() {
+        let (_, mut app) = in_parts("session-b.jsonl", 2);
+        app.state.session.alive = true;
+        app.state.session.pid = Some(4_194_000);
+        assert!(app.pull_lines());
+        assert_eq!(app.state.session.ended_at_ms, None, "still running");
+        app.collect();
+        assert!(!app.state.session.alive);
+        assert_eq!(app.state.session.ended_at_ms, app.state.last_line_at_ms);
+        // What it wrote last is read after its process was seen gone.
+        let before = app.state.session.ended_at_ms;
+        assert!(app.pull_lines());
+        assert!(app.state.session.ended_at_ms > before);
+        assert_eq!(app.state.session.ended_at_ms, app.state.last_line_at_ms);
+    }
+
+    #[test]
+    fn lines_read_while_paused_move_the_end_when_shown() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (_, mut app) = in_parts("session-b.jsonl", 2);
+        app.pull_lines();
+        let half = app.state.session.ended_at_ms;
+        let p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
+        app.handle_key(p);
+        assert!(app.pull_lines());
+        assert_eq!(app.state.session.ended_at_ms, half);
+        app.handle_key(p);
+        assert!(app.state.session.ended_at_ms > half);
+        assert_eq!(app.state.session.ended_at_ms, app.state.last_line_at_ms);
     }
 }

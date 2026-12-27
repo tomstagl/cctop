@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import type {
   AgentInfo,
   CommandSpec,
+  ConfigRow,
   Elements,
   NotifyOptions,
   ElementTable,
@@ -35,6 +36,7 @@ import type {
   PromptFilled,
   RenderElement,
   RenderInput,
+  RenderSurface,
   RenderNode,
   ResolveInput,
   SessionInfo,
@@ -49,6 +51,7 @@ import type {
   UiCopyArgs,
   UiCopyResult,
   UiNotifyResult,
+  UiPane,
   UiViewResult,
 } from 'claude-code';
 
@@ -112,7 +115,8 @@ export function textOf(node: RenderNode | RenderNode[] | undefined): string {
 
 // The element table `$.ui.resolve(e)` answers: tagged factories usable through
 // `h`. Buttons keep their `onPress` in `presses` (by key) so a test can press.
-export function fakeElements(presses: Map<string, () => void>): ElementTable<'terminal'> {
+// `surface` names whose: an app's have `Svg` and no `Raster` (#82).
+export function fakeElements(presses: Map<string, () => void>, surface: RenderSurface = 'terminal'): ElementTable<'terminal'> {
   let handle = 0;
   const plain = (type: string) => (props: Props): RenderElement => {
     const { children, ...rest } = props;
@@ -129,7 +133,11 @@ export function fakeElements(presses: Map<string, () => void>): ElementTable<'te
     const p: Props = { key, label };
     if (props.hotkey !== undefined) p.hotkey = props.hotkey;
     if (props.plain) p.plain = true;
-    return { type: 'Button', props: p, press: { plugin: 'cctop', handle: ++handle } } as unknown as RenderElement;
+    // Drawn in the label's place. Claude Code refuses the tree for any other element in it.
+    const children = ((props.children as RenderNode[] | undefined) ?? []).filter((c) => c !== null && c !== undefined);
+    const onlyText = (n: RenderNode): boolean => typeof n === 'string' || (n.type === 'Text' && ((n as { children?: RenderNode[] }).children ?? []).every(onlyText));
+    if (!children.every(onlyText)) throw new Error(`fakeEngine: the Button ${key} holds more than text`);
+    return { type: 'Button', props: p, ...(children.length === 0 ? {} : { children }), press: { plugin: 'cctop', handle: ++handle } } as unknown as RenderElement;
   };
   const Code = (props: Props): RenderElement => {
     const { children: _children, ...rest } = props;
@@ -143,7 +151,7 @@ export function fakeElements(presses: Map<string, () => void>): ElementTable<'te
   return {
     Box: plain('Box'),
     Text: plain('Text'),
-    Raster: picture('Raster'),
+    ...(surface === 'terminal' ? { Raster: picture('Raster') } : { Svg: picture('Svg') }),
     Image: picture('Image'),
     Button,
     Input: leaf('Input'),
@@ -151,6 +159,7 @@ export function fakeElements(presses: Map<string, () => void>): ElementTable<'te
     Link: plain('Link'),
     Code,
     Client: leaf('Client'),
+    Progress: picture('Progress'),
   } as unknown as ElementTable<'terminal'>;
 }
 
@@ -183,7 +192,58 @@ export type FakeEngineOptions = {
   plugin?: { name?: string; root?: string };
   /** `$.wasm.compile('./charts.wasm')`: the real module (default) or a rejection (`CompileError`). */
   wasm?: 'real' | 'fail';
+  /**
+   * `$.process.open` and its calls (Claude Code 2.1.337 and later): each open
+   * is accepted (a `FakeChild` the test drives) or rejected with the Error.
+   * Absent, `$.process` has no `open`, as on 2.1.332.
+   */
+  children?: (argv: string[]) => 'accept' | Error;
 };
+
+/** One child held open by `$.process.open`: the test writes its output and reads what was sent. */
+export type FakeChild = {
+  argv: string[];
+  /** Every text sent to its stdin, in order. */
+  sent: string[];
+  closed: boolean;
+  out(text: string): void;
+  err(text: string): void;
+  exit(code: number | null, signal?: string | null): void;
+};
+
+type ChildPieceLike = { stream: 'stdout' | 'stderr'; text: string } | { exit: { code: number | null; signal: string | null } };
+
+type HeldChild = FakeChild & { pieces: ChildPieceLike[]; readers: { resolve(p: ChildPieceLike): void; reject(e: Error): void }[] };
+
+function heldChild(argv: string[]): HeldChild {
+  const child: HeldChild = {
+    argv,
+    sent: [],
+    closed: false,
+    pieces: [],
+    readers: [],
+    out: (text) => give({ stream: 'stdout', text }),
+    err: (text) => give({ stream: 'stderr', text }),
+    exit: (code, signal = null) => give({ exit: { code, signal } }),
+  };
+  const give = (piece: ChildPieceLike): void => {
+    const reader = child.readers.shift();
+    if (reader !== undefined) reader.resolve(piece);
+    else child.pieces.push(piece);
+  };
+  return child;
+}
+
+/** Ends every open child, as Claude Code does at a reload ("a reload … ends it"). */
+export function hostReload($: FakeEngine): void {
+  for (const child of $.children?.opened ?? []) endChild(child as HeldChild);
+}
+
+function endChild(child: HeldChild): void {
+  if (child.closed) return;
+  child.closed = true;
+  for (const reader of child.readers.splice(0)) reader.reject(new Error('fakeEngine: the child is closed'));
+}
 
 // What the fake adds on top of `EngineInterface`: the inspection points.
 export type FakeExtras = {
@@ -216,6 +276,10 @@ export type FakeExtras = {
     closes: PaneCloseArgs[];
     /** Pane ids open right now. */
     openIds: Set<string>;
+    /** What `$.ui.panes()` answers when set; otherwise each open id, shown as `shown()` says and placed. */
+    panesAnswer: UiPane[] | null;
+    /** Whether the surface shows the open panes: `fakeOn` with a surface answers `!surface.hidden` (the /diff panel takes the dock as a tab in front). */
+    shown: () => boolean;
     /** `onPress` of every Button drawn, by key; `press(key)` runs one. */
     presses: Map<string, () => void>;
     press: (key: string) => void;
@@ -249,6 +313,14 @@ export type FakeExtras = {
   agent: { scripted: ScriptedAgentLimits; live: AgentInfo[] };
   command: { registered: CommandSpec[] };
   env: { values: Record<string, string> };
+  /** `$.state.get`: what it answers by `plugin/key` (unset is `undefined` at version 0), whether it rejects, every `plugin/key` read, and a gate every read waits on while set. */
+  state: { values: Map<string, unknown>; fail: boolean; gets: string[]; hold: Promise<void> | null };
+  /** `$.config.list()`: the `theme` row holds `theme` (no such row when undefined); rejects while `fail`; `lists` counts the reads. */
+  config: { theme: string | undefined; fail: boolean; lists: number };
+  /** `$.settings.read({ key })`: what it answers by key, whether it rejects, and every key read. */
+  settings: { values: Record<string, unknown>; fail: boolean; reads: string[] };
+  /** The children `$.process.open` started, in order; undefined without `children` in the options. */
+  children: { opened: FakeChild[] } | undefined;
 };
 
 export type FakeEngine = EngineInterface & FakeExtras;
@@ -261,6 +333,38 @@ export type FakeEngine = EngineInterface & FakeExtras;
 type Implemented = { [N in keyof EngineInterface]?: Partial<EngineInterface[N]> };
 
 type FakeTimer = { due: number; ms: number; fn: () => void; repeat: boolean; cancelled: boolean };
+
+// `$.process.open`, `send`, `read` and `close` over held children; the token is the child itself.
+function childCalls(decide: (argv: string[]) => 'accept' | Error, opened: HeldChild[]): Pick<EngineInterface['process'], 'open' | 'send' | 'read' | 'close'> {
+  const held = (token: unknown): HeldChild => {
+    const child = opened.find((c) => c === token);
+    if (child === undefined) throw new Error('fakeEngine: no such child');
+    return child;
+  };
+  return {
+    open: async ({ argv }: { argv: readonly string[] }) => {
+      const answer = decide([...argv]);
+      if (answer instanceof Error) throw answer;
+      const child = heldChild([...argv]);
+      opened.push(child);
+      return { token: child };
+    },
+    send: async ({ token, text }: { token: unknown; text: string }) => {
+      const child = held(token);
+      if (child.closed) throw new Error('fakeEngine: the child is closed');
+      child.sent.push(text);
+    },
+    read: ({ token }: { token: unknown }) =>
+      new Promise((resolve, reject) => {
+        const child = held(token);
+        const piece = child.pieces.shift();
+        if (piece !== undefined) resolve(piece);
+        else if (child.closed) reject(new Error('fakeEngine: the child is closed'));
+        else child.readers.push({ resolve, reject });
+      }),
+    close: async ({ token }: { token: unknown }) => endChild(held(token)),
+  } as unknown as Pick<EngineInterface['process'], 'open' | 'send' | 'read' | 'close'>;
+}
 
 export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
   let now = opts.now ?? Date.UTC(2026, 8, 12, 12, 0, 0);
@@ -293,6 +397,8 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
   };
 
   const presses = new Map<string, () => void>();
+  const stateValues = new Map<string, unknown>();
+  const stateGets: string[] = [];
   const elements = fakeElements(presses);
   const invalidates: Record<string, number> = {};
   const openIds = new Set<string>();
@@ -333,6 +439,7 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
   const compiles: string[] = [];
   const live: AgentInfo[] = [];
   const places: string[] = [];
+  const opened: HeldChild[] = [];
 
   const engine = {
     plugin: { name: opts.plugin?.name ?? 'cctop', root: opts.plugin?.root ?? '/plugins/cctop' },
@@ -355,6 +462,11 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
       opens,
       closes,
       openIds,
+      panesAnswer: null as UiPane[] | null,
+      shown: () => true,
+      panes: async (): Promise<readonly UiPane[]> =>
+        engine.ui.panesAnswer?.map((p) => ({ ...p })) ??
+        [...openIds].map((id) => ({ id, title: id, isShown: engine.ui.shown(), isFocused: false, isPlaced: true })),
       presses,
       press: (key: string) => {
         const fn = presses.get(key);
@@ -390,13 +502,11 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
         views.push({ ...view });
         return { ...viewAnswer };
       },
-      // Only the terminal's table exists here: the pane draws on no other
-      // surface, and a test that asks for one should hear so.
       // 2.1.333 widened the input to a plugin's own site (`{ surface, plugin,
       // component }`); the fake reads only `surface`.
       resolve: <E extends { surface: ResolveInput['surface'] }>(e: E): Elements[E['surface']] => {
-        if (e.surface !== 'terminal') throw new Error(`fakeEngine: no element table for ${e.surface}`);
-        return elements as Elements[E['surface']];
+        const table = e.surface === 'terminal' ? elements : fakeElements(presses, e.surface);
+        return table as unknown as Elements[E['surface']];
       },
       log: (text: string) => {
         logs.push(text);
@@ -496,9 +606,11 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
       tick,
       pending: () => timers.filter((t) => !t.cancelled).length,
     },
+    children: opts.children === undefined ? undefined : { opened },
     process: {
       calls,
       script,
+      ...(opts.children === undefined ? {} : childCalls(opts.children, opened)),
       run: async (argv: readonly string[]) => {
         calls.push([...argv]);
         const key = argv.join(' ');
@@ -551,6 +663,39 @@ export function fakeEngine(opts: FakeEngineOptions = {}): FakeEngine {
         throw new Error('fakeEngine: prompt.submit is never called by cctop');
       },
     },
+    state: {
+      values: stateValues,
+      fail: false,
+      gets: stateGets,
+      hold: null,
+      get: (async (ref: { plugin: string; key: string }) => {
+        stateGets.push(`${ref.plugin}/${ref.key}`);
+        if (engine.state.hold !== null) await engine.state.hold;
+        if (engine.state.fail) throw new Error('fakeEngine: state.get failed');
+        return { value: stateValues.get(`${ref.plugin}/${ref.key}`), version: 0 };
+      }) as unknown as EngineInterface['state']['get'],
+    },
+    config: {
+      theme: 'dark' as string | undefined,
+      fail: false,
+      lists: 0,
+      list: async (): Promise<ConfigRow[]> => {
+        engine.config.lists += 1;
+        if (engine.config.fail) throw new Error('fakeEngine: config.list failed');
+        const row = (key: string, value: ConfigRow['value']): ConfigRow => ({ key, label: key, kind: 'choice', value, provider: { plugin: 'engine', tier: 'core' }, isLocked: false });
+        return [row('verbose', false), ...(engine.config.theme === undefined ? [] : [row('theme', engine.config.theme)])];
+      },
+    },
+    settings: {
+      values: {} as Record<string, unknown>,
+      fail: false,
+      reads: [] as string[],
+      read: (async (args?: { key?: string }) => {
+        engine.settings.reads.push(args?.key ?? '');
+        if (engine.settings.fail) throw new Error('fakeEngine: settings.read failed');
+        return args?.key === undefined ? { ...engine.settings.values } : engine.settings.values[args.key];
+      }) as unknown as EngineInterface['settings']['read'],
+    },
     env: {
       values: env,
       get: async (name: string) => env[name],
@@ -591,6 +736,17 @@ function matchOne(m: unknown, v: unknown): boolean {
   return m === v;
 }
 
+/** The most `Image` source Claude Code takes in one tree, decoded (the d.ts `ImageSource`); spelled out here, so a wrong constant in the plugin is caught. */
+const IMAGE_SOURCE_LIMIT = 2097152;
+
+/** The decoded bytes of every `Image` PNG in a tree. */
+export function imageBytes(node: RenderNode | undefined): number {
+  if (node === undefined || typeof node === 'string' || node.type === 'engine') return 0;
+  const { type, props, children } = node as { type: string; props?: Props; children?: RenderNode[] };
+  const png = type === 'Image' ? (props?.source as { png?: string } | undefined)?.png : undefined;
+  return (children ?? []).reduce((sum, c) => sum + imageBytes(c), png === undefined ? 0 : Buffer.from(png, 'base64').length);
+}
+
 function matches(matcher: Record<string, unknown> | undefined, e: unknown): boolean {
   if (matcher === undefined) return true;
   if (e === null || typeof e !== 'object') return false;
@@ -605,8 +761,9 @@ function unsupported(name: string): () => never {
 }
 
 // The `next` a dispatched hook receives; `inner` runs the rest of the chain.
-function makeNext(inner: (e: unknown) => Promise<unknown>, caught?: { error: HookFailure; called: boolean }) {
+function makeNext(event: string, inner: (e: unknown) => Promise<unknown>, caught?: { error: HookFailure; called: boolean }) {
   return Object.assign(inner, {
+    event,
     to: unsupported('to'),
     signal: new AbortController().signal,
     is: (pattern: string, e: unknown) => {
@@ -631,10 +788,11 @@ export type FakeSurface = {
   hidden?: boolean;
 };
 
-export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurface } = {}) {
+export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurface; unknown?: string[] } = {}) {
   const registrations: Registration[] = [];
   const surface = opts.surface;
   if (surface !== undefined) {
+    $.ui.shown = () => !surface.hidden;
     $.ui.renderListeners.push(() => {
       if (surface.hidden) return;
       // The engine draws on its next frame, after the invalidating hook ran.
@@ -646,6 +804,8 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
     });
   }
   const on = ((event: string, a: unknown, b?: unknown) => {
+    // A name this Claude Code does not know refuses the whole module.
+    if (opts.unknown?.includes(event)) throw new Error(`fakeOn: no event named ${event}`);
     const reg: Registration =
       typeof a === 'function'
         ? { event, matcher: undefined, handler: a as AnyHandler }
@@ -678,7 +838,12 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
         return settled;
       };
       try {
-        return await reg.handler($, input, makeNext(inner));
+        const out = await reg.handler($, input, makeNext(event, inner));
+        // Claude Code refuses the whole tree; the hook's `.catch` answers, as for a throw.
+        if (event === 'ui.render' && imageBytes(out as RenderNode | undefined) > IMAGE_SOURCE_LIMIT) {
+          throw new Error(`returned a tree Pane refuses: more than ${IMAGE_SOURCE_LIMIT} bytes of Image source in one tree`);
+        }
+        return out;
       } catch (err) {
         if (!reg.catchHandler) throw err;
         const error: HookFailure = {
@@ -688,13 +853,58 @@ export function fakeOn($: FakeEngine = fakeEngine(), opts: { surface?: FakeSurfa
         };
         // Replay-safe: a `next(e)` the hook already made is answered again.
         const replay = (e2: unknown) => settled ?? inner(e2);
-        return await reg.catchHandler($, input, makeNext(replay, { error, called }));
+        return await reg.catchHandler($, input, makeNext(event, replay, { error, called }));
       }
     };
     return (await run(0, e)) as R;
   }
 
-  return { on, dispatch, registrations, $ };
+  // A streaming event (`turn.step`) through its hooks, as Claude Code runs it:
+  // each hook is an async generator, `next(e)` the stream of everything
+  // beneath (with `.result`), the innermost one yielding `chunks` and
+  // returning `result`. Drains the outermost stream; returns what left it.
+  async function dispatchStream<R = unknown>(event: string, e: unknown, chunks: unknown[], result: unknown): Promise<{ yielded: unknown[]; result: R }> {
+    const chain = registrations.filter((r) => selects(r.event, event) && matches(r.matcher, e));
+    type Stream = AsyncGenerator<unknown, unknown> & { result: Promise<unknown> };
+    // `done` hears the result the moment the stream returns it.
+    const stream = (body: AsyncGenerator<unknown, unknown>, fallback: () => unknown, done: (v: unknown) => void): Stream => {
+      let resolve: (v: unknown) => void = () => {};
+      const settled = new Promise<unknown>((r) => (resolve = r));
+      const wrapped = (async function* () {
+        const v = yield* body;
+        // A hook that returns nothing lets its last `next(e)`'s result stand.
+        const out = v === undefined ? fallback() : v;
+        done(out);
+        resolve(out);
+        return out;
+      })();
+      return Object.assign(wrapped, { result: settled });
+    };
+    const run = (i: number, input: unknown, done: (v: unknown) => void): Stream => {
+      if (i >= chain.length) {
+        const core = (async function* () {
+          for (const c of chunks) yield c;
+          return result;
+        })();
+        return stream(core, () => result, done);
+      }
+      const reg = chain[i];
+      let last: unknown;
+      const inner = (e2: unknown): Stream => run(i + 1, e2, (v) => (last = v));
+      const body = reg.handler($, input, makeNext(event, inner as never)) as AsyncGenerator<unknown, unknown>;
+      return stream(body, () => last, done);
+    };
+    const outer = run(0, e, () => undefined);
+    const yielded: unknown[] = [];
+    let step = await outer.next();
+    while (!step.done) {
+      yielded.push(step.value);
+      step = await outer.next();
+    }
+    return { yielded, result: step.value as R };
+  }
+
+  return { on, dispatch, dispatchStream, registrations, $ };
 }
 
 // A `ui.render` event for the `Pane` component, as the terminal surface sends
@@ -711,14 +921,19 @@ export function paneRender(
     bodyColumns?: number;
     /** The view in force (`agentId` of the agent shown); default the main conversation. */
     view?: SiteView;
+    /** The terminal's own rows; default as many as the pane's. */
+    screenRows?: number;
+    /** Where it is drawn; default the terminal. */
+    surface?: RenderSurface;
   } = {},
 ): RenderInput<'Pane', 'terminal'> {
   const rows = extra.rows ?? 40;
   return {
-    surface: 'terminal',
+    // Typed as the terminal's: a test asks what comes back, not what goes in.
+    surface: (extra.surface ?? 'terminal') as 'terminal',
     component: 'Pane',
     requestId: id,
-    viewport: { columns, rows },
+    viewport: { columns, rows: extra.screenRows ?? rows },
     props: {
       title: extra.title ?? id,
       isFocused: extra.isFocused ?? false,

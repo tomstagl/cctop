@@ -1,0 +1,96 @@
+{
+  "background": [],
+  "caption": {
+    "all": [
+      "What each turn cost.",
+      "Cost of each turn."
+    ],
+    "folded": [
+      "What each turn cost, turns 1 to {n} averaged.",
+      "Cost a turn, ‹{n} averaged."
+    ],
+    "keys": []
+  },
+  "headline": "All 6 helpers finished",
+  "helpers": [
+    {
+      "has_line": true,
+      "names": [
+        "agent1"
+      ],
+      "said": [
+        "2m 42s",
+        "2m 42s"
+      ],
+      "state": "done",
+      "turn": 1
+    },
+    {
+      "has_line": true,
+      "names": [
+        "agent2"
+      ],
+      "said": [
+        "2m 03s",
+        "2m 03s"
+      ],
+      "state": "done",
+      "turn": 1
+    },
+    {
+      "has_line": true,
+      "names": [
+        "agent1"
+      ],
+      "said": [
+        "3m 32s",
+        "3m 32s"
+      ],
+      "state": "done",
+      "turn": 1
+    }
+  ],
+  "list": [
+    "All 6 helpers",
+    "Every helper, teammate and server"
+  ],
+  "more": "and 3 more finished",
+  "runs": [],
+  "turns": [
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 1.198831
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.077318
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.041941
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.081134
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.0
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.404865
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.396027
+    }
+  ]
+}

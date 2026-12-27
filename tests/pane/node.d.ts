@@ -18,7 +18,9 @@ declare module 'node:assert/strict' {
     match(value: string, regex: RegExp, message?: string): void;
     doesNotMatch(value: string, regex: RegExp, message?: string): void;
     throws(fn: () => unknown, message?: string): void;
+    throws(fn: () => unknown, error: RegExp, message?: string): void;
     rejects(promise: Promise<unknown> | (() => Promise<unknown>), message?: string): Promise<void>;
+    rejects(promise: Promise<unknown> | (() => Promise<unknown>), error: RegExp, message?: string): Promise<void>;
     fail(message?: string): never;
   };
   export default assert;
@@ -36,10 +38,15 @@ declare module 'node:path' {
   export function join(...parts: string[]): string;
 }
 
+declare module 'node:crypto' {
+  export function createHash(algorithm: 'sha256'): { update(data: string): { digest(encoding: 'hex'): string } };
+}
+
 declare var __dirname: string;
 
 // Bare timers for a test that has to let promise chains settle.
 declare function setTimeout(fn: () => void, ms: number): unknown;
+declare function setImmediate(fn: () => void): unknown;
 
 declare var Buffer: { from(data: string, encoding: 'base64'): Uint8Array };
 declare var process: { env: Record<string, string | undefined> };

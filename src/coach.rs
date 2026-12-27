@@ -6,6 +6,7 @@
 //! nudge's full words ([`Full`]: name, body, evidence, fix prompt,
 //! actions, foot) are uncut, and each surface wraps them at its width.
 
+use crate::cells::Cells;
 use serde::Serialize;
 
 use crate::advisor::{Action, ActionKind, Engine, SessionMode, Urgency};
@@ -58,6 +59,10 @@ pub struct Light {
     pub approx: bool,
     /// The three-line detail the light's digit opens.
     pub lines: Vec<String>,
+    /// The epoch ms the light counts down to (the cache light while warm),
+    /// beside the countdown in `number` and `text` (#72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<i64>,
 }
 
 impl Light {
@@ -170,6 +175,10 @@ pub struct StateLine {
     pub line: String,
     /// The tokens after the phase word, unjoined.
     pub tokens: Vec<String>,
+    /// The epoch ms the line's age counts from: waiting since, silent
+    /// since, idle since the turn's last line (#72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -206,6 +215,8 @@ pub struct Coach {
     /// Nudges are shown this session (`false` on the control arm of the
     /// measurement, `cctop run --coach off|auto`).
     pub exposed: bool,
+    /// What the coach view opens on (#88).
+    pub page: crate::coach_page::CoachPage,
     /// `spent so far $14.82 · what this session would cost at API prices`:
     /// the overview's footer, under the pane's coach card too (POC 1).
     pub footer: String,
@@ -237,7 +248,7 @@ pub fn usd_short(v: f64) -> String {
 /// `MCP <server> asks`, the server clipped so that `lead` (what precedes it
 /// on the coach / dashboard line) plus this fits `WIDTH`.
 pub fn elicitation_ask(state: &State, lead: &str) -> String {
-    let room = WIDTH.saturating_sub(lead.chars().count() + "MCP  asks".len());
+    let room = WIDTH.saturating_sub(lead.cells() + "MCP  asks".len());
     let server = state.open_elicitation().map_or("", |(s, _)| s);
     format!("MCP {} asks", fmt::clip(server, room.clamp(1, 24)))
 }
@@ -271,8 +282,13 @@ pub(crate) fn ago(ms: i64) -> String {
     }
 }
 
-/// The whole object.
+/// The whole object, its page at the width of a pane nobody measured.
 pub fn snapshot(state: &State, engine: &Engine) -> Coach {
+    snapshot_at(state, engine, None)
+}
+
+/// The whole object, its page with the turns that fit `columns`.
+pub fn snapshot_at(state: &State, engine: &Engine, columns: Option<u16>) -> Coach {
     let now = state.clock_ms();
     let lights = vec![
         context_light(state),
@@ -319,7 +335,7 @@ pub fn snapshot(state: &State, engine: &Engine) -> Coach {
                 acting: o.acting,
                 fired_at_ms: o.fired_at_ms,
                 queued,
-                saving: a.saving.label(),
+                saving: a.worth.short(),
                 explain: crate::advisor::rules::explain(a.doc_key),
             }
         });
@@ -396,8 +412,13 @@ pub fn snapshot(state: &State, engine: &Engine) -> Coach {
         quiet_row: String::new(),
         start_line: state.start_line().map(|l| cut(&l)),
         exposed: engine.exposed,
+        page: crate::coach_page::page(state, engine, columns),
         footer: crate::overview::spend_footer(state),
     };
+    let queued = c.next.is_some().then_some(Level::Watch);
+    let lights = c.lights.iter().map(|l| l.level);
+    let worst = lights.chain(queued).max();
+    c.page.waiting = worst.filter(|l| *l > Level::Quiet);
     c.lines = StatusLines {
         l0: c.line(80),
         l1: c.line(40),
@@ -607,8 +628,9 @@ pub fn context_light(state: &State) -> Light {
             usd_short(g.per_turn_at_100k)
         ));
     }
+    let mark = v.threshold_mark();
     lines.push(format!(
-        "threshold {} · {} left · prefix {} ({:.0} %)",
+        "threshold {mark}{} · {mark}{} left · prefix {} ({:.0} %)",
         fmt::tokens(v.threshold),
         fmt::tokens(v.threshold.saturating_sub(size)),
         fmt::tokens(v.prefix),
@@ -635,6 +657,7 @@ pub fn context_light(state: &State) -> Light {
     }
     Light {
         id: "context",
+        until_ms: None,
         level,
         glyph: level.glyph(),
         number: if size == 0 {
@@ -672,6 +695,7 @@ pub fn context_light(state: &State) -> Light {
 }
 
 pub fn cache_light(state: &State) -> Light {
+    let ages = state.ages();
     let ttl_ms = state.cache_ttl_ms();
     let ttl = if ttl_ms >= 3_600_000 { "1h" } else { "5m" };
     let rewrite = if state.cache.from_shim && state.cache.recache_tokens_if_cold > 0 {
@@ -700,18 +724,18 @@ pub fn cache_light(state: &State) -> Light {
                 };
                 (
                     level,
-                    short_duration(left),
+                    ages.short(left),
                     Some((left / 60_000) as f64),
                     "m",
-                    format!("cold in {} ({ttl}){approx}", short_duration(left)),
+                    format!("cold in {} ({ttl}){approx}", ages.short(left)),
                 )
             } else {
                 (
                     Level::Quiet,
-                    short_duration(left),
+                    ages.short(left),
                     Some((left / 60_000) as f64),
                     "m",
-                    format!("warm {} ({ttl}){approx}", short_duration(left)),
+                    format!("warm {} ({ttl}){approx}", ages.short(left)),
                 )
             }
         }
@@ -755,7 +779,7 @@ pub fn cache_light(state: &State) -> Light {
         Some(k) if misses > 0 => {
             // The fixed width: the deltas are clipped, the parenthesis kept.
             let lead = format!("{hit} · misses {misses} (last ");
-            let room = WIDTH.saturating_sub(lead.chars().count() + 1);
+            let room = WIDTH.saturating_sub(lead.cells() + 1);
             format!("{lead}{})", fmt::clip(&k, room))
         }
         _ => format!("{hit} · misses {misses}"),
@@ -777,11 +801,16 @@ pub fn cache_light(state: &State) -> Light {
             .cost
             .pricing()
             .price(state.model().unwrap_or(""))
+            .map(|p| p.at(state.context().size.max(rewrite)))
             .map(|p| format!(" ≈{}", usd_short(rewrite as f64 * p.cache_write_5m() / 1e6)))
             .unwrap_or_default()
     ));
     Light {
         id: "cache",
+        until_ms: state
+            .cache_clock()
+            .filter(|c| c.remaining_ms > 0)
+            .and(state.cache_expires_at_ms()),
         level,
         glyph: level.glyph(),
         number,
@@ -801,6 +830,7 @@ pub fn cache_light(state: &State) -> Light {
 
 pub fn limits_light(state: &State) -> Light {
     let now = state.clock_ms();
+    let ages = state.ages();
     let hit = state.rate_limit_hit();
     let spend = state
         .status_facts
@@ -814,6 +844,7 @@ pub fn limits_light(state: &State) -> Light {
         };
         return Light {
             id: "limits",
+            until_ms: None,
             level,
             glyph: level.glyph(),
             number: "—".into(),
@@ -845,7 +876,7 @@ pub fn limits_light(state: &State) -> Light {
         "5h {:.0}%{}",
         l.five_hour_pct,
         l.five_hour_resets_at_ms
-            .map(|r| format!(" · ↻ {}", short_duration(r - now)))
+            .map(|r| format!(" · ↻ {}", ages.short(r - now)))
             .unwrap_or_default()
     )];
     if l.seven_day_pct >= 60.0 {
@@ -861,19 +892,15 @@ pub fn limits_light(state: &State) -> Light {
         "7d {:.0} %{} · other sessions {}",
         l.seven_day_pct,
         l.seven_day_resets_at_ms
-            .map(|r| format!(" ↻ {}", short_duration(r - now)))
+            .map(|r| format!(" ↻ {}", ages.short(r - now)))
             .unwrap_or_default(),
         state.other_live_sessions
     )];
     lines.push(match l.exhaustion_ms {
-        Some(ex) if before_reset => format!(
-            "exhausted in {} — before the reset",
-            short_duration(ex - now)
-        ),
-        Some(ex) => format!(
-            "exhausted in {} — after the reset",
-            short_duration(ex - now)
-        ),
+        Some(ex) if before_reset => {
+            format!("exhausted in {} — before the reset", ages.short(ex - now))
+        }
+        Some(ex) => format!("exhausted in {} — after the reset", ages.short(ex - now)),
         None => "no exhaustion fit yet".into(),
     });
     let ran = state.agents.len();
@@ -897,6 +924,7 @@ pub fn limits_light(state: &State) -> Light {
     }
     Light {
         id: "limits",
+        until_ms: None,
         level,
         glyph: level.glyph(),
         number: format!("{:.0}%", l.five_hour_pct),
@@ -956,20 +984,13 @@ fn corrections(state: &State) -> usize {
 
 pub fn rework_light(state: &State) -> Light {
     let now = state.clock_ms();
+    let ages = state.ages();
     let edits = state.edits_since_check();
     let check = state.last_check();
     // The first source edit since the last check, for the "unverified" age.
     let since_check = check.as_ref().map(|(_, _, at)| *at).unwrap_or(i64::MIN);
-    let first_edit_at = state
-        .tools
-        .calls
-        .iter()
-        .filter(|c| {
-            c.class == crate::phase::ToolClass::Implement
-                && c.started_at.is_some_and(|s| s > since_check)
-        })
-        .filter_map(|c| c.started_at)
-        .min();
+    let since = state.source_edits_since(since_check);
+    let first_edit_at = since.iter().filter_map(|c| c.started_at).min();
     let calls_since_edit = first_edit_at
         .map(|at| {
             state
@@ -1039,22 +1060,22 @@ pub fn rework_light(state: &State) -> Light {
     }
     let check_cell = match &check {
         Some((cmd, ok, at)) if since_check > i64::MIN && edits == 0 => {
-            format!("✓ {} {} ago", fmt::clip(cmd, 12), ago(now - *at))
+            format!("✓ {} {} ago", fmt::clip(cmd, 12), ages.ago(now - *at))
                 .replace("✓ ", if *ok { "✓ " } else { "✗ " })
         }
-        _ if edits > 0 => format!("✓ none {}", ago(unverified_ms)),
+        _ if edits > 0 => format!("✓ none {}", ages.ago(unverified_ms)),
         _ => "✓ none".to_string(),
     };
     parts.push(format!("edits {edits} {check_cell}"));
     match (state.uncommitted, state.last_commit()) {
         (_, Some((at, _, _))) if commit_unchecked => {
-            parts.push(format!("commit {} unchecked", ago(now - at)));
+            parts.push(format!("commit {} unchecked", ages.ago(now - at)));
         }
         (Some((_, _, 0)), Some((at, _, _))) => {
-            parts.push(format!("clean · commit {}", ago(now - at)));
+            parts.push(format!("clean · commit {}", ages.ago(now - at)));
         }
         (Some((a, d, n)), _) if n > 0 => parts.push(format!("+{a}/−{d}")),
-        (None, Some((at, _, _))) => parts.push(format!("commit {}", ago(now - at))),
+        (None, Some((at, _, _))) => parts.push(format!("commit {}", ages.ago(now - at))),
         _ => {}
     }
     let issues = fails + corrections + blocked;
@@ -1078,7 +1099,7 @@ pub fn rework_light(state: &State) -> Light {
         Some((cmd, ok, at)) => format!(
             "last check `{cmd}` {} {} ago",
             if *ok { "ok" } else { "failed" },
-            ago(now - *at)
+            ages.ago(now - *at)
         ),
         None => "no check yet this session".into(),
     }];
@@ -1108,6 +1129,7 @@ pub fn rework_light(state: &State) -> Light {
     });
     Light {
         id: "rework",
+        until_ms: None,
         level,
         glyph: level.glyph(),
         number,
@@ -1124,8 +1146,10 @@ pub fn rework_light(state: &State) -> Light {
 /// The state line: phase word, then the tokens the person reads next.
 pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
     let now = state.clock_ms();
+    let ages = state.ages();
     let turn = state.agg.current_turn();
     let mut tokens: Vec<String> = Vec::new();
+    let mut since_ms = None;
     let kind: String;
     if mode == SessionMode::Loop {
         let fed = state.agg.turns.iter().filter(|t| t.hook_blocked).count();
@@ -1149,14 +1173,15 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
         tokens.push(format!("stop hook re-fed prompt {fed}× (~{avg} tok each)"));
     } else if let Some(w) = state.waiting() {
         kind = "◆ WAITING".into();
-        tokens.push(short_duration(now - w.since_ms));
+        since_ms = Some(w.since_ms);
+        tokens.push(ages.short(now - w.since_ms));
         tokens.push(match w.kind {
             WaitingKind::Permission => "permission prompt open".into(),
             WaitingKind::Question => "Claude asked a question".into(),
             WaitingKind::Notification => "Claude needs your input".into(),
             WaitingKind::Asked => "Claude asked, no reply yet".into(),
             WaitingKind::Elicitation => {
-                let lead = format!("◆ WAITING {} · ", short_duration(now - w.since_ms));
+                let lead = format!("◆ WAITING {} · ", ages.short(now - w.since_ms));
                 elicitation_ask(state, &lead)
             }
         });
@@ -1216,7 +1241,8 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
             .filter_map(crate::metrics::cost::parse_ts_ms)
             .max();
             if let Some(s) = silent_since.filter(|s| now - s >= 60_000) {
-                tokens.push(format!("silent {}", short_duration(now - s)));
+                since_ms = Some(s);
+                tokens.push(format!("silent {}", ages.short(now - s)));
             }
             if t.silent_reminders > 0 {
                 tokens.push(format!("nudged {}×", t.silent_reminders));
@@ -1236,7 +1262,8 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
                 .as_deref()
                 .and_then(crate::metrics::cost::parse_ts_ms)
             {
-                tokens.push(ago(now - end));
+                since_ms = Some(end);
+                tokens.push(ages.ago(now - end));
             }
         }
         if let Some((cmd, ok, at)) = state.last_check() {
@@ -1244,11 +1271,11 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
                 "{} {} {} ago",
                 fmt::clip(&cmd, 14),
                 if ok { "ok" } else { "failed" },
-                ago(now - at)
+                ages.ago(now - at)
             ));
         }
         if let Some((at, _, _)) = state.last_commit() {
-            tokens.push(format!("committed {} ago", ago(now - at)));
+            tokens.push(format!("committed {} ago", ages.ago(now - at)));
         }
     }
     let line = if tokens.is_empty() {
@@ -1265,6 +1292,7 @@ pub fn state_line(state: &State, mode: SessionMode) -> StateLine {
         kind,
         line: cut(&line),
         tokens,
+        since_ms,
     }
 }
 
@@ -1359,7 +1387,7 @@ mod tests {
         // Both deltas: clipped inside the card's width, the parenthesis kept.
         s.cache.last_miss_system_delta = Some(-800);
         let l = last(&s);
-        assert!(l.chars().count() <= WIDTH && l.ends_with(')'), "{l}");
+        assert!(l.cells() <= WIDTH && l.ends_with(')'), "{l}");
         assert!(l.contains("(last tools +2 −0"), "{l}");
         // A shim miss that is not this one: the kind again.
         s.cache.last_miss_causes = vec!["model_changed".into()];
@@ -1458,11 +1486,7 @@ mod tests {
         }
         lines.extend(c.recent.iter().map(|r| r.row.clone()));
         for l in &lines {
-            assert!(
-                l.chars().count() <= WIDTH,
-                "{l:?} is {} cells",
-                l.chars().count()
-            );
+            assert!(l.cells() <= WIDTH, "{l:?} is {} cells", l.cells());
         }
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v["schema"], 2);
@@ -1492,20 +1516,20 @@ mod tests {
         );
         assert_eq!(rows[2], "○ limits   — no status line");
         assert_eq!(
-            rows[3], "● rework   1 correction · edits 3 ✓ none 9h00 · com…",
-            "the interrupt, three unverified edits and an unchecked commit"
+            rows[3], "○ rework   1 correction · edits 0 ✓ python3 - l… 9h…",
+            "the interrupt; the three edits since the check are documents"
         );
         assert_eq!(c.next_row(), "next     —");
         assert_eq!(c.snoozed_row(), "snoozed  —");
         assert_eq!(
             c.line(80),
-            "○142k ≈$.03 · ○cache 59m · ○5h — · ●corrections 1 · ▸ queue: 'run builds and test suites longer than a …"
+            "○142k ≈$.03 · ○cache 59m · ○5h — · ○corrections 1 · ▸ queue: 'run builds and test suites longer than a …"
         );
-        assert_eq!(c.line(56), "○14% ○— ○59m ●1 open ▸");
-        assert_eq!(c.line(30), "○○○●");
+        assert_eq!(c.line(56), "○14% ○— ○59m ○1 open ▸");
+        assert_eq!(c.line(30), "○○○○");
         assert_eq!(c.queued, 0);
         let n = c.nudge.as_ref().unwrap();
-        assert_eq!(n.line1, "▸ A shell command blocked the turn for 9:09");
+        assert_eq!(n.line1, "▸ `git lorem` blocked the turn for 9:09");
         assert_eq!(n.line3, "  LATER · since turn 6 · +0 queued");
         assert_eq!(
             c.lights[0].lines[1],
@@ -1529,6 +1553,111 @@ mod tests {
     /// The six moments of fixture B, as `scripts/pane-fixtures.sh` emits
     /// them for the pane: the object the binary computes now must be the
     /// object on disk, line for line, so both surfaces draw the same text.
+    /// The cache light names the moment it counts down to, the state line
+    /// the moment its age counts from (#72).
+    #[test]
+    fn the_cache_light_and_the_state_line_carry_their_moments() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let b = "fixtures/session-b.jsonl";
+        let coach = |s: &State| snapshot(s, &Engine::for_state(s));
+        let s = settled_at(b, 738, line_ms(b, 738) + 240_000);
+        let c = coach(&s);
+        assert_eq!(c.lights[1].id, "cache");
+        assert!(s.cache_expires_at_ms().is_some());
+        assert_eq!(c.lights[1].until_ms, s.cache_expires_at_ms());
+        let json = serde_json::to_value(&c).unwrap();
+        assert!(json["lights"][0].get("until_ms").is_none(), "{json}");
+        let s = settled_at(b, 788, line_ms(b, 788) + 240_000);
+        let c = coach(&s);
+        assert!(c.state.kind.contains("WAITING"), "{}", c.state.line);
+        assert_eq!(c.state.since_ms, s.waiting().map(|w| w.since_ms));
+        let s = settled_at(b, 214, line_ms(b, 214) + 240_000);
+        let c = coach(&s);
+        let silent = c.state.tokens.iter().find(|t| t.starts_with("silent "));
+        assert!(silent.is_some(), "{:?}", c.state.tokens);
+        let since = c.state.since_ms.unwrap();
+        assert_eq!(
+            silent.unwrap(),
+            &format!("silent {}", short_duration(s.clock_ms() - since))
+        );
+    }
+
+    /// A seconds figure in a text: `0:12`, `8s`, `45 seconds`.
+    fn seconds_in(text: &str) -> Vec<String> {
+        let re = regex::Regex::new(r"(^|[^\d.:])(\d+:\d\d|\d+s|\d+ seconds?)\b").unwrap();
+        re.captures_iter(text).map(|c| c[2].to_string()).collect()
+    }
+
+    /// Idle or waiting, the clock moves by the minute and every age reads
+    /// whole minutes of its own: never seconds that stand still for a
+    /// minute (#72 review).
+    #[test]
+    fn idle_and_waiting_ages_read_whole_minutes() {
+        use crate::clock::tests_support::{line_ms, settled_at};
+        let b = "fixtures/session-b.jsonl";
+        let at = |lines: usize, plus_s: i64| {
+            let s = settled_at(b, lines, line_ms(b, lines) + plus_s * 1000);
+            assert_eq!(crate::clock::step_ms(&s), Some(crate::clock::MINUTE_MS));
+            let c = snapshot(&s, &Engine::for_state(&s));
+            let mut texts = vec![c.state.line.clone()];
+            for l in &c.lights {
+                texts.push(l.text.clone());
+                texts.extend(l.lines.iter().cloned());
+            }
+            if let Some(n) = &c.nudge {
+                texts.extend([n.full.headline.clone(), n.full.body.clone()]);
+                texts.extend([n.line1.clone(), n.line2.clone(), n.saving.clone()]);
+                texts.extend(n.full.evidence.iter().cloned());
+            }
+            for t in &texts {
+                assert!(seconds_in(t).is_empty(), "{lines} +{plus_s}s: {t}");
+            }
+            c
+        };
+        for (plus, lead) in [
+            (5, "IDLE <1m · "),
+            (50, "IDLE <1m · "),
+            (65, "IDLE 1m · "),
+            (905, "IDLE 15m · "),
+        ] {
+            let line = at(738, plus).state.line;
+            assert!(line.starts_with(lead), "+{plus}s: {line}");
+        }
+        for (plus, lead) in [
+            (5, "◆ WAITING <1m · "),
+            (65, "◆ WAITING 1m · "),
+            (240, "◆ WAITING 4m · "),
+        ] {
+            let line = at(788, plus).state.line;
+            assert!(line.starts_with(lead), "+{plus}s: {line}");
+        }
+        let waiting = at(788, 240);
+        let nudge = waiting.nudge.unwrap();
+        assert!(
+            nudge.full.headline.starts_with("◆ WAITING 4m · "),
+            "{}",
+            nudge.full.headline
+        );
+        // How long it waited is not what an answer saves; the words say it.
+        assert_eq!(nudge.saving, "");
+        // A command that has run for nine minutes while Claude waits.
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        s.session.alive = true;
+        s.apply(&crate::advisor::rules::fixtures::prompt(
+            "2026-01-01T00:00:00Z",
+        ));
+        s.apply(&crate::transcript::Line::parse(r#"{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"id":"b1","model":"m","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"cargo build"}},{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[]}}],"usage":{"output_tokens":1}}}"#).unwrap());
+        s.set_clock(crate::advisor::rules::witness::t("2026-01-01T00:09:12Z"));
+        assert!(s.ages().minutes);
+        let a10 = crate::advisor::rules::all();
+        let a10 = a10.iter().find(|r| r.id() == "A10").unwrap();
+        assert_eq!(a10.evaluate(&s).unwrap().worth.short(), "~9m once");
+        assert_eq!(
+            seconds_in("WAITING 0:12 · ok 8s ago · 1.4s"),
+            ["0:12", "8s"]
+        );
+    }
+
     #[test]
     fn fixture_b_moments_match_the_pane_fixtures() {
         const MOMENTS: &[(&str, usize, i64)] = &[
@@ -1546,7 +1675,7 @@ mod tests {
             let mut s = crate::load::state_from_prefix(&path, info, *lines);
             if *plus > 0 {
                 s.clock_override = true;
-                s.now_ms = s.last_line_at_ms.unwrap() + plus * 1000;
+                s.set_clock(s.last_line_at_ms.unwrap() + plus * 1000);
             }
             let e = Engine::for_state(&s);
             let c = snapshot(&s, &e);
@@ -1568,6 +1697,29 @@ mod tests {
             assert_eq!(fresh["nudge"], on_disk["nudge"], "{name} nudge");
             assert_eq!(fresh["next"], on_disk["next"], "{name} next");
         }
+    }
+
+    #[test]
+    fn a_cold_rewrite_is_priced_at_the_length_of_its_prompt() {
+        let rewrite = |context: u64| {
+            let mut s = State::new(crate::metrics::Pricing::bundled());
+            s.apply(&crate::transcript::Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"m","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":{context},"output_tokens":1}}}}}}"#
+            )).unwrap());
+            cache_light(&s).lines.last().unwrap().clone()
+        };
+        assert_eq!(rewrite(100_000), "re-write if cold 100k ≈$.01");
+        assert_eq!(rewrite(100_001), "re-write if cold 100k ≈$.06");
+        // The status line can count fewer tokens to re-write than the prompt
+        // has: the request still pays for the prompt's length.
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        s.apply(&crate::transcript::Line::parse(
+            r#"{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{"id":"m","model":"claude-haiku-5-5","content":[],"usage":{"input_tokens":3000,"cache_read_input_tokens":99000,"output_tokens":1}}}"#
+        ).unwrap());
+        s.cache.from_shim = true;
+        s.cache.recache_tokens_if_cold = 99_000;
+        let line = cache_light(&s).lines.last().unwrap().clone();
+        assert_eq!(line, "re-write if cold 99k ≈$.06");
     }
 
     #[test]

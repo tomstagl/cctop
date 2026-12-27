@@ -81,6 +81,7 @@
   },
   "cache": {
     "expected_rebuilds": null,
+    "expires_at_ms": 1788380099951,
     "expires_in": {
       "approx": true,
       "metric_id": "cache_expires_in",
@@ -119,6 +120,11 @@
       "value": true
     }
   },
+  "clock": {
+    "from_ms": 1788376526073,
+    "now_ms": 1788376526073,
+    "step_ms": null
+  },
   "context": {
     "compactions": {
       "approx": false,
@@ -145,10 +151,10 @@
       "value": 60070
     },
     "turns_until_compaction": {
-      "approx": false,
+      "approx": true,
       "metric_id": "turns_until_compaction",
       "unit": "turns",
-      "value": 27.262105355467824
+      "value": 221.9104741606781
     },
     "velocity": {
       "approx": false,
@@ -214,6 +220,7 @@
     "unit": "ms",
     "value": 0
   },
+  "current_turn_started_at_ms": 1788376526073,
   "hooks_installed": false,
   "hooks_missing": [],
   "input_rate": {

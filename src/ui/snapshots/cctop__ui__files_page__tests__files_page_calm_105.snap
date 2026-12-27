@@ -1,0 +1,15 @@
+---
+source: src/ui/files_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+   Read most often     Reads
+   src/a.rs                3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
+   1 more file, read once
+
+
+   Changed most        Lines                        Added, removed
+   src/a.rs                7  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  −7
+
+
+   1 edit is not tested yet

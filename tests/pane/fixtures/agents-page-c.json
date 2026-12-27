@@ -1,0 +1,96 @@
+{
+  "background": [],
+  "caption": {
+    "all": [
+      "What each turn cost.",
+      "Cost of each turn."
+    ],
+    "folded": [
+      "What each turn cost, turns 1 to {n} averaged.",
+      "Cost a turn, ‹{n} averaged."
+    ],
+    "keys": [
+      {
+        "paint": "strong",
+        "words": [
+          "a helper",
+          "helper"
+        ]
+      }
+    ]
+  },
+  "headline": "One helper of turn 7 was stopped",
+  "helpers": [
+    {
+      "has_line": true,
+      "names": [
+        "lorem ipsum dolor sit amet consect stopped"
+      ],
+      "said": [
+        "1m 21s, ≈$0.18",
+        "≈$0.18"
+      ],
+      "state": "stopped",
+      "turn": 7
+    },
+    {
+      "has_line": true,
+      "names": [
+        "lorem ipsum dolor sit amet consectetur adipiscing elit s"
+      ],
+      "said": [
+        "39s, ≈$0.13",
+        "≈$0.13"
+      ],
+      "state": "done",
+      "turn": 2
+    }
+  ],
+  "list": [
+    "Both helpers",
+    "Every helper, teammate and server"
+  ],
+  "runs": [],
+  "turns": [
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.162343
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.127053,
+      "usd": 0.171677
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.021703
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.035547
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.257792
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.124201
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.178014,
+      "usd": 0.55479
+    },
+    {
+      "failed": 0.0,
+      "helpers": 0.0,
+      "usd": 0.0
+    }
+  ]
+}

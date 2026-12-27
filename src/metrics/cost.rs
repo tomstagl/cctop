@@ -46,16 +46,80 @@ impl Price {
     }
 }
 
+/// One model's row in the table. [`ModelPrice::at`] is the only way to a
+/// price, so every caller says how long the prompt is.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct ModelPrice {
+    #[serde(flatten)]
+    price: Price,
+    #[serde(default)]
+    long_prompt: Option<LongPrompt>,
+}
+
+/// The second set of prices of a model priced by prompt length.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+struct LongPrompt {
+    /// A request with more prompt tokens than this pays `price`.
+    above_prompt_tokens: u64,
+    #[serde(flatten)]
+    price: Price,
+}
+
+impl ModelPrice {
+    /// Whether a request with a prompt of `prompt_tokens` pays the second set.
+    pub fn is_long(&self, prompt_tokens: u64) -> bool {
+        self.long_prompt
+            .is_some_and(|l| prompt_tokens > l.above_prompt_tokens)
+    }
+
+    /// What a request with a prompt of `prompt_tokens` pays: input, cache
+    /// reads and cache writes together ([`Usage::total_input`]).
+    pub fn at(&self, prompt_tokens: u64) -> &Price {
+        match &self.long_prompt {
+            Some(l) if self.is_long(prompt_tokens) => &l.price,
+            _ => &self.price,
+        }
+    }
+}
+
+/// The usage of many requests to one model, the long-prompt ones apart.
+#[derive(Debug, Clone, Copy, Default)]
+struct Requests {
+    short: Usage,
+    long: Usage,
+}
+
+impl Requests {
+    fn add(&mut self, u: &Usage, price: Option<&ModelPrice>) {
+        let is_long = price.is_some_and(|p| p.is_long(u.total_input()));
+        let sum = if is_long {
+            &mut self.long
+        } else {
+            &mut self.short
+        };
+        sum.add(u);
+    }
+
+    fn total(&self) -> u64 {
+        self.short.total() + self.long.total()
+    }
+
+    fn cost(&self, price: &ModelPrice) -> f64 {
+        let long = price.long_prompt.map_or(0.0, |l| l.price.cost(&self.long));
+        price.price.cost(&self.short) + long
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 struct PricingFile {
     #[serde(default)]
-    models: BTreeMap<String, Price>,
+    models: BTreeMap<String, ModelPrice>,
 }
 
 /// Price table, bundled defaults merged with the user's overrides.
 #[derive(Debug, Clone, Default)]
 pub struct Pricing {
-    models: BTreeMap<String, Price>,
+    models: BTreeMap<String, ModelPrice>,
 }
 
 const BUNDLED: &str = include_str!("../../pricing.toml");
@@ -94,19 +158,133 @@ impl Pricing {
         format!("{h:016x}")
     }
 
-    /// Longest model-id prefix match, so dated ids resolve to their family.
-    pub fn price(&self, model: &str) -> Option<&Price> {
+    /// The row of `model`: the longest id that [`covers`] it.
+    pub fn price(&self, model: &str) -> Option<&ModelPrice> {
         self.models
             .iter()
-            .filter(|(k, _)| model.starts_with(k.as_str()))
+            .filter(|(k, _)| covers(k, model))
             .max_by_key(|(k, _)| k.len())
             .map(|(_, p)| p)
     }
 
-    /// `None` for an unknown model: show tokens, not dollars.
+    /// The cost of one request. `None` for an unknown model: show tokens,
+    /// not dollars. Never pass a sum: the price can depend on the length of
+    /// each prompt ([`Pricing::estimate_all`]).
     pub fn estimate(&self, u: &Usage, model: &str) -> Option<f64> {
-        self.price(model).map(|p| p.cost(u))
+        self.price(model).map(|p| p.at(u.total_input()).cost(u))
     }
+
+    /// The cost of several requests to `model`, each at the price of its
+    /// own prompt length.
+    pub fn estimate_all<'a>(
+        &self,
+        requests: impl IntoIterator<Item = &'a Usage>,
+        model: &str,
+    ) -> Option<f64> {
+        let price = self.price(model)?;
+        let mut sum = Requests::default();
+        for u in requests {
+            sum.add(u, Some(price));
+        }
+        Some(sum.cost(price))
+    }
+}
+
+/// What the session's last turn cost, and what a turn like it would cost right
+/// after `/clear` (an estimate): the one place both come from, so the coach's
+/// chart, its sentences and every other surface name the same saving.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FreshTurn {
+    pub turn: usize,
+    /// USD of the last turn, its helpers included.
+    pub last: f64,
+    /// USD of the same turn on a small context.
+    pub fresh: f64,
+}
+
+impl FreshTurn {
+    pub fn saving(&self) -> f64 {
+        (self.last - self.fresh).max(0.0)
+    }
+
+    /// Whether the saving is worth a word: 5 cents and a tenth of the turn.
+    pub fn worth_showing(&self) -> bool {
+        self.saving() >= 0.05 && self.saving() >= self.last * 0.10
+    }
+}
+
+/// The last turn again, started at `fresh_ctx` tokens of context. `calls` are
+/// its own, in order; `last` is what it cost, its helpers included. Every
+/// call reads as much less from the cache as the context was longer when the
+/// turn began (never less than the fresh context: after a compaction in the
+/// turn a call was short already), and pays the price of its own new length;
+/// what it wrote, sent and answered, and its helpers, stay. `None` without a call or a price.
+pub fn fresh_turn(
+    p: &Pricing,
+    model: &str,
+    turn: usize,
+    calls: &[Usage],
+    last: f64,
+    fresh_ctx: u64,
+) -> Option<FreshTurn> {
+    let short = shortened(calls, fresh_ctx)?;
+    let own = p.estimate_all(calls, model)?;
+    let saving = (own - p.estimate_all(&short, model)?).max(0.0);
+    Some(FreshTurn {
+        turn,
+        last,
+        fresh: (last - saving).max(0.0),
+    })
+}
+
+/// Input tokens of a turn's calls, and of the same calls started at
+/// `fresh_ctx` ([`fresh_turn`]); `None` without a call.
+pub fn fresh_tokens(calls: &[Usage], fresh_ctx: u64) -> Option<(u64, u64)> {
+    let short = shortened(calls, fresh_ctx)?;
+    let sum = |calls: &[Usage]| calls.iter().map(Usage::total_input).sum();
+    Some((sum(calls), sum(&short)))
+}
+
+/// The calls of a turn that starts at `fresh_ctx` tokens of context.
+fn shortened(calls: &[Usage], fresh_ctx: u64) -> Option<Vec<Usage>> {
+    // A call that names no input (a line without usage) says nothing.
+    let start = calls.iter().map(Usage::total_input).find(|n| *n > 0);
+    let less = match calls {
+        [] => return None,
+        _ => start.unwrap_or(0).saturating_sub(fresh_ctx),
+    };
+    let short = calls
+        .iter()
+        .map(|u| Usage {
+            cache_read: u
+                .cache_read
+                .saturating_sub(less)
+                .max(u.cache_read.min(fresh_ctx)),
+            ..*u
+        })
+        .collect();
+    Some(short)
+}
+
+/// Whether the row `id` is for `model`: the same id, or that id with a date
+/// or a word after it (`-20251001`, `[1m]`). Another version number is
+/// another model, whose price nobody knows yet: `claude-fable-5` is not for
+/// `claude-fable-5-2`. An id that ends in no number (`my-proxy`) names no
+/// version and is for everything that starts with it.
+pub(crate) fn covers(id: &str, model: &str) -> bool {
+    let Some(rest) = model.strip_prefix(id) else {
+        return false;
+    };
+    if !id.ends_with(|c: char| c.is_ascii_digit()) {
+        return true;
+    }
+    let after = rest.strip_prefix(['-', '.']);
+    let digits = after
+        .unwrap_or(rest)
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    digits == 0 || (after.is_some() && digits >= 4)
 }
 
 /// Where a dollar figure comes from. The mark of a sum is the worst of its
@@ -240,14 +418,14 @@ pub struct CostTracker {
     /// Timestamp of the last timestamped line pushed.
     last_line_at_ms: Option<i64>,
     /// Usage (per model) of responses seen *after* the latest cost-state.
-    since: BTreeMap<String, Usage>,
+    since: BTreeMap<String, Requests>,
     /// Ids already attributed since the last cost-state (dedupe).
     seen: std::collections::HashSet<String>,
     /// True if any model since the last cost-state has no price.
     unknown_model: bool,
     /// Usage (per model) of every response in the transcript, never
     /// cleared: what the lines are worth, the floor under any ledger.
-    all: BTreeMap<String, Usage>,
+    all: BTreeMap<String, Requests>,
     /// Ids counted in `all`.
     all_seen: std::collections::HashSet<String>,
 }
@@ -286,8 +464,12 @@ impl CostTracker {
             }
             Line::Assistant(a) => {
                 let u = Usage::from_api(&a.message.usage);
+                let price = self.pricing.price(&a.message.model);
                 if self.all_seen.insert(a.message.id.clone()) {
-                    self.all.entry(a.message.model.clone()).or_default().add(&u);
+                    self.all
+                        .entry(a.message.model.clone())
+                        .or_default()
+                        .add(&u, price);
                 }
                 if !self.seen.insert(a.message.id.clone()) {
                     return;
@@ -295,8 +477,8 @@ impl CostTracker {
                 self.since
                     .entry(a.message.model.clone())
                     .or_default()
-                    .add(&u);
-                if self.pricing.price(&a.message.model).is_none() {
+                    .add(&u, price);
+                if price.is_none() {
                     self.unknown_model = true;
                 }
             }
@@ -306,18 +488,19 @@ impl CostTracker {
 
     /// Estimated cost of everything since the last cost-state.
     fn since_usd(&self) -> f64 {
-        self.since
+        self.usd_of(&self.since)
+    }
+
+    fn usd_of(&self, by_model: &BTreeMap<String, Requests>) -> f64 {
+        by_model
             .iter()
-            .filter_map(|(m, u)| self.pricing.estimate(u, m))
+            .filter_map(|(m, r)| self.pricing.price(m).map(|p| r.cost(p)))
             .sum()
     }
 
     /// Priced estimate of the whole transcript, ledger or not.
     fn all_usd(&self) -> f64 {
-        self.all
-            .iter()
-            .filter_map(|(m, u)| self.pricing.estimate(u, m))
-            .sum()
+        self.usd_of(&self.all)
     }
 
     /// Best current figure for the main transcript: every process's ledger
@@ -403,9 +586,9 @@ impl CostTracker {
         for (m, mu) in self.ledger.model_usage() {
             *out.entry(m.clone()).or_insert(0.0) += mu.cost_usd;
         }
-        for (m, u) in &self.since {
-            if let Some(e) = self.pricing.estimate(u, m) {
-                *out.entry(m.clone()).or_insert(0.0) += e;
+        for (m, r) in &self.since {
+            if let Some(p) = self.pricing.price(m) {
+                *out.entry(m.clone()).or_insert(0.0) += r.cost(p);
             }
         }
         out
@@ -453,7 +636,7 @@ pub fn rates(agg: &Aggregate, pricing: &Pricing, now_ms: i64) -> Rates {
         earliest = earliest.min(started);
         tokens += t.usage.total_input();
         for m in &t.models {
-            if let Some(c) = pricing.estimate(&t.usage, m) {
+            if let Some(c) = pricing.estimate_all(agg.usages_of(t.number), m) {
                 usd += c / t.models.len() as f64;
                 priced = true;
             }
@@ -521,12 +704,15 @@ pub fn gradient(
     ttl: CacheTtl,
 ) -> Option<Gradient> {
     let p = pricing.price(model)?;
-    let read = if cold {
-        cache_write_price(p, ttl)
-    } else {
-        p.cache_read()
+    let per_call = |c: u64| {
+        let p = p.at(c);
+        let read = if cold {
+            cache_write_price(p, ttl)
+        } else {
+            p.cache_read()
+        };
+        (c as f64 * read + median_output as f64 * p.output) / 1e6
     };
-    let per_call = |c: u64| (c as f64 * read + median_output as f64 * p.output) / 1e6;
     let cpt = calls_per_turn.max(1.0);
     Some(Gradient {
         per_call: per_call(ctx),
@@ -747,7 +933,7 @@ mod tests {
     #[test]
     fn ttl_selects_write_price() {
         let p = Pricing::bundled();
-        let sonnet = p.price("claude-sonnet-5").unwrap();
+        let sonnet = p.price("claude-sonnet-5").unwrap().at(0);
         assert_eq!(sonnet.cache_write_5m(), 2.5);
         assert_eq!(sonnet.cache_write_1h(), 4.0);
         assert_eq!(sonnet.cache_read(), 0.2);
@@ -764,7 +950,10 @@ mod tests {
         assert_eq!(p.estimate(&five, "claude-sonnet-5"), Some(2.5));
         assert_eq!(p.estimate(&hour, "claude-sonnet-5"), Some(4.0));
         // Explicit override in the table wins over the multiplier.
-        assert_eq!(p.price("claude-fable-5-1").unwrap().cache_read(), 0.25);
+        assert_eq!(
+            p.price("claude-fable-5-1").unwrap().at(0).cache_read(),
+            0.25
+        );
     }
 
     #[test]
@@ -772,36 +961,323 @@ mod tests {
         let p = Pricing::bundled();
         assert!(p.price("claude-mystery-9").is_none());
         assert_eq!(p.estimate(&Usage::default(), "claude-mystery-9"), None);
-        assert_eq!(p.price("claude-haiku-4-5-20251001").unwrap().input, 1.0);
-        assert_eq!(p.price("claude-opus-5").unwrap().output, 25.0);
+        assert_eq!(
+            p.price("claude-haiku-4-5-20251001").unwrap().at(0).input,
+            1.0
+        );
+        assert_eq!(p.price("claude-opus-5").unwrap().at(0).output, 25.0);
+    }
+
+    const MILLION: u64 = 1_000_000;
+
+    /// `[input, 5-minute write, 1-hour write, cache read, output]` per
+    /// million tokens, as the price list names its columns, at a prompt of
+    /// `prompt` tokens.
+    fn row(p: &Pricing, model: &str, prompt: u64) -> Option<[f64; 5]> {
+        let p = p.price(model)?.at(prompt);
+        let one = |u: Usage| p.cost(&u);
+        Some([
+            one(Usage {
+                input: MILLION,
+                ..Default::default()
+            }),
+            one(Usage {
+                cache_write_5m: MILLION,
+                ..Default::default()
+            }),
+            one(Usage {
+                cache_write_1h: MILLION,
+                ..Default::default()
+            }),
+            one(Usage {
+                cache_read: MILLION,
+                ..Default::default()
+            }),
+            one(Usage {
+                output: MILLION,
+                ..Default::default()
+            }),
+        ])
+    }
+
+    /// https://platform.claude.com/docs/en/about-claude/pricing, read on
+    /// 2026-12-20: every row of "Model pricing", in its order.
+    #[test]
+    fn every_model_has_the_price_lists_prices() {
+        #[rustfmt::skip]
+        let list: &[(&str, u64, [f64; 5])] = &[
+            ("claude-fable-5-2",  0, [8.0, 10.0, 16.0, 0.20, 40.0]),
+            ("claude-mythos-5-2", 0, [8.0, 10.0, 16.0, 0.20, 40.0]),
+            ("claude-fable-5-1",  0, [10.0, 12.50, 20.0, 0.25, 50.0]),
+            ("claude-mythos-5-1", 0, [10.0, 12.50, 20.0, 0.25, 50.0]),
+            ("claude-fable-5",    0, [10.0, 12.50, 20.0, 1.0, 50.0]),
+            ("claude-mythos-5",   0, [10.0, 12.50, 20.0, 1.0, 50.0]),
+            ("claude-opus-5-5",   0, [4.0, 5.0, 8.0, 0.20, 20.0]),
+            ("claude-opus-5",     0, [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-8",   0, [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-7",   0, [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-6",   0, [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-5",   0, [5.0, 6.25, 10.0, 0.50, 25.0]),
+            ("claude-opus-4-1",   0, [15.0, 18.75, 30.0, 1.50, 75.0]),
+            ("claude-opus-4",     0, [15.0, 18.75, 30.0, 1.50, 75.0]),
+            ("claude-sonnet-5-5", 0, [2.0, 2.50, 4.0, 0.10, 10.0]),
+            ("claude-sonnet-5",   0, [2.0, 2.50, 4.0, 0.20, 10.0]),
+            ("claude-sonnet-4-6", 0, [3.0, 3.75, 6.0, 0.30, 15.0]),
+            ("claude-sonnet-4-5", 0, [3.0, 3.75, 6.0, 0.30, 15.0]),
+            ("claude-sonnet-4",   0, [3.0, 3.75, 6.0, 0.30, 15.0]),
+            ("claude-haiku-5-5",  100_000, [0.10, 0.125, 0.20, 0.01, 0.50]),
+            ("claude-haiku-5-5",  100_001, [0.50, 0.625, 1.0, 0.05, 2.50]),
+            ("claude-haiku-4-5",  0, [1.0, 1.25, 2.0, 0.10, 5.0]),
+        ];
+        let p = Pricing::bundled();
+        for (model, prompt, want) in list {
+            let got = row(&p, model, *prompt).unwrap_or_else(|| panic!("{model} has no price"));
+            for (g, w) in got.iter().zip(want) {
+                assert!(
+                    (g - w).abs() < 1e-9,
+                    "{model}: {got:?}, the list has {want:?}"
+                );
+            }
+        }
+        // The table holds nothing the list does not.
+        let listed: std::collections::BTreeSet<&str> = list.iter().map(|r| r.0).collect();
+        assert!(p.models.keys().map(String::as_str).eq(listed));
+        // Only Haiku 5.5 is priced by prompt length.
+        for (id, m) in &p.models {
+            assert_eq!(m.is_long(MILLION), id == "claude-haiku-5-5", "{id}");
+        }
+    }
+
+    /// Prices move without a Claude Code release, so a person compares them
+    /// before each of ours; the table says when that was last done.
+    #[test]
+    fn the_release_checklist_compares_the_table_with_the_price_list() {
+        const LIST: &str = "https://platform.claude.com/docs/en/about-claude/pricing";
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(root.join("CLAUDE.md")).unwrap();
+        let from = text.find("Release checklist").expect("the checklist");
+        let list = &text[from..from + text[from..].find("\n## ").unwrap()];
+        let step = list
+            .lines()
+            .find(|l| l.contains("`pricing.toml`"))
+            .expect("a step for the prices");
+        assert!(step.contains(LIST) && step.contains("every_model_has_the_price_lists_prices"));
+        let header: String = BUNDLED.lines().take_while(|l| l.starts_with('#')).collect();
+        assert!(header.contains(LIST));
+        let day = header
+            .split("read on")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().find(|w| w.starts_with("20")));
+        assert!(
+            day.is_some_and(|d| parse_ts_ms(&format!("{d}T00:00:00Z")).is_some()),
+            "{header}"
+        );
+    }
+
+    #[test]
+    fn a_new_version_has_no_price_until_it_has_a_row_and_a_dated_id_has_one() {
+        let p = Pricing::bundled();
+        for id in [
+            "claude-fable-5-3",
+            "claude-fable-5-3-20270101",
+            "claude-opus-5-6",
+            "claude-opus-50",
+            "claude-opus-5.6",
+            "claude-sonnet-4-7",
+            "claude-haiku-5-5-1",
+            "claude-haiku-6",
+            "claude-mystery-9",
+        ] {
+            assert!(p.price(id).is_none(), "{id}");
+        }
+        for (id, input) in [
+            ("claude-haiku-4-5-20251001", 1.0),
+            ("claude-haiku-4-5@20251001", 1.0),
+            ("claude-opus-4-1-20250805", 15.0),
+            ("claude-opus-4-20250514", 15.0),
+            ("claude-opus-5[1m]", 5.0),
+            ("claude-fable-5-2-20261101", 8.0),
+            ("claude-fable-5-20260601", 10.0),
+        ] {
+            let price = p.price(id).unwrap_or_else(|| panic!("{id} has no price"));
+            assert_eq!(price.at(0).input, input, "{id}");
+        }
+    }
+
+    /// Cached tokens count in the prompt's length: each of these requests
+    /// has only 10 000 fresh ones.
+    #[test]
+    fn a_haiku_request_is_priced_by_the_length_of_its_whole_prompt() {
+        let p = Pricing::bundled();
+        let at = Usage {
+            input: 10_000,
+            cache_write_5m: 20_000,
+            cache_write_1h: 30_000,
+            cache_read: 40_000,
+            output: 1_000,
+            ..Default::default()
+        };
+        assert_eq!(at.total_input(), 100_000);
+        let usd = p.estimate(&at, "claude-haiku-5-5").unwrap();
+        // 0.001 + 0.0025 + 0.006 + 0.0004 + 0.0005
+        assert!((usd - 0.0104).abs() < 1e-12, "{usd}");
+        let above = Usage {
+            cache_read: 40_001,
+            ..at
+        };
+        let usd = p.estimate(&above, "claude-haiku-5-5").unwrap();
+        // 0.005 + 0.0125 + 0.03 + 0.00200005 + 0.0025
+        assert!((usd - 0.052_000_05).abs() < 1e-12, "{usd}");
+        // The output does not count.
+        let wordy = Usage {
+            output: 100_000,
+            ..at
+        };
+        let usd = p.estimate(&wordy, "claude-haiku-5-5").unwrap();
+        assert!((usd - 0.0599).abs() < 1e-12, "{usd}");
+    }
+
+    /// Two requests of 60 000 tokens are two short prompts, not one long one.
+    #[test]
+    fn requests_are_priced_one_by_one_never_as_their_sum() {
+        let p = Pricing::bundled();
+        let short = Usage {
+            input: 60_000,
+            ..Default::default()
+        };
+        let long = Usage {
+            input: 200_000,
+            ..Default::default()
+        };
+        let usd = p.estimate_all([&short, &short], "claude-haiku-5-5");
+        assert!((usd.unwrap() - 0.012).abs() < 1e-12, "{usd:?}");
+        let usd = p.estimate_all([&short, &long, &short], "claude-haiku-5-5");
+        assert!((usd.unwrap() - 0.112).abs() < 1e-12, "{usd:?}");
+        assert_eq!(p.estimate_all([&short], "claude-mystery-9"), None);
+        // A model with one set of prices costs exactly what its sum costs.
+        let mut sum = short;
+        sum.add(&long);
+        assert_eq!(
+            p.estimate_all([&short, &long], "claude-opus-5-5"),
+            p.estimate(&sum, "claude-opus-5-5")
+        );
+    }
+
+    #[test]
+    fn a_users_row_can_name_a_family_or_a_second_set_of_prices() {
+        let mut p = Pricing::bundled();
+        p.merge_toml(
+            r#"
+            [models."my-proxy"]
+            input = 1
+            output = 2
+            [models."claude-haiku-5-5"]
+            input = 3.0
+            output = 4.0
+            [models."tiered"]
+            input = 1.0
+            output = 2.0
+            long_prompt = { above_prompt_tokens = 10, input = 5.0, output = 6.0, cache_read = 0.5 }
+            "#,
+        );
+        // No version number in the key: every id that starts with it.
+        assert_eq!(p.price("my-proxy-2").unwrap().at(0).input, 1.0);
+        // The user's row replaces the whole bundled one.
+        let haiku = p.price("claude-haiku-5-5").unwrap();
+        assert_eq!(haiku.at(MILLION).input, 3.0);
+        let tiered = p.price("tiered").unwrap();
+        assert_eq!(tiered.at(10).input, 1.0);
+        assert_eq!(tiered.at(11).input, 5.0);
+        assert_eq!(tiered.at(11).cache_read(), 0.5);
+        assert_eq!(tiered.at(11).cache_write_1h(), 10.0);
+    }
+
+    /// The tracker, a turn and the burn rate price each response by its own
+    /// prompt, whatever the responses add up to.
+    #[test]
+    fn a_haiku_sessions_spend_is_the_sum_of_its_requests() {
+        let call = |id: &str, read: u64| {
+            Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:0{}.000Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":{read},"output_tokens":1000}}}}}}"#,
+                &id[1..]
+            ))
+            .unwrap()
+        };
+        let prompt = Line::parse(r#"{"type":"user","timestamp":"2026-12-20T10:00:00.000Z","message":{"role":"user","content":"go"}}"#).unwrap();
+        let lines = [
+            prompt,
+            call("m1", 60_000),
+            call("m2", 100_000),
+            call("m3", 100_001),
+        ];
+        // 60 000 and 100 000 at $0.01 + 2 000 out at $0.50; 100 001 at $0.05
+        // + 1 000 out at $2.50.
+        let want = 0.0016 + 0.001 + 0.005_000_05 + 0.0025;
+        let mut t = CostTracker::new(Pricing::bundled());
+        lines.iter().for_each(|l| t.push(l));
+        let c = t.current().unwrap();
+        assert!((c.usd - want).abs() < 1e-12, "{}", c.usd);
+        assert_eq!(c.source, Source::Priced);
+        assert!((t.by_model()["claude-haiku-5-5"] - want).abs() < 1e-12);
+        let agg = Aggregate::from_lines(&lines);
+        assert_eq!(agg.usages_of(1).count(), 3);
+        assert_eq!(agg.usages_of(2).count(), 0);
+        let now = parse_ts_ms("2026-12-20T10:01:00Z").unwrap();
+        let rate = rates(&agg, &Pricing::bundled(), now).usd_per_hour.unwrap();
+        assert!((rate - want * 60.0).abs() < 1e-9, "{rate}");
+    }
+
+    #[test]
+    fn the_gradient_prices_each_context_by_its_own_length() {
+        let p = Pricing::bundled();
+        let g = |ctx, cold| {
+            gradient(
+                &p,
+                "claude-haiku-5-5",
+                ctx,
+                1_000,
+                2.0,
+                cold,
+                CacheTtl::OneHour,
+            )
+            .unwrap()
+        };
+        let warm = g(200_000, false);
+        assert!((warm.per_call - (0.01 + 0.0025)).abs() < 1e-12);
+        assert!((warm.per_turn_at_100k - 2.0 * (0.001 + 0.0005)).abs() < 1e-12);
+        assert!((g(200_000, true).per_call - (0.2 + 0.0025)).abs() < 1e-12);
+        assert!((g(100_000, false).per_call - 0.0015).abs() < 1e-12);
     }
 
     #[test]
     fn a_point_five_model_has_its_own_row_not_its_prefix() {
-        // "claude-opus-5-5" starts with "claude-opus-5": the longest prefix
-        // wins, so the 5.5 rows must exist or they price as 5.0.
+        // "claude-opus-5-5" starts with "claude-opus-5", which is another
+        // model at another price.
         let p = Pricing::bundled();
-        let opus = p.price("claude-opus-5-5").unwrap();
+        let opus = p.price("claude-opus-5-5").unwrap().at(0);
         assert_eq!(
             (opus.input, opus.output, opus.cache_read()),
             (4.0, 20.0, 0.20)
         );
-        let sonnet = p.price("claude-sonnet-5-5").unwrap();
+        let sonnet = p.price("claude-sonnet-5-5").unwrap().at(0);
         assert_eq!(
             (sonnet.input, sonnet.output, sonnet.cache_read()),
-            (2.0, 10.0, 0.20)
+            (2.0, 10.0, 0.10)
         );
-        assert_eq!(p.price("claude-opus-5").unwrap().input, 5.0);
-        assert_eq!(p.price("claude-mythos-5-1").unwrap().cache_read(), 0.25);
+        assert_eq!(p.price("claude-opus-5").unwrap().at(0).input, 5.0);
+        assert_eq!(
+            p.price("claude-mythos-5-1").unwrap().at(0).cache_read(),
+            0.25
+        );
     }
 
     #[test]
     fn user_override_merges_by_model() {
         let mut p = Pricing::bundled();
         p.merge_toml("[models.\"claude-sonnet-5\"]\ninput = 1.0\noutput = 2.0\n[models.\"my-proxy\"]\ninput = 0.5\noutput = 0.5\n");
-        assert_eq!(p.price("claude-sonnet-5").unwrap().input, 1.0);
-        assert_eq!(p.price("my-proxy-v2").unwrap().output, 0.5);
-        assert_eq!(p.price("claude-opus-5").unwrap().input, 5.0);
+        assert_eq!(p.price("claude-sonnet-5").unwrap().at(0).input, 1.0);
+        assert_eq!(p.price("my-proxy-v2").unwrap().at(0).output, 0.5);
+        assert_eq!(p.price("claude-opus-5").unwrap().at(0).input, 5.0);
     }
 
     #[test]
@@ -963,7 +1439,7 @@ mod tests {
     }
 
     fn output_price(model: &str) -> f64 {
-        Pricing::bundled().price(model).unwrap().output / 1e6
+        Pricing::bundled().price(model).unwrap().at(0).output / 1e6
     }
 
     #[test]
@@ -1103,7 +1579,7 @@ mod tests {
             CacheTtl::OneHour,
         )
         .unwrap();
-        let read = p.price("claude-opus-5").unwrap().cache_read();
+        let read = p.price("claude-opus-5").unwrap().at(0).cache_read();
         assert!((g.per_call - (412_000.0 * read + 1_000.0 * 25.0) / 1e6).abs() < 1e-9);
         assert!((g.per_turn - g.per_call * 19.0).abs() < 1e-9);
         assert!(g.per_turn_at_100k < g.per_turn);
@@ -1191,5 +1667,139 @@ mod tests {
         let r = rates(&agg, &Pricing::bundled(), last + 3_600_000);
         assert_eq!(r.input_tokens_per_min, 0.0);
         assert_eq!(r.usd_per_hour, None);
+    }
+
+    // -- #88: a turn after /clear -------------------------------------------
+
+    fn read(cache_read: u64) -> Usage {
+        Usage {
+            cache_read,
+            output: 1_000,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_fresh_turn_reads_less_and_does_the_same_work() {
+        let p = Pricing::bundled();
+        let calls = [read(400_000), read(410_000)];
+        let last = p.estimate_all(&calls, "claude-opus-5").unwrap();
+        let f = fresh_turn(&p, "claude-opus-5", 7, &calls, last, 20_000).unwrap();
+        // Opus 5: $0.50 per million read, $25 per million written.
+        let by_hand = (20_000.0 + 30_000.0) * 0.5 / 1e6 + 2_000.0 * 25.0 / 1e6;
+        assert!((f.fresh - by_hand).abs() < 1e-9, "{f:?} is not {by_hand}");
+        assert_eq!((f.turn, f.last), (7, last));
+        assert!((f.saving() - 0.38).abs() < 1e-9, "{f:?}");
+        assert!(f.worth_showing());
+    }
+
+    #[test]
+    fn fresh_tokens_are_the_priced_calls() {
+        let p = Pricing::bundled();
+        let model = "claude-opus-5";
+        let of = |reads: &[u64]| -> Vec<Usage> {
+            let call = |cache_read: &u64| Usage {
+                input: 5,
+                output: 10,
+                cache_read: *cache_read,
+                ..Usage::default()
+            };
+            reads.iter().map(call).collect()
+        };
+        // In the last one the chat was compacted after its second call.
+        for reads in [
+            &[400_000, 401_000, 402_000][..],
+            &[30_000, 31_000],
+            &[10_000],
+            &[400_000, 410_000, 60_000, 61_000],
+        ] {
+            let calls = of(reads);
+            let (last, fresh) = fresh_tokens(&calls, 20_000).unwrap();
+            assert_eq!(last, reads.iter().map(|n| n + 5).sum::<u64>());
+            assert!(fresh <= last, "{reads:?}");
+            let read = p.price(model).unwrap().at(400_000).cache_read();
+            let usd = (last - fresh) as f64 * read / 1e6;
+            let f = fresh_turn(&p, model, 1, &calls, 10.0, 20_000).unwrap();
+            assert!((usd - f.saving()).abs() < 0.01, "{reads:?}: {usd} {f:?}");
+        }
+        assert_eq!(fresh_tokens(&[], 20_000), None);
+    }
+
+    #[test]
+    fn a_fresh_turn_is_never_dearer() {
+        let p = Pricing::bundled();
+        let writes = Usage {
+            cache_write_5m: 300_000,
+            output: 50,
+            ..Default::default()
+        };
+        for calls in [
+            vec![read(5_000)],
+            vec![read(20_000), read(21_000)],
+            vec![read(400_000)],
+            vec![writes],
+            vec![Usage::default()],
+        ] {
+            let last = p.estimate_all(&calls, "claude-opus-5").unwrap();
+            let f = fresh_turn(&p, "claude-opus-5", 1, &calls, last, 20_000).unwrap();
+            assert!(f.saving() >= 0.0 && f.fresh.is_finite(), "{f:?}");
+            assert!(f.fresh <= last && f.fresh >= 0.0, "{f:?}");
+        }
+        let small = [read(5_000)];
+        let f = fresh_turn(&p, "claude-opus-5", 1, &small, 0.03, 20_000).unwrap();
+        assert!(!f.worth_showing() && f.saving() == 0.0);
+        assert_eq!(fresh_turn(&p, "claude-opus-5", 1, &[], 0.0, 20_000), None);
+    }
+
+    /// A compaction in the turn: the calls after it were short already, and
+    /// a fresh start does not make them shorter than itself.
+    #[test]
+    fn a_turn_compacted_midway_saves_only_on_its_long_calls() {
+        let p = Pricing::bundled();
+        let of = |reads: &[u64]| -> Vec<Usage> {
+            let call = |r: &u64| Usage {
+                cache_read: *r,
+                output: 500,
+                ..Default::default()
+            };
+            reads.iter().map(call).collect()
+        };
+        let m = "claude-opus-5";
+        let calls = of(&[400_000, 50_000, 50_000, 50_000]);
+        let last = p.estimate_all(&calls, m).unwrap();
+        let f = fresh_turn(&p, m, 1, &calls, last, 20_000).unwrap();
+        let least = p.estimate_all(&of(&[20_000; 4]), m).unwrap();
+        assert!((f.fresh - least).abs() < 1e-9, "{} {least}", f.fresh);
+        // A call that read less than the fresh context reads what it read.
+        let f = fresh_turn(&p, m, 1, &of(&[400_000, 5_000]), 1.0, 20_000).unwrap();
+        assert!(f.saving() < p.estimate_all(&of(&[400_000]), m).unwrap());
+    }
+
+    #[test]
+    fn a_long_context_price_falls_away() {
+        let p = Pricing::bundled();
+        let m = "claude-haiku-5-5";
+        let calls = [read(300_000)];
+        let last = p.estimate_all(&calls, m).unwrap();
+        let f = fresh_turn(&p, m, 1, &calls, last, 20_000).unwrap();
+        let short = p.price(m).unwrap().at(20_000).cost(&read(20_000));
+        assert!((f.fresh - short).abs() < 1e-12, "{f:?} is not {short}");
+        assert!(p.price(m).unwrap().is_long(300_000));
+    }
+
+    #[test]
+    fn helpers_stay_in_the_price() {
+        let p = Pricing::bundled();
+        let calls = [read(400_000)];
+        let last = p.estimate_all(&calls, "claude-opus-5").unwrap() + 1.0;
+        let f = fresh_turn(&p, "claude-opus-5", 1, &calls, last, 20_000).unwrap();
+        assert!(f.fresh >= 1.0 && f.fresh < last, "{f:?}");
+    }
+
+    #[test]
+    fn no_price_no_estimate() {
+        let calls = [read(400_000)];
+        let f = fresh_turn(&Pricing::bundled(), "no-such-model", 1, &calls, 1.0, 20_000);
+        assert_eq!(f, None);
     }
 }

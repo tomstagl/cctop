@@ -1,0 +1,35 @@
+---
+source: src/ui/agents_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ One helper failed in turn 11; the tests passed
+ in turn 12
+ Cost a turn, ‹3 averaged. ██ helper ██ failed
+                                         ▃▃▃ ███
+                                 ▃▃▃ ▅▅▅ ███ ███
+         ▄▄▄ ▂▂▂ ▅▅▅ ▆▆▆ ▇▇▇ ▄▄▄ ███ ███ ███ ███
+ ▇▇▇ ███ ▂▂▂ ███ ███ ███ ███ ███ ▅▅▅ ███ ███ ▆▆▆
+ ‹3   4   5   6   7   8   9  10  11  12  13  14
+
+ ✗ Run the test suite failed
+   3m 22s, ≈$0.36, turn 11
+ ◐ Review the diff, still running
+   2m 04s, ≈$0.41 so far, turn 14
+ ✓ Explore the parser
+   1m 10s, ≈$0.18, turn 5
+
+ Team                                    ≈$3.00
+   3 teammates, 2 working, in the session total
+ ● parser  working                       ≈$1.85
+   Sonnet 5.5, 212k in context
+ ✓ review  finished                      ≈$0.93
+   Opus 5.5, 64k in context
+ ● tests  working                        ≈$0.22
+   Haiku 5.5, 88k in context
+
+ Workflow  build ticket, step 2: Verify  ≈$1.20
+ Background  npm run dev             41 minutes
+
+ ◆ playwright needs a login
+
+ Every helper, teammate and server

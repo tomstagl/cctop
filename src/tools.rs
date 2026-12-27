@@ -27,6 +27,12 @@ pub struct Call {
     pub class: ToolClass,
     /// The Bash class, for Bash calls.
     pub bash_class: Option<BashClass>,
+    /// What a Bash command does, one entry a simple command ([`crate::failures`]).
+    pub acts: Vec<crate::failures::Act>,
+    /// Two Bash calls with the same one ran the same line.
+    pub line_key: String,
+    /// Its [`command_shape`].
+    pub shape_name: String,
     /// `subagent_type` of an `Agent` call (the launch result names none).
     pub agent_type: Option<String>,
     /// A Bash command on the read-only allowlist (exploration runs).
@@ -42,6 +48,12 @@ pub struct Call {
     pub path: Option<String>,
     /// What the output said about a test run.
     pub test_marker: TestMarker,
+    /// Which assistant message issued it, counted from 1: the calls of one
+    /// message were written before any of them had a result, whatever the
+    /// times of their lines say.
+    pub message: usize,
+    /// Claude Code saw a push that went through.
+    pub has_pushed: bool,
     /// Epoch ms of the assistant line that issued the call.
     pub started_at: Option<i64>,
     /// Epoch ms of the user line that carried the result.
@@ -51,6 +63,8 @@ pub struct Call {
     /// replace them and clear this flag.
     pub approx_duration: bool,
     pub is_error: bool,
+    /// It ran out of time or was stopped: its exit status is no command's.
+    pub is_stopped: bool,
     /// `len(result text) / 4`, plus `w·h/750` per image (1 500 when the
     /// size is unknown) — the context this result occupies.
     pub result_tokens_est: u64,
@@ -72,6 +86,9 @@ pub struct Call {
     /// moved it to the background itself (`backgroundTaskId`,
     /// `timedOutAfterMs`).
     pub background: bool,
+    /// The task a command in the background became (`backgroundTaskId`), and
+    /// the one a `TaskStop` or a `KillShell` names.
+    pub task_id: Option<String>,
     /// The typed refusal, when the call was denied.
     pub denial: Option<crate::transcript::DenialKind>,
     /// What a failed call ran into, when its output carries one of the
@@ -263,8 +280,20 @@ impl Failure {
     }
 }
 
+/// A failed shell call's text without an exit status, or with the one of a
+/// line that a timeout or a signal ended (124, or 128 and SIGINT, SIGKILL,
+/// SIGTERM): any of its commands may have been the one running.
+fn is_stopped(text: &str) -> bool {
+    let code = text.split_once("Exit code ").map(|(_, rest)| {
+        let end = rest.find(|c: char| !c.is_ascii_digit());
+        &rest[..end.unwrap_or(rest.len())]
+    });
+    matches!(code, None | Some("" | "124" | "130" | "137" | "143"))
+}
+
 /// The command a shell line is about: the first `&&` segment that is not
-/// a `cd`, cut at the first `;` or `|`.
+/// a `cd`, cut at the first `;` or `|`. By the characters alone: only to
+/// compare, a name that is shown comes from [`command_shape`].
 pub fn command_core(cmd: &str) -> &str {
     let seg = cmd
         .split(" && ")
@@ -277,6 +306,12 @@ pub fn command_core(cmd: &str) -> &str {
 /// `TOKEN=…`: a leading environment assignment, never part of a shape.
 pub fn is_env_assignment(w: &str) -> bool {
     w.split_once('=').is_some_and(|(k, _)| {
+        // `a+=`, `a[b]=`
+        let k = k.strip_suffix('+').unwrap_or(k);
+        let k = k
+            .strip_suffix(']')
+            .and_then(|k| k.split_once('['))
+            .map_or(k, |(k, _)| k);
         k.chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
@@ -304,62 +339,34 @@ const SUBCOMMAND_TOOLS: &[&str] = &[
     "bun", "deno",
 ];
 
+/// The whitespace-separated words of a shell command; a quoted span (`'…'`
+/// or `"…"`, a backslash escaping the next character) and a substitution
+/// (`$(…)`, `${…}`, `` `…` ``) stay inside their word, so `TOKEN="a b" gh`
+/// and `TOKEN=$(pass a b) gh` are two words. One that nothing closes takes
+/// the rest.
+pub fn shell_words(s: &str) -> Vec<&str> {
+    crate::failures::words_of(s)
+}
+
+/// The command's name, or nothing when what is left still holds a quote
+/// or a substitution: never a piece of a value as a name.
+fn argv0_of<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<String> {
+    let argv0 = words.next()?;
+    (!argv0.contains(['"', '\'', '$', '`', '(', ')', '{', '}', '=', '<', '>']))
+        .then(|| argv0_name(argv0))
+}
+
 /// A shell command's shape for the coach's full words (mod-pane spec
 /// §5.6): argv0 as a name, leading `VAR=…` assignments dropped, plus one
 /// subcommand for the tools that have them (`gh pr`, `cargo test`,
 /// `make check`); never an argument.
-/// The whitespace-separated words of a shell command; a quoted span (`'…'`
-/// or `"…"`, a backslash escaping the next character) stays inside its
-/// word, so `TOKEN="a b" gh` is two words, never three.
-pub fn shell_words(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start: Option<usize> = None;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for (i, c) in s.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match (quote, c) {
-            (_, '\\') if quote != Some('\'') => {
-                escaped = true;
-                start.get_or_insert(i);
-            }
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                start.get_or_insert(i);
-            }
-            (None, c) if c.is_whitespace() => {
-                if let Some(st) = start.take() {
-                    out.push(&s[st..i]);
-                }
-            }
-            (None, _) => {
-                start.get_or_insert(i);
-            }
-        }
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
-    }
-    out
-}
-
-/// The command's name, or nothing when what is left still holds a quote
-/// (an assignment or argument the split could not close): never a piece
-/// of a quoted value as a name.
-fn argv0_of<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<String> {
-    let argv0 = words.next()?;
-    (!argv0.contains(['"', '\''])).then(|| argv0_name(argv0))
-}
-
 pub fn command_shape(cmd: &str) -> String {
-    let mut words = shell_words(command_core(cmd))
-        .into_iter()
-        .skip_while(|w| is_env_assignment(w));
+    crate::failures::first_of(cmd).map_or(String::new(), |c| name_of(&crate::failures::bare(c)))
+}
+
+/// The name of one simple command, by its words from argv0 on.
+pub(crate) fn name_of(words: &[&str]) -> String {
+    let mut words = words.iter().copied();
     let Some(name) = argv0_of(&mut words) else {
         return String::new();
     };
@@ -375,7 +382,11 @@ pub fn command_shape(cmd: &str) -> String {
 /// tool's name (cut at 40).
 pub fn call_shape(c: &Call) -> String {
     if c.name == "Bash" {
-        command_shape(&c.input_summary)
+        match c.line_key.is_empty() {
+            true => command_shape(&c.input_summary),
+            // Its summary has lost the ends of its lines.
+            false => c.shape_name.clone(),
+        }
     } else {
         crate::ui::fmt::clip(&c.name, 40)
     }
@@ -457,12 +468,7 @@ pub fn input_chars(input: &Value) -> usize {
 }
 
 fn clip(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let cut: String = s.chars().take(max - 1).collect();
-        format!("{cut}…")
-    }
+    crate::ui::fmt::clip(s, max)
 }
 
 /// Aggregated figures for one tool name.
@@ -485,7 +491,7 @@ pub struct ToolStats {
 }
 
 /// All calls of a session, in issue order.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Stats {
     pub calls: Vec<Call>,
     index: HashMap<String, usize>,
@@ -506,6 +512,8 @@ pub struct Stats {
     pub workflow_launches: Vec<WorkflowLaunch>,
     /// `TaskUpdate` results that completed a task: `(epoch ms, turn)`.
     pub task_completions: Vec<(i64, usize)>,
+    /// The assistant messages with a call so far, and the newest one's id.
+    messages: (usize, String),
 }
 
 impl Stats {
@@ -548,8 +556,9 @@ impl Stats {
                     if r.is_error {
                         c.error_class =
                             Some(ErrorClass::classify(&text, u.tool_denial_kind.is_some()));
+                        c.is_stopped = is_stopped(&text);
                         c.failure = (c.name == "Bash")
-                            .then(|| Failure::classify(&text, &command_shape(&c.input_summary)))
+                            .then(|| Failure::classify(&text, &c.shape_name))
                             .flatten();
                     }
                     if text.contains("<persisted-output>") || text.contains("Output too large") {
@@ -564,11 +573,13 @@ impl Stats {
                             c.truncated |= b.persisted_output_size.is_some();
                             c.background |=
                                 b.background_task_id.is_some() || b.timed_out_after_ms.is_some();
+                            c.task_id = b.background_task_id.clone().or(c.task_id.take());
                             if let Some(g) = &b.git_operation {
                                 let when = at.unwrap_or(0);
                                 if let Some((sha, _)) = &g.commit {
                                     self.commits.push((when, sha.clone(), c.turn));
                                 }
+                                c.has_pushed = g.push.is_some();
                                 if let Some(branch) = &g.push {
                                     self.git_events.push((when, format!("push {branch}")));
                                 }
@@ -649,6 +660,9 @@ impl Stats {
                         if self.index.contains_key(id) {
                             continue; // duplicate line of the same response
                         }
+                        if self.messages.0 == 0 || self.messages.1 != a.message.id {
+                            self.messages = (self.messages.0 + 1, a.message.id.clone());
+                        }
                         let (display, mcp_tool) = display_name(name);
                         let class = phase::classify_tool(name, input);
                         let command = input.get("command").and_then(Value::as_str);
@@ -662,6 +676,18 @@ impl Stats {
                             class,
                             bash_class: (name == "Bash")
                                 .then(|| phase::classify_bash(command.unwrap_or(""))),
+                            acts: command
+                                .filter(|_| name == "Bash")
+                                .map(crate::failures::acts)
+                                .unwrap_or_default(),
+                            shape_name: command
+                                .filter(|_| name == "Bash")
+                                .map(command_shape)
+                                .unwrap_or_default(),
+                            line_key: command
+                                .filter(|_| name == "Bash")
+                                .map(crate::failures::line_key)
+                                .unwrap_or_default(),
                             agent_type: (name == "Agent")
                                 .then(|| input.get("subagent_type").and_then(Value::as_str))
                                 .flatten()
@@ -686,11 +712,14 @@ impl Stats {
                                 _ => None,
                             },
                             test_marker: TestMarker::None,
+                            message: self.messages.0,
+                            has_pushed: false,
                             started_at: at,
                             finished_at: None,
                             duration_ms: None,
                             approx_duration: true,
                             is_error: false,
+                            is_stopped: false,
                             result_tokens_est: 0,
                             persisted_output_size: None,
                             cleared: false,
@@ -702,6 +731,11 @@ impl Stats {
                                 .get("run_in_background")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
+                            task_id: matches!(name.as_str(), "TaskStop" | "KillShell")
+                                .then(|| input.get("task_id").or(input.get("shell_id")))
+                                .flatten()
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
                             denial: None,
                         });
                     }

@@ -22,8 +22,7 @@ impl Panel for TurnPanel {
         state
             .agg
             .current_turn()
-            .and_then(|t| t.elapsed_ms(state.clock_ms()))
-            .map(fmt::duration_ms)
+            .and_then(|t| state.turn_elapsed_text(t))
     }
 
     fn render(&self, frame: &mut Frame, inner: Rect, state: &State) {
@@ -52,10 +51,7 @@ impl Panel for TurnPanel {
         }
         match turn {
             Some(t) => {
-                let el = t
-                    .elapsed_ms(now)
-                    .map(fmt::duration_ms)
-                    .unwrap_or_else(|| "—".into());
+                let el = state.turn_elapsed_text(t).unwrap_or_else(|| "—".into());
                 l1.push(Span::raw(format!(
                     "turn elapsed {el} · api {} calls",
                     t.api_calls
@@ -110,7 +106,7 @@ impl Panel for TurnPanel {
         let mut l2 = vec![Span::raw(" ")];
         use crate::ui::state::WaitingKind;
         if let Some(w) = state.waiting() {
-            let since = fmt::duration_ms(now - w.since_ms);
+            let since = state.ages().long(now - w.since_ms);
             let text = match w.kind {
                 WaitingKind::Permission => format!("◆ waiting for permission for {since}"),
                 WaitingKind::Question => format!("◆ waiting {since} · Claude asked a question"),
@@ -131,7 +127,7 @@ impl Panel for TurnPanel {
                 .map(|rc| format!("  pid {}", rc.pid))
                 .unwrap_or_default();
             l2.push(Span::styled(
-                format!("● {} {}  ", c.name, fmt::duration_ms(el)),
+                format!("● {} {}  ", c.name, state.ages().long(el)),
                 accent,
             ));
             l2.push(Span::raw(fmt::clip(&c.input_summary, 30)));
@@ -157,7 +153,7 @@ impl Panel for TurnPanel {
                 };
                 l2b.push(Span::styled(format!(" {mark} {cmd}"), style));
                 l2b.push(Span::styled(
-                    format!(" {} ago", fmt::duration_ms(now - at)),
+                    format!(" {} ago", state.ages().long(now - at)),
                     dim,
                 ));
                 let unchecked = state.edits_since_check();
@@ -322,9 +318,19 @@ mod tests {
         // The spliced tail: two gitOperation commits end the call list.
         assert!(out.contains("COMMITTING ×"), "{out}");
         assert!(out.contains("edits 0 ✓ "), "{out}");
-        assert!(out.contains("unchecked"), "{out}");
+        assert!(!out.contains("unchecked"), "only documents: {out}");
         assert!(out.contains("interrupts 1 ("), "{out}");
         assert!(out.contains("out cut)"), "{out}");
+        // A source file after the last check is one.
+        let at = app.state.last_line_at_ms.unwrap();
+        crate::advisor::rules::witness::edit(
+            &mut app.state,
+            "late",
+            &crate::metrics::cost::format_ts_ms(at),
+            "/p/a.rs",
+        );
+        let out = render_to_string(&app, 120, 70);
+        assert!(out.contains("1 unchecked"), "{out}");
     }
 
     #[test]

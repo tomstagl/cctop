@@ -8,6 +8,7 @@
 //! from; verdicts are wrapped, never cut. Labels are terminal text beside
 //! whole-cell charts.
 
+use crate::cells::Cells;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -24,15 +25,41 @@ use crate::verdict::{money, Level};
 /// Two columns from this many columns wide; the pairs stack below.
 pub const PAIRS: u16 = 100;
 /// The y-axis labels' least column (`$20`, `500k`) beside a chart.
-const GUTTER: usize = 5;
+pub(crate) const GUTTER: usize = 5;
 /// Cells a turn takes in a per-turn chart: two for the mark, one of gap.
 const TURN_CELLS: usize = 3;
 /// The cache countdown bar's width.
-const COUNTDOWN: usize = 30;
+pub(crate) const COUNTDOWN: usize = 30;
 /// The widest tool name the heat map's labels keep.
 const NAME_MAX: usize = 12;
 /// The heat map's per-tool totals beside it: two cells of gap, four digits.
 pub const TOTALS: usize = 6;
+
+/// A chart's or a key's glyph on a terminal without block elements: marks
+/// with different shapes stay different, heights keep three steps, and a bar's
+/// segment that ends inside a cell ends in `|` or `]`, never in a full one.
+pub(super) fn ascii(ch: char) -> char {
+    match ch {
+        ' ' => ' ',
+        '▁' | '▂' | '▃' => '_',
+        '▄' | '▅' | '▆' => '=',
+        '▏' | '▎' | '▍' | '▌' => '|',
+        '▋' | '▊' | '▉' => ']',
+        '▚' => '%',
+        '▐' | '▖' | '▗' => ':',
+        '━' => '-',
+        '┃' => '!',
+        '▀' => '"',
+        '●' | '•' => '*',
+        // ▇ █ and the key's ■.
+        _ => '#',
+    }
+}
+
+/// The charts' colours on this theme's background.
+pub(super) fn charts(t: &Theme) -> &'static cctop_charts::Theme {
+    cctop_charts::Theme::of(t.palette())
+}
 
 /// One run of cells in one style.
 fn cell_spans<'a>(t: &Theme, cells: &[Cell]) -> Vec<Span<'a>> {
@@ -47,9 +74,7 @@ fn cell_spans<'a>(t: &Theme, cells: &[Cell]) -> Vec<Span<'a>> {
             out.push(Span::styled(std::mem::take(&mut run), style));
         }
         style = s;
-        // Without half blocks a painted cell is a `#`.
-        let painted = c.ch != ' ' || c.bg.is_some();
-        run.push(if t.ascii && painted { '#' } else { c.ch });
+        run.push(if t.ascii { ascii(c.ch) } else { c.ch });
     }
     if !run.is_empty() {
         out.push(Span::styled(run, style));
@@ -58,36 +83,41 @@ fn cell_spans<'a>(t: &Theme, cells: &[Cell]) -> Vec<Span<'a>> {
 }
 
 /// A chart drawn at `cols` × `rows`: one span list per row.
-fn chart_rows<'a>(
+pub(super) fn chart_rows<'a>(
     t: &Theme,
     spec: &cctop_charts::ChartSpec,
     cols: u16,
     rows: u16,
 ) -> Vec<Vec<Span<'a>>> {
-    cctop_charts::render_cells(spec, cols, rows)
+    cctop_charts::render_cells(spec, cols, rows, charts(t))
         .chunks(cols.max(1) as usize)
         .map(|r| cell_spans(t, r))
         .collect()
 }
 
-fn width_of(spans: &[Span]) -> usize {
-    spans.iter().map(|s| s.content.chars().count()).sum()
+pub(super) fn width_of(spans: &[Span]) -> usize {
+    spans.iter().map(|s| s.content.cells()).sum()
 }
 
-fn pad(n: usize) -> Span<'static> {
+pub(super) fn pad(n: usize) -> Span<'static> {
     Span::raw(" ".repeat(n))
 }
 
-fn role_color(t: &Theme, role: Role) -> Color {
-    t.cell_color(Some(cctop_charts::Theme::CELLS.role(role)))
+pub(super) fn role_color(t: &Theme, role: Role) -> Color {
+    t.cell_color(Some(charts(t).role(role)))
 }
 
-fn role_style(t: &Theme, role: Role) -> Style {
+pub(super) fn role_style(t: &Theme, role: Role) -> Style {
     match role {
         Role::Fg => Style::default().fg(t.fg),
         Role::Dim => t.dim(),
         r => Style::default().fg(role_color(t, r)),
     }
+}
+
+/// The parts of a chart with no data: dots that lead to a mark.
+pub(super) fn track_style(t: &Theme) -> Style {
+    Style::default().fg(t.cell_color(Some(charts(t).track)))
 }
 
 /// The turns a per-turn chart's x axis spans.
@@ -112,7 +142,7 @@ pub fn chart_size(c: &Chart, avail: usize) -> (u16, u16) {
 
 /// An axis label: tokens as `412k` or `1M`, dollars without cents when
 /// whole (`$10`, `$2.40`) and compact once they pass $100 (`$123`, `$1.2k`).
-fn axis_label(unit: &str, v: f64) -> String {
+pub(crate) fn axis_label(unit: &str, v: f64) -> String {
     match unit {
         "tokens" => {
             let s = fmt::tokens(v.max(0.0) as u64);
@@ -160,7 +190,7 @@ fn names_gutter(c: &Chart) -> usize {
     c.spec
         .series
         .iter()
-        .map(|s| fmt::clip(&s.name, NAME_MAX).chars().count())
+        .map(|s| fmt::clip(&s.name, NAME_MAX).cells())
         .max()
         .unwrap_or(0)
         + 1
@@ -177,7 +207,7 @@ pub fn dims(c: &Chart, w: usize) -> Dims {
             let (_, rows) = crate::overview::default_size(&c.spec);
             y_labels(c, rows)
                 .iter()
-                .map(|l| l.chars().count() + 1)
+                .map(|l| l.cells() + 1)
                 .max()
                 .unwrap_or(GUTTER)
                 .max(GUTTER)
@@ -230,17 +260,24 @@ pub fn max_turns(width: u16) -> usize {
 
 /// The overview for a terminal `width` columns wide.
 pub fn build(state: &State, width: u16) -> Overview {
+    build_at(state, max_turns(width))
+}
+
+/// The overview with `max_turns` turns, drawn by the TUI itself.
+pub(super) fn build_at(state: &State, max_turns: usize) -> Overview {
     crate::overview::build_with(
         state,
         &Options {
-            max_turns: max_turns(width),
+            max_turns,
+            page_slots: None,
             chain_usd: state.chain_usd(),
             fallback_cells: false,
+            palette: state.theme.palette(),
         },
     )
 }
 
-fn level_tone(l: Level) -> Tone {
+pub(super) fn level_tone(l: Level) -> Tone {
     match l {
         Level::Good => Tone::Ok,
         Level::Watch => Tone::Warn,
@@ -253,21 +290,21 @@ fn level_tone(l: Level) -> Tone {
 /// right-aligned, the cache's figure in its verdict's colour.
 fn title_line<'a>(t: &Theme, c: &Chart, w: usize) -> Line<'a> {
     let bold = Style::default().fg(t.fg).add_modifier(Modifier::BOLD);
-    let title = c.title.chars().count();
+    let title = c.title.cells();
     if c.id == "context" {
         let right = c.note.clone().unwrap_or_default();
         let figure = fmt::clip(&c.figure, w.saturating_sub(title + 2));
-        let used = title + 2 + figure.chars().count();
-        let right = if right.chars().count() + 2 + used <= w {
+        let used = title + 2 + figure.cells();
+        let right = if right.cells() + 2 + used <= w {
             right
         } else {
             String::new()
         };
-        let gap = w.saturating_sub(used + right.chars().count());
+        let gap = w.saturating_sub(used + right.cells());
         return Line::from(vec![
             Span::styled(c.title.to_string(), bold),
             Span::raw("  "),
-            Span::styled(t.coach_text(&figure), t.accent()),
+            Span::styled(t.coach_text(&figure), role_style(t, Role::Accent)),
             pad(gap),
             Span::styled(t.coach_text(&right), t.dim()),
         ]);
@@ -277,7 +314,7 @@ fn title_line<'a>(t: &Theme, c: &Chart, w: usize) -> Line<'a> {
         right.push_str(&format!(" · {l}"));
     }
     let right = fmt::clip(&right, w.saturating_sub(title + 2));
-    let gap = w.saturating_sub(title + right.chars().count());
+    let gap = w.saturating_sub(title + right.cells());
     let style = if c.id == "cache" {
         dashboard_style(t, level_tone(c.verdict.level))
     } else {
@@ -290,7 +327,7 @@ fn title_line<'a>(t: &Theme, c: &Chart, w: usize) -> Line<'a> {
     ])
 }
 
-fn dashboard_style(t: &Theme, tone: Tone) -> Style {
+pub(super) fn dashboard_style(t: &Theme, tone: Tone) -> Style {
     crate::ui::dashboard::tone_style(t, tone)
 }
 
@@ -305,20 +342,19 @@ fn verdict_lines<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
         segs.push(dashboard::fg(" "));
         segs.push(dashboard::seg(todo.clone(), Tone::Bold));
     }
-    wrap(t, &segs, w, label.chars().count() + 2)
+    wrap(t, &segs, w, label.cells() + 2)
 }
 
-/// The entries of a key, wrapped at `w`, `sep` cells between them: `■ text`
-/// with the swatch in the entry's colour (`●` for a marker on the line), a
-/// dim entry as its text alone. An entry longer than the row is clipped.
-fn key_lines<'a>(t: &Theme, items: &[(char, Legend)], w: usize, sep: usize) -> Vec<Line<'a>> {
+/// The entries of a key, wrapped at `w`, `sep` cells between them: the
+/// entry's glyph in its colour and its text, a dim entry as its text alone. An entry longer than the row is clipped.
+fn key_lines<'a>(t: &Theme, items: &[Legend], w: usize, sep: usize) -> Vec<Line<'a>> {
     let mut rows: Vec<Vec<Span>> = vec![Vec::new()];
     let mut used = 0usize;
-    for (glyph, l) in items {
+    for l in items {
         let swatch = l.role != Role::Dim;
         let lead = if swatch { 2 } else { 0 };
         let text = t.coach_text(&fmt::clip(&l.text, w.saturating_sub(lead)));
-        let n = lead + text.chars().count();
+        let n = lead + text.cells();
         if used > 0 && used + sep + n > w {
             rows.push(Vec::new());
             used = 0;
@@ -329,7 +365,7 @@ fn key_lines<'a>(t: &Theme, items: &[(char, Legend)], w: usize, sep: usize) -> V
             used += sep;
         }
         if swatch {
-            let g = if t.ascii { '#' } else { *glyph };
+            let g = if t.ascii { ascii(l.glyph) } else { l.glyph };
             row.push(Span::styled(
                 g.to_string(),
                 Style::default().fg(role_color(t, l.role)),
@@ -347,8 +383,7 @@ fn key_lines<'a>(t: &Theme, items: &[(char, Legend)], w: usize, sep: usize) -> V
 }
 
 fn legend_lines<'a>(t: &Theme, items: &[Legend], w: usize) -> Vec<Line<'a>> {
-    let items: Vec<(char, Legend)> = items.iter().map(|l| ('■', l.clone())).collect();
-    key_lines(t, &items, w, 2)
+    key_lines(t, items, w, 2)
 }
 
 /// The turn numbers under a per-turn chart: every turn where it fits, or,
@@ -386,7 +421,7 @@ pub fn turn_number_places(c: &Chart, cols: usize) -> Vec<(usize, String)> {
 fn turn_numbers<'a>(t: &Theme, c: &Chart, indent: usize, cols: usize) -> Line<'a> {
     let mut text = String::new();
     for (at, label) in turn_number_places(c, cols) {
-        text.push_str(&" ".repeat(at - text.chars().count()));
+        text.push_str(&" ".repeat(at - text.cells()));
         text.push_str(&label);
     }
     Line::from(vec![pad(indent), Span::styled(text, t.dim())])
@@ -423,7 +458,7 @@ pub fn axis_places(c: &Chart, cols: usize) -> Vec<(usize, String, Role)> {
     let mut out = vec![(0usize, first, Role::Dim)];
     let span = (x.to - x.from).max(f64::MIN_POSITIVE);
     for (v, text, role) in marks {
-        let len = text.chars().count();
+        let len = text.cells();
         if len > cols {
             continue;
         }
@@ -434,7 +469,7 @@ pub fn axis_places(c: &Chart, cols: usize) -> Vec<(usize, String, Role)> {
             at.min(cols - len)
         };
         let clear = out.iter().all(|(s, t, _)| {
-            let e = s + t.chars().count();
+            let e = s + t.cells();
             start >= e + 2 || start + len + 2 <= *s
         });
         if clear {
@@ -450,8 +485,8 @@ fn axis_row<'a>(t: &Theme, c: &Chart, indent: usize, cols: usize) -> Line<'a> {
     let mut used = 0usize;
     for (at, text, role) in axis_places(c, cols) {
         spans.push(pad(at - used));
-        used = at + text.chars().count();
-        spans.push(Span::styled(text, role_style(t, role)));
+        used = at + text.cells();
+        spans.push(Span::styled(t.coach_text(&text), role_style(t, role)));
     }
     Line::from(spans)
 }
@@ -538,7 +573,7 @@ fn context_chart<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
         .collect();
     let mark = fmt::clip(&marks.join(" · "), w);
     out.push(Line::from(vec![
-        pad(w.saturating_sub(mark.chars().count())),
+        pad(w.saturating_sub(mark.cells())),
         Span::styled(t.coach_text(&mark), role_style(t, Role::Warn)),
     ]));
     let d = dims(c, w);
@@ -556,26 +591,25 @@ fn spend<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
     out
 }
 
-/// The spend chart's key: a `●` per jump on the line, as its readout words
-/// it, then the object's legend (a budget, a spend limit).
-pub fn spend_key(c: &Chart) -> Vec<(char, Legend)> {
-    let mut items: Vec<(char, Legend)> = c
+/// The spend chart's key: a `┃` per jump, the line its cells draw, as its
+/// readout words it, then the object's legend (a budget, a spend limit).
+/// The pane shows `●` where the chart is a picture, which draws a dot.
+pub fn spend_key(c: &Chart) -> Vec<Legend> {
+    let mut items: Vec<Legend> = c
         .spec
         .markers
         .iter()
         .filter(|m| m.kind == "jump")
         .filter_map(|m| {
             let r = c.readouts.iter().find(|r| r.x == m.x)?;
-            Some((
-                '●',
-                Legend {
-                    role: m.role,
-                    text: r.text.clone(),
-                },
-            ))
+            Some(Legend {
+                role: m.role,
+                text: r.text.clone(),
+                glyph: '┃',
+            })
         })
         .collect();
-    items.extend(c.legend.iter().map(|l| ('■', l.clone())));
+    items.extend(c.legend.iter().cloned());
     items
 }
 
@@ -588,14 +622,20 @@ fn cost_per_turn<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
     out
 }
 
+/// The countdown bar's width in a section `w` cells wide: what is left
+/// beside its label (`stays warm 4m`) and two cells, at most [`COUNTDOWN`].
+/// The pane's `countdownWidth` is the same arithmetic.
+pub fn countdown_width(note: &str, w: usize) -> usize {
+    w.saturating_sub(note.cells() + 2).clamp(1, COUNTDOWN)
+}
+
 /// The cache's countdown row: `stays warm` dim, how long in bold, the bar.
 fn countdown<'a>(t: &Theme, note: &str, bar: &cctop_charts::ChartSpec, w: usize) -> Line<'a> {
     let (lead, rest) = match note.strip_prefix("stays warm ") {
         Some(rest) => ("stays warm ", rest),
         None => ("", note),
     };
-    let label = format!("{lead}{rest}  ");
-    let room = w.saturating_sub(label.chars().count()).clamp(1, COUNTDOWN);
+    let room = countdown_width(note, w);
     let mut spans = vec![
         Span::styled(t.coach_text(lead), t.dim()),
         Span::styled(
@@ -629,11 +669,11 @@ fn cache<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
         )));
         for p in &c.prevent {
             let head = format!("turn {}", p.turn);
-            let indent = PREVENT_INDENT.max(head.chars().count() + 1);
+            let indent = PREVENT_INDENT.max(head.cells() + 1);
             let cause = format!("{} · {}", p.cause, fmt::tokens(p.tokens));
             out.push(Line::from(vec![
                 Span::styled(head.clone(), t.crit()),
-                pad(indent - head.chars().count()),
+                pad(indent - head.cells()),
                 Span::styled(
                     t.coach_text(&fmt::clip(&cause, w.saturating_sub(indent))),
                     t.dim(),
@@ -672,7 +712,10 @@ fn tool_calls<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
             .map(|s| fmt::clip(&s.name, NAME_MAX))
             .unwrap_or_default();
         let mut spans = vec![Span::styled(
-            format!("{name:>width$} ", width = gutter - 1),
+            t.coach_text(&format!(
+                "{}{name} ",
+                " ".repeat((gutter - 1).saturating_sub(name.cells()))
+            )),
             t.dim(),
         )];
         spans.extend(cells);
@@ -686,8 +729,7 @@ fn tool_calls<'a>(t: &Theme, c: &Chart, w: usize) -> Vec<Line<'a>> {
         out.push(Line::from(spans));
     }
     out.push(turn_numbers(t, c, gutter, cols as usize));
-    let items: Vec<(char, Legend)> = c.legend.iter().map(|l| ('■', l.clone())).collect();
-    out.extend(key_lines(t, &items, w, 3));
+    out.extend(key_lines(t, &c.legend, w, 3));
     out
 }
 
@@ -877,35 +919,138 @@ mod tests {
     /// `None` is the terminal's default).
     #[test]
     fn charts_are_the_cells_the_renderer_draws() {
-        let app = load("session-b.jsonl");
-        let t = &app.state.theme;
-        for w in [80u16, 122, 190] {
-            let o = build(&app.state, w);
-            let lines = rows(t, &o, w);
-            let l = layout(w);
-            for c in &o.charts {
-                let Dims { cols, rows: n, .. } = dims(c, l.section_width(c.id));
-                let cells = cctop_charts::render_cells(&c.spec, cols, n);
-                for (r, row) in chart_rows(t, &c.spec, cols, n).iter().enumerate() {
-                    assert!(
-                        lines
+        use cctop_charts::Theme as Charts;
+        let mut app = load("session-b.jsonl");
+        for (name, theme) in [
+            ("default-dark", Charts::DARK),
+            ("default-light", Charts::LIGHT),
+        ] {
+            app.set_theme(name);
+            let t = &app.state.theme;
+            for w in [80u16, 122, 190] {
+                let o = build(&app.state, w);
+                let lines = rows(t, &o, w);
+                let l = layout(w);
+                for c in &o.charts {
+                    let Dims { cols, rows: n, .. } = dims(c, l.section_width(c.id));
+                    let cells = cctop_charts::render_cells(&c.spec, cols, n, &theme);
+                    for (r, row) in chart_rows(t, &c.spec, cols, n).iter().enumerate() {
+                        assert!(
+                            lines.iter().any(|l| l
+                                .spans
+                                .windows(row.len())
+                                .any(|win| win == row.as_slice())),
+                            "{w} {} row {r} is not drawn",
+                            c.id
+                        );
+                        let back: Vec<_> = row
                             .iter()
-                            .any(|l| l.spans.windows(row.len()).any(|win| win == row.as_slice())),
-                        "{w} {} row {r} is not drawn",
-                        c.id
-                    );
-                    let back: Vec<_> = row
-                        .iter()
-                        .flat_map(|sp| sp.content.chars().map(|ch| (ch, sp.style.fg, sp.style.bg)))
-                        .collect();
-                    let want: Vec<_> = cells[r * cols as usize..(r + 1) * cols as usize]
-                        .iter()
-                        .map(|c| (c.ch, Some(t.cell_color(c.fg)), Some(t.cell_color(c.bg))))
-                        .collect();
-                    assert_eq!(back, want, "{w} {} row {r}", c.id);
+                            .flat_map(|sp| {
+                                sp.content.chars().map(|ch| (ch, sp.style.fg, sp.style.bg))
+                            })
+                            .collect();
+                        let want: Vec<_> = cells[r * cols as usize..(r + 1) * cols as usize]
+                            .iter()
+                            .map(|c| (c.ch, Some(t.cell_color(c.fg)), Some(t.cell_color(c.bg))))
+                            .collect();
+                        assert_eq!(back, want, "{w} {} row {r}", c.id);
+                    }
                 }
             }
         }
+    }
+
+    /// The overview drawn in `theme` on a terminal with `caps`.
+    fn drawn(app: &mut App, theme: &str, caps: crate::theme::Caps, w: u16) -> Vec<Line<'static>> {
+        app.caps = caps;
+        app.set_theme(theme);
+        rows(&app.state.theme, &build(&app.state, w), w)
+    }
+
+    /// The colours of the cells that belong to a chart.
+    fn chart_colours(lines: &[Line]) -> Vec<Option<Color>> {
+        lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .filter(|s| {
+                let mut chars = s.content.chars();
+                chars.any(|c| c != ' ' && cctop_charts::GLYPHS.contains(c))
+            })
+            .map(|s| s.style.fg)
+            .collect()
+    }
+
+    /// Decided for #78: dark or light, never the six themes' accents.
+    #[test]
+    fn charts_follow_dark_or_light_only() {
+        let mut app = load("session-b.jsonl");
+        let full = crate::theme::Caps::full();
+        let mut of = |theme| chart_colours(&drawn(&mut app, theme, full, 122));
+        let dark = of("default-dark");
+        assert!(dark.len() > 50, "{}", dark.len());
+        for theme in ["nord", "gruvbox", "btop", "catppuccin-mocha"] {
+            assert_eq!(of(theme), dark, "{theme}");
+        }
+        assert_ne!(of("default-light"), dark);
+    }
+
+    #[test]
+    fn no_color_charts_keep_their_shapes() {
+        use crate::theme::Caps;
+        let mut app = load("session-b.jsonl");
+        for w in [80u16, 122] {
+            let colour = drawn(&mut app, "default-dark", Caps::full(), w);
+            let mono = Caps {
+                mono: true,
+                ..Caps::full()
+            };
+            let plain = drawn(&mut app, "default-dark", mono, w);
+            assert_eq!(text(&plain), text(&colour), "{w}");
+            for s in plain.iter().flat_map(|l| &l.spans) {
+                for c in [s.style.fg, s.style.bg].into_iter().flatten() {
+                    assert_eq!(c, Color::Reset, "{w}: {s:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_charts_are_ascii() {
+        use crate::theme::Caps;
+        let caps = Caps {
+            ascii: true,
+            ..Caps::full()
+        };
+        for name in ["session-b.jsonl", "session-r.jsonl", "session-c.jsonl"] {
+            let mut app = load(name);
+            for w in [80u16, 122] {
+                for l in drawn(&mut app, "default-dark", caps, w) {
+                    let row = text(std::slice::from_ref(&l));
+                    assert!(row.is_ascii(), "{name} at {w}: {row}");
+                }
+            }
+        }
+        // Fixture R has rebuilt and reused turns.
+        let mut app = load("session-r.jsonl");
+        let lines = text(&drawn(&mut app, "default-dark", caps, 80));
+        assert!(lines.contains('%') && lines.contains("##"), "{lines}");
+        for c in cctop_charts::GLYPHS.chars().chain("■●".chars()) {
+            assert!(
+                ascii(c).is_ascii() && (c == ' ') == (ascii(c) == ' '),
+                "{c}"
+            );
+        }
+    }
+
+    /// A bar's segments end in a gap; without block elements and colour that
+    /// gap is the character a segment ends in, never the full block's.
+    #[test]
+    fn ascii_segments_do_not_run_together() {
+        for c in "▏▎▍▌▋▊▉".chars() {
+            assert_ne!(ascii(c), ascii('█'), "{c}");
+        }
+        let bar: String = "████▉▌████▊".chars().map(ascii).collect();
+        assert_eq!(bar, "####]|####]");
     }
 
     /// Below 100 columns the pairs stack: no rule between columns.
@@ -933,10 +1078,7 @@ mod tests {
         for top in [123.4, 1234.5, 12345.0] {
             spend.spec.y.to = top;
             let lines = gutter_rows(t, spend, dims(spend, 58));
-            let first: Vec<usize> = lines
-                .iter()
-                .map(|l| l.spans[0].content.chars().count())
-                .collect();
+            let first: Vec<usize> = lines.iter().map(|l| l.spans[0].content.cells()).collect();
             assert!(first.iter().all(|n| *n == first[0]), "{top}: {first:?}");
             let label = lines[0].spans[0].content.trim().to_string();
             assert!(label.starts_with('$') && label.len() <= 6, "{label}");

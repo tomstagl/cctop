@@ -10,7 +10,7 @@ import { register } from '../../plugin/hooks/pane';
 // /cctop-pane and the view bar through the headless harness: the command's
 // arguments open, toggle, switch and close the pane, a Button press switches
 // the view, and the inline placement draws the short form without the bar.
-const USAGE = 'usage: /cctop-pane [coach|overview|tools|agents|files|events|advisor|close]';
+const USAGE = 'usage: /cctop-pane [coach|overview|tools|agents|files|events|advisor|full|close]';
 // What an open answers on the test surface (160 columns, a 72-wide dock).
 const DOCKED = 'docked beside the transcript (72 columns): click a view in its bar to switch (or ctrl+x tab, then tab and enter), ctrl+x x closes it.';
 
@@ -98,7 +98,10 @@ test('a view name opens the pane on that view', async () => {
   assert.equal(files.text, `cctop pane on Files ${DOCKED}`);
   assert.deepEqual($.ui.closes, []);
   assert.deepEqual(stored($), { open: true, view: 'files' });
-  assert.match((await render(80)).rows[2], /^│ FILE\s+TOUCHES/);
+  // The fake binary answers no query: the view says so rather than drawing an empty list.
+  const filesRows = (await render(80)).rows;
+  assert.match(filesRows[1], /^╭7 Files/, JSON.stringify(filesRows));
+  assert.match(filesRows[2], /^│ cctop query files failed\s+│$/);
 });
 
 test('close closes the pane', async () => {

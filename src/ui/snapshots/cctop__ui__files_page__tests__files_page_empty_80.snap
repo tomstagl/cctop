@@ -1,0 +1,6 @@
+---
+source: src/ui/files_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+   Claude has not opened a file yet.

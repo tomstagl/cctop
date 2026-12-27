@@ -102,7 +102,7 @@ const repo = join(__dirname, '..', '..', '..');
 const idle = JSON.parse(readFileSync(join(repo, 'tests', 'pane', 'fixtures', 'coach-idle.json'), 'utf8')) as { nudge: Record<string, unknown> };
 const nowCoach = (cls: string, fired: number) => ({ ...idle, nudge: { ...idle.nudge, class: cls, id: 'A47', line1: '▸ Rate limit (session)', fired_at_ms: fired } });
 
-async function boot(coach: unknown, env: Record<string, string>, usage?: SessionUsage) {
+async function boot(coach: unknown, env: Record<string, string>, usage?: SessionUsage, open = true) {
   const script: Record<string, ProcessRunResult> = {
     'cctop --version': ok('cctop 0.2.0\n'),
     'cctop query --help': ok(HELP),
@@ -116,9 +116,11 @@ async function boot(coach: unknown, env: Record<string, string>, usage?: Session
   register(on, {});
   await dispatch('session.start', { cwd: '/home/user/project', surface: 'terminal', isInteractive: true }, () => ({ cwd: '/home/user/project' }));
   await settle();
-  await dispatch('command.run', { command: 'cctop-pane', args: 'coach', origin: { kind: 'composer' } });
-  await settle();
-  await settle();
+  if (open) {
+    await dispatch('command.run', { command: 'cctop-pane', args: 'coach', origin: { kind: 'composer' } });
+    await settle();
+    await settle();
+  }
   return { $, dispatch };
 }
 
@@ -144,9 +146,13 @@ test('on: a NOW nudge notifies once, a NEXT one not at all, and a snooze cancels
 
 const rl = (pct: number, at: number) =>
   ({ startedAt: 0, context: { window: 200000 }, rateLimits: [{ kind: 'five_hour', percentUsed: pct, resetsAt: new Date(at).toISOString() }] }) as unknown as SessionUsage;
-const turn = async (dispatch: Awaited<ReturnType<typeof boot>>['dispatch']) => {
+// A main turn, and the measurement Claude Code raises after it: the usage
+// figures arrive by `session.measure` (#73), not by a read.
+const turn = async (dispatch: Awaited<ReturnType<typeof boot>>['dispatch'], $: Awaited<ReturnType<typeof boot>>['$']) => {
   await dispatch('turn.start', {}, () => ({}));
   await dispatch('turn.complete', { durationMs: 1, reason: 'end_turn' }, () => ({}));
+  const { context, rateLimits } = $.session.scripted.usage;
+  await dispatch('session.measure', { context, rateLimits, changed: ['context', 'rateLimits'] }, () => ({ changed: ['context'] }));
   await settle();
   await settle();
 };
@@ -155,8 +161,8 @@ const NOTIFY = { CCTOP_PANE_NOTIFY: '1' };
 test('on: a reset at 90 % sends nothing when booked, once at the reset time, with untilBack and no `at`', async () => {
   const at = Date.UTC(2026, 8, 12, 15, 0, 0);
   const { $, dispatch } = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
-  await turn(dispatch);
-  await turn(dispatch);
+  await turn(dispatch, $);
+  await turn(dispatch, $);
   assert.deepEqual($.ui.notifies, [], 'a terminal raises at once: nothing is sent before the reset');
   $.clock.tick(3 * 3600_000 - 1000);
   assert.deepEqual($.ui.notifies, []);
@@ -170,22 +176,60 @@ test('on: a reset at 90 % sends nothing when booked, once at the reset time, wit
 test('a new resets_at replaces the booking; below 90 % cancels it and takes the key back', async () => {
   const at = Date.UTC(2026, 8, 12, 15, 0, 0);
   const { $, dispatch } = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
-  await turn(dispatch);
+  await turn(dispatch, $);
   $.session.scripted.usage = rl(94, at + 3600_000);
-  await turn(dispatch);
+  await turn(dispatch, $);
   $.clock.tick(3 * 3600_000 + 1000);
   assert.deepEqual($.ui.notifies, [], 'the old reset time no longer fires');
   $.clock.tick(3600_000);
   await settle();
   assert.equal($.ui.notifies.length, 1, 'the new one does');
   const second = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
-  await turn(second.dispatch);
+  await turn(second.dispatch, second.$);
   second.$.session.scripted.usage = rl(40, at);
-  await turn(second.dispatch);
+  await turn(second.dispatch, second.$);
   assert.deepEqual(second.$.ui.cancels, ['reset-5h']);
   second.$.clock.tick(4 * 3600_000);
   await settle();
   assert.deepEqual(second.$.ui.notifies, []);
+});
+
+// plugin/README.md: notifications are sent only while the pane is open. A
+// measure arrives whether the pane is open or not (#73); one taken while it
+// is closed, or before it was ever opened, books no reset.
+test('a measure at 90 % while the pane is closed or never opened books no reset', async () => {
+  const at = Date.UTC(2026, 8, 12, 15, 0, 0);
+  const never = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at), false);
+  await turn(never.dispatch, never.$);
+  never.$.clock.tick(4 * 3600_000);
+  await settle();
+  assert.deepEqual(never.$.ui.notifies, [], 'never opened: nothing');
+  const closed = await boot(nowCoach('LATER', 1), NOTIFY, rl(40, at));
+  await turn(closed.dispatch, closed.$);
+  await closed.dispatch('command.run', { command: 'cctop-pane', args: 'close', origin: { kind: 'composer' } });
+  await settle();
+  closed.$.session.scripted.usage = rl(93, at);
+  await turn(closed.dispatch, closed.$);
+  closed.$.clock.tick(4 * 3600_000);
+  await settle();
+  assert.deepEqual(closed.$.ui.notifies, [], 'closed: nothing');
+});
+
+// A reset booked while the pane was open still fires after it is closed
+// (plugin/README.md), and a closed pane's measure takes nothing back: one
+// below 90 % in the same window cancels nothing.
+test('a reset booked while open still fires after close; a closed measure below 90 % cancels nothing', async () => {
+  const at = Date.UTC(2026, 8, 12, 15, 0, 0);
+  const { $, dispatch } = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
+  await turn(dispatch, $);
+  await dispatch('command.run', { command: 'cctop-pane', args: 'close', origin: { kind: 'composer' } });
+  await settle();
+  $.session.scripted.usage = rl(40, at);
+  await turn(dispatch, $);
+  assert.deepEqual($.ui.cancels, [], 'nothing taken back while closed');
+  $.clock.tick(4 * 3600_000);
+  await settle();
+  assert.equal($.ui.notifies.length, 1, JSON.stringify($.ui.notifies));
 });
 
 test('a fired reset is forgotten: the new window below 90 % takes nothing back', () => {
@@ -200,19 +244,19 @@ test('a fired reset is forgotten: the new window below 90 % takes nothing back',
 test('the reset notification is not taken back when the next read shows the new window', async () => {
   const at = Date.UTC(2026, 8, 12, 15, 0, 0);
   const { $, dispatch } = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
-  await turn(dispatch);
+  await turn(dispatch, $);
   $.clock.tick(3 * 3600_000);
   await settle();
   assert.equal($.ui.notifies.length, 1);
   $.session.scripted.usage = rl(2, at + 5 * 3600_000);
-  await turn(dispatch);
+  await turn(dispatch, $);
   assert.deepEqual($.ui.cancels, [], 'the notification just delivered stays');
 });
 
 test('a booked reset does not fire after a no-channel answer', async () => {
   const at = Date.UTC(2026, 8, 12, 15, 0, 0);
   const { $, dispatch } = await boot(nowCoach('LATER', 1), NOTIFY, rl(93, at));
-  await turn(dispatch);
+  await turn(dispatch, $);
   $.ui.notifyAnswer.current = { isSent: false, reason: 'no-channel' };
   $.process.script[`cctop query coach --session ${SESSION} --surface pane`] = ok(JSON.stringify(nowCoach('NOW', 2)));
   $.clock.tick(10_000);

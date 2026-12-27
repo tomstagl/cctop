@@ -148,12 +148,15 @@ pub fn markdown(state: &State, baseline: Option<&Baseline>) -> String {
     }
     for a in &engine.current {
         out.push_str(&format!(
-            "- **{} {}** {} — {} _(saves {})_\n",
+            "- **{} {}** {} — {}{}\n",
             a.urgency.label(),
             a.rule,
             a.headline,
             a.action,
-            a.saving.label()
+            match a.worth.said() {
+                said if said.is_empty() => said,
+                said => format!(" _({said})_"),
+            }
         ));
     }
 

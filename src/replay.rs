@@ -67,7 +67,7 @@ pub fn replay_one(path: &Path, history: &[Row], tally: &mut Replay) {
     for line in &lines {
         state.apply(line);
         if let Some(at) = state.last_line_at_ms {
-            state.now_ms = at;
+            state.set_clock(at);
         }
         // A history row is a keystroke: it counts once the clock is at it.
         let due = history[history_next..]

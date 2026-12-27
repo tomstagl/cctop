@@ -1,0 +1,16 @@
+---
+source: src/ui/advisor_page.rs
+expression: "lines.join(\"\\n\")"
+---
+ about $1.81 less per turn if you start fresh
+
+ Your last turn                             $2.09
+ ████████████████████████████████████████████████
+
+ A turn after /clear                       ≈$0.28
+ ███████  ≈$1.81 saved
+
+ ◆ Start fresh after this task
+ Next: ask for a hand-off note, then type /clear.
+
+ Later: run the tests now, and 2 more

@@ -28,7 +28,7 @@ use crate::agents::{FAILED_AFTER_MS, IDLE_MS};
 use crate::harness_facts::teams as facts;
 use crate::metrics::cost::{parse_ts_ms, Cost, CostTracker, Pricing};
 use crate::metrics::Aggregate;
-use crate::tail::{parse_file, Tailer};
+use crate::tail::Tailer;
 use crate::tools::AgentSpawn;
 use crate::transcript::{AssistantBlock, Line};
 
@@ -228,6 +228,22 @@ impl Teammate {
         }
     }
 
+    /// Everything [`Teammate::push`] takes from lines, from a member that was
+    /// told only the lines.
+    fn take_lines(&mut self, told: Teammate) {
+        self.agg = told.agg;
+        self.cost = told.cost;
+        self.first_line_at = told.first_line_at;
+        self.last_line_at = told.last_line_at;
+        self.known_at = self.known_at.into_iter().chain(told.known_at).min();
+        self.ended_by_ledger = told.ended_by_ledger;
+        self.pending_tool_uses = told.pending_tool_uses;
+        self.last_api_error_at = told.last_api_error_at;
+        if let Some(m) = &self.agg.model {
+            self.model = m.clone();
+        }
+    }
+
     /// Its money: Claude Code's own `cost-state` where one exists, priced
     /// after it (or throughout, while it runs); `None` without a
     /// transcript or a priceable call.
@@ -287,7 +303,10 @@ impl Teammate {
             .first()
             .map(String::as_str)
             .unwrap_or(self.model.as_str());
-        self.cost.pricing().estimate(&t.usage, model).unwrap_or(0.0)
+        self.cost
+            .pricing()
+            .estimate_all(self.agg.usages_of(t.number), model)
+            .unwrap_or(0.0)
     }
 
     /// §4.4: `idle` (alive, silent for `IDLE_MS`, nothing in flight) or
@@ -753,45 +772,145 @@ pub fn load(
     pricing: &Pricing,
     now_ms: i64,
 ) -> Option<Team> {
-    let name = team_name(&lead.session_id)?;
-    let mut team = Team {
-        name: name.clone(),
-        source: Source::Transcripts,
-        members: BTreeMap::new(),
-        looked_in: Vec::new(),
-        dir_seen: false,
-    };
-    let cfg = layout.config.as_deref().and_then(Config::read);
-    if let Some(cfg) = &cfg {
-        if cfg.name == name || cfg.lead_session_id == lead.session_id || cfg.name.is_empty() {
-            team.apply_config(cfg, pricing, now_ms);
-        }
+    Collector::default().read(lead, layout, spawns, projects, pricing, now_ms)
+}
+
+/// Builds the team again and again: of a transcript it has read before, only
+/// what is new. The members' other facts (config, spawns) are taken afresh.
+#[derive(Debug, Default)]
+pub struct Collector {
+    /// Transcripts whose head settles whose they are; a shorter one without
+    /// a team key is looked at again.
+    heads: HashMap<PathBuf, Option<Head>>,
+    /// What a member's transcripts say, by member name.
+    members: HashMap<String, Followed>,
+}
+
+/// One member's transcripts, in the order they were read, and a member that
+/// was told nothing but their lines.
+#[derive(Debug)]
+struct Followed {
+    files: Vec<(PathBuf, crate::tail::Reader)>,
+    told: Teammate,
+}
+
+impl Followed {
+    /// Whether `paths` can be read on from here with every line in order:
+    /// only the last file grew, or files came after it.
+    fn continues(&self, paths: &[PathBuf]) -> bool {
+        self.files.len() <= paths.len()
+            && self.files.iter().zip(paths).all(|((p, _), q)| p == q)
+            && self.files.iter().all(|(_, r)| !r.is_replaced())
+            && self
+                .files
+                .iter()
+                .take(paths.len() - 1)
+                .all(|(_, r)| !r.is_behind())
     }
-    team.apply_spawns(spawns, pricing, now_ms);
-    // The one-shot read always scans (FR-7: a finished session's team is
-    // in the transcripts alone); the files older than the lead's first
-    // line are skipped by `candidates`, and the heads are ten lines each.
-    for dir in layout.scan_dirs_with(cfg.as_ref(), projects) {
-        if !dir.is_dir() {
-            continue;
+
+    /// Reads what is new; false when a file shrank under the reader.
+    fn read(&mut self, paths: &[PathBuf]) -> bool {
+        for path in &paths[self.files.len()..] {
+            self.files
+                .push((path.clone(), crate::tail::Reader::new(path)));
         }
-        team.looked_in.push(dir.clone());
-        for (path, _) in candidates(&dir, lead) {
-            let Ok(head) = read_head(&path) else {
-                continue;
-            };
-            if head.team != name {
+        let told = &mut self.told;
+        self.files.iter_mut().all(|(_, r)| {
+            r.read(|line| {
+                told.push(&line);
+                std::ops::ControlFlow::Continue(())
+            })
+            .is_ok()
+        })
+    }
+}
+
+impl Collector {
+    fn head(&mut self, path: &Path) -> Option<Head> {
+        if let Some(head) = self.heads.get(path) {
+            return head.clone();
+        }
+        let head = read_head(path);
+        if !matches!(head, Err(lines) if lines < facts::HEAD_SCAN_LINES) {
+            self.heads.insert(path.to_path_buf(), head.clone().ok());
+        }
+        head.ok()
+    }
+
+    /// What the transcripts of `name` say, read on from the last time.
+    fn told(&mut self, name: &str, paths: &[PathBuf], pricing: &Pricing) -> Teammate {
+        let fresh = || Followed {
+            files: Vec::new(),
+            told: Teammate::new(name, pricing.clone()),
+        };
+        let mut f = match self.members.remove(name) {
+            Some(f) if f.continues(paths) => f,
+            _ => fresh(),
+        };
+        if !f.read(paths) {
+            f = fresh();
+            f.read(paths);
+        }
+        let told = f.told.clone();
+        self.members.insert(name.to_string(), f);
+        told
+    }
+
+    pub fn read(
+        &mut self,
+        lead: &Lead,
+        layout: &Layout,
+        spawns: &[AgentSpawn],
+        projects: Option<&Path>,
+        pricing: &Pricing,
+        now_ms: i64,
+    ) -> Option<Team> {
+        let name = team_name(&lead.session_id)?;
+        let mut team = Team {
+            name: name.clone(),
+            source: Source::Transcripts,
+            members: BTreeMap::new(),
+            looked_in: Vec::new(),
+            dir_seen: false,
+        };
+        let cfg = layout.config.as_deref().and_then(Config::read);
+        if let Some(cfg) = &cfg {
+            if cfg.name == name || cfg.lead_session_id == lead.session_id || cfg.name.is_empty() {
+                team.apply_config(cfg, pricing, now_ms);
+            }
+        }
+        team.apply_spawns(spawns, pricing, now_ms);
+        // Each member's transcripts, in the order they are found.
+        let mut transcripts: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        let mut found: std::collections::HashSet<PathBuf> = Default::default();
+        // The one-shot read always scans (FR-7: a finished session's team is
+        // in the transcripts alone); the files older than the lead's first
+        // line are skipped by `candidates`, and the heads are ten lines each.
+        for dir in layout.scan_dirs_with(cfg.as_ref(), projects) {
+            if !dir.is_dir() {
                 continue;
             }
-            let t = team.member(&head.agent, pricing);
-            t.session_id = head.session_id.clone();
-            t.path = Some(path.clone());
-            for line in parse_file(&path).unwrap_or_default() {
-                t.push(&line);
+            team.looked_in.push(dir.clone());
+            for (path, _) in candidates(&dir, lead) {
+                found.insert(path.clone());
+                let Some(head) = self.head(&path).filter(|h| h.team == name) else {
+                    continue;
+                };
+                let t = team.member(&head.agent, pricing);
+                t.session_id = head.session_id;
+                t.path = Some(path.clone());
+                transcripts.entry(head.agent).or_default().push(path);
             }
         }
+        // What is gone is forgotten.
+        self.heads.retain(|p, _| found.contains(p));
+        self.members.retain(|m, _| transcripts.contains_key(m));
+        for (member, paths) in transcripts {
+            let told = self.told(&member, &paths, pricing);
+            team.member(&member, pricing).take_lines(told);
+        }
+        (!team.members.is_empty()).then_some(team)
     }
-    (!team.members.is_empty()).then_some(team)
 }
 
 /// Live view of a team: a notify watch on the team directory (membership,
@@ -837,6 +956,37 @@ pub struct WatchStats {
     pub lines: usize,
 }
 
+/// What the config read and the head scan set on a member: poll compares
+/// it to tell whether they changed what is shown.
+type Shown = Vec<(
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<PathBuf>,
+    Option<bool>,
+    Option<i64>,
+    Option<i64>,
+)>;
+
+fn shown(team: &Option<Team>) -> Shown {
+    team.iter()
+        .flat_map(|t| t.members.values())
+        .map(|m| {
+            (
+                m.name.clone(),
+                m.agent_type.clone(),
+                m.model.clone(),
+                m.session_id.clone(),
+                m.path.clone(),
+                m.is_active,
+                m.joined_at,
+                m.known_at,
+            )
+        })
+        .collect()
+}
+
 impl TeamWatcher {
     pub fn watch(lead: Lead, layout: Layout, projects: Option<PathBuf>, pricing: Pricing) -> Self {
         let (tx, rx) = std_mpsc::channel();
@@ -876,10 +1026,7 @@ impl TeamWatcher {
             let tx = self.event_tx.clone();
             self.watcher =
                 notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                    // inotify reports every open and close of a watched
-                    // directory's files (the tailers' own reads): only a
-                    // file appearing, going or being rewritten is news.
-                    if res.is_ok_and(|e| !matches!(e.kind, notify::EventKind::Access(_))) {
+                    if crate::tail::is_change(res) {
                         let _ = tx.send(());
                     }
                 })
@@ -1008,7 +1155,7 @@ impl TeamWatcher {
     /// and only once a team is known.
     pub fn poll(&mut self, team: &mut Option<Team>, spawns: &[AgentSpawn], now_ms: i64) -> bool {
         let mut changed = false;
-        let members_before = team.as_ref().map_or(0, |t| t.members.len());
+        let before = shown(team);
         let event = self.events.try_recv().is_ok();
         while self.events.try_recv().is_ok() {}
         if event
@@ -1062,19 +1209,52 @@ impl TeamWatcher {
                 *team = None;
             }
         }
-        changed || event || team.as_ref().map_or(0, |t| t.members.len()) != members_before
+        // The member count, and what the config and the scan set on one.
+        changed || event || shown(team) != before
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tail::parse_file;
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("fixtures/{name}.jsonl"))
     }
 
     const LEAD: &str = "afd065d3-054a-5984-b05e-c46a3fa0a9ca";
+
+    /// Fresh review of #75, 4: the config read and the head scan can
+    /// change what is shown (a member's transcript found, `isActive`)
+    /// with no directory event and no new line; poll reports it.
+    #[test]
+    fn what_config_and_scan_set_is_part_of_what_poll_reports() {
+        let mut team = Some(Team {
+            name: "session-deadbeef".into(),
+            source: Source::Transcripts,
+            members: BTreeMap::new(),
+            looked_in: Vec::new(),
+            dir_seen: true,
+        });
+        let t = team.as_mut().unwrap();
+        t.members
+            .insert("w".into(), Teammate::new("w", Pricing::bundled()));
+        let before = shown(&team);
+        team.as_mut()
+            .unwrap()
+            .members
+            .get_mut("w")
+            .unwrap()
+            .is_active = Some(false);
+        assert_ne!(shown(&team), before, "isActive");
+        let before = shown(&team);
+        let m = team.as_mut().unwrap().members.get_mut("w").unwrap();
+        m.path = Some(PathBuf::from("/x/cafe.jsonl"));
+        m.session_id = Some("cafe".into());
+        assert_ne!(shown(&team), before, "a transcript found");
+        assert_eq!(shown(&team), shown(&team.clone()));
+    }
 
     fn lead_d() -> (Lead, Vec<AgentSpawn>, i64) {
         let path = fixture("session-d");
@@ -1386,6 +1566,19 @@ mod tests {
             Err(facts::HEAD_SCAN_LINES)
         );
         assert_eq!(read_head(Path::new("/nonexistent.jsonl")), Err(0));
+    }
+
+    /// Two requests of 60 000 tokens are two short prompts on Haiku 5.5.
+    #[test]
+    fn a_teammates_turn_costs_the_sum_of_its_requests() {
+        let mut m = Teammate::new("t", Pricing::bundled());
+        for id in ["m1", "m2"] {
+            m.push(&Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":60000,"output_tokens":1000}}}}}}"#
+            )).unwrap());
+        }
+        let usd = m.current_turn_usd();
+        assert!((usd - 2.0 * 0.0011).abs() < 1e-12, "{usd}");
     }
 
     #[test]

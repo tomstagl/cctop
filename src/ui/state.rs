@@ -26,7 +26,7 @@ pub enum SessionStatus {
 
 /// Identity and liveness of the attached session, from the registry (live)
 /// or the transcript (fixture).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionInfo {
     pub name: String,
     pub session_id: String,
@@ -34,10 +34,15 @@ pub struct SessionInfo {
     pub cwd: PathBuf,
     pub version: String,
     pub status: SessionStatus,
+    /// When the registry's `status` last changed (epoch ms): the shown clock
+    /// counts its steps from it (src/clock.rs).
+    pub status_since_ms: Option<i64>,
     pub started_at_ms: Option<i64>,
     /// False once the pid is gone; values freeze and the header shows ENDED.
     pub alive: bool,
-    /// When the session was seen ended (epoch ms).
+    /// The time of the last line read, once the session is not alive
+    /// (`State::note_end`); when it was seen ended, for a transcript without
+    /// a timed line. Epoch ms.
     pub ended_at_ms: Option<i64>,
     /// Rate-limit tier from `~/.claude.json` (`oauthAccount.userRateLimitTier`).
     pub tier: Option<String>,
@@ -73,6 +78,8 @@ pub struct SessionInfo {
     pub resume: Option<ResumeInfo>,
     /// `Stop.background_tasks`: what is still running at turn end.
     pub background_tasks: Vec<BackgroundTask>,
+    /// When the newest `Stop` hook gave that list (epoch ms).
+    pub tasks_listed_at: Option<i64>,
     /// `Stop.session_crons` count.
     pub session_crons: usize,
     /// The last `Stop`'s assistant message ended with a question mark.
@@ -143,9 +150,17 @@ pub const HOOK_ROW_MS: u64 = 500;
 /// Order the groups are shown in.
 pub const DECIDER_GROUPS: [&str; 5] = ["you", "rule", "classifier", "hook", "other"];
 
-/// The rule-shaped key of a permission prompt: `Bash(<argv0> <sub>)` for
-/// Bash (the subcommand only when it is a word, not a flag or a path),
-/// else the tool name.
+/// The shape a permission prompt is keyed and stored by: the coach's
+/// [`crate::tools::command_shape`] (argv0's name, a known tool's
+/// subcommand, never an argument, an assignment or a piece of a
+/// substitution). The spool stores it, so it never carries a value. The
+/// shape of a shape is the shape itself.
+pub fn command_shape(cmd: &str) -> String {
+    crate::tools::command_shape(cmd)
+}
+
+/// The rule-shaped key of a permission prompt: `Bash(<command shape>)` for
+/// Bash, else the tool name.
 pub fn permission_key(tool: &str, command: Option<&str>) -> String {
     if tool != "Bash" {
         return tool.to_string();
@@ -153,17 +168,11 @@ pub fn permission_key(tool: &str, command: Option<&str>) -> String {
     let Some(cmd) = command else {
         return "Bash".to_string();
     };
-    let mut words = cmd.split_whitespace();
-    let argv0 = words.next().unwrap_or("");
-    let sub = words
-        .next()
-        .filter(|w| !w.starts_with('-') && !w.contains('/') && !w.contains('=') && w.len() <= 20)
-        .map(|w| format!(" {w}"))
-        .unwrap_or_default();
-    if argv0.is_empty() {
+    let shape = command_shape(cmd);
+    if shape.is_empty() {
         "Bash".to_string()
     } else {
-        format!("Bash({argv0}{sub})")
+        format!("Bash({shape})")
     }
 }
 
@@ -177,6 +186,19 @@ pub struct ResumeInfo {
     pub prompt_cache_likely_expired: Option<bool>,
     pub estimated_cache_write_usd: Option<f64>,
     pub at_ms: i64,
+}
+
+/// The clock the surfaces show, as `State::set_clock` settled it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownClock {
+    /// The `now_ms` and `lines_seen` it was settled for.
+    pub at: i64,
+    pub seen: usize,
+    /// The step it moves in and the moment its steps count from.
+    pub step: i64,
+    pub from: Option<i64>,
+    /// The clock shown.
+    pub shown: i64,
 }
 
 /// A background task Claude Code listed at turn end.
@@ -218,6 +240,7 @@ impl SessionInfo {
                 Status::Idle => SessionStatus::Idle,
                 Status::Other => SessionStatus::Unknown,
             },
+            status_since_ms: (s.status_updated_at > 0).then_some(s.status_updated_at as i64),
             started_at_ms: (s.started_at > 0).then_some(s.started_at as i64),
             alive: s.is_alive(),
             ..Default::default()
@@ -262,7 +285,8 @@ impl SessionInfo {
         }
     }
 
-    /// Re-check liveness; on the first miss, freeze the clock at `now_ms`.
+    /// Re-check liveness; on the first miss, stop the clock at `now_ms`
+    /// until `State::note_end` puts it at the last line.
     pub fn refresh_alive(&mut self, now_ms: i64) {
         let Some(pid) = self.pid else {
             return;
@@ -421,6 +445,8 @@ pub struct AgentLink {
     /// justified while (or if ever) the transcript is missing.
     pub spawned: bool,
     pub notified: Option<crate::transcript::TaskNotification>,
+    /// When it came first: the same one can be delivered again.
+    pub notified_at: Option<i64>,
     /// Length of a synchronous result's content.
     pub sync_result_chars: Option<usize>,
 }
@@ -432,8 +458,11 @@ pub enum CaptureSource {
     Spool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct State {
+    /// A fresh attach (a switch, a rewind): the loop owes a collect before
+    /// its next frame, not one interval later.
+    pub collect_owed: bool,
     // -- collectors
     pub session: SessionInfo,
     /// Claude Code's prompt-cache diagnosis (shim).
@@ -465,6 +494,9 @@ pub struct State {
     /// The line time of a run's latest notification, keyed as
     /// `workflow_notifications`: the run's terminal marker.
     pub workflow_notified_at: std::collections::BTreeMap<String, i64>,
+    /// What a notification gave a final status: the task's id, and that of
+    /// the call that started it.
+    pub ended_tasks: std::collections::HashSet<String>,
     /// Workflow runs under `subagents/workflows/`, with their failures.
     pub workflow_journals: Vec<crate::agents::WorkflowJournal>,
     /// Workflow run records under `workflows/`: identifiers, times and each
@@ -485,7 +517,8 @@ pub struct State {
     pub budget_usd: Option<(f64, f64, f64)>,
     /// Rate limits, when the status-line shim is installed.
     pub limits: Option<Limits>,
-    /// `(epoch ms, 5 h used %)` samples for the exhaustion projection.
+    /// `(epoch ms, 5 h used %)` samples for the exhaustion projection
+    /// (`State::settle_pace`).
     pub limits_series_5h: Vec<(i64, f64)>,
     /// Other busy sessions in the registry (they share the rate limit).
     pub other_live_sessions: usize,
@@ -528,6 +561,7 @@ pub struct State {
     pub tasks: Vec<crate::tasks::Task>,
     pub files: crate::files::Files,
     pub files_sort: FileSort,
+    pub files_ui: FilesUi,
     /// `git diff --numstat HEAD`: `(added, removed, files)` not committed.
     pub uncommitted: Option<(u64, u64, usize)>,
     /// Exact context figures from the status line (shim), when present.
@@ -539,6 +573,8 @@ pub struct State {
     pub autocompact: crate::metrics::context::AutocompactConfig,
     /// The allowlisted variables of the claude process (`—` when absent).
     pub claude_env: std::collections::BTreeMap<String, String>,
+    /// The claude process's `--autocompact` value, read with `claude_env`.
+    pub autocompact_flag: Option<String>,
     /// `permissions.allow` from settings, as written.
     pub allow_rules: Vec<String>,
     /// What `~/.claude/history.jsonl` says about this session and project
@@ -556,6 +592,11 @@ pub struct State {
     /// `now_ms` is the clock even for a dead session (`CCTOP_FAKE_NOW`):
     /// renders of a fixture at a chosen moment.
     pub clock_override: bool,
+    /// The clock `set_clock` settled (src/clock.rs). Read only while the
+    /// `now_ms` and `lines_seen` it was settled for are unchanged, so a
+    /// direct write to `now_ms`, or lines read since, read the exact clock
+    /// until it is settled again.
+    pub shown_clock: Option<ShownClock>,
     /// Footer replacement: message and the epoch ms it expires.
     pub toast: Option<(String, i64)>,
     /// Updates are buffered, not applied.
@@ -573,6 +614,9 @@ pub struct State {
     /// Console's open body, an index into `Dashboard::bodies` (`1`–`6`, `a`,
     /// `0`); `None` is events, the way home (`console_body()`).
     pub console_body: Option<usize>,
+    /// Body 1 shows the charts behind the Overview page (`1` again); any other
+    /// body key goes back to the page.
+    pub console_detail: bool,
     /// Console's rule line expanded into the open body's key map (`?`).
     pub console_keys: bool,
     /// Rows the open body is scrolled down (body 1, the overview, is taller
@@ -647,6 +691,20 @@ pub struct State {
     pub advice_acting: bool,
     /// What the engine says beside the list.
     pub advice_view: AdviceView,
+    pub advisor_ui: AdvisorUi,
+}
+
+/// The Advisor panel's own state (#93).
+#[derive(Debug, Clone, Default)]
+pub struct AdvisorUi {
+    /// `e`: every tip with its evidence, behind the page.
+    pub list: bool,
+    /// The first row on the screen, and how far it goes (what the last frame
+    /// found).
+    pub top: std::cell::Cell<usize>,
+    pub top_max: std::cell::Cell<usize>,
+    /// The next frame starts at the selected tip.
+    pub jump: std::cell::Cell<bool>,
 }
 
 /// The engine's state beside the advice list, for the panel and the query.
@@ -655,6 +713,8 @@ pub struct AdviceView {
     pub session_mode: Option<crate::advisor::SessionMode>,
     /// `advice[0]` is the slot occupant (not merely the top of the queue).
     pub has_occupant: bool,
+    /// The arm of the session that shows no tip (`--coach off`).
+    pub is_off: bool,
     pub acting: bool,
     /// What promotes the queued nudge (`next prompt`, `when the slot frees`).
     pub next_condition: Option<&'static str>,
@@ -700,6 +760,8 @@ pub struct CoachUi {
     pub lifecycle: bool,
     /// `$`: rate-limit units instead of dollars on the context light.
     pub limit_units: bool,
+    /// The card with the lights, behind the page (#88).
+    pub card: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -717,6 +779,12 @@ pub struct EventsUi {
     pub scroll: Option<usize>,
     pub search: Option<String>,
     pub editing: bool,
+    /// `e`: every event, behind the page (#92).
+    pub log: bool,
+    /// The page's first row on the screen, and how far it goes (what the last
+    /// frame found).
+    pub top: usize,
+    pub top_max: std::cell::Cell<usize>,
 }
 
 impl EventsUi {
@@ -746,6 +814,17 @@ impl EventsUi {
             self.scroll = Some(i);
         }
     }
+}
+
+/// The Files panel: its page (#91), or every file behind it.
+#[derive(Debug, Clone, Default)]
+pub struct FilesUi {
+    /// `e`: the table of every file.
+    pub every: bool,
+    /// The table's first row on the screen, and how far it goes (what the
+    /// last frame found).
+    pub top: usize,
+    pub top_max: std::cell::Cell<usize>,
 }
 
 /// Sort order of the Files panel.
@@ -812,8 +891,11 @@ impl ToolSort {
     }
 }
 
+/// The Tools panel: its page (#89), or the table of every tool behind it.
 #[derive(Debug, Clone, Default)]
 pub struct ToolsUi {
+    /// `e`: the table.
+    pub table: bool,
     pub sort: ToolSort,
     pub ascending: bool,
     /// Substring filter on the tool name; `Some` while active.
@@ -1030,9 +1112,14 @@ impl State {
             }),
             "PreCompact" => {
                 let size = self.context().size;
-                if let Some(m) = self.model().map(str::to_string) {
-                    let entry = self.learned_thresholds.entry(m).or_insert(size);
-                    *entry = (*entry).max(size);
+                // A /compact can come at any size: only Claude Code's own
+                // compaction says where its threshold is.
+                if pstr("trigger").as_deref() == Some("auto") {
+                    // The latest one: the window can change mid-session (a
+                    // resumed session back on 400K, `/autocompact`).
+                    if let Some(m) = self.model().map(str::to_string) {
+                        self.learned_thresholds.insert(m, size);
+                    }
                 }
                 self.events.push(crate::events::Event {
                     at,
@@ -1171,38 +1258,38 @@ impl State {
             }
             "Stop" => {
                 self.elicitations.clear();
-                self.session.background_tasks = p
-                    .get("background_tasks")
-                    .and_then(|v| v.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .map(|t| BackgroundTask {
-                                id: t
-                                    .get("id")
+                // One that says nothing of tasks leaves the last list as it is.
+                let listed = p.get("background_tasks").and_then(|v| v.as_array());
+                if let Some(a) = listed {
+                    self.session.tasks_listed_at = Some(at);
+                    self.session.background_tasks = a
+                        .iter()
+                        .map(|t| BackgroundTask {
+                            id: t
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            kind: t
+                                .get("type")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("task")
+                                .to_string(),
+                            status: t
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            description: crate::ui::fmt::clip(
+                                t.get("description")
+                                    .or_else(|| t.get("command"))
                                     .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                kind: t
-                                    .get("type")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("task")
-                                    .to_string(),
-                                status: t
-                                    .get("status")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                description: crate::ui::fmt::clip(
-                                    t.get("description")
-                                        .or_else(|| t.get("command"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or(""),
-                                    60,
-                                ),
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                                    .unwrap_or(""),
+                                60,
+                            ),
+                        })
+                        .collect();
+                }
                 self.session.session_crons = p
                     .get("session_crons")
                     .and_then(|v| v.as_array())
@@ -1856,21 +1943,39 @@ impl State {
                 exhaustion_in_active_hours: None,
             });
             self.limits_series_5h = series_5h.to_vec();
-            let ex = crate::metrics::limits::exhaustion(
-                &self.limits_series_5h,
-                s.at_ms.max(self.now_ms),
-            );
-            // The projection extends the last half hour's slope; whether you
-            // usually work at that hour says whether it will happen.
-            let active = ex.and_then(|ex| {
-                let hours = &self.baseline.as_ref()?.active_hours;
-                let peak = *hours.iter().max()?;
-                (peak > 0).then(|| hours[crate::ui::fmt::local_hour(ex) % 24] * 4 >= peak)
-            });
-            if let Some(l) = self.limits.as_mut() {
-                l.exhaustion_ms = ex;
-                l.exhaustion_in_active_hours = active;
-            }
+            self.settle_pace();
+        }
+    }
+
+    /// When the 5-hour limit runs out at the pace of the samples: the line is
+    /// fitted at the newest one, not at the clock, so the moment moves only
+    /// with a new sample and every surface names the same (#109). None for a
+    /// session that ended, once that sample is as old as the fit's window, and
+    /// once the shown clock is at the moment itself or at the reset: nobody
+    /// kept the pace, or the limit it was about is over.
+    /// Limits without samples keep what they have.
+    fn settle_pace(&mut self) {
+        use crate::metrics::limits::{exhaustion, FIT_WINDOW_MS};
+        let Some(&(newest, _)) = self.limits_series_5h.last() else {
+            return;
+        };
+        let fresh = self.clock_moves() && self.minute_ms() - newest < FIT_WINDOW_MS;
+        let now = self.clock_ms();
+        let reset = self.limits.as_ref().and_then(|l| l.five_hour_resets_at_ms);
+        let ex = (fresh && reset.is_none_or(|r| now < r))
+            .then(|| exhaustion(&self.limits_series_5h, newest))
+            .flatten()
+            .filter(|ex| now < *ex);
+        // The projection extends the last half hour's slope; whether you
+        // usually work at that hour says whether it will happen.
+        let active = ex.and_then(|ex| {
+            let hours = &self.baseline.as_ref()?.active_hours;
+            let peak = *hours.iter().max()?;
+            (peak > 0).then(|| hours[crate::ui::fmt::local_hour(ex) % 24] * 4 >= peak)
+        });
+        if let Some(l) = self.limits.as_mut() {
+            l.exhaustion_ms = ex;
+            l.exhaustion_in_active_hours = active;
         }
     }
 
@@ -1878,11 +1983,15 @@ impl State {
     /// (exact, when hooks are installed), else what the task directory
     /// holds (older Claude Code versions).
     pub fn refresh_tasks(&mut self, dir_tasks: Vec<crate::tasks::Task>) {
-        if self.session.background_tasks.is_empty() {
+        let listed_at = self.session.tasks_listed_at;
+        // A list of an earlier process: what it says ran ended with it.
+        let is_old = listed_at < self.session.started_at_ms.filter(|_| listed_at.is_some());
+        if self.session.background_tasks.is_empty() || is_old {
             self.tasks = dir_tasks;
             return;
         }
-        let now = self.clock_ms();
+        // The hook gives no start; the clock would move with every answer.
+        let since = listed_at.unwrap_or_else(|| self.clock_ms());
         self.tasks = self
             .session
             .background_tasks
@@ -1891,7 +2000,7 @@ impl State {
                 id: t.id.clone(),
                 kind: t.kind.clone(),
                 description: t.description.clone(),
-                started_at_ms: now,
+                started_at_ms: since,
                 status: Some(t.status.clone()),
             })
             .chain(dir_tasks)
@@ -1996,29 +2105,42 @@ impl State {
     /// otherwise from the last API call plus the observed TTL, marked `≈`.
     /// `None` before the first call.
     pub fn cache_clock(&self) -> Option<CacheClock> {
-        let now = self.clock_ms();
+        self.cache_clock_at(self.clock_ms())
+    }
+
+    /// [`State::cache_clock`] at a given clock.
+    pub fn cache_clock_at(&self, now: i64) -> Option<CacheClock> {
+        let (end, approx) = self.cache_end()?;
+        Some(CacheClock {
+            remaining_ms: end.map_or(0, |end| (end - now).max(0)),
+            approx,
+        })
+    }
+
+    /// The epoch ms [`State::cache_clock_at`] counts down to: `None` before
+    /// the first call or when a fresh status line reports the cache cold.
+    pub fn cache_expires_at_ms(&self) -> Option<i64> {
+        self.cache_end()?.0
+    }
+
+    /// The one reading both of the above share, so `expires_at_ms - now`
+    /// is always the countdown: `None` before the first call; else the
+    /// moment the cache goes cold (`None` when a status line at least as
+    /// new as the last call says it already is) and whether it is `≈`
+    /// (the last call plus the observed TTL, not the status line's).
+    fn cache_end(&self) -> Option<(Option<i64>, bool)> {
         let last_call = self.last_api_call_ms();
         let fresh =
             self.cache.from_shim && last_call.is_none_or(|c| self.cache.sample_at_ms + 2_000 >= c);
         if fresh {
             if !self.cache.warm {
-                return Some(CacheClock {
-                    remaining_ms: 0,
-                    approx: false,
-                });
+                return Some((None, false));
             }
             if let Some(exp) = self.cache.expires_at_ms {
-                return Some(CacheClock {
-                    remaining_ms: (exp - now).max(0),
-                    approx: false,
-                });
+                return Some((Some(exp), false));
             }
         }
-        let last = last_call?;
-        Some(CacheClock {
-            remaining_ms: (last + self.cache_ttl_ms() - now).max(0),
-            approx: true,
-        })
+        Some((Some(last_call? + self.cache_ttl_ms()), true))
     }
 
     /// Whether the prompt cache is warm right now, with the `≈` flag.
@@ -2045,7 +2167,7 @@ impl State {
     /// than [`LINEAGE_RECHECK_MS`] ago (a parent can still be spending; the
     /// cache makes an unchanged file free).
     pub fn lineage_due(&self) -> Option<crate::lineage::Ask> {
-        self.lineage_due_at(crate::app::now_ms())
+        self.lineage_due_at(crate::app::real_now_ms())
     }
 
     /// [`State::lineage_due`] at a given clock.
@@ -2083,7 +2205,7 @@ impl State {
             return;
         };
         let usd = crate::lineage::ancestors_usd(&ask, projects_root, cache);
-        self.ancestors_usd = ask.parent.map(|p| (p, usd, crate::app::now_ms()));
+        self.ancestors_usd = ask.parent.map(|p| (p, usd, crate::app::real_now_ms()));
     }
 
     /// Console's open body: the index a key set, else events (home).
@@ -2091,12 +2213,127 @@ impl State {
         self.console_body.unwrap_or(crate::dashboard::EVENTS_BODY)
     }
 
-    /// "Now" for elapsed-time arithmetic: frozen at the end for dead sessions.
-    pub fn clock_ms(&self) -> i64 {
-        if self.session.alive || self.clock_override {
+    /// Set the wall clock and settle the clock the surfaces show on the
+    /// step grid of `crate::clock::step_ms`, counted from the latest change
+    /// ([`State::clock_from_ms`]). Production sets the clock only through
+    /// this. Settles the pace of the 5-hour limit too: it grows old with the
+    /// clock, and the baseline it reads may have come after the status line.
+    pub fn set_clock(&mut self, now_ms: i64) {
+        // What was shown before, while the wall clock and the lines read
+        // only moved forward: a line read late restarts the grid before
+        // the clock already shown, which must not go back (a turn timer
+        // `1:11 → 1:10`).
+        let before = self
+            .shown_clock
+            .filter(|c| c.at <= now_ms && c.seen <= self.lines_seen)
+            .map(|c| c.shown);
+        self.now_ms = now_ms;
+        self.shown_clock = None;
+        let exact = self.exact_clock_ms();
+        // A clock that stands still is never settled: it is the session's
+        // end, which the lines still to come can move.
+        self.shown_clock = crate::clock::step_ms(self).map(|step| {
+            let from = self.clock_from_ms();
+            let shown = crate::clock::stepped(exact, from, step);
+            ShownClock {
+                at: now_ms,
+                seen: self.lines_seen,
+                step,
+                from,
+                shown: before.map_or(shown, |b| shown.max(b.min(exact))),
+            }
+        });
+        self.settle_pace();
+    }
+
+    /// The moment the shown clock counts its steps from: the latest of the
+    /// newest line, the start of a wait, the registry's last status change
+    /// and a cache expiry, among those not after the exact clock (the
+    /// newest line no later than it). So an age counts whole steps of its
+    /// own from the change that started it, and the clock never falls back
+    /// before a change already passed: an expired cache reads cold, a
+    /// running clock that turns coarse does not jump back.
+    pub fn clock_from_ms(&self) -> Option<i64> {
+        let exact = self.exact_clock_ms();
+        let passed = |t: Option<i64>| t.filter(|t| *t <= exact);
+        [
+            self.last_line_at_ms.map(|t| t.min(exact)),
+            passed(self.waiting_parts().and_then(|(_, since)| since)),
+            passed(self.session.status_since_ms),
+            passed(self.cache_expires_at_ms()),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+    }
+
+    /// An ended session's clock stands at its last line, however many were
+    /// read so far: called again after every read that may bring more.
+    /// Without a line that has a time, the end stays where it was.
+    pub fn note_end(&mut self) {
+        if !self.session.alive && self.last_line_at_ms.is_some() {
+            self.session.ended_at_ms = self.last_line_at_ms;
+        }
+    }
+
+    /// Whether the clock moves: a live session, or a fixture read at a
+    /// chosen moment (`clock_override`).
+    pub fn clock_moves(&self) -> bool {
+        self.session.alive || self.clock_override
+    }
+
+    /// The exact "now": `now_ms`, frozen at the end for dead sessions.
+    pub fn exact_clock_ms(&self) -> i64 {
+        if self.clock_moves() {
             self.now_ms
         } else {
             self.session.ended_at_ms.unwrap_or(self.now_ms)
+        }
+    }
+
+    /// The shown clock, when `set_clock` settled it for the current `now_ms`
+    /// and no line was read since.
+    fn settled(&self) -> Option<ShownClock> {
+        self.shown_clock
+            .filter(|c| c.at == self.now_ms && c.seen == self.lines_seen)
+    }
+
+    /// "Now" for elapsed-time arithmetic: the shown clock `set_clock`
+    /// settled (src/clock.rs), else the exact clock.
+    pub fn clock_ms(&self) -> i64 {
+        self.settled()
+            .map_or_else(|| self.exact_clock_ms(), |c| c.shown)
+    }
+
+    /// How ages and countdowns read at [`State::clock_ms`] print: whole
+    /// minutes while the settled clock moves by the minute, else seconds.
+    pub fn ages(&self) -> crate::clock::Ages {
+        crate::clock::Ages {
+            minutes: self
+                .settled()
+                .is_some_and(|c| c.step >= crate::clock::MINUTE_MS),
+        }
+    }
+
+    /// A turn's elapsed time as text: its duration once it ended, else its
+    /// age at [`State::clock_ms`] in the unit of [`State::ages`].
+    pub fn turn_elapsed_text(&self, t: &crate::metrics::usage::Turn) -> Option<String> {
+        let ms = t.elapsed_ms(self.clock_ms())?;
+        Some(if t.duration_ms.is_some() || t.ended_at.is_some() {
+            crate::ui::fmt::duration_ms(ms)
+        } else {
+            self.ages().long(ms)
+        })
+    }
+
+    /// "Now" for charts and rates: once settled and moving, the clock in
+    /// whole minutes from the same moment as the shown clock, so they move
+    /// only at a minute or with new data.
+    pub fn minute_ms(&self) -> i64 {
+        let exact = self.exact_clock_ms();
+        match self.settled() {
+            Some(c) => crate::clock::stepped(exact, c.from, crate::clock::MINUTE_MS),
+            None => exact,
         }
     }
 
@@ -2248,9 +2485,57 @@ impl State {
         self.agg.model.as_deref()
     }
 
-    /// The three bands of the context gauge for the current window.
+    /// The model's own window: the status line's, else the model default.
+    pub fn model_window(&self) -> u64 {
+        self.context_window_exact
+            .unwrap_or_else(|| crate::metrics::context::default_window(self.model()))
+    }
+
+    /// The Claude Code the session runs on: the status line's version, else
+    /// the newest line's.
+    pub fn claude_version(&self) -> Option<&str> {
+        self.status_facts
+            .version
+            .as_deref()
+            .or(self.agg.latest_version.as_deref())
+    }
+
+    /// The auto-compact window in force for the session's model and Claude
+    /// Code. When that is the `auto` default (400K) and the session already
+    /// ran past it without compacting, the default did not hold: Claude
+    /// Code's model page names a session resumed past 400K ("1M until the
+    /// conversation compacts"), one with more than about 180K of system
+    /// prompt, tools and instructions ("raised for that conversation"), and
+    /// scheduled tasks and self-hosted sessions (1M). The window is then the
+    /// model's, still an estimate.
+    pub fn auto_window(&self) -> crate::metrics::context::AutoWindow {
+        use crate::metrics::context::{bands, ran_past, AutoWindow, ThresholdSource};
+        let model_window = self.model_window();
+        let aw = self
+            .autocompact
+            .window_for(self.model(), model_window, self.claude_version());
+        if aw.source == ThresholdSource::Auto
+            && ran_past(
+                &self.agg,
+                self.model(),
+                bands(model_window, aw, &self.autocompact).threshold,
+            )
+        {
+            return AutoWindow {
+                window: model_window,
+                source: ThresholdSource::AutoRaised,
+            };
+        }
+        aw
+    }
+
+    /// The three bands of the context gauge, at the threshold
+    /// [`State::context`] shows: a learned one or the one Claude Code
+    /// reports moves the threshold and the warn band with it, so the coach
+    /// light, the gauge, the footer and the alerts agree with the threshold
+    /// line. The precompute point stays the configured window's.
     pub fn bands(&self) -> crate::metrics::context::Bands {
-        crate::metrics::context::bands(self.context().window, &self.autocompact)
+        self.context_and_bands().1
     }
 
     /// First turn after the last context boundary (1 when none).
@@ -2362,6 +2647,23 @@ impl State {
         Some((&s.capture, turn, CaptureSource::Spool, s.at_ms))
     }
 
+    /// Claude Code's own auto-compact threshold, from the pane's spool: only
+    /// while the spool is anchored (written after the last compaction and
+    /// after a call) and that call ran the session's current model.
+    pub fn reported_threshold(&self) -> Option<u64> {
+        let (capture, _, _, at) = self.anchored_spool()?;
+        let call = self
+            .agg
+            .calls
+            .iter()
+            .rev()
+            .find(|c| c.at_ms.is_some_and(|t| t <= at))?;
+        (Some(call.model.as_str()) == self.model())
+            .then_some(capture.autocompact_threshold)
+            .flatten()
+            .filter(|t| *t > 0)
+    }
+
     /// What is in the window right now and what put it there: the per-call
     /// model behind the bar (PRD context-residency §4).
     pub fn residency(&self) -> crate::metrics::context::Residency {
@@ -2442,20 +2744,22 @@ impl State {
     /// A `<task-notification>` landed, by whichever of Claude Code's three
     /// deliveries: an agent's goes to its link (and its `Agent`), a
     /// workflow run's to `workflow_notifications`, a background shell
-    /// command's is dropped — it never creates an agent. `at` is the
+    /// command's only ends its task — it never creates an agent. `at` is the
     /// line's time.
     fn note_task_notification(&mut self, n: crate::transcript::TaskNotification, at: Option<i64>) {
-        if n.workflow.is_some() {
-            let run = self
-                .tools
-                .workflow_launches
-                .iter()
-                .find(|l| {
-                    n.tool_use_id.as_deref() == Some(l.tool_use_id.as_str())
-                        || l.task_id.as_deref() == Some(n.task_id.as_str())
-                })
-                .and_then(|l| l.run_id.clone())
-                .unwrap_or_else(|| n.task_id.clone());
+        if !matches!(n.status, crate::transcript::TaskStatus::Other(_)) {
+            self.ended_tasks.insert(n.task_id.clone());
+            self.ended_tasks.extend(n.tool_use_id.clone());
+        }
+        // A stopped run's does not say what makes it a workflow's.
+        let mut launches = self.tools.workflow_launches.iter();
+        let launch = launches.find(|l| {
+            n.tool_use_id.as_deref() == Some(l.tool_use_id.as_str())
+                || l.task_id.as_deref() == Some(n.task_id.as_str())
+        });
+        if n.workflow.is_some() || launch.is_some() {
+            let run = launch.and_then(|l| l.run_id.clone());
+            let run = run.unwrap_or_else(|| n.task_id.clone());
             if let Some(at) = at {
                 let t = self.workflow_notified_at.entry(run.clone()).or_insert(at);
                 *t = (*t).max(at);
@@ -2483,8 +2787,53 @@ impl State {
         if launcher.as_deref() == Some("Agent") {
             link.spawned = true;
         }
+        if link.notified.as_ref() != Some(&n) {
+            link.notified_at = at;
+        }
         link.notified = Some(n);
         self.link_agent(&id);
+    }
+
+    /// The turn that started a helper: from the call's result, else from the
+    /// call itself, which is there while Claude waits for it.
+    pub fn turn_of_agent(&self, a: &crate::agents::Agent) -> Option<usize> {
+        a.launched_turn.or_else(|| {
+            let call = self.tools.get(a.tool_use_id.as_deref()?)?;
+            (call.name == "Agent").then_some(call.turn)
+        })
+    }
+
+    /// How and when (epoch ms) a helper ended whose `Agent` call has an error
+    /// for a result: `Killed` when you refused or interrupted the call, else
+    /// `Failed`. Its own transcript may stop in the middle of a tool call and
+    /// no notification comes. None for one that finished, or that wrote on
+    /// after its call had ended.
+    pub fn call_end_of(
+        &self,
+        a: &crate::agents::Agent,
+    ) -> Option<(crate::transcript::TaskStatus, i64)> {
+        use crate::transcript::{DenialKind, TaskStatus};
+        let call = self.tools.get(a.tool_use_id.as_deref()?)?;
+        let end = call.finished_at?;
+        // Both transcripts are written at the end, in no fixed order.
+        let has_gone_on = a
+            .last_line_at
+            .is_some_and(|at| at > end + crate::agents::FAILED_AFTER_MS);
+        let is_done = a.state(self.clock_ms()) == crate::agents::State::Done;
+        if call.name != "Agent" || !call.is_error || has_gone_on || is_done {
+            return None;
+        }
+        // The interrupt ends the turn: nothing was called after it.
+        let turn = self.agg.turns.get(call.turn.wrapping_sub(1));
+        let mut later = self.tools.calls.iter().rev();
+        let is_interrupted = turn.is_some_and(|t| t.interrupted_after_calls.is_some())
+            && !later.any(|c| c.turn == call.turn && c.started_at.is_some_and(|at| at > end));
+        let is_yours = is_interrupted || call.denial == Some(DenialKind::UserRejected);
+        let status = match is_yours {
+            true => TaskStatus::Killed,
+            false => TaskStatus::Failed,
+        };
+        Some((status, end))
     }
 
     /// Apply one link to its agent, creating a placeholder for a launched
@@ -2514,6 +2863,7 @@ impl State {
         agent.launched_turn = link.launched_turn.or(agent.launched_turn);
         if link.notified.is_some() {
             agent.notified = link.notified.clone();
+            agent.notified_at = link.notified_at;
         }
         if link.sync_result_chars.is_some() {
             agent.sync_result_chars = link.sync_result_chars;
@@ -2565,16 +2915,23 @@ impl State {
     /// since it landed, and what that cost at the cache-read price.
     pub fn reread_tax(&self, call: &crate::tools::Call) -> Option<(usize, f64)> {
         let at = call.finished_at?;
-        let rereads = self
-            .agg
-            .calls
-            .iter()
-            .filter(|c| c.at_ms.is_some_and(|t| t > at))
-            .count();
-        let price = self.cost.pricing().price(self.model()?)?.cache_read();
+        let price = self.cost.pricing().price(self.model()?)?;
+        let (mut short, mut long) = (0, 0);
+        for c in &self.agg.calls {
+            if c.at_ms.is_some_and(|t| t > at) {
+                if price.is_long(c.context()) {
+                    long += 1;
+                } else {
+                    short += 1;
+                }
+            }
+        }
+        let usd = |rereads: usize, p: &crate::metrics::Price| {
+            call.result_tokens_est as f64 * rereads as f64 * p.cache_read() / 1e6
+        };
         Some((
-            rereads,
-            call.result_tokens_est as f64 * rereads as f64 * price / 1e6,
+            short + long,
+            usd(short, price.at(0)) + usd(long, price.at(u64::MAX)),
         ))
     }
 
@@ -2609,17 +2966,25 @@ impl State {
         self.files.files.values().map(|f| f.edits_this_turn).sum()
     }
 
-    /// Edits since the last confirmed test run (or since the start).
-    pub fn edits_since_check(&self) -> usize {
-        let since = self.last_check().map(|(_, _, at)| at).unwrap_or(i64::MIN);
+    /// Source edits (Edit / Write / MultiEdit / NotebookEdit / implement-class
+    /// Bash) after `since_ms`; a document is none.
+    pub fn source_edits_since(&self, since_ms: i64) -> Vec<&crate::tools::Call> {
+        let is_source = |p: &String| !crate::phase::is_doc_path(p);
         self.tools
             .calls
             .iter()
-            .filter(|c| {
-                c.class == crate::phase::ToolClass::Implement
-                    && c.started_at.is_some_and(|s| s > since)
-            })
-            .count()
+            .filter(|c| c.class == crate::phase::ToolClass::Implement)
+            .filter(|c| c.started_at.is_some_and(|s| s > since_ms))
+            .filter(|c| c.paths.is_empty() || c.paths.iter().any(is_source))
+            .collect()
+    }
+
+    /// Source edits since the last confirmed test run (or since the start):
+    /// one count for the tips, the Coach page, the rework light, the
+    /// dashboard and the turn panel.
+    pub fn edits_since_check(&self) -> usize {
+        let since = self.last_check().map(|(_, _, at)| at).unwrap_or(i64::MIN);
+        self.source_edits_since(since).len()
     }
 
     /// The server with the oldest open elicitation prompt, and when it was
@@ -2631,37 +2996,35 @@ impl State {
             .min_by_key(|(_, at)| *at)
     }
 
-    /// What the model is waiting on, if anything.
+    /// What the model is waiting on, if anything. A wait with no recorded
+    /// start begins at the exact clock: the shown one may stand up to a
+    /// minute back, and the wait would be that old at once.
     pub fn waiting(&self) -> Option<Waiting> {
+        self.waiting_parts().map(|(kind, since)| Waiting {
+            kind,
+            since_ms: since.unwrap_or(self.exact_clock_ms()),
+        })
+    }
+
+    /// [`State::waiting`]'s kind, and its start when one was recorded.
+    fn waiting_parts(&self) -> Option<(WaitingKind, Option<i64>)> {
         if self.session.permission_pending {
-            return Some(Waiting {
-                kind: WaitingKind::Permission,
-                since_ms: self
-                    .session
-                    .permission_waiting_since_ms
-                    .unwrap_or(self.clock_ms()),
-            });
+            return Some((
+                WaitingKind::Permission,
+                self.session.permission_waiting_since_ms,
+            ));
         }
         if let Some((_, since_ms)) = self.open_elicitation() {
-            return Some(Waiting {
-                kind: WaitingKind::Elicitation,
-                since_ms,
-            });
+            return Some((WaitingKind::Elicitation, Some(since_ms)));
         }
         if let Some(c) = self.tools.running() {
             if matches!(c.name.as_str(), "AskUserQuestion" | "ExitPlanMode") {
-                return Some(Waiting {
-                    kind: WaitingKind::Question,
-                    since_ms: c.started_at.unwrap_or(self.clock_ms()),
-                });
+                return Some((WaitingKind::Question, c.started_at));
             }
         }
         if let Some((kind, at)) = &self.session.notification {
             if matches!(kind.as_str(), "agent_needs_input" | "idle_prompt") {
-                return Some(Waiting {
-                    kind: WaitingKind::Notification,
-                    since_ms: *at,
-                });
+                return Some((WaitingKind::Notification, Some(*at)));
             }
         }
         let t = self.agg.current_turn()?;
@@ -2670,10 +3033,7 @@ impl State {
                 .last_at
                 .as_deref()
                 .and_then(crate::metrics::cost::parse_ts_ms)?;
-            return Some(Waiting {
-                kind: WaitingKind::Asked,
-                since_ms: at,
-            });
+            return Some((WaitingKind::Asked, Some(at)));
         }
         None
     }
@@ -2715,6 +3075,37 @@ impl State {
             cold,
             ttl,
         )
+    }
+
+    /// The context a session has right after `/clear`: what every request
+    /// starts with, at least 20k.
+    pub fn fresh_context(&self) -> u64 {
+        self.context().prefix.max(20_000)
+    }
+
+    /// The newest turn that made a call, and what one like it would cost
+    /// after `/clear` (`cost_after_clear`); `None` without a price.
+    pub fn fresh_turn(&self) -> Option<crate::metrics::cost::FreshTurn> {
+        let t = self.agg.turns.iter().rev().find(|t| t.api_calls > 0)?;
+        let costs = crate::verdict::turn_costs(self);
+        let last = costs.iter().rev().find(|c| c.0 == t.number)?.1;
+        let calls: Vec<_> = self.agg.usages_of(t.number).copied().collect();
+        crate::metrics::cost::fresh_turn(
+            self.cost.pricing(),
+            t.models.first()?,
+            t.number,
+            &calls,
+            last,
+            self.fresh_context(),
+        )
+    }
+
+    /// Input tokens of the newest turn that made a call, and of one like it
+    /// after `/clear`: [`State::fresh_turn`] where the model has no price.
+    pub fn fresh_tokens(&self) -> Option<(u64, u64)> {
+        let t = self.agg.turns.iter().rev().find(|t| t.api_calls > 0)?;
+        let calls: Vec<_> = self.agg.usages_of(t.number).copied().collect();
+        crate::metrics::cost::fresh_tokens(&calls, self.fresh_context())
     }
 
     /// Where the tokens went: the top `n` owners (skills, plugins, agents,
@@ -2781,7 +3172,7 @@ impl State {
         let mut usd = 0.0;
         let mut any = false;
         for a in self.agents.values() {
-            if let Some(c) = pricing.estimate(&a.usage, &a.model) {
+            if let Some(c) = pricing.estimate_all(a.usages(), &a.model) {
                 usd += c;
                 any = true;
             }
@@ -2893,9 +3284,10 @@ impl State {
         }
     }
 
-    /// Read the autocompact overrides for a live session: settings.json and
-    /// the claude process environment; price the enabled plugins with the
-    /// catalog cache.
+    /// Read the autocompact overrides for a live session: the project's
+    /// `.claude/settings.local.json` and `.claude/settings.json`, the user's
+    /// settings.json, the claude process environment and its
+    /// `--autocompact`; price the enabled plugins with the catalog cache.
     pub fn load_autocompact(&mut self) {
         let settings = crate::install::read_settings(&crate::install::settings_path());
         let catalog = std::env::var_os("HOME").and_then(|h| {
@@ -2908,12 +3300,10 @@ impl State {
         self.prefix
             .scan_plugins(&settings, catalog.as_ref(), claude_json.as_ref(), &model);
         if let Some(pid) = self.session.pid {
-            self.claude_env = crate::procenv::env_of(pid);
+            (self.claude_env, self.autocompact_flag) =
+                crate::procenv::env_and_flag(pid, "--autocompact");
         }
-        self.autocompact = crate::metrics::context::AutocompactConfig::from_sources(
-            Some(&settings),
-            &self.claude_env,
-        );
+        self.autocompact_from(&settings);
         self.allow_rules = settings
             .get("permissions")
             .and_then(|p| p.get("allow"))
@@ -2924,21 +3314,71 @@ impl State {
             .collect();
     }
 
+    /// The auto-compact window from the settings files again, with the
+    /// claude process's variables and flag as last read: `/autocompact
+    /// <size>` saves to the settings and applies to the running session,
+    /// so the TUI calls this every few seconds; the process is not asked
+    /// again (its environment and arguments do not change).
+    pub fn refresh_autocompact(&mut self) {
+        let settings = crate::install::read_settings(&crate::install::settings_path());
+        self.autocompact_from(&settings);
+    }
+
+    fn autocompact_from(&mut self, settings: &serde_json::Value) {
+        // The project's files over the user's (managed settings are not
+        // read); a missing file reads as `{}`, which sets nothing.
+        let project = |name: &str| {
+            if self.session.cwd.as_os_str().is_empty() {
+                serde_json::json!({})
+            } else {
+                crate::install::read_settings(&self.session.cwd.join(".claude").join(name))
+            }
+        };
+        let (local, shared) = (project("settings.local.json"), project("settings.json"));
+        self.autocompact = crate::metrics::context::AutocompactConfig::from_sources(
+            &[&local, &shared, settings],
+            &self.claude_env,
+            self.autocompact_flag.as_deref(),
+        );
+    }
+
     /// Context-window view for the current model.
     pub fn context(&self) -> crate::metrics::ContextView {
+        self.context_and_bands().0
+    }
+
+    /// The view and the bands from one threshold: learned from a
+    /// compaction while auto-compact is on, else the one Claude Code
+    /// reports, else the bands' own for the auto-compact window in force.
+    fn context_and_bands(&self) -> (crate::metrics::ContextView, crate::metrics::context::Bands) {
+        use crate::metrics::context::{autocompact_warn, bands, view, ThresholdSource};
         let learned = self
             .model()
             .and_then(|m| self.learned_thresholds.get(m).copied());
-        let mut v = crate::metrics::context::view(
+        let mut v = view(
             &self.agg,
             self.context_window_exact,
             self.context_size_exact,
             learned,
         );
-        if !v.threshold_learned {
-            v.threshold = crate::metrics::context::bands(v.window, &self.autocompact).threshold;
+        // What auto-compaction once did holds only while it is on.
+        if self.autocompact.disabled {
+            v.threshold_learned = false;
         }
-        v
+        let aw = self.auto_window();
+        let mut b = bands(self.model_window(), aw, &self.autocompact);
+        if !v.threshold_learned {
+            if let Some(t) = self.reported_threshold() {
+                v.threshold = t;
+                v.threshold_source = ThresholdSource::Reported;
+            } else {
+                v.threshold = b.threshold;
+                v.threshold_source = aw.source;
+            }
+        }
+        b.threshold = v.threshold;
+        b.warn_at = autocompact_warn(v.threshold);
+        (v, b)
     }
 
     /// Show `msg` in the footer for [`TOAST_MS`].
@@ -3049,6 +3489,72 @@ mod tests {
             r#"{{"type":"assistant","timestamp":"{at}","message":{{"id":"m-{at}","model":"claude-opus-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":2,"cache_read_input_tokens":100000,"cache_creation_input_tokens":{cache_write_1h},"cache_creation":{{"ephemeral_1h_input_tokens":{cache_write_1h},"ephemeral_5m_input_tokens":0}}}}}}}}"#
         ))
         .unwrap()
+    }
+
+    /// Fixture `name` as if every response came from Haiku 5.5, and Claude
+    /// Code had written no ledger.
+    fn on_haiku(name: &str) -> State {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        let text = std::fs::read_to_string(path.join(format!("{name}.jsonl"))).unwrap();
+        let mut s = State::new(Pricing::bundled());
+        for l in text.lines().filter(|l| !l.contains("\"cost-state\"")) {
+            let l = l.replace("claude-opus-5", "claude-haiku-5-5");
+            let l = l.replace("claude-sonnet-5", "claude-haiku-5-5");
+            s.apply(&crate::transcript::Line::parse(&l).unwrap());
+        }
+        s
+    }
+
+    #[test]
+    fn every_figure_of_a_haiku_session_prices_each_request_by_its_own_prompt() {
+        let s = on_haiku("session-b");
+        let row = s.cost.pricing().price("claude-haiku-5-5").unwrap();
+        let long = s.agg.calls.iter().filter(|c| c.context() > 100_000).count();
+        assert!(long > 0 && long < s.agg.calls.len(), "both sides: {long}");
+        let want: f64 = s
+            .agg
+            .calls
+            .iter()
+            .map(|c| row.at(c.context()).cost(&c.usage))
+            .sum();
+        assert!((s.cost.current().unwrap().usd - want).abs() < 1e-9);
+        let turns: f64 = crate::verdict::turn_costs(&s).iter().map(|t| t.1).sum();
+        assert!((turns - want).abs() < 1e-9, "{turns} {want}");
+        let rows: f64 = crate::ledger::rows(&s)
+            .iter()
+            .filter_map(|r| r.cost_usd)
+            .sum();
+        assert!((rows - want).abs() < 1e-9, "{rows} {want}");
+    }
+
+    /// A result read again by a prompt of 100 000 tokens and one of 100 001.
+    #[test]
+    fn the_reread_tax_prices_each_later_call_by_its_own_prompt() {
+        let mut s = State::new(Pricing::bundled());
+        let call = |id: &str, sec: u32, content: &str, read: u64| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:0{sec}Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[{content}],"usage":{{"cache_read_input_tokens":{read},"output_tokens":1}}}}}}"#
+            )
+        };
+        let tool = r#"{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/x"}}"#;
+        let result = format!(
+            r#"{{"type":"user","timestamp":"2026-12-20T10:00:02Z","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":"{}"}}]}}}}"#,
+            "x".repeat(40_000)
+        );
+        for line in [
+            call("m1", 1, tool, 50_000),
+            result,
+            call("m2", 3, "", 100_000),
+            call("m3", 4, "", 100_001),
+        ] {
+            s.apply(&crate::transcript::Line::parse(&line).unwrap());
+        }
+        let read = &s.tools.calls[0];
+        assert!(read.result_tokens_est > 0);
+        let (n, usd) = s.reread_tax(read).unwrap();
+        assert_eq!(n, 2);
+        let want = read.result_tokens_est as f64 * (0.01 + 0.05) / 1e6;
+        assert!((usd - want).abs() < 1e-12, "{usd} {want}");
     }
 
     #[test]
@@ -3323,6 +3829,39 @@ mod tests {
         );
     }
 
+    /// Its turn comes with the call's result; until then the agent's meta file
+    /// names the call.
+    #[test]
+    fn a_helper_claude_waits_for_has_its_turn() {
+        use crate::files_page::tests_support::{at, session};
+        let mut s = session(3, |s, t| {
+            if t == 3 {
+                s.apply(&launch("0000000000000000a", "toolu_a", &at(t, 9))[0]);
+            }
+        });
+        let mut a = crate::advisor::rules::witness::costly_agent("0000000000000000a");
+        assert_eq!(s.turn_of_agent(&a), None);
+        a.tool_use_id = Some("toolu_a".into());
+        assert_eq!(s.turn_of_agent(&a), Some(3));
+        let before = crate::verdict::turn_costs(&s);
+        s.agents.insert(a.id.clone(), a.clone());
+        let check = |s: &State| {
+            let costs = crate::verdict::turn_costs(s);
+            assert_eq!(costs[..2], before[..2]);
+            assert!(costs[2].1 > before[2].1 + 1.0, "{costs:?}");
+            let page = serde_json::to_string(&crate::overview_page::page(s, 14)).unwrap();
+            assert!(page.contains("1 helper"), "{page}");
+        };
+        check(&s);
+        s.apply(&launch("0000000000000000a", "toolu_a", &at(3, 55))[1]);
+        assert_eq!(s.agents[&a.id].launched_turn, Some(3));
+        check(&s);
+        // Started by a workflow, not by an `Agent` call.
+        s.apply(&Line::parse(r#"{"type":"assistant","timestamp":"2026-01-01T10:03:56Z","message":{"id":"m-wf","model":"claude-opus-5","content":[{"type":"tool_use","id":"toolu_wf","name":"Workflow","input":{}}],"usage":{"output_tokens":10}}}"#).unwrap());
+        a.tool_use_id = Some("toolu_wf".into());
+        assert_eq!(s.turn_of_agent(&a), None);
+    }
+
     #[test]
     fn workflow_notifications_are_keyed_by_run() {
         let mut s = State::new(Pricing::bundled());
@@ -3362,6 +3901,370 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    use crate::load::test_support::state_at;
+    use crate::metrics::context::{AutocompactConfig, ThresholdSource, WindowSource};
+    use std::collections::BTreeMap;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("fixtures/{name}.jsonl"))
+    }
+    fn env(k: &str, v: &str) -> BTreeMap<String, String> {
+        BTreeMap::from([(k.to_string(), v.to_string())])
+    }
+
+    fn spool_with(at_ms: i64, threshold: u64) -> crate::context_spool::SpoolCapture {
+        let mut sp = spool_at(at_ms, 148_000);
+        sp.capture.autocompact_threshold = Some(threshold);
+        sp
+    }
+
+    #[test]
+    fn claude_codes_own_threshold_wins_over_every_source_but_a_learned_one() {
+        let (_a, mut s) = state_at("session-r", "2.1.353");
+        let last = s.agg.calls.last().unwrap().at_ms.unwrap();
+        let sp = spool_with(last + 1, 467_000);
+        s.apply_context_spool(sp.clone());
+        s.autocompact = AutocompactConfig::from_sources(
+            &[],
+            &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1M"),
+            None,
+        );
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (467_000, ThresholdSource::Reported)
+        );
+        assert!(!v.threshold_estimate());
+        assert_eq!(s.reported_threshold(), Some(467_000));
+        // Claude Code's own figure: the turns until it are not "est" any
+        // more (the registry's est column), in the query and the TUI alike.
+        assert!(v.threshold_known());
+        let q = crate::query::answer(&s, "summary", 30).unwrap();
+        assert_eq!(
+            q["context"]["turns_until_compaction"]["approx"],
+            serde_json::json!(false),
+            "{}",
+            q["context"]
+        );
+        // before the first call: not anchored, ignored
+        let mut early = sp.clone();
+        early.at_ms = 0;
+        s.apply_context_spool(early);
+        assert_eq!(s.context().threshold, 967_000);
+        // a learned threshold still wins
+        let (_b, mut s) = state_at("session-b", "2.1.353");
+        let last = s.agg.calls.last().unwrap().at_ms.unwrap();
+        s.apply_context_spool(spool_with(last + 1, 467_000));
+        assert_eq!(
+            (s.context().threshold, s.context().threshold_source),
+            (567_672, ThresholdSource::Learned)
+        );
+    }
+
+    #[test]
+    fn the_latest_auto_compaction_teaches_the_threshold() {
+        // A session resumed above 400K compacts at ≈967k, then Claude Code
+        // is back on 400K (or the person lowered the window): the second
+        // auto-compaction, at 367k, is where it compacts now (#95).
+        let line = |l: String| Line::parse(&l).unwrap();
+        let call = |at: &str, id: &str, read: u64| {
+            line(format!(
+                r#"{{"type":"assistant","version":"2.1.353","timestamp":"2026-01-01T00:00:{at}Z","message":{{"id":"{id}","model":"claude-opus-5-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":5,"cache_read_input_tokens":{read},"output_tokens":10}}}}}}"#
+            ))
+        };
+        let boundary = |at: &str, pre: u64| {
+            line(format!(
+                r#"{{"type":"system","subtype":"compact_boundary","version":"2.1.353","timestamp":"2026-01-01T00:00:{at}Z","compactMetadata":{{"trigger":"auto","preTokens":{pre},"postTokens":20000,"durationMs":9000}}}}"#
+            ))
+        };
+        let mut s = State::new(Pricing::default());
+        s.apply(&call("01", "m1", 967_000));
+        s.apply(&boundary("02", 967_000));
+        s.apply(&call("03", "m2", 367_000));
+        s.apply(&boundary("04", 367_000));
+        s.apply(&call("05", "m3", 30_000));
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (367_000, ThresholdSource::Learned)
+        );
+        // The PreCompact hook the same way.
+        let mut s = State::new(Pricing::default());
+        for (at, size) in [(1_000, 967_000), (3_000, 367_000)] {
+            s.apply(&call(
+                &format!("{:02}", at / 1_000),
+                &format!("h{at}"),
+                size,
+            ));
+            s.apply_hook(&crate::hooks::HookEvent {
+                at: at + 500,
+                event: "PreCompact".into(),
+                session_id: "s".into(),
+                tool_use_id: None,
+                tool_name: None,
+                payload: serde_json::json!({ "trigger": "auto" }),
+            });
+        }
+        assert_eq!(s.learned_thresholds.get("claude-opus-5-5"), Some(&367_005));
+    }
+
+    #[test]
+    fn only_an_auto_compaction_teaches_the_threshold() {
+        // 2.1.353, Opus 5.5: a /compact at 150k says nothing about where
+        // Claude Code compacts on its own; the default (≈367k) stays.
+        let line = |l: String| Line::parse(&l).unwrap();
+        let call = |at: &str, id: &str, read: u64| {
+            line(format!(
+                r#"{{"type":"assistant","version":"2.1.353","timestamp":"2026-01-01T00:00:{at}Z","message":{{"id":"{id}","model":"claude-opus-5-5","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":5,"cache_read_input_tokens":{read},"output_tokens":10}}}}}}"#
+            ))
+        };
+        let boundary = |trigger: &str| {
+            line(format!(
+                r#"{{"type":"system","subtype":"compact_boundary","version":"2.1.353","timestamp":"2026-01-01T00:00:02Z","compactMetadata":{{"trigger":"{trigger}","preTokens":150000,"postTokens":20000,"durationMs":9000}}}}"#
+            ))
+        };
+        for (trigger, want) in [
+            ("manual", (367_000, ThresholdSource::Auto)),
+            ("auto", (150_000, ThresholdSource::Learned)),
+        ] {
+            let mut s = State::new(Pricing::default());
+            s.apply(&call("01", "m1", 150_000));
+            s.apply(&boundary(trigger));
+            s.apply(&call("03", "m2", 40_000));
+            let v = s.context();
+            assert_eq!(v.compactions.len(), 1, "{trigger}: still a compaction");
+            assert_eq!((v.threshold, v.threshold_source), want, "{trigger}");
+            assert_eq!(s.bands().threshold, want.0, "{trigger}");
+            // Auto-compact off now: what it once did is no threshold.
+            let mut off = s.clone();
+            off.autocompact.disabled = true;
+            let mut fresh = State::new(Pricing::default());
+            fresh.autocompact.disabled = true;
+            fresh.apply(&call("01", "m1", 150_000));
+            let (v, f) = (off.context(), fresh.context());
+            assert_ne!(v.threshold_source, ThresholdSource::Learned, "{trigger}");
+            assert_eq!(
+                (v.threshold, v.threshold_source),
+                (f.threshold, f.threshold_source)
+            );
+            assert_eq!(off.bands().threshold, fresh.bands().threshold, "{trigger}");
+        }
+        // The PreCompact hook: only `trigger: auto` is learned.
+        for (trigger, learned) in [("manual", None), ("auto", Some(&150_005))] {
+            let mut s = State::new(Pricing::default());
+            s.apply(&call("01", "m1", 150_000));
+            s.apply_hook(&crate::hooks::HookEvent {
+                at: 2_000,
+                event: "PreCompact".into(),
+                session_id: "s".into(),
+                tool_use_id: None,
+                tool_name: None,
+                payload: serde_json::json!({ "trigger": trigger }),
+            });
+            assert_eq!(
+                s.learned_thresholds.get("claude-opus-5-5"),
+                learned,
+                "{trigger}"
+            );
+        }
+        // Fixture C (2.1.258): a drop cctop infers is no proof Claude Code
+        // compacted on its own, so its 171k is not the threshold.
+        let c = fixture("session-c");
+        let s = crate::load::state_from(&c, SessionInfo::from_fixture(&c));
+        let v = s.context();
+        assert!(v.compactions_heuristic && !v.compactions.is_empty());
+        assert_ne!(v.threshold_source, ThresholdSource::Learned);
+        assert_eq!(v.threshold, 967_000);
+    }
+
+    #[test]
+    fn the_bands_follow_the_threshold_the_context_view_shows() {
+        // Fixture R: Sonnet 5.5, 148k, cctop's own default 367k on 2.1.353.
+        let (_a, mut s) = state_at("session-r", "2.1.353");
+        assert_eq!(
+            crate::coach::context_light(&s).level,
+            crate::coach::Level::Quiet
+        );
+        let last = s.agg.calls.last().unwrap().at_ms.unwrap();
+        // Claude Code reports 160k: 148k is inside its warn band.
+        s.apply_context_spool(spool_with(last + 1, 160_000));
+        assert_eq!(s.context().threshold, 160_000);
+        let b = s.bands();
+        assert_eq!((b.threshold, b.warn_at), (160_000, 140_000));
+        assert_eq!(b.band(148_000), crate::metrics::context::Band::Warn);
+        assert_eq!(
+            crate::coach::context_light(&s).level,
+            crate::coach::Level::Act
+        );
+        // ... and 967k: the bands do not keep the 367k default.
+        s.apply_context_spool(spool_with(last + 1, 967_000));
+        let b = s.bands();
+        assert_eq!((b.threshold, b.warn_at), (967_000, 947_000));
+        assert_eq!(b.footer(148_000), "84% until auto-compact");
+        // A learned threshold: fixture B auto-compacted at 567,672.
+        let (_b, s) = state_at("session-b", "2.1.353");
+        assert_eq!(s.context().threshold, 567_672);
+        let b = s.bands();
+        assert_eq!((b.threshold, b.warn_at), (567_672, 547_672));
+    }
+
+    #[test]
+    fn a_spool_written_under_another_model_is_not_claude_codes_figure_now() {
+        let mut s = with_calls(&[(1, 1000), (2, 3000)]);
+        s.agg.calls[0].model = "a".into();
+        s.agg.calls[1].model = "b".into();
+        s.agg.model = Some("b".into());
+        s.apply_context_spool(spool_with(2000, 467_000));
+        assert_eq!(s.reported_threshold(), None);
+        assert_ne!(s.context().threshold_source, ThresholdSource::Reported);
+        s.apply_context_spool(spool_with(4000, 467_000));
+        assert_eq!(s.reported_threshold(), Some(467_000));
+        assert_eq!(s.context().threshold, 467_000);
+    }
+
+    #[test]
+    fn the_default_threshold_follows_model_and_claude_code() {
+        // Fixture R: Sonnet 5.5, 1M, 148k, no compaction.
+        let (_a, s) = state_at("session-r", "2.1.353");
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (367_000, ThresholdSource::Auto)
+        );
+        assert!(v.threshold_estimate());
+        assert_eq!(v.threshold_mark(), "≈");
+        assert_eq!(s.bands().warn_at, 347_000);
+        let (_a, s) = state_at("session-r", "2.1.333");
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (967_000, ThresholdSource::ModelWindow)
+        );
+        assert!(!v.threshold_estimate());
+        assert_eq!(v.threshold_mark(), "");
+        // A 200k model: default_window gives Haiku 4.5 200k, so 180k − 13k.
+        let mut s = State::new(Pricing::default());
+        s.agg.model = Some("claude-haiku-4-5-20251001".into());
+        s.agg.latest_version = Some("2.1.353".into());
+        assert_eq!(s.context().threshold, 167_000);
+    }
+
+    #[test]
+    fn a_configured_window_applies_to_the_session() {
+        let (_a, mut s) = state_at("session-r", "2.1.353");
+        s.autocompact = AutocompactConfig::from_sources(
+            &[],
+            &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1M"),
+            None,
+        );
+        assert_eq!(s.context().threshold, 967_000);
+        assert!(!s.context().threshold_estimate());
+        let user = serde_json::json!({"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 400000}}});
+        s.autocompact = AutocompactConfig::from_sources(&[&user], &BTreeMap::new(), None);
+        assert_eq!(
+            s.context().threshold_source,
+            ThresholdSource::Configured(WindowSource::ModelSettings)
+        );
+        assert_eq!(s.context().threshold, 367_000);
+    }
+
+    #[test]
+    fn a_window_saved_mid_session_is_read_again_without_the_process() {
+        // `/autocompact <size>` saves to the settings and applies at once:
+        // re-reading the files (not the claude process) picks it up (#95).
+        let (at, mut s) = state_at("session-r", "2.1.353");
+        s.session.cwd = at.dir.clone();
+        let file = at.dir.join(".claude").join("settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let set = |n: u64| {
+            std::fs::write(&file, format!(r#"{{"autoCompactWindow":{n}}}"#)).unwrap();
+        };
+        s.autocompact_flag = Some("600k".into());
+        set(400_000);
+        s.refresh_autocompact();
+        assert_eq!(s.context().threshold, 567_000, "the flag beats the files");
+        s.autocompact_flag = None;
+        s.refresh_autocompact();
+        assert_eq!(s.context().threshold, 367_000);
+        set(1_000_000);
+        s.refresh_autocompact();
+        assert_eq!(
+            (s.context().threshold, s.context().threshold_source),
+            (967_000, ThresholdSource::Configured(WindowSource::Settings))
+        );
+    }
+
+    #[test]
+    fn a_session_past_the_auto_point_expects_1m() {
+        // Fixture W: Fable 5.1, 758k, never compacted: it ran far past 367k.
+        let (_a, s) = state_at("session-w", "2.1.353");
+        let v = s.context();
+        assert_eq!(
+            (v.threshold, v.threshold_source),
+            (967_000, ThresholdSource::AutoRaised)
+        );
+        assert!(v.threshold_estimate());
+        assert_eq!(s.bands().threshold, 967_000);
+        // fixture A (Sonnet 5, 396k, no compaction) too
+        let (_a, s) = state_at("session-a", "2.1.353");
+        assert_eq!(s.context().threshold, 967_000);
+    }
+
+    #[test]
+    fn a_learned_threshold_wins_over_every_default() {
+        // Fixture B auto-compacted at 567,672; T at 375,502.
+        for (name, learned) in [("session-b", 567_672), ("session-t", 375_502)] {
+            let (_a, mut s) = state_at(name, "2.1.353");
+            for cfg in [
+                AutocompactConfig::default(),
+                AutocompactConfig::from_sources(
+                    &[],
+                    &env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000"),
+                    None,
+                ),
+                AutocompactConfig::from_sources(&[], &BTreeMap::new(), Some("1M")),
+            ] {
+                s.autocompact = cfg;
+                let v = s.context();
+                assert_eq!(
+                    (v.threshold, v.threshold_source),
+                    (learned, ThresholdSource::Learned),
+                    "{name}"
+                );
+                assert!(!v.threshold_estimate());
+            }
+        }
+    }
+
+    #[test]
+    fn the_newest_claude_code_decides_the_default() {
+        // A session started on 2.1.320 and resumed on 2.1.353: the first is
+        // kept as `version`, the newest as `latest_version`, and the default
+        // follows the newest.
+        let mut s = State::new(Pricing::default());
+        for (v, at) in [("2.1.320", "00:00:01"), ("2.1.353", "00:00:02")] {
+            s.apply(&Line::parse(&format!(
+                r#"{{"type":"user","version":"{v}","timestamp":"2026-01-01T{at}Z","message":{{"role":"user","content":"x"}}}}"#
+            )).unwrap());
+        }
+        s.agg.model = Some("claude-opus-5-5".into());
+        assert_eq!(s.agg.version.as_deref(), Some("2.1.320"));
+        assert_eq!(s.agg.latest_version.as_deref(), Some("2.1.353"));
+        assert_eq!(s.claude_version(), Some("2.1.353"));
+        assert_eq!(s.context().threshold, 367_000);
+        // Fixture B opens and ends on 2.1.270 (the older lines sit between).
+        let s = crate::load::state_from(
+            &fixture("session-b"),
+            SessionInfo::from_fixture(&fixture("session-b")),
+        );
+        assert_eq!(s.agg.latest_version.as_deref(), Some("2.1.270"));
+        // the status line's version wins
+        let mut s = State::new(Pricing::default());
+        s.agg.latest_version = Some("2.1.330".into());
+        s.status_facts.version = Some("2.1.353".into());
+        assert_eq!(s.claude_version(), Some("2.1.353"));
     }
 
     fn with_calls(times: &[(usize, i64)]) -> State {
@@ -3904,5 +4807,172 @@ mod tests {
             .evaluate(&state_with_waits(3))
             .expect("3 waits");
         assert!(plain.evidence_rows.is_empty());
+    }
+
+    const NEWEST: i64 = 1_790_000_000_000;
+    const MINUTE: i64 = 60_000;
+
+    /// 51 % to 60 % of the 5-hour limit, a minute apart, the last at
+    /// `newest`: it runs out 40 minutes after it.
+    fn rising(newest: i64) -> Vec<(i64, f64)> {
+        (0..10)
+            .map(|i| (newest - (9 - i) * MINUTE, 51.0 + i as f64))
+            .collect()
+    }
+
+    /// The status line of `rising`'s last sample, its reset 4 hours away.
+    fn status_line(newest: i64) -> crate::status::Sample {
+        let text = serde_json::json!({"rate_limits": {
+            "five_hour": {"used_percentage": 60, "resets_at": newest / 1000 + 4 * 3600},
+            "seven_day": {"used_percentage": 20, "resets_at": newest / 1000 + 4 * 86_400}}});
+        let mut s = crate::status::Sample::parse(&text.to_string()).unwrap();
+        s.at_ms = newest;
+        s
+    }
+
+    /// A moving clock 1 s after the newest sample, and that sample applied.
+    fn paced() -> State {
+        let mut s = State::new(Pricing::bundled());
+        s.clock_override = true;
+        s.set_clock(NEWEST + 1_000);
+        s.apply_status(&status_line(NEWEST), &rising(NEWEST));
+        s
+    }
+
+    fn pace(s: &State) -> (Option<i64>, Option<bool>) {
+        let l = s.limits.as_ref().unwrap();
+        (l.exhaustion_ms, l.exhaustion_in_active_hours)
+    }
+
+    fn slow_down(s: &State) -> bool {
+        use crate::advisor::Rule;
+        crate::advisor::rules::events::RateLimitPacing
+            .evaluate(s)
+            .is_some()
+    }
+
+    /// #109, #72: whoever looks, and whenever, reads the same moment.
+    #[test]
+    fn the_pace_moves_only_with_a_sample() {
+        let mut s = paced();
+        let ex = pace(&s).0.unwrap();
+        assert!((ex - (NEWEST + 40 * MINUTE)).abs() <= 1, "{}", ex - NEWEST);
+        for after in [10_000, 61_000, 10 * MINUTE, 29 * MINUTE] {
+            s.set_clock(NEWEST + after);
+            assert_eq!(pace(&s).0, Some(ex), "+{after} ms");
+            // The same for a surface that loads only now.
+            s.apply_status(&status_line(NEWEST), &rising(NEWEST));
+            assert_eq!(pace(&s).0, Some(ex), "loaded at +{after} ms");
+        }
+        assert!(slow_down(&s));
+    }
+
+    #[test]
+    fn an_old_pace_goes_at_a_minute() {
+        let mut s = paced();
+        assert!(slow_down(&s));
+        s.set_clock(NEWEST + 31 * MINUTE);
+        assert_eq!(pace(&s), (None, None));
+        assert_eq!(s.limits.as_ref().unwrap().five_hour_pct, 60.0);
+        assert!(!slow_down(&s));
+        let newest = NEWEST + 31 * MINUTE;
+        s.apply_status(&status_line(newest), &rising(newest));
+        assert!(pace(&s).0.is_some(), "a new sample brings it back");
+    }
+
+    /// The first status line after a reset, behind half an hour of a fast rise.
+    #[test]
+    fn a_reset_ends_the_pace() {
+        let mut s = paced();
+        assert!(slow_down(&s));
+        let at = NEWEST + MINUTE;
+        let mut series: Vec<(i64, f64)> = (0..30)
+            .map(|i| (at - (30 - i) * MINUTE, 37.0 + 2.0 * i as f64))
+            .collect();
+        series.push((at, 1.0));
+        let mut line = status_line(at);
+        line.rate_limits.as_mut().unwrap().five_hour.used_percentage = 1.0;
+        s.set_clock(at + 1_000);
+        s.apply_status(&line, &series);
+        assert_eq!(pace(&s), (None, None));
+        assert!(!slow_down(&s));
+    }
+
+    /// No sample came, so nobody kept the pace: the moment passes and the
+    /// limit is not reached. It never reads "in 0 seconds" (#109).
+    #[test]
+    fn a_passed_moment_ends_the_pace() {
+        let fast: Vec<(i64, f64)> = (0..10)
+            .map(|i| (NEWEST - (9 - i) * MINUTE, 33.0 + 3.0 * i as f64))
+            .collect();
+        let mut s = State::new(Pricing::bundled());
+        s.clock_override = true;
+        s.set_clock(NEWEST + 1_000);
+        s.apply_status(&status_line(NEWEST), &fast);
+        let ex = pace(&s).0.unwrap();
+        assert!(ex < NEWEST + 14 * MINUTE, "{}", ex - NEWEST);
+        s.set_clock(ex - 1);
+        assert!(slow_down(&s));
+        // At the first step of the shown clock after it.
+        s.set_clock(ex + MINUTE);
+        assert_eq!(pace(&s), (None, None));
+        assert!(!slow_down(&s));
+    }
+
+    /// The reset the tip counts to has passed, and no status line came since.
+    #[test]
+    fn a_passed_reset_ends_the_pace() {
+        let mut line = status_line(NEWEST);
+        let reset = NEWEST + 5 * MINUTE;
+        line.rate_limits.as_mut().unwrap().five_hour.resets_at = Some(reset as f64 / 1000.0);
+        let mut s = paced();
+        s.apply_status(&line, &rising(NEWEST));
+        s.set_clock(reset - 1);
+        assert!(pace(&s).0.is_some());
+        s.set_clock(reset + MINUTE);
+        assert_eq!(pace(&s), (None, None));
+        // The same for a surface that loads only now.
+        s.apply_status(&line, &rising(NEWEST));
+        assert_eq!(pace(&s), (None, None));
+    }
+
+    /// The samples outlive their session on disk.
+    #[test]
+    fn an_ended_session_has_no_pace() {
+        let mut s = State::new(Pricing::bundled());
+        s.session.alive = false;
+        s.session.ended_at_ms = Some(NEWEST + 1_000);
+        s.apply_status(&status_line(NEWEST), &rising(NEWEST));
+        assert_eq!(pace(&s), (None, None));
+        s.set_clock(NEWEST + 2_000);
+        assert_eq!(pace(&s), (None, None));
+    }
+
+    /// `load::Session::complete` reads the baseline after the status line.
+    #[test]
+    fn the_usual_hours_count_whenever_the_baseline_was_read() {
+        let mut s = paced();
+        let (ex, active) = pace(&s);
+        assert_eq!(active, None);
+        let mut active_hours = vec![0; 24];
+        active_hours[(crate::ui::fmt::local_hour(ex.unwrap()) + 12) % 24] = 9;
+        s.baseline = Some(crate::baseline::Baseline {
+            active_hours,
+            ..Default::default()
+        });
+        s.set_clock(NEWEST + 2_000);
+        assert_eq!(pace(&s), (ex, Some(false)));
+    }
+
+    #[test]
+    fn a_projection_set_by_hand_stays() {
+        let mut s = State::new(Pricing::bundled());
+        s.clock_override = true;
+        s.limits = Some(Limits {
+            exhaustion_ms: Some(5),
+            ..Default::default()
+        });
+        s.set_clock(NEWEST);
+        assert_eq!(pace(&s).0, Some(5));
     }
 }

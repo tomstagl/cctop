@@ -3,6 +3,7 @@
 //! §4.4). The sibling of `prefix_view` — that one is the fixed half of the
 //! window, this one is the rest.
 
+use crate::cells::Cells;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -75,7 +76,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State) {
     let calibrated = match (&r.mode, state.context_capture()) {
         (Mode::Calibrated { .. }, Some((_, _, _, at))) if at > 0 => format!(
             ", calibrated {} ago",
-            crate::coach::ago(state.clock_ms() - at)
+            state.ages().ago(state.clock_ms() - at)
         ),
         // A table without a timestamp is still a calibration.
         (Mode::Calibrated { .. }, _) => ", calibrated".to_string(),
@@ -313,8 +314,9 @@ fn render_files(lines: &mut Vec<Line>, r: &Residency, state: &State, width: usiz
     )));
     for f in &r.files {
         lines.push(Line::from(format!(
-            " {:<w$} {:>8} {:>8} {:>5}",
-            crate::ui::panels::files::short_path(&f.path, &state.session.cwd, path_w),
+            " {} {:>8} {:>8} {:>5}",
+            crate::ui::panels::files::short_path(&f.path, &state.session.cwd, path_w)
+                .pad_cells(path_w),
             if f.tokens > 0 {
                 format!("≈{}", fmt::tokens(f.tokens))
             } else {
@@ -326,7 +328,6 @@ fn render_files(lines: &mut Vec<Line>, r: &Residency, state: &State, width: usiz
                 "—".into()
             },
             f.reads,
-            w = path_w
         )));
     }
     lines.push(Line::from(Span::styled(

@@ -1,0 +1,14 @@
+---
+source: crates/cctop-charts/tests/render.rs
+expression: "svg.replace(\"><\", \">\\n<\")"
+---
+<svg xmlns="http://www.w3.org/2000/svg" width="368" height="128" viewBox="0 0 368 128">
+<path fill="none" stroke="#333333" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" d="M0 64L368 64"/>
+<path fill="#44cccc" fill-opacity="0.09" d="M248.05 46.79L363 2L363 18.03Z"/>
+<path fill="#44cccc" fill-opacity="0.14" d="M0 126L6.05 121.08L24.2 118.89L42.35 109L60.5 106.17L78.65 102.64L90.75 100.13L108.9 96.28L127.05 93.18L145.2 89.92L163.35 83.94L181.5 71.59L199.65 67.9L223.85 58.6L248.05 46.79L248.05 128L0 128Z"/>
+<path fill="none" stroke="#44cccc" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" d="M0 126L6.05 121.08L24.2 118.89L42.35 109L60.5 106.17L78.65 102.64L90.75 100.13L108.9 96.28L127.05 93.18L145.2 89.92L163.35 83.94L181.5 71.59L199.65 67.9L223.85 58.6L248.05 46.79"/>
+<path fill="none" stroke="#44cccc" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="5 4" d="M248.05 46.79L363 10.02"/>
+<path fill="none" stroke="#ddaa44" stroke-width="1.3" stroke-linejoin="round" stroke-dasharray="4 4" d="M0 19.1L368 19.1"/>
+<path fill="#aa77ee" d="M46.85 109Q46.85 110.87 45.53 112.19Q44.21 113.5 42.35 113.5Q40.49 113.5 39.17 112.19Q37.85 110.87 37.85 109Q37.85 107.14 39.17 105.82Q40.49 104.5 42.35 104.5Q44.21 104.5 45.53 105.82Q46.85 107.14 46.85 109Z"/>
+<path fill="#ee4444" d="M186 71.59Q186 73.45 184.68 74.77Q183.36 76.09 181.5 76.09Q179.64 76.09 178.32 74.77Q177 73.45 177 71.59Q177 69.73 178.32 68.41Q179.64 67.09 181.5 67.09Q183.36 67.09 184.68 68.41Q186 69.73 186 71.59Z"/>
+</svg>

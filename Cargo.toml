@@ -2,7 +2,7 @@
 # crates.io's `cctop` is another project's (flolep2607/cctop); this one is
 # published as `cctop-tui`. The library and the command keep the name cctop.
 name = "cctop-tui"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 rust-version = "1.85"
 description = "btop-style live dashboard for Claude Code internals, in a pane beside your session"
@@ -11,7 +11,7 @@ repository = "https://github.com/tomstagl/cctop"
 readme = "README.md"
 keywords = ["claude", "tui", "dashboard", "terminal"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["brand/", "fixtures/", "ralph/", "tasks/", "docs/verification/", "site/", "plugin/", ".github/", "scripts/", "packaging/"]
+exclude = ["brand/", "fixtures/", "ralph/", "tasks/", "docs/verification/", "docs/superpowers/", "site/", "plugin/", ".github/", "scripts/", "packaging/"]
 
 [lib]
 name = "cctop"
@@ -39,6 +39,8 @@ similar = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "time", "sync"] }
 toml = "0.8"
+unicode-segmentation = "1"
+unicode-width = "0.2"
 
 [dev-dependencies]
 insta = "1"

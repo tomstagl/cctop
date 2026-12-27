@@ -15,6 +15,11 @@ Two kinds of checks live here:
   (`make check-contract` here). The job writes §A's result line to its step
   summary; a person copies it into the `Last automated run:` line below when
   recording a run by hand.
+- **End to end** (`make check-pane`, local: it needs `claude` and `tmux`):
+  the docked pane in a real Claude Code, fed with a recorded session, at
+  several widths and chart modes. It shows that the pane draws, reacts to a
+  click and follows the session. It says nothing about how a real terminal
+  looks, so it replaces no live check.
 - **Live** checks need a person at a real terminal (a docked pane at a given
   width, hotkeys, `/reload-plugins`, CPU, latency, `cctop split` in tmux or
   Apple Terminal). An agent never marks these as passed.
@@ -94,7 +99,7 @@ reserves `/cctop` for the plugin's own skill (`/cctop:cctop`) and refuses
 question 1 of `tasks/prd-cctop-pane.md`: the native command is `cctop-pane`,
 and `/cctop` keeps resolving to the skill, which is the fallback path.
 
-Last automated run: 2026-12-05 (the v0.11.0 release: `/cctop-pane mini` reverted, `otlp` in config.toml, the POC 7 overview), Claude Code 2.1.337 with the contract regenerated against it (`full` added to `e.props.placement` and `$.ui.open`'s placement, `overflowY` on `Box`, card buttons, `$.process.open` — `npm run typecheck` named one call site, the render hook's placement, now mapped to `dock` for any seat but `inline` and `widget`), `TESTED_WITH` and `READ_FROM` 2.1.337, every probed harness fact unchanged (the threshold probe's pattern widened: the buffer now sits in `Math.min(e-BUFFER,o.compactAtMost??1/0)`), plugin 0.13.0, by the agent through `scripts/check-contract.sh` (no model call): all ten checks ok — load line present, `/cctop-pane listed`, `cctop: plugin 0.13.0 (hooks contract 2.1.337) loaded; self-check ok`, nothing refused, no `hook failed` or `cctop: … failed` line, marker written, contract surface unchanged, validator and version pins green. Earlier: 2026-11-28 (the v0.10.0 release: PRDs 0–7 and the mod pane), Claude Code 2.1.332, plugin 0.12.0, by the agent through `scripts/check-contract.sh` (no model call): all ten checks ok — load line present, `/cctop-pane listed`, `cctop: plugin 0.12.0 (hooks contract 2.1.332) loaded; self-check ok`, nothing refused, no `hook failed` or `cctop: … failed` line, marker written, contract surface unchanged, validator and version pins green. Earlier: 2026-09-29 (the v0.9.1 release: pricing only, the module unchanged), Claude Code 2.1.284, plugin 0.10.0, by the agent through `scripts/check-contract.sh` (no model call): all ten checks ok — load line present, `/cctop-pane listed`, `cctop: plugin 0.10.0 (hooks contract 2.1.284) loaded; self-check ok`, nothing refused, no `hook failed` or `cctop: … failed` line, marker written, contract surface unchanged, validator and version pins green. Earlier: 2026-09-29 (the daily `contract` job had been red since 2.1.283; PR #19's runs showed the same), Claude Code 2.1.284 with the contract regenerated against it (`$.process.spawn`, `isStdoutTruncated` / `isStderrTruncated` on `$.process.run`'s result, `startedAt` on `SessionUsage`, `$.ui.open` resolving `{ isPlaced }` — additive; `npm run typecheck` named one call site, the poller's engine facade, which took the whole of `$.process` and now takes `run` alone, and the fake engine's results and usage), `TESTED_WITH` and `READ_FROM` 2.1.284, every probed harness fact unchanged (the output-reserve probe's pattern widened: the lookup now takes `e.model`) — released as plugin 0.10.0 / cctop v0.9.0 (release: v0.9.0), by the agent through `scripts/check-contract.sh` (no model call): load line present, `/cctop-pane listed`, `cctop: plugin 0.10.0 (hooks contract 2.1.284) loaded; self-check ok`, nothing refused, no `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `version: "0.10.0"`, `testedWith: "2.1.284"`, `selfCheck: "ok"`; contract surface unchanged; validator and version pins green. Earlier: 2026-09-20 (the daily `contract` job went red when npm's latest reached 2.1.278; PR #10's runs showed the same), Claude Code 2.1.278 with the contract regenerated against it (an `Image` element, sub-cell pointer coordinates, `$.ui.panes()` / `$.ui.root()`, `$.prompt.read()`, a budget on `next`, four events; `$.fs.read` overloaded for bytes and `$.prompt.fill`'s result widened — additive; `npm run typecheck` named the fake engine's `read` and `fill` and no call site of the pane; the load line now reads `hooks module cctop@inline loaded (worker, environment 1, tier user)`, which the check accepts since this run), `TESTED_WITH` and `READ_FROM` 2.1.278, every probed harness fact unchanged — released as plugin 0.9.0 / cctop v0.8.0 (release: v0.8.0), by the agent through `scripts/check-contract.sh` (no model call): exit 0, load line present, `/cctop-pane listed`, `cctop: plugin 0.9.0 (hooks contract 2.1.278) loaded; self-check ok`, nothing refused, no `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `version: "0.9.0"`, `testedWith: "2.1.278"`, `selfCheck: "ok"`; contract surface unchanged; validator and version pins green. Earlier: 2026-09-17 (the v0.7.0 release, issue #4), Claude Code 2.1.274 with the contract regenerated against it (`$.agent.register`, `position: "absolute"` on `Box`, a `Markdown` element — additive; `npm run typecheck` names no call site; the first run of `make check-contract` on this machine caught the drift, 32 declarations named), the module released as plugin 0.8.0, by the agent through `scripts/check-contract.sh` (no model call): exit 0, load line present, `/cctop-pane listed`, `cctop: plugin 0.8.0 (hooks contract 2.1.274) loaded; self-check ok`, nothing refused, no `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `version: "0.8.0"`, `testedWith: "2.1.274"`, `selfCheck: "ok"`; contract surface unchanged; validator and version pins green. Earlier: 2026-09-16 (the v0.6.0 release, Console — schema 2), Claude Code 2.1.273, the contract unchanged (`make check-types` matches it), the module released as plugin 0.7.0, by the agent: exit 0, load line present, `/cctop-pane listed`, no `refused` or `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `open: false`, `loadedAt` and `heartbeatAt` 12 ms apart. Earlier: 2026-09-16 (the v0.5.0 release), Claude Code 2.1.273, the contract unchanged (`make check-types` matches it), the module released as plugin 0.6.0, by the agent: exit 0, load line present, `/cctop-pane listed`, no `refused` or `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `open: false`, `loadedAt` and `heartbeatAt` 25 ms apart. Earlier: 2026-09-16, Claude Code 2.1.273 with the contract regenerated against it (a `vscode` render surface added, nothing the pane calls changed), the module of plugin 0.5.0, by the agent: exit 0, load line present, `/cctop-pane listed`, no `refused` or `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `open: false`, `loadedAt` and `heartbeatAt` 15 ms apart. Earlier: 2026-09-15, Claude Code 2.1.272, plugin 0.4.1 (issue #3), by the agent: exit 0, load line present, `/cctop-pane listed`, no `refused` or `hook failed` line, no `cctop: … failed` line, and `~/.cctop/pane/<session>.json` written with `loaded: true`, `open: false` and ISO timestamps (`loadedAt` and `heartbeatAt` 15 ms apart: two clock round trips) for a session whose pane was never opened — the case of issue #3's comment. Earlier: 2026-09-12, Claude Code 2.1.269, the same result.
+Last automated run: 2026-12-27 (the v0.12.0 release: the resident engine, the page views, the whole window, charts in the apps), Claude Code 2.1.358 with the contract regenerated against it, `TESTED_WITH` 2.1.358, `READ_FROM` still 2.1.337 (the build carries bytecode only: the constants are unverified since), plugin 0.14.0, by the agent through `scripts/check-contract.sh` (no model call): all ten checks ok — load line present, `/cctop-pane listed`, `cctop: plugin 0.14.0 (hooks contract 2.1.358) loaded; self-check ok`, nothing refused, no `hook failed` or `cctop: … failed` line, marker written, contract surface unchanged, validator and version pins green. Earlier: 2026-12-05 (the v0.11.0 release: `/cctop-pane mini` reverted, `otlp` in config.toml, the POC 7 overview), Claude Code 2.1.337 with the contract regenerated against it (`full` added to `e.props.placement` and `$.ui.open`'s placement, `overflowY` on `Box`, card buttons, `$.process.open` — `npm run typecheck` named one call site, the render hook's placement, now mapped to `dock` for any seat but `inline` and `widget`), `TESTED_WITH` and `READ_FROM` 2.1.337, every probed harness fact unchanged (the threshold probe's pattern widened: the buffer now sits in `Math.min(e-BUFFER,o.compactAtMost??1/0)`), plugin 0.13.0, by the agent through `scripts/check-contract.sh` (no model call): all ten checks ok — load line present, `/cctop-pane listed`, `cctop: plugin 0.13.0 (hooks contract 2.1.337) loaded; self-check ok`, nothing refused, no `hook failed` or `cctop: … failed` line, marker written, contract surface unchanged, validator and version pins green. Earlier: 2026-11-28 (the v0.10.0 release: PRDs 0–7 and the mod pane), Claude Code 2.1.332, plugin 0.12.0, by the agent through `scripts/check-contract.sh` (no model call): all ten checks ok — load line present, `/cctop-pane listed`, `cctop: plugin 0.12.0 (hooks contract 2.1.332) loaded; self-check ok`, nothing refused, no `hook failed` or `cctop: … failed` line, marker written, contract surface unchanged, validator and version pins green. Earlier: 2026-09-29 (the v0.9.1 release: pricing only, the module unchanged), Claude Code 2.1.284, plugin 0.10.0, by the agent through `scripts/check-contract.sh` (no model call): all ten checks ok — load line present, `/cctop-pane listed`, `cctop: plugin 0.10.0 (hooks contract 2.1.284) loaded; self-check ok`, nothing refused, no `hook failed` or `cctop: … failed` line, marker written, contract surface unchanged, validator and version pins green. Earlier: 2026-09-29 (the daily `contract` job had been red since 2.1.283; PR #19's runs showed the same), Claude Code 2.1.284 with the contract regenerated against it (`$.process.spawn`, `isStdoutTruncated` / `isStderrTruncated` on `$.process.run`'s result, `startedAt` on `SessionUsage`, `$.ui.open` resolving `{ isPlaced }` — additive; `npm run typecheck` named one call site, the poller's engine facade, which took the whole of `$.process` and now takes `run` alone, and the fake engine's results and usage), `TESTED_WITH` and `READ_FROM` 2.1.284, every probed harness fact unchanged (the output-reserve probe's pattern widened: the lookup now takes `e.model`) — released as plugin 0.10.0 / cctop v0.9.0 (release: v0.9.0), by the agent through `scripts/check-contract.sh` (no model call): load line present, `/cctop-pane listed`, `cctop: plugin 0.10.0 (hooks contract 2.1.284) loaded; self-check ok`, nothing refused, no `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `version: "0.10.0"`, `testedWith: "2.1.284"`, `selfCheck: "ok"`; contract surface unchanged; validator and version pins green. Earlier: 2026-09-20 (the daily `contract` job went red when npm's latest reached 2.1.278; PR #10's runs showed the same), Claude Code 2.1.278 with the contract regenerated against it (an `Image` element, sub-cell pointer coordinates, `$.ui.panes()` / `$.ui.root()`, `$.prompt.read()`, a budget on `next`, four events; `$.fs.read` overloaded for bytes and `$.prompt.fill`'s result widened — additive; `npm run typecheck` named the fake engine's `read` and `fill` and no call site of the pane; the load line now reads `hooks module cctop@inline loaded (worker, environment 1, tier user)`, which the check accepts since this run), `TESTED_WITH` and `READ_FROM` 2.1.278, every probed harness fact unchanged — released as plugin 0.9.0 / cctop v0.8.0 (release: v0.8.0), by the agent through `scripts/check-contract.sh` (no model call): exit 0, load line present, `/cctop-pane listed`, `cctop: plugin 0.9.0 (hooks contract 2.1.278) loaded; self-check ok`, nothing refused, no `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `version: "0.9.0"`, `testedWith: "2.1.278"`, `selfCheck: "ok"`; contract surface unchanged; validator and version pins green. Earlier: 2026-09-17 (the v0.7.0 release, issue #4), Claude Code 2.1.274 with the contract regenerated against it (`$.agent.register`, `position: "absolute"` on `Box`, a `Markdown` element — additive; `npm run typecheck` names no call site; the first run of `make check-contract` on this machine caught the drift, 32 declarations named), the module released as plugin 0.8.0, by the agent through `scripts/check-contract.sh` (no model call): exit 0, load line present, `/cctop-pane listed`, `cctop: plugin 0.8.0 (hooks contract 2.1.274) loaded; self-check ok`, nothing refused, no `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `version: "0.8.0"`, `testedWith: "2.1.274"`, `selfCheck: "ok"`; contract surface unchanged; validator and version pins green. Earlier: 2026-09-16 (the v0.6.0 release, Console — schema 2), Claude Code 2.1.273, the contract unchanged (`make check-types` matches it), the module released as plugin 0.7.0, by the agent: exit 0, load line present, `/cctop-pane listed`, no `refused` or `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `open: false`, `loadedAt` and `heartbeatAt` 12 ms apart. Earlier: 2026-09-16 (the v0.5.0 release), Claude Code 2.1.273, the contract unchanged (`make check-types` matches it), the module released as plugin 0.6.0, by the agent: exit 0, load line present, `/cctop-pane listed`, no `refused` or `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `open: false`, `loadedAt` and `heartbeatAt` 25 ms apart. Earlier: 2026-09-16, Claude Code 2.1.273 with the contract regenerated against it (a `vscode` render surface added, nothing the pane calls changed), the module of plugin 0.5.0, by the agent: exit 0, load line present, `/cctop-pane listed`, no `refused` or `hook failed` line, no `cctop: … failed` line, marker written with `loaded: true`, `open: false`, `loadedAt` and `heartbeatAt` 15 ms apart. Earlier: 2026-09-15, Claude Code 2.1.272, plugin 0.4.1 (issue #3), by the agent: exit 0, load line present, `/cctop-pane listed`, no `refused` or `hook failed` line, no `cctop: … failed` line, and `~/.cctop/pane/<session>.json` written with `loaded: true`, `open: false` and ISO timestamps (`loadedAt` and `heartbeatAt` 15 ms apart: two clock round trips) for a session whose pane was never opened — the case of issue #3's comment. Earlier: 2026-09-12, Claude Code 2.1.269, the same result.
 Claude Code version:
 Result: pending
 
@@ -766,7 +771,7 @@ hooks are off or before its module is accepted.
     docked 100 or more columns wide on the Overview; press cell 1 (or `1`).
     Expected: the context chart across the width, then spend beside cost
     per turn and the cache beside the tool calls, each chart smooth (a
-    picture, not half blocks) and sitting on whole cells: the axis labels,
+    picture, not cells) and sitting on whole cells: the axis labels,
     titles and verdicts line up with the picture's edges and no letter is
     inside a picture. `cctop pane status` prints `charts drawn as
     pictures (this terminal)`. While a turn runs, a chart that changes swaps in place
@@ -779,8 +784,8 @@ hooks are off or before its module is accepted.
     Setup: Terminal.app with SF Mono Regular 13 pt, character and line
     spacing 1, antialias on, bright-bold off; the pane docked on the
     Overview, body 1 open, as in item 47.
-    Expected: the same layout as item 47 with every chart in half blocks
-    (two pixels a row, POC 8's colours), the same labels and verdicts in
+    Expected: the same layout as item 47 with every chart in cells (eight
+    steps a row since #78), the same labels and verdicts in
     the same places; `cctop pane status` prints `charts drawn as cells
     (this terminal)`. Below 60 body columns each chart is one row of cells. The
     rows of each chart match what `cctop run` shows at the same width.
@@ -945,6 +950,1293 @@ hooks are off or before its module is accepted.
     the dark and the light theme; the coloured cells and gauges keep their
     own colours.
     Claude Code version:
+    Result: pending
+
+58. **A wide pane in iTerm2 keeps its charts** (#87).
+    Setup: iTerm2 3.5 or later, not in tmux, a window of 180 or more
+    columns, `/tui fullscreen`, a session with a context of 100k or more and
+    several turns; `CCTOP_PANE_CHARTS=image`. Open `/cctop-pane` on the
+    Overview, work for a few turns, then make the pane wider until the
+    charts under the context chart stand side by side.
+    Expected: the pane is never empty. Every chart is a smooth picture as
+    long as the pane's body is at most 190 columns wide, also while the
+    session sits idle for ten minutes. In a wider one some may be cells,
+    and none changes between the two while nothing but values
+    changes (a new turn or a new width may change one). Labels and values
+    keep updating. No `cctop: render failed` line appears in the transcript.
+    Claude Code version:
+    Result: pending
+
+59. **The same in Ghostty** (#87).
+    Setup: Ghostty with item 47's settings, not in tmux, default charts
+    (`CCTOP_PANE_CHARTS` unset); the rest as item 58.
+    Expected: as item 58.
+    Claude Code version:
+    Result: pending
+
+60. **Subagents do not change the pane's state** (#69).
+    Setup: a logged-in session on a Claude Code that has `session.state`
+    (2.1.353 does), a terminal narrower than 110 columns, so that the pane
+    is drawn above the prompt and its first row shows the state. Open
+    `/cctop-pane`. Ask for two small subagents one after the other in one
+    turn, then for one in the background that outlives its turn.
+    Expected: the row reads `● BUSY · turn N` from the prompt to the end of
+    the turn. N does not move and the clock does not restart when a
+    subagent starts or ends. A permission prompt shows `◆ WAITING`. While
+    the background agent works on after the turn, the row stays `● BUSY`
+    with `—` for the clock, then reads `○ IDLE`. Run `/reload-plugins` in
+    the middle of a turn after a change to a plugin file: the row reads
+    `● BUSY` again, with `—` for the clock.
+    Claude Code version:
+    Result: pending
+
+61. **Auto-compact is expected where Claude Code compacts** (#95).
+    Setup: a logged-in session on Claude Code 2.1.334 or later, on a current
+    1M model (Opus 5.5, Sonnet 5.5, Haiku 5.5 or a Fable model), no
+    `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, no `--autocompact`, no saved size
+    (`/autocompact` says auto). Open `/cctop-pane`, work one turn.
+    Run `/autocompact` and `/context`; note the window and the buffer. Read
+    `cctop query coach --session <id>`: the context light's `threshold` line.
+    Expected: the threshold is window − buffer (≈367k at 400K) and the pane,
+    the TUI (`cctop run`) and the query show the same figure; with the pane's
+    breakdown written, without `≈`. Then `/autocompact 1M`, one more turn:
+    967k everywhere.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-21, Claude Code 2.1.353, logged in (Claude
+    Max), no turn: on Opus 5.5, Sonnet 5.5 and Haiku 5.5, with no user
+    settings, no variable and no flag, `/autocompact` says `auto (400k
+    tokens)` and `/context` shows `/400k tokens` and `Autocompact buffer:
+    33k`, so Claude Code compacts at 367k, cctop's default for these models
+    from 2.1.334. Logged out the same build names 1M. The pane, the TUI and
+    `/autocompact 1M` above are still a person's check.
+
+62. **An idle pane sends nothing between minutes** (#72).
+    Setup: iTerm2, a live session idle after a turn on a 1 h cache,
+    `/cctop-pane` open on the Overview, for 3 minutes. Then a session on a
+    5 m cache, idle after a turn, until the cache is cold.
+    Expected: the screen changes once a minute (counted from the last
+    line), not every 10 s, and its ages read whole minutes (`IDLE <1m`,
+    then `IDLE 1m` a minute after the turn), no seconds; with the 5 m cache
+    the countdown moves in 5-second steps until it is cold, and from the
+    moment it is cold it stays cold.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-21: `scripts/pane_e2e.py steady` (tmux, fixture
+    A as a live session, 100 s) kept 11 answers; the 6 pairs asked inside one
+    minute were byte-identical. The build before #72 differed in every pair.
+    What iTerm2 draws is still a person's check.
+
+63. **A hidden pane rests; a closed one is closed** (#73).
+    Setup: iTerm2, a live session idle after a turn, `/cctop-pane` open,
+    Activity Monitor filtered on `cctop`. `/diff` for 2 minutes, then `/diff`
+    again. Then `/cctop-pane close` for 2 minutes, and `/cctop-pane` again.
+    Expected: while hidden, no `cctop` process starts (one after a turn ends,
+    if you run one); `!cctop pane status` says the pane is open and hidden,
+    and `cctop split` refuses. On the second `/diff` the pane shows current
+    figures within a second or two. While closed, no `cctop` process, and
+    `cctop pane status` says closed. Reopened, it is current at once.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-21, Claude Code 2.1.354: `scripts/pane_e2e.py
+    hidden --seconds 60` (tmux, fixture A): 0 queries in 60 s behind /diff,
+    the marker open and hidden with an 8 s old heartbeat, a full round 0.2 s
+    after the second /diff; the build before #73 ran 6 rounds in the 60 s and
+    its full round came 10.1 s after. `pane_e2e.py quiet --seconds 60`: 0
+    bytes to the pane's side and 1 render in 60 s idle, against 13 renders
+    before #73. What iTerm2 and Activity Monitor show is still a person's
+    check.
+
+64. **Local iTerm2: pictures in the cells' proportion, as sharp as before** (#74).
+    Setup: iTerm2 3.5+ on a Retina screen, not in tmux, a live session,
+    `CCTOP_PANE_CHARTS=image` (iTerm2 draws cells without it since #78),
+    `/cctop-pane` open on the Overview. Then the same with another font size
+    (cmd-+ twice) and once more after a turn.
+    Expected: the charts fill their boxes without letterboxing or stretched
+    lines, and are as sharp as in 0.11.0; after the font change they redraw
+    once in the new proportion.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22, Claude Code 2.1.354: `$.state.get({ plugin:
+    "engine", key: "cellPixels" })` answers no value inside tmux on 2.1.332 and
+    2.1.354, so the harness draws 16 × 32 px a cell; `cellPx` and the
+    pictures tests prove 15 × 32 for an 8 × 17 cell. What iTerm2 reports
+    outside tmux, and how sharp it looks, is a person's check.
+
+65. **Terminals off the list draw cells at once** (#74).
+    Setup: WezTerm, Alacritty, and iTerm2 over `ssh localhost`, each with a
+    live session and `/cctop-pane` open on the Overview.
+    Expected: cells from the first frame, never placeholder text in a chart's
+    box; `!cctop pane status` says `charts drawn as cells (terminal not on
+    the picture list)`.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22, Claude Code 2.1.354: `pane_e2e.py pictures
+    --preset ghostty-tmux`: 0 pictures on the wire, the marker `cells,
+    multiplexer`; the `auto-kitty` layout (kitty in a tmux without
+    passthrough) ends as `cells, probe`.
+
+66. **One data change sends each picture once** (#74).
+    Setup: iTerm2 with `CCTOP_PANE_CHARTS=image` and `CCTOP_PANE_TRACE=1`,
+    `claude --debug-file <file>`, `/cctop-pane` open on the Overview. One
+    turn, then idle for a minute.
+    Expected: per changed picture one `cctop: send` line in the debug file;
+    while idle no `cctop: send` line; the iTerm2 CPU graph quiet while idle.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22, Claude Code 2.1.354, `pane_e2e.py
+    pictures` (tmux with passthrough and a stand-in outer terminal): kitty,
+    mount 7 pictures, none twice but the probe's 92 bytes; one turn, the
+    plugin sent 5 pictures once each and the terminal got 9 (4 re-sent by
+    Claude Code when the render moved them); a resize in three steps, one
+    pass. iTerm2: the same, Claude Code re-sending 2. The build before #74
+    sent the first chart twice at mount.
+
+67. **`cctop run` rests while idle** (#75).
+    Setup: iTerm2 with its frame-rate meter on (Preferences › Advanced,
+    "Show frame rate"), `cctop run` on a session idle after a turn, for
+    60 s; then the same with the build before #75. Then Ghostty, a busy
+    turn with `cctop run` beside it. Then Terminal.app, `cctop run` started.
+    Expected: in iTerm2 the meter falls to 0 while idle and its CPU is
+    lower than with the build before #75, which kept it drawing; the screen
+    still changes once a minute (counted from the last line). In Ghostty no
+    tearing while the turn updates the dashboard. Terminal.app shows no
+    stray character at start (nothing queries the terminal).
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22: `tests/tui_pty.rs` (the real binary in a
+    pty, fixture A read as ended, 120 × 40) counted 0 bytes in 60 s idle; the
+    build before #75 sent 5,325 bytes in the same minute, all colour resets
+    and hide-cursor codes. Five lines appended to a copy of fixture B were
+    on screen in 23–51 ms. A line appended 100 ms after a frame waits for
+    the interval since that frame: 2.0 s at `+` to 2000 ms, 0.15 s at `-`
+    to 100 ms (the interval is a cap counted from the last frame). What
+    iTerm2, Ghostty and Terminal.app show is a person's check.
+
+68. **No engine outlives its pane** (#76).
+    Setup: iTerm2, a session with `/cctop-pane` open; in another terminal
+    `ps -o pid,command | grep 'cctop serve'` after each of these steps:
+    `/cctop-pane close`; reopen and `/exit`; reopen and `kill -9` the
+    claude process; reopen and `/reload-plugins` (or edit the plugin under
+    `--plugin-dir`); reopen and `/clear` after a turn; `cctop pane status`
+    after reopening. Then a session of 80 MB or more with the pane open
+    through a turn.
+    Expected: no `cctop serve` left after each step (a reload's may take up
+    to 60 s, the engine's lease), exactly one while the pane is open, and
+    the status line says `data from one cctop serve process`. In the large
+    session the figures follow within about 2 s, and
+    `~/.claude/debug/latest` has no `timed out` line.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness,
+    `scripts/pane_e2e.py engine`, not a pass): one engine while open
+    (RSS 17 MB on fixture B, 25 MB on an 83 MB session); close: gone at
+    once; reopen: a new one; a hot reload (the plugin file edited): the old
+    one gone, the restored pane's running; `kill -9` of Claude Code: gone
+    within 5 s. `/clear` in a session without a turn keeps its id, so that
+    step proved nothing there (`tests/pane/engine-pane.test.ts` covers a new
+    id at a turn and one read while idle). 20 lines appended five times
+    reached the screen in 166–387 ms on the 83 MB session (the build before
+    #76, polling: 2,833–8,676 ms), 0 timeout lines. Fixture W (210
+    subagents): RSS 24 MB after the first round, 40 MB after 30 fresh
+    polls, 43 MB peak (`scripts/pane_e2e.py memory` measures it again).
+    Figures in `docs/serve.md`.
+
+69. **Charts come from the engine** (#77).
+    Setup: kitty or Ghostty, and Terminal.app; each with
+    `CCTOP_PANE_TRACE=1` set before `claude` starts and `/cctop-pane
+    overview` open. Resize the window a few times, then let one turn run.
+    Expected: the charts look as before (pictures in kitty and Ghostty,
+    cells in Terminal.app), follow each resize, and change after the turn;
+    every `cctop: charts pass` line in `~/.claude/debug/latest` says
+    `wasm=0`.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness,
+    not a pass): `scripts/pane_e2e.py check` (all 11 layouts, on the
+    engine) and `check --feed poll --env CCTOP_PANE_ENGINE=off --only cells`
+    show `wasm=0` in every
+    charts pass; the build before #77's `cctop` with this plugin shows
+    `wasm=` above 0 (the fallback draws). `pictures --preset kitty`: one
+    send per changed picture. A full redraw of the Overview cost Claude
+    Code 0.072 s in cells and 0.073 s in pictures on the engine (0.237 s
+    and 1.348 s before); figures in `docs/serve.md`.
+
+70. **Local iTerm2 draws cells, and pictures on request** (#78).
+    Setup: iTerm2 3.5+, not in tmux, `CCTOP_PANE_CHARTS` unset and no
+    `[pane] charts` in the config, a session of several turns with
+    `/cctop-pane` open on the Overview. Then the same with
+    `CCTOP_PANE_CHARTS=image`. Then `cctop run` beside it.
+    Expected: first cells: bars, areas and the countdown step in eighths of
+    a cell, with no seam or gap between the cells of one shape and none
+    between a full cell and the partial one on top of it; the checker (a
+    rebuild, a failed call, the reserve) and the stripes (a helper agent)
+    are told from a solid bar at a glance. `cctop pane status` says `charts
+    drawn as cells (this terminal)`. With the variable set, smooth pictures
+    in the same colours. `cctop run` draws the same cells in the same
+    colours.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness, not a
+    pass): `pictures --preset iterm-default` (`TERM_PROGRAM=iTerm.app`,
+    nothing else set): marker `cells`, `terminal`, 0 pictures on the wire;
+    `--preset iterm` (with the variable): marker `image`, `override`, 5
+    pictures at mount. Whether the font leaves seams is a person's check.
+
+71. **The charts on a light theme and in Terminal.app** (#78).
+    Setup: any terminal with the pane open on the Overview: `/theme`, a
+    light mode, then back to a dark one. Then `auto` on a light terminal.
+    Then Terminal.app: `echo $COLORTERM`, the pane, `cctop run`, and
+    `NO_COLOR=1 cctop run`; `cctop run` once with `default-light`.
+    Expected: the open pane's charts, key, view bar and context figure change
+    with the theme within a second, and stay readable on it. `auto` on a
+    light terminal shows the dark theme's colours (a known limit: Claude Code
+    says only `auto`). In Terminal.app the colours look right in the pane and
+    are the same in `cctop run`; note what `$COLORTERM` says. Under
+    `NO_COLOR` no colour at all, and every chart still reads: a rebuilt turn,
+    a turn without a call and a failed call have shapes of their own.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-22 (Claude Code 2.1.354 in the harness, not a
+    pass): `scripts/pane_e2e.py theme`: in `dark` and `light`, at 256 colours
+    and in truecolor, every chart and key glyph has a colour of the palette
+    for that side; started with `auto` the pane is dark, and `/theme` to the
+    light mode turned the open pane light in under a second, with no wasm
+    call. `tests/tui_pty.rs`: `NO_COLOR` writes no colour and still draws
+    `█`, `▚` and `━`.
+
+72. **The Overview page in iTerm2** (#79).
+    Setup: iTerm2 3.5+, not in tmux, `CCTOP_PANE_CHARTS` unset (cells).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. No seam between the cells of one column.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-23 (Claude Code 2.1.354 in the harness, not a
+    pass, for this item and the five after it): the page at 62, 89 and 105 pane
+    columns, dark and light, with 6 and with 56 turns: no broken line in the
+    debug log, the four charts character for character what
+    `cctop query overview --columns` draws, `•` and `━` one cell each. Every
+    number opened its body and `0: overview` came back; the band's first
+    button put its text in the prompt box and nothing was sent.
+    `pictures --preset kitty`: the four charts and the probe at mount, none of
+    them twice. `theme` and `quiet` pass. Not read: the pointer over a number,
+    and any of these terminals.
+
+73. **The Overview page in Ghostty** (#79).
+    Setup: Ghostty, not in tmux (pictures).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. The context is a smooth area, and its
+    turns stand over the cost bars below it; the grey column is a bar of its
+    own beside the area.
+    Claude Code version:
+    Result: pending
+
+74. **The Overview page in kitty** (#79).
+    Setup: kitty, not in tmux (pictures).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. The context is a smooth area, and its
+    turns stand over the cost bars below it; the grey column is a bar of its
+    own beside the area.
+    Claude Code version:
+    Result: pending
+
+75. **The Overview page in WezTerm** (#79).
+    Setup: WezTerm, not in tmux (cells).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. No seam between the cells of one column.
+    Claude Code version:
+    Result: pending
+
+76. **The Overview page in Terminal.app** (#79).
+    Setup: Terminal.app (cells, 256 colours).
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns. Once each at about 62
+    and about 105 pane columns, in a dark and a light theme.
+    Expected: the band stands first, three rows in one colour with no seam, its
+    text and the three buttons under it readable; the first button puts the
+    text into an empty prompt box and sends nothing. Context, cost, cache and
+    tools share one row of turns: a turn's columns stand exactly under each
+    other and over its number. `•` marks the turns past 300k and `━` the line
+    itself, each one cell wide. In the long session one grey column stands in
+    front of every chart, its label says how many turns it holds. A press on
+    `3: Cache` opens the cache with how to avoid each rebuild,
+    `0: overview` comes back; the pointer over a turn's number shows that turn
+    in the last line. The steps from sand to red are
+    told apart by their height where two share a colour.
+    Claude Code version:
+    Result: pending
+
+77. **The Overview page in the VS Code panel** (#79).
+    Setup: the Claude Code panel in VS Code, narrow, as it opens.
+    Open `/cctop-pane` on the Overview beside a session of several turns that
+    has a nudge, then beside one of more than 30 turns, in a dark and a light
+    theme. The panel's own width decides the layout: note about how many
+    columns it has.
+    Expected: the first 12 rows make sense alone: the nudge, the context with its
+    figure and sentence, the cost with its figure. Nothing is cut in the
+    middle of a word. Blank boxes where the charts would be are the known
+    state until #82; note what is there instead.
+    Claude Code version:
+    Result: pending
+
+78. **The Coach page in iTerm2** (#88).
+    Setup: iTerm2 3.5+, not in tmux, `CCTOP_PANE_CHARTS` unset (cells).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. No seam between the cells of one column.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-23 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py coach` at
+    62 pane columns in a terminal of 30 rows, at 80 and at 105: the whole page
+    on screen without scrolling, both charts character for character what
+    `cctop query coach --body coach` draws; the first button and the `Tests` row
+    (pressed at both ends) put their text in the prompt box and nothing was
+    sent; `Why?` and `0: coach` went there and back; an appended test run took
+    the `›` away. `theme` read only palette colours in dark and light. In the
+    harness's kitty the two pictures and the text over them were there; not
+    read: how any of these terminals draws them.
+
+79. **The Coach page in Ghostty** (#88).
+    Setup: Ghostty, not in tmux (pictures).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. The large number stands over the picture
+    without a hole or a box around it, and the hill has no gap between turns.
+    Claude Code version:
+    Result: pending
+
+80. **The Coach page in kitty** (#88).
+    Setup: kitty, not in tmux (pictures).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. The large number stands over the picture
+    without a hole or a box around it, and the hill has no gap between turns.
+    Claude Code version:
+    Result: pending
+
+81. **The Coach page in WezTerm** (#88).
+    Setup: WezTerm, not in tmux (cells).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. No seam between the cells of one column.
+    Claude Code version:
+    Result: pending
+
+82. **The Coach page in Terminal.app** (#88).
+    Setup: Terminal.app (cells, 256 colours).
+    Open `/cctop-pane coach` beside a session of several turns past 300k of
+    context whose last turn ended (the tip is to start fresh) with edits no test
+    has checked, then beside one without a nudge. Once each at about 62 and
+    about 105 pane columns, in a dark and a light theme; once at 62 columns in a
+    window of 30 rows.
+    Expected: the hill gets warmer to the right and stands on its own values;
+    the large number and the words beside it cover no bar. The block after
+    `/clear` stands at the scale of the hill, its value with `≈`. The band is
+    three rows in one colour, its text readable. The first button puts the
+    prompt into an empty prompt box and sends nothing; `Why?` opens the whole
+    advice and the lights, `0: coach` comes back. A press anywhere on the
+    `Tests` row puts its prompt in the box; after a test run its `›` is gone.
+    With 30 rows the tip, its reason and its buttons are on screen without
+    scrolling. The steps from sand to red are told apart by
+    their height where two share a colour.
+    Claude Code version:
+    Result: pending
+
+83. **The Coach page in the VS Code panel** (#88).
+    Setup: the Claude Code panel in VS Code, narrow, as it opens.
+    Open `/cctop-pane coach` beside a session with a nudge, in a dark and a
+    light theme; note about how many columns the panel has.
+    Expected: the tip, its three sentences and its buttons can be read and
+    pressed. Blank boxes where the charts would be are the known state until
+    #82; note what is there instead, and whether the large number stands alone.
+    Claude Code version:
+    Result: pending
+
+84. **The Files page in iTerm2** (#91).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-23 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py files` at
+    62, 80 and 105 pane columns: the page on screen with the counts of `git diff
+    --numstat` and of `cctop query files-page`; the button filled the box and
+    nothing was sent; every file and back; a changed file and an appended test
+    run reached the pane; git's index was not written. Not read: how any of
+    these terminals draws it.
+
+85. **The Files page in Ghostty** (#91).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+
+86. **The Files page in kitty** (#91).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+
+87. **The Files page in WezTerm** (#91).
+    Setup: WezTerm, not in tmux.
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+
+88. **The Files page in Terminal.app** (#91).
+    Setup: Terminal.app (256 colours).
+    Open `/cctop-pane files` beside a session in a git repository that read one
+    file whole three times or more, changed several and has source edits no test
+    has checked, then beside a session in a folder that is no repository. Once
+    each at about 62 and about 105 pane columns, in a dark and a light theme.
+    Expected: the file that stands out is on top with `◆`, and marked the same
+    way in the first table, where its bar is the only amber one. The bars have
+    no seams; the rest of a bar is visible but quiet. The button puts the prompt
+    into an empty prompt box and sends nothing. A press on a line that ends with
+    `›` lists every file, `0: files` comes back. Outside a repository the second
+    table counts edits and says why.
+    Claude Code version:
+    Result: pending
+
+89. **The Files page in the VS Code panel** (#91).
+    Setup: the Claude Code panel in VS Code, narrow, as it opens.
+    Open `/cctop-pane files` beside a session as in item 84, in a dark and a
+    light theme; note about how many columns the panel has.
+    Expected: the page is text only, so all of it can be read; under 60 columns
+    there are no bars. The button fills the box and sends nothing, a line that
+    ends with `›` lists every file.
+    Claude Code version:
+    Result: pending
+
+90. **The tip to slow down in the pane** (#109).
+    Setup: an account with a 5-hour limit, `cctop install` done.
+    Open `/cctop-pane coach` beside a session that works hard, and `cctop run`
+    for the same session in another terminal.
+    Expected: when `cctop run` says "Slow down before the 5-hour limit", the
+    pane's Coach page says it within 10 seconds. A pane opened only then says it
+    at once.
+    Claude Code version:
+    Result: pending
+
+91. **The Tools page in iTerm2** (#89).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-24 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py tools` at
+    62, 80 and 105 pane columns: every text of `cctop query tools-page` on
+    screen; both buttons filled the box and nothing was sent; the table and
+    back; an appended push that worked took the broken line away. Not read: how
+    any of these terminals draws it.
+
+92. **The Tools page in Ghostty** (#89).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+93. **The Tools page in kitty** (#89).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+94. **The Tools page in WezTerm** (#89).
+    Setup: WezTerm.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+95. **The Tools page in Terminal.app** (#89).
+    Setup: Terminal.app.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+96. **The Tools page in the VS Code panel** (#89).
+    Setup: the VS Code panel.
+    Open `/cctop-pane tools` beside a session with a large file read, a test run
+    with long output and a command that was denied, at about 62 and at about 105
+    pane columns, in a dark and a light theme.
+    Expected: the bars have no seams, and the part that is one large result is
+    told apart from the rest. Each line starts under its bar and ends at its
+    name. Both buttons put their prompt into an empty prompt box and send
+    nothing. The last line opens the table of every tool, `0: tools` comes back.
+    Claude Code version:
+    Result: pending
+
+97. **The Agents page in iTerm2** (#90).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-24 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py agents` at
+    62, 80 and 105 pane columns: every text of `cctop query agents-page` on
+    screen; the button filled the box and nothing was sent; the run, the list
+    and back; an appended result turned the running helper into a finished one.
+    Not read: how any of these terminals draws it.
+
+98. **The Agents page in Ghostty** (#90).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+99. **The Agents page in kitty** (#90).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+100. **The Agents page in WezTerm** (#90).
+    Setup: WezTerm.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+101. **The Agents page in Terminal.app** (#90).
+    Setup: Terminal.app.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+102. **The Agents page in the VS Code panel** (#90).
+    Setup: the VS Code panel.
+    Open `/cctop-pane agents` beside a session with a helper that failed, one
+    that runs, a workflow run and a server that needs a login, at about 62 and
+    at about 105 pane columns, in a dark and a light theme.
+    Expected: the bars have no seams; Claude's own grey, the grey of the average,
+    a helper's colour and the red of a failed one are told apart. Each line
+    starts under its bar and ends at its name. The sums stand in one column. The
+    button puts `/mcp` into an empty prompt box and sends nothing. The workflow's
+    row opens its detail, the last line the list, and both have a way back.
+    Claude Code version:
+    Result: pending
+
+103. **The Events page in iTerm2** (#92).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-25 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py events` at
+    62, 80 and 105 pane columns: every text of `cctop query events-page` on
+    screen; the button filled the box and nothing was sent; the log, earlier
+    events and back; an appended push that worked left nothing open. Not read:
+    how any of these terminals draws it.
+
+104. **The Events page in Ghostty** (#92).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+105. **The Events page in kitty** (#92).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+106. **The Events page in WezTerm** (#92).
+    Setup: WezTerm.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+107. **The Events page in Terminal.app** (#92).
+    Setup: Terminal.app.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+108. **The Events page in the VS Code panel** (#92).
+    Setup: the VS Code panel.
+    Open `/cctop-pane events` beside a session with a failure that was solved
+    later and a command that was denied, at about 62 and at about 105 pane
+    columns, in a dark and a light theme.
+    Expected: the bars have no seams; the calls that went well, those that failed
+    and were solved and those still open (hatched, without seams of their own)
+    are told apart. Each line starts under
+    its bar and ends at its name, and the open one is red. `Put the prompt in the
+    box` fills an empty prompt box and sends nothing. `All … events` opens the
+    log, the press on its first row shows earlier events, `0: events` comes back.
+    Claude Code version:
+    Result: pending
+
+109. **The Advisor page in iTerm2** (#93).
+    Setup: iTerm2, not in tmux.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-25 (Claude Code 2.1.357 in the harness, not a
+    pass, for this item and the five after it): `scripts/pane_e2e.py advisor` at
+    62, 80 and 105 pane columns: the digits and every text of `cctop query
+    advisor-page` on screen; the button filled the box and nothing was sent; the
+    list and back; the Coach page named the same dollars. Not read: how any of
+    these terminals draws it, and `Snooze` in a live session.
+
+110. **The Advisor page in Ghostty** (#93).
+    Setup: Ghostty, not in tmux.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+111. **The Advisor page in kitty** (#93).
+    Setup: kitty, not in tmux.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+112. **The Advisor page in WezTerm** (#93).
+    Setup: WezTerm.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+113. **The Advisor page in Terminal.app** (#93).
+    Setup: Terminal.app.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+114. **The Advisor page in the VS Code panel** (#93).
+    Setup: the VS Code panel.
+    Open `/cctop-pane advisor` beside a live session on a large context, where
+    the tip is to start fresh, at about 62 and at about 105 pane columns, in a
+    dark and a light theme.
+    Expected: the large digits and the two bars have no seams, and the `$` reads
+    as one sign. The words inside the second bar can be read. `Put the prompt in
+    the box` fills an empty prompt box and sends nothing; `Snooze` takes the tip
+    away and the next one, or `Nothing to save right now`, takes its place. The
+    last row opens every tip with its evidence, and `0: advisor` comes back.
+    Claude Code version:
+    Result: pending
+
+115. **The pointer over a turn, and moving charts, in iTerm2** (#80).
+    Setup: iTerm2, not in tmux.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: the turn's column lights in all four charts, with its number and
+    the last line, all at once, and the bars on it stay readable. A press on the
+    number (also with `ctrl+x tab`, `tab`, `enter`) keeps it, a second one lets go.
+    2. Start Claude Code with `CCTOP_PANE_MOTION=on` (the setting alone does
+    nothing here) and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+    Automated reading, 2026-12-25 (Claude Code 2.1.357 in the harness, tmux
+    3.6a, not a pass, for this item and the five after it): `scripts/pane_e2e.py
+    hover` at 62, 80 and 105 pane columns, `append --motion on` and `motion`. Not
+    read: how any of these terminals draws it, and what it costs them.
+
+116. **The pointer over a turn, and moving charts, in Ghostty** (#80).
+    Setup: Ghostty, not in tmux.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: with pictures the turn's number lights and the last line says the
+    turn; the pictures do not change. With `CCTOP_PANE_CHARTS=cells` the turn's
+    column lights in all four charts too, with the number and the line, and the
+    bars on it stay readable.
+    2. Set `[pane] motion = "on"`, start Claude Code with
+    `CCTOP_PANE_CHARTS=cells` (pictures never move) and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+117. **The pointer over a turn, and moving charts, in kitty** (#80).
+    Setup: kitty, not in tmux.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: with pictures the turn's number lights and the last line says the
+    turn; the pictures do not change. With `CCTOP_PANE_CHARTS=cells` the turn's
+    column lights in all four charts too, with the number and the line, and the
+    bars on it stay readable.
+    2. Set `[pane] motion = "on"`, start Claude Code with
+    `CCTOP_PANE_CHARTS=cells` (pictures never move) and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+118. **The pointer over a turn, and moving charts, in WezTerm** (#80).
+    Setup: WezTerm.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: the turn's column lights in all four charts, with its number and
+    the last line, all at once, and the bars on it stay readable. A press on the
+    number (also with `ctrl+x tab`, `tab`, `enter`) keeps it, a second one lets go.
+    2. Set `[pane] motion = "on"` and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+119. **The pointer over a turn, and moving charts, in Terminal.app** (#80).
+    Setup: Terminal.app.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: the turn's column lights in all four charts, with its number and
+    the last line, all at once, and the bars on it stay readable. A press on the
+    number (also with `ctrl+x tab`, `tab`, `enter`) keeps it, a second one lets go.
+    2. Set `[pane] motion = "on"` and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+120. **The pointer over a turn, and moving charts, in the VS Code panel** (#80).
+    Setup: the VS Code panel.
+    1. On the Overview beside a live session, at about 62 and at about 105 pane
+    columns, in a dark and a light theme, move the pointer over a turn.
+    Expected: where the mouse is reported, the turn's column lights in all four
+    charts, with its number and the last line, and the bars on it stay readable.
+    Where it is not, a press on the number (`ctrl+x tab`, `tab`, `enter`) does
+    the same.
+    2. Set `[pane] motion = "on"` and run a busy turn, then leave the
+    session idle. Watch the terminal's CPU for a busy minute and an idle one, and
+    the same with motion off.
+    Expected: a changed bar grows in one short movement, nothing flickers or
+    tears, and then the pane is still. Write down the four CPU figures: they
+    decide whether motion is on by default here (#84).
+    Claude Code version:
+    Result: pending
+
+121. **Which picture protocol Claude Code picks in iTerm2** (#84).
+    Setup: iTerm2, not in tmux. `claude --debug-file /tmp/caps.log`, then
+    `/cctop-pane`, then quit.
+    Expected: `grep -iE "terminal capabilities|images:" /tmp/caps.log` gives a line.
+    Write it down in full: it names the picture protocol, or none.
+    Claude Code version:
+    iTerm2 version:
+    Result: pending
+
+122. **What pictures cost in iTerm2, against cells** (#84).
+    Setup: iTerm2, not in tmux, on mains power. The same session resumed
+    twice (`claude --resume`): once with `CCTOP_PANE_CHARTS=image`, once with
+    `CCTOP_PANE_CHARTS=cells`, `/cctop-pane` on the Overview. Send the same
+    prompt in both, one that takes at least a minute.
+    Read: Activity Monitor's CPU time of `iTerm2` and of every process whose
+    name begins with `iTerm` (one of them decodes the pictures) at the prompt
+    and 60 s later. The difference is the cost.
+    Expected: two figures written down. With pictures more than twice as
+    much means the default stays cells.
+    Claude Code version:
+    iTerm2 version:
+    Result: pending
+
+123. **Whether an idle pane keeps iTerm2 awake** (#84).
+    Setup: iTerm2, `"prefersReducedMotion": true` in Claude Code's settings,
+    no turn running, on mains power, no other tab with output.
+    Read: the CPU time of `iTerm2` over 60 s with the pane open, then over
+    60 s with it closed (`ctrl+x x`).
+    Expected: both figures written down, less than 1 s apart.
+    Claude Code version:
+    Result: pending
+    Automated reading: `scripts/pane_e2e.py quiet` counts what the idle pane
+    writes to the terminal. What iTerm2 does with it is a person's check.
+
+124. **Whether a chart sent twice can be seen** (#84).
+    Setup: Ghostty or kitty, `/cctop-pane` on the Overview, a turn with
+    several tool calls.
+    Expected: watch one chart for the whole turn: it changes from the old
+    picture to the new one, without an empty box or a blink between them.
+    Claude Code version:
+    Terminal and version:
+    Result: pending
+
+125. **How fast a plugin's own code runs in a logged-in session** (#84).
+    Setup: a folder with the probe plugin of this item: `.claude-plugin/plugin.json`
+    with `{"name": "loop", "version": "0.0.1", "description": "loop"}`,
+    `hooks/hooks.json` with `{"modules": ["./loop.ts"]}` and `hooks/loop.ts`:
+
+    ```ts
+    export const register = (on) => {
+      on('session.start', async ($, e, next) => {
+        const from = performance.now();
+        let x = 0;
+        for (let i = 0; i < 20_000_000; i++) x = (x + i * 7) % 1000003;
+        $.ui.log(`loop ${Math.round(performance.now() - from)} ms ${x}`);
+        return next(e);
+      });
+    };
+    ```
+
+    `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 claude --plugin-dir <folder>`, logged
+    in. The same loop in `node -e` on the same machine.
+    Expected: both times written down. Ten times slower or more than Node
+    says that the plugin's code is interpreted, as the harness (logged out)
+    found.
+    Claude Code version:
+    Result: pending
+
+126. **Ghostty against iTerm2** (#84).
+    Setup: the same session resumed in each, windows of the same size, on
+    mains power, the pane on the Overview.
+    Read: the terminal's CPU time over 60 s in four states: idle and in
+    front, idle behind another window, a turn running and in front, a turn
+    running behind.
+    Expected: eight figures written down. They go into the page on terminals
+    (#85).
+    Claude Code version:
+    Terminal versions:
+    Result: pending
+
+127. **Whether iTerm2 keeps drawing after output has ended** (#84).
+    Setup: iTerm2 with its frame-rate meter on (Preferences › Advanced,
+    "Show frame rate"), `cctop run` on a session where a turn just ended.
+    Expected: the meter stands near 60 while output comes, and falls to 0
+    about 3 s after the last change. Write down how long it takes.
+    iTerm2 version:
+    Result: pending
+
+128. **A large session's share of iTerm2's CPU** (#84).
+    Setup: iTerm2, a session of 50 MB or more (`ls -lhS ~/.claude/projects/*/*.jsonl | head`),
+    resumed and idle.
+    Read: the CPU time of `iTerm2`, of `claude` and of `cctop` over 60 s
+    with the pane closed, then over 60 s with it open.
+    Expected: six figures written down; `cctop` below 1 s in its minute.
+    Claude Code version:
+    Result: pending
+
+129. **The colours of the ramp in Terminal.app** (#84).
+    Setup: Terminal.app, `/cctop-pane` on the Overview with a session whose
+    context has grown over many turns.
+    Expected: the steps of the ramp are told apart, no two neighbours that
+    mean different things have one colour, and nothing is unreadable. Say
+    whether it shows 256 colours or truecolor (`echo $COLORTERM`).
+    Claude Code version:
+    macOS version:
+    Result: pending
+
+130. **The two columns of a wide dock** (#84).
+    Setup: a window of 220 columns or more. Drag the pane's divider to the
+    left, or press `ctrl+x left` until it stops.
+    Expected: `!cctop pane status` says more than 90 columns, the Overview
+    has two charts side by side, and the width is the same after Claude Code
+    was started again.
+    Claude Code version:
+    Result: pending
+
+131. **What still runs while the pane is hidden, and after it closed** (#84).
+    Setup: `claude --debug-file /tmp/hidden.log` in a git repository with a
+    change, `/cctop-pane`, a minute with the pane shown, `/diff` for a minute,
+    `/diff` again, then `ctrl+x x` and one more minute.
+    Read: `grep "ui.render settled" /tmp/hidden.log | grep "key=cctop" | cut -c12-16 | uniq -c`
+    (renders by minute), and
+    `pgrep -fl "cctop serve"` at the end of each minute.
+    Expected: no render of the pane in the minute behind `/diff` and in the
+    one after it closed; the engine is gone after closing.
+    Claude Code version:
+    Result: pending
+    Automated reading: `scripts/pane_e2e.py hidden` finds no query and an
+    engine with less than 0.05 s of CPU behind `/diff`.
+
+#### Claude Desktop and VS Code (#81)
+
+Checks 132 to 137 use a throwaway mod, `scripts/host-probe`, which is not part
+of the plugin. To load it in the apps, add its folder to the `env` of
+`~/.claude/settings.json`, start the app again and open a new local session
+(take the line out afterwards):
+
+    "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/absolute/path/to/cctop/scripts/host-probe" }
+
+In a terminal, `claude --plugin-dir scripts/host-probe` does the same. In each
+session type `/host-probe`: a pane opens whose first line names the surface,
+the placement and the room, with a button for each check. Where the command or
+the pane does not come, write down what the app says instead: that is an answer
+too. Read CPU in Activity Monitor, `% CPU` of the app's processes with View ›
+All Processes, Hierarchically, averaged over half a minute.
+
+132. **Can a mod start a program there?** (#81)
+    Setup: the Code tab of Claude Desktop, then the VS Code panel.
+    `/host-probe`, press `1a run`, then `1b open`.
+    Expected: `1a process.run: exit 0, "hello"` and `1b process.open:
+    {"stream":"stdout","text":"hello\n"}`, as in a terminal. Otherwise copy the
+    error word for word. The pane's way to its data depends on this (#82, #83).
+    Desktop version, and what it said:
+    VS Code extension version, and what it said:
+    Result: pending
+    Automated reading: in a terminal both lines come (2.1.358, 2026-12-27).
+
+133. **A still `Svg`, drawn again every 2 s, on Desktop** (#81).
+    Setup: `/host-probe`, then `2 redraw every 2 s`.
+    Expected: blue bars, 312 pixels wide, new ones every 2 s, without a flash
+    between two drawings.
+    Read: the app's CPU before the press, during, and after `stop`.
+    Desktop version:
+    CPU before / during / after:
+    Result: pending
+
+134. **An animation in an `Svg`** (#81).
+    Setup: Desktop, then VS Code. `3a move once`, wait 10 s; `3b loop`, wait
+    30 s; `stop`. Then once more with the system's reduced motion on.
+    Expected: `3a` grows the bars for half a second and stands still, and the
+    CPU is back at its value from before; `3b` moves for ever and shows what a
+    loop costs; with reduced motion neither moves.
+    Desktop: plays / CPU after 3a / during 3b / reduced motion:
+    VS Code: plays / CPU after 3a / during 3b / reduced motion:
+    Result: pending
+
+135. **A region that ticks, on Desktop** (#81).
+    Setup: `4 tick`, 30 s with the window in front, then 30 s with another app
+    in front, then the pane hidden behind another one.
+    Expected: the number goes up by one a second, and the line says `window has
+    the focus`, then `has no focus`. Write down whether it went on counting
+    while the pane was hidden.
+    Desktop version:
+    CPU in front / behind / hidden:
+    Result: pending
+
+136. **A local page in Desktop's Browser pane** (#81).
+    Setup: `python3 -m http.server 8765 --bind 127.0.0.1 --directory scripts/host-probe/page`
+    in a terminal, and `scripts/host-probe/page/launch.json` copied to
+    `.claude/launch.json` of the project that is open. Start `host-probe` from
+    the Browser pane's list.
+    Expected: the page shows a number that goes up each second and `visible`.
+    Hide the pane for 30 s and show it again: write down how far the number
+    went on meanwhile, and the CPU while hidden. Claude takes no screenshot of
+    the page by itself.
+    Desktop version:
+    Result: pending
+
+137. **Where VS Code puts the pane** (#81).
+    Setup: the VS Code panel wider than 800 pixels, `/host-probe`, then
+    dragged below 800.
+    Expected: the first line says `dock` while wide and `inline` with 12 rows
+    below. Write down the line in both widths.
+    VS Code extension version:
+    Result: pending
+
+Checks 138 to 140 need the plugin itself in the app (installed at user scope,
+`/cctop-pane` in a new local session) and only make sense where check 132 says
+that programs can be started.
+
+138. **The charts on Claude Desktop** (#82).
+    Setup: the Code tab, a session of ten turns or more, `/cctop-pane
+    overview`, then `/cctop-pane coach`. Once in the light and once in the dark
+    appearance.
+    Expected: every chart is drawn, fills its box and lines up with the labels
+    beside it (a tool's row with its name, the turn numbers under their
+    columns); the band above the Overview is a closed box; the colours fit the
+    background; a chart changes with a new turn without a flash. The large line
+    over the Coach's chart is larger than the text.
+    Desktop version:
+    CPU of the app with the pane open and nothing going on:
+    Result: pending
+
+139. **The charts in VS Code** (#82).
+    Setup: as 138, in the VS Code panel wider than 800 pixels.
+    Expected: as 138. Below 800 pixels the pane is the short form, without charts.
+    VS Code extension version:
+    Result: pending
+
+140. **One session in a terminal and in an app** (#82).
+    Setup: a session in a terminal with the pane open, the same one opened in
+    Claude Desktop, both windows on screen, at clearly different widths.
+    Expected: each pane is laid out for its own width; with no turn running
+    neither flickers, and `cctop pane status` shows the same width each time.
+    Desktop version:
+    Result: pending
+
+141. **The minimised pane on Claude Desktop** (#83).
+    Setup: as 138, then minimise the pane.
+    Expected: a percentage and a gauge with the name Context, readable without a
+    press; expanded again it is the pane as before.
+    Desktop version:
+    Result: pending
+
+142. **`cctop split` in Ghostty** (#86).
+    Setup: Ghostty 1.3 or later on macOS, not in tmux, two windows; Claude Code
+    in the one that is not in front. In it `!sleep 5; cctop split`, and at once
+    click the other window. macOS asks once whether Ghostty may be controlled.
+    Expected: `cctop run` opens in the right half of the window with the
+    session (1.4 or later; 1.3 splits the window in front), and `q` closes only
+    that half.
+    Ghostty version:
     Result: pending
 
 ### Run notes (automated, 2026-09-14)

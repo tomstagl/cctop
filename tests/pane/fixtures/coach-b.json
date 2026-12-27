@@ -34,7 +34,8 @@
       "number": "59m",
       "source": "transcript",
       "text": "warm 59m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789432121823
     },
     {
       "alt": null,
@@ -55,9 +56,9 @@
       "alt": null,
       "approx": false,
       "figure": 1.0,
-      "glyph": "●",
+      "glyph": "○",
       "id": "rework",
-      "level": "act",
+      "level": "quiet",
       "lines": [
         "last check `python3 - lorem_i lorem…` ok 9h01 ago",
         "fails: Denied 4 · Other 2",
@@ -65,14 +66,14 @@
       ],
       "number": "1 open",
       "source": "transcript",
-      "text": "1 correction · edits 3 ✓ none 9h00 · commit 0s unchecked",
+      "text": "1 correction · edits 0 ✓ python3 - l… 9h01 ago · commit 0s",
       "unit": "open"
     }
   ],
   "lines": {
-    "l0": "○142k ≈$.03 · ○cache 59m · ○5h — · ●corrections 1 · ▸ queue: 'run builds and test suites longer than a …",
-    "l1": "○14% ○— ○59m ●1 open ▸",
-    "l2": "○○○●"
+    "l0": "○142k ≈$.03 · ○cache 59m · ○5h — · ○corrections 1 · ▸ queue: 'run builds and test suites longer than a …",
+    "l1": "○14% ○— ○59m ○1 open ▸",
+    "l2": "○○○○"
   },
   "model": "claude-sonnet-5",
   "next": null,
@@ -88,7 +89,7 @@
         "payload": "Run builds and test suites longer than a minute in the background and keep working meanwhile."
       }
     ],
-    "body": "A shell command ran in the foreground for 9 minutes and Claude waited for it. Builds and test suites that take more than a minute can run in the background: Claude keeps working and hears when they finish.",
+    "body": "The command `git lorem` ran in the foreground for 9 minutes and Claude waited for it. Builds and test suites that take more than a minute can run in the background: Claude keeps working and hears when they finish.",
     "class": "LATER",
     "evidence": [
       "a foreground Bash call longer than a minute; Claude waited for it"
@@ -98,18 +99,165 @@
     "fired_at_ms": 1789428525471,
     "fix_prompt": "Run builds and test suites longer than a minute in the background and keep working meanwhile.",
     "foot": "goes away when Claude backgrounds a command, or after three turns",
-    "headline": "A shell command blocked the turn for 9:09",
+    "headline": "`git lorem` blocked the turn for 9:09",
     "id": "A10",
-    "line1": "▸ A shell command blocked the turn for 9:09",
+    "line1": "▸ `git lorem` blocked the turn for 9:09",
     "line2": "  queue: 'run builds and test suites longer than a …",
     "line3": "  LATER · since turn 6 · +0 queued",
     "name": "A long command blocked the turn",
     "queued": 0,
     "retires_on": "3 turns",
-    "saving": "~9:09/turn",
+    "saving": "~9:09 once",
     "since_turn": 6
   },
   "nudges_this_hour": 1,
+  "page": {
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": [],
+      "text": "never rebuilt, 99% reused"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "calm": true,
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 2.305902
+                },
+                {
+                  "x": 2.0,
+                  "y": 5.9486715
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.3335055
+                },
+                {
+                  "x": 4.0,
+                  "y": 9.2632675
+                },
+                {
+                  "x": 5.0,
+                  "y": 1.835973
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.3616355
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 6.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 9.2632675,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$2.31"
+      },
+      {
+        "name": "turn 6",
+        "value": "$0.36"
+      }
+    ],
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "x": 5.0
+      },
+      {
+        "fold": 0,
+        "x": 6.0
+      }
+    ],
+    "tests": {
+      "marks": [
+        {
+          "glyph": "✓",
+          "role": "ok",
+          "x": 4.0
+        }
+      ],
+      "name": "Tests",
+      "quiet": 0,
+      "short": [
+        "9h01 ago"
+      ],
+      "text": "9h01 ago"
+    },
+    "tip": {
+      "before": "",
+      "button": {
+        "kind": "fill",
+        "label": "Put the prompt in the box",
+        "short": "Put in the box",
+        "text": "Run builds and test suites longer than a minute in the background and keep working meanwhile."
+      },
+      "class": "LATER",
+      "prompt": "Run builds and test suites longer than a minute in the background and keep working meanwhile.",
+      "rule": "A10",
+      "side": "later",
+      "then": "",
+      "title": "Run long commands in the background",
+      "why": [
+        {
+          "bold": false,
+          "text": "The command `git lorem` ran for "
+        },
+        {
+          "bold": true,
+          "text": "9 minutes"
+        },
+        {
+          "bold": false,
+          "text": " in the foreground. Claude waited and did nothing else. In the background it keeps working and hears when the command ends."
+        }
+      ]
+    }
+  },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
   "recent": [],
@@ -122,6 +270,7 @@
   "state": {
     "kind": "COMMITTING",
     "line": "COMMITTING · 4 calls · silent 3:09 · ▸ steer window…",
+    "since_ms": 1789428336352,
     "tokens": [
       "4 calls",
       "silent 3:09",

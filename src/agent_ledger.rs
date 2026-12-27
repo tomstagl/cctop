@@ -25,7 +25,7 @@ pub enum WasteReason {
     /// entry for it, or (no notification yet) the 60 s heuristic.
     Failed,
     /// The notification said `killed` (a `TaskStop`, or the session ended
-    /// under it).
+    /// under it), or you interrupted the call Claude waited for.
     Killed,
     /// `completed` with an absent or empty `<result>`; or a synchronous
     /// result with no content.
@@ -73,6 +73,7 @@ pub struct AgentRow {
     /// Claude Code's word when a notification arrived (`failed` and
     /// `killed` both read as failed), else the transcript heuristic.
     pub state: AgentState,
+    /// The notification's word, or how the call Claude waited for ended.
     pub status: Option<TaskStatus>,
     pub is_fork: bool,
     pub workflow: Option<String>,
@@ -294,20 +295,23 @@ impl<'a> JournalWord<'a> {
 /// An agent's state as every surface reads it: what its run's journal says
 /// (a `result` entry → done: the transcript may end on the
 /// `StructuredOutput` call and its result, with no closing line; a `failed`
-/// entry → failed), else the transcript's own reading
+/// entry → failed), else failed when the call Claude waited for ended with an
+/// error ([`State::call_end_of`]), else the transcript's own reading
 /// ([`Agent::state`]). The ledger lets a task notification speak first.
-pub fn effective_state(journal: &JournalWord, a: &Agent, now_ms: i64) -> AgentState {
-    journal.of(&a.id).unwrap_or_else(|| a.state(now_ms))
+pub fn effective_state(state: &State, journal: &JournalWord, a: &Agent) -> AgentState {
+    journal
+        .of(&a.id)
+        .or_else(|| state.call_end_of(a).map(|_| AgentState::Failed))
+        .unwrap_or_else(|| a.state(state.clock_ms()))
 }
 
 /// How many of `state`'s agents are in `want`, through [`effective_state`].
 pub fn count_in(state: &State, want: AgentState) -> usize {
     let journal = JournalWord::of_state(state);
-    let now = state.clock_ms();
     state
         .agents
         .values()
-        .filter(|a| effective_state(&journal, a, now) == want)
+        .filter(|a| effective_state(state, &journal, a) == want)
         .count()
 }
 
@@ -319,7 +323,7 @@ pub fn row(state: &State, a: &Agent) -> AgentRow {
 fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
     let now = state.clock_ms();
     let pricing = state.cost.pricing();
-    let cost = match pricing.estimate(&a.usage, &a.model) {
+    let cost = match pricing.estimate_all(a.usages(), &a.model) {
         Some(usd) => Cost::priced(usd),
         None => Cost {
             usd: 0.0,
@@ -327,7 +331,16 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
             source: Source::Unpriced,
         },
     };
-    let status = a.notified.as_ref().map(|n| n.status.clone());
+    // Without a notification, the end of the call Claude waited for.
+    let notified = a.last_word();
+    let call_end = match (notified, journal.of(&a.id)) {
+        (None, None) => state.call_end_of(a),
+        _ => None,
+    };
+    let status = match notified {
+        Some(n) => Some(n.status.clone()),
+        None => call_end.as_ref().map(|(status, _)| status.clone()),
+    };
     // Claude Code's notification is the later word; without one, the
     // journal's (see [`effective_state`]).
     let said = status.is_none().then(|| journal.of(&a.id)).flatten();
@@ -347,7 +360,7 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
     let returned_tokens = result_chars.map(|c| (c / 4) as u64);
     // A finished agent's time is what the notification measured, else the
     // span of its transcript; only a running one is timed to the clock.
-    let elapsed_ms = match &a.notified {
+    let elapsed_ms = match notified {
         Some(n) => n.duration_ms.map(|d| d as i64).or_else(|| {
             a.started_at
                 .zip(a.last_line_at)
@@ -357,7 +370,7 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
             .started_at
             .zip(a.last_line_at)
             .map(|(s, l)| (l - s).max(0)),
-        None => a.elapsed_ms(now),
+        None => a.elapsed_ms(call_end.map_or(now, |(_, end)| end)),
     };
     let idle_for = a
         .last_line_at
@@ -397,7 +410,10 @@ fn row_with(state: &State, journal: &JournalWord, a: &Agent) -> AgentRow {
         !a.is_fork && first.is_some_and(|c| c.usage.cache_write() > c.usage.cache_read);
     let cold_start_usd = if cold_start {
         first
-            .and_then(|c| pricing.price(&c.model).map(|p| (p, c)))
+            .and_then(|c| {
+                let p = pricing.price(&c.model)?;
+                Some((p.at(c.usage.total_input()), c))
+            })
             .map(|(p, c)| {
                 (c.usage.cache_write_5m as f64 * p.cache_write_5m()
                     + c.usage.cache_write_1h as f64 * p.cache_write_1h())
@@ -513,7 +529,7 @@ pub fn totals(rows: &[AgentRow]) -> Totals {
         classified,
         cold_starts,
         cold_start_usd,
-        returned_ratio: (output > 0).then(|| returned as f64 / output as f64),
+        returned_ratio: (output > 0).then_some(returned as f64 / output as f64),
     }
 }
 
@@ -539,6 +555,8 @@ pub struct TeammateRow {
     /// `(human, machine)`.
     pub turns: (usize, usize),
     pub waste: Option<team::Waste>,
+    /// How its idle age prints (the clock it was read at, src/clock.rs).
+    pub ages: crate::clock::Ages,
 }
 
 impl TeammateRow {
@@ -550,7 +568,7 @@ impl TeammateRow {
                 reason: team::WasteReason::Idle,
                 idle_ms: Some(ms),
                 ..
-            }) => Some(format!("idle {}", crate::coach::short_duration(ms))),
+            }) => Some(format!("idle {}", self.ages.short(ms))),
             Some(team::Waste {
                 reason: team::WasteReason::Errored,
                 ..
@@ -596,6 +614,7 @@ pub fn teammate_row(state: &State, team: &team::Team, m: &team::Teammate) -> Tea
         cost: m.cost(),
         turns: m.turns(),
         waste: m.waste(now, alive),
+        ages: state.ages(),
     }
 }
 
@@ -1054,6 +1073,42 @@ mod tests {
         assert_eq!(r.returned_tokens, None);
     }
 
+    /// Two requests of 60 000 tokens: an agent's cost is not its sum's.
+    #[test]
+    fn an_agents_cost_is_the_sum_of_its_requests() {
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        let call = |id: &str| {
+            crate::transcript::Line::parse(&format!(
+            r#"{{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{{"id":"{id}","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":60000,"output_tokens":1000}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let a = Agent::from_lines("x", crate::agents::Meta::default(), &[call("1"), call("2")]);
+        s.agents.insert("x".into(), a);
+        let want = 2.0 * (60_000.0 * 0.01 + 1_000.0 * 0.50) / 1e6;
+        let got = row(&s, &s.agents["x"]).cost.usd;
+        assert!((got - want).abs() < 1e-12, "{got}");
+        assert!((s.agents_cost().unwrap().0 - want).abs() < 1e-12);
+    }
+
+    /// The whole first prompt sets the price of a cold start, not the part
+    /// it wrote.
+    #[test]
+    fn a_cold_start_is_priced_at_the_length_of_its_first_prompt() {
+        let s = State::new(crate::metrics::Pricing::bundled());
+        let usd = |read: u64| {
+            let line = Line::parse(&format!(
+                r#"{{"type":"assistant","timestamp":"{T0}","message":{{"id":"m1","model":"claude-haiku-5-5","content":[],"usage":{{"cache_read_input_tokens":{read},"cache_creation_input_tokens":60000,"cache_creation":{{"ephemeral_5m_input_tokens":60000}},"output_tokens":1}}}}}}"#
+            ))
+            .unwrap();
+            let r = row(&s, &Agent::from_lines("x", Meta::default(), &[line]));
+            assert!(r.cold_start);
+            r.cold_start_usd
+        };
+        assert!((usd(40_000) - 60_000.0 * 0.125 / 1e6).abs() < 1e-12);
+        assert!((usd(40_001) - 60_000.0 * 0.625 / 1e6).abs() < 1e-12);
+    }
+
     #[test]
     fn cold_starts_unpriced_models_and_totals() {
         let mut unpriced = agent("00000000000000013", 1, false, false);
@@ -1077,7 +1132,7 @@ mod tests {
         let cold = rs.iter().find(|r| r.id == "00000000000000014").unwrap();
         assert!(cold.cold_start);
         let p = crate::metrics::Pricing::bundled();
-        let expected = 50_000.0 * p.price("claude-opus-5").unwrap().cache_write_5m() / 1e6;
+        let expected = 50_000.0 * p.price("claude-opus-5").unwrap().at(0).cache_write_5m() / 1e6;
         assert!((cold.cold_start_usd - expected).abs() < 1e-12);
         assert_eq!(cold.waste, None);
         let unp = rs.iter().find(|r| r.id == "00000000000000013").unwrap();

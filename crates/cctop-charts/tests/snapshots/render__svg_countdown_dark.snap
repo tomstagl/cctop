@@ -1,0 +1,8 @@
+---
+source: crates/cctop-charts/tests/render.rs
+expression: "svg.replace(\"><\", \">\\n<\")"
+---
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="16" viewBox="0 0 240 16">
+<path fill="#333333" d="M4 4L236 4Q240 4 240 8L240 8Q240 12 236 12L4 12Q0 12 0 8L0 8Q0 4 4 4Z"/>
+<path fill="#77cc77" d="M4 4L232 4Q236 4 236 8L236 8Q236 12 232 12L4 12Q0 12 0 8L0 8Q0 4 4 4Z"/>
+</svg>

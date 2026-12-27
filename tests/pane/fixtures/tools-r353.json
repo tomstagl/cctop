@@ -1,0 +1,335 @@
+{
+  "bash_by_class": [
+    {
+      "calls": 6,
+      "class": "gitread",
+      "errors": 1
+    },
+    {
+      "calls": 6,
+      "class": "implement",
+      "errors": 0
+    },
+    {
+      "calls": 6,
+      "class": "ops",
+      "errors": 0
+    },
+    {
+      "calls": 4,
+      "class": "build-lint",
+      "errors": 0
+    },
+    {
+      "calls": 3,
+      "class": "explore",
+      "errors": 0
+    },
+    {
+      "calls": 1,
+      "class": "commit",
+      "errors": 0
+    }
+  ],
+  "errors_by_class": [
+    {
+      "class": "Other",
+      "count": 1
+    }
+  ],
+  "input_to_ctx": [
+    {
+      "tokens": {
+        "approx": true,
+        "metric_id": "input_tokens",
+        "unit": "tokens",
+        "value": 2458
+      },
+      "tool": "Agent"
+    },
+    {
+      "tokens": {
+        "approx": true,
+        "metric_id": "input_tokens",
+        "unit": "tokens",
+        "value": 3406
+      },
+      "tool": "Bash"
+    },
+    {
+      "tokens": {
+        "approx": true,
+        "metric_id": "input_tokens",
+        "unit": "tokens",
+        "value": 2
+      },
+      "tool": "Skill"
+    },
+    {
+      "tokens": {
+        "approx": true,
+        "metric_id": "input_tokens",
+        "unit": "tokens",
+        "value": 6
+      },
+      "tool": "ToolSearch"
+    }
+  ],
+  "tool_search_loads": {
+    "builtin": 4
+  },
+  "tools": [
+    {
+      "calls": {
+        "approx": false,
+        "metric_id": "tool_calls",
+        "unit": "count",
+        "value": 26
+      },
+      "errors": {
+        "approx": false,
+        "metric_id": "tool_errors",
+        "unit": "count",
+        "value": 1
+      },
+      "last_call_at_ms": 1793363433228,
+      "p50": {
+        "approx": true,
+        "metric_id": "tool_p50",
+        "unit": "ms",
+        "value": 2833
+      },
+      "p95": {
+        "approx": true,
+        "metric_id": "tool_p95",
+        "unit": "ms",
+        "value": 260298
+      },
+      "running": 0,
+      "tokens_to_ctx": {
+        "approx": true,
+        "metric_id": "tokens_to_ctx",
+        "unit": "tokens",
+        "value": 6450
+      },
+      "tool": "Bash"
+    },
+    {
+      "calls": {
+        "approx": false,
+        "metric_id": "tool_calls",
+        "unit": "count",
+        "value": 6
+      },
+      "errors": {
+        "approx": false,
+        "metric_id": "tool_errors",
+        "unit": "count",
+        "value": 0
+      },
+      "last_call_at_ms": 1792870807852,
+      "p50": {
+        "approx": true,
+        "metric_id": "tool_p50",
+        "unit": "ms",
+        "value": 746
+      },
+      "p95": {
+        "approx": true,
+        "metric_id": "tool_p95",
+        "unit": "ms",
+        "value": 22422
+      },
+      "running": 0,
+      "tokens_to_ctx": {
+        "approx": true,
+        "metric_id": "tokens_to_ctx",
+        "unit": "tokens",
+        "value": 1590
+      },
+      "tool": "Agent"
+    },
+    {
+      "calls": {
+        "approx": false,
+        "metric_id": "tool_calls",
+        "unit": "count",
+        "value": 1
+      },
+      "errors": {
+        "approx": false,
+        "metric_id": "tool_errors",
+        "unit": "count",
+        "value": 0
+      },
+      "last_call_at_ms": 1792869730209,
+      "p50": {
+        "approx": true,
+        "metric_id": "tool_p50",
+        "unit": "ms",
+        "value": 111
+      },
+      "p95": {
+        "approx": true,
+        "metric_id": "tool_p95",
+        "unit": "ms",
+        "value": 111
+      },
+      "running": 0,
+      "tokens_to_ctx": {
+        "approx": true,
+        "metric_id": "tokens_to_ctx",
+        "unit": "tokens",
+        "value": 8
+      },
+      "tool": "Skill"
+    },
+    {
+      "calls": {
+        "approx": false,
+        "metric_id": "tool_calls",
+        "unit": "count",
+        "value": 1
+      },
+      "errors": {
+        "approx": false,
+        "metric_id": "tool_errors",
+        "unit": "count",
+        "value": 0
+      },
+      "last_call_at_ms": 1792869777477,
+      "p50": {
+        "approx": true,
+        "metric_id": "tool_p50",
+        "unit": "ms",
+        "value": 80
+      },
+      "p95": {
+        "approx": true,
+        "metric_id": "tool_p95",
+        "unit": "ms",
+        "value": 80
+      },
+      "running": 0,
+      "tokens_to_ctx": {
+        "approx": true,
+        "metric_id": "tokens_to_ctx",
+        "unit": "tokens",
+        "value": 0
+      },
+      "tool": "ToolSearch"
+    }
+  ],
+  "top_ctx": [
+    {
+      "input": "lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmod_tempor_incididunt_ut_labore_et_do && lorem_ipsum_dolor_sit_am && lorem_ gh api lorem_ipsum_dolor_sit_amet_consectetu --jq lorem |…",
+      "persisted_bytes": null,
+      "reread_tax": {
+        "rereads": 42,
+        "usd": {
+          "approx": true,
+          "metric_id": "reread_tax",
+          "unit": "USD",
+          "value": 0.0021
+        }
+      },
+      "tokens": {
+        "approx": true,
+        "metric_id": "top_ctx",
+        "unit": "tokens",
+        "value": 500
+      },
+      "tool": "Bash",
+      "truncated": false,
+      "turn": 1
+    },
+    {
+      "input": "lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmod_tempor_incididunt_ut_labore_et_do python3 - lorem lorem_ lore lorem_ lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_d…",
+      "persisted_bytes": null,
+      "reread_tax": {
+        "rereads": 41,
+        "usd": {
+          "approx": true,
+          "metric_id": "reread_tax",
+          "unit": "USD",
+          "value": 0.00205
+        }
+      },
+      "tokens": {
+        "approx": true,
+        "metric_id": "top_ctx",
+        "unit": "tokens",
+        "value": 500
+      },
+      "tool": "Bash",
+      "truncated": false,
+      "turn": 1
+    },
+    {
+      "input": "cat lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do echo lorem_i wc -l lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_sed_do_eiusmo git log --format=%s lorem_ipsum_.HEAD",
+      "persisted_bytes": null,
+      "reread_tax": {
+        "rereads": 37,
+        "usd": {
+          "approx": true,
+          "metric_id": "reread_tax",
+          "unit": "USD",
+          "value": 0.00185
+        }
+      },
+      "tokens": {
+        "approx": true,
+        "metric_id": "top_ctx",
+        "unit": "tokens",
+        "value": 500
+      },
+      "tool": "Bash",
+      "truncated": false,
+      "turn": 1
+    },
+    {
+      "input": "lorem_ipsum_dolor_sit_amet_consec && python3 lorem_i.py lorem_ipsum_dolor_sit_amet_consectetur_adipiscing_elit_se.md --agents-dir lorem_ipsum_do --roster lorem_ip.json --hard-core lorem_ipsum_ --hard…",
+      "persisted_bytes": null,
+      "reread_tax": {
+        "rereads": 36,
+        "usd": {
+          "approx": true,
+          "metric_id": "reread_tax",
+          "unit": "USD",
+          "value": 0.0018
+        }
+      },
+      "tokens": {
+        "approx": true,
+        "metric_id": "top_ctx",
+        "unit": "tokens",
+        "value": 500
+      },
+      "tool": "Bash",
+      "truncated": false,
+      "turn": 1
+    },
+    {
+      "input": "git log --format='%h lor lorem_ipsum_dolor_ git show --stat --format= lorem git status --short run(){ echo lore $lor lore -c lore > lorem_.out lorem echo lorem_ipsu tail -6 lorem_ipsum l run \"yarn in…",
+      "persisted_bytes": null,
+      "reread_tax": {
+        "rereads": 24,
+        "usd": {
+          "approx": true,
+          "metric_id": "reread_tax",
+          "unit": "USD",
+          "value": 0.0012
+        }
+      },
+      "tokens": {
+        "approx": true,
+        "metric_id": "top_ctx",
+        "unit": "tokens",
+        "value": 500
+      },
+      "tool": "Bash",
+      "truncated": false,
+      "turn": 1
+    }
+  ]
+}

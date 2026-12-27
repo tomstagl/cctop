@@ -94,11 +94,11 @@ test('20 model changes in 1 s produce at most 4 invalidates plus one trailing', 
   await settle();
   // Beside it waits the one deferred breakdown write the compactions inside
   // the spool's 15 s debounce left behind; it draws nothing.
-  assert.equal($.clock.pending(), 2, 'one trailing call waits, and the deferred spool write');
+  assert.equal($.clock.pending(), 3, 'one trailing call waits, the deferred spool write and the heartbeat');
   $.clock.tick(250);
   assert.equal(invalidates() - base, burst + 1, 'the trailing call lands once the gap has passed');
   await settle();
-  assert.equal($.clock.pending(), 1, 'only the deferred spool write is left');
+  assert.equal($.clock.pending(), 2, 'only the deferred spool write and the heartbeat are left');
   $.clock.tick(5000);
   assert.equal(invalidates() - base, burst + 1, 'nothing more without a change');
 });
@@ -116,9 +116,9 @@ test('two changes in one tick, while the clock is being read, ask for one redraw
   await Promise.all([compact(), compact()]);
   assert.equal(invalidates(), before + 1, 'the second change folds into the first request');
   await settle();
-  // The one timer left is the spool's: the second compaction landed inside
-  // the breakdown debounce and left its deferred write.
-  assert.equal($.clock.pending(), 1, 'no trailing redraw: nothing changed inside the gap');
+  // The timers left are the spool's (the second compaction landed inside
+  // the breakdown debounce and left its deferred write) and the heartbeat.
+  assert.equal($.clock.pending(), 2, 'no trailing redraw: nothing changed inside the gap');
 });
 
 test('no invalidate while the pane is closed', async () => {
@@ -142,7 +142,7 @@ for (const origin of ['plugin', 'person', 'unload'] as Origin[]) {
     $.clock.tick(1000);
     await turnStart();
     await settle();
-    assert.equal($.clock.pending(), 2, 'usage timer and poller timer while open and busy');
+    assert.equal($.clock.pending(), 3, 'the poller timer, the heartbeat and the clock step while open and busy: no usage timer (#73)');
     const polled = queries().length;
     assert.ok(polled > 0);
     const before = $.process.calls.length;
@@ -177,10 +177,12 @@ test('a close of another pane is not ours', async () => {
   await settle();
   $.clock.tick(1000);
   await turnStart();
+  await settle();
+  const pending = $.clock.pending();
   await close('person', 'other');
   await settle();
   assert.deepEqual(stored($), { open: true, view: 'overview' });
-  assert.equal($.clock.pending(), 1, 'the usage timer keeps running');
+  assert.equal($.clock.pending(), pending, "our pane's timers keep running");
 });
 
 test('store round-trip: an interactive session.start reopens the pane on the saved view after the binary check', async () => {
@@ -231,7 +233,11 @@ function expectedMarker(rest: Record<string, unknown>): Record<string, unknown> 
     // What the fake engine's `$.agent.limits()` answers.
     facts: { agentLimits: { concurrent: 20, depth: 3, isBackgroundEnabled: true } },
     // HOME only in the fake environment: no terminal named, the wasm compiled.
-    charts: { mode: 'image', why: 'unknown', wasm: 'ok' },
+    charts: { mode: 'cells', why: 'unknown', wasm: 'ok', palette: 'dark' },
+    // No terminal was measured with moving charts, and nobody asked for them (#80).
+    motion: { on: false, why: 'unmeasured' },
+    // No `$.process.open` in the fake: the pane polls (#76).
+    feed: { kind: 'poll', why: 'no process.open' },
     ...rest,
   };
 }
@@ -428,8 +434,12 @@ test('session.stop ends the running turn at once, polls now and returns next(e) 
   await settle();
   assert.ok(queries().length > before, 'a Stop polls at once');
   const afterStop = queries().length;
-  // Idle cadence now (10 s), not the busy 2 s.
-  $.clock.tick(3000);
+  // The Stop's redraw is the throttle's trailing call: the surface draws it
+  // on its frame (else the 2 s watch would call the pane hidden, and the
+  // late render resume it). Idle cadence now (10 s), not the busy 2 s.
+  $.clock.tick(300);
+  await settle();
+  $.clock.tick(2700);
   await settle();
   assert.equal(queries().length, afterStop, 'the busy cadence is gone');
 });

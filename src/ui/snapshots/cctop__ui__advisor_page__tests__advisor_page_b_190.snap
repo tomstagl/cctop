@@ -1,0 +1,10 @@
+---
+source: src/ui/advisor_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ◆ Run long commands in the background                                                                                                                                                  later
+ The command `git lorem` ran for 9 minutes in the foreground. Claude waited and did nothing else. In the background it keeps working and hears when the command ends.
+ Next: ask for long commands in the background.
+
+ What this is based on

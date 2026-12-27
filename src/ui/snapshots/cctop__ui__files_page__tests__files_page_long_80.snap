@@ -1,0 +1,29 @@
+---
+source: src/ui/files_page.rs
+expression: "lines.join(\"\\n\")"
+---
+
+ ◆ …/server/internal/platform/observability/src/state.rs was read 6 times
+   One read alone took about 22k tokens, in turn 9.
+   Next: ask Claude to read only the lines it needs.
+
+
+   Read most often                     Reads
+ ◆ …/observability/src/state.rs            6  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  ≈22k in one read
+   …/ingest/reader/handler.rs              5  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  ≈6k in one read
+   …/export/reader/handler.rs              4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  ≈6k in one read
+   …/observability/src/hooks.rs            4  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
+   …/observability/reader/handler.rs       3  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  ≈6k in one read
+   10 more files, read up to 3 times
+
+
+   Changed most                        Lines                   Added, removed
+   …/observability/src/state.rs          180  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  +142  −38
+   …/observability/src/hooks.rs          139  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  +88  −51
+   …/observability/tests/hooks.rs        120  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  +120
+   …/observability/docs/hooks.md          16  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  +14  −2
+   …/observability/src/main.rs            13  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  +9  −4
+   2 more files changed
+
+
+   5 edits are not tested yet

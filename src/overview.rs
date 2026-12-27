@@ -7,7 +7,7 @@
 use serde::Serialize;
 
 pub use cctop_charts::{
-    Axis, Cell, ChartSpec, Forecast, Kind, Marker, Point, Role, Series, Threshold,
+    Axis, Cell, ChartSpec, Forecast, Kind, Marker, Palette, Point, Role, Series, Threshold,
 };
 
 use std::collections::BTreeMap;
@@ -30,6 +30,8 @@ pub struct Overview {
     pub schema: u32,
     pub charts: Vec<Chart>,
     pub footer: String,
+    /// The Overview page: the charts above are the details behind it.
+    pub page: crate::overview_page::Page,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -73,6 +75,17 @@ pub struct Chart {
     /// The same for `bar`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bar_fallback_cells: Option<Raster>,
+    /// The epoch ms the bar counts down to (the cache chart while warm),
+    /// beside the countdown in `note` (#72).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<i64>,
+    /// `spec` drawn at the box the pane draws it in (`cctop query
+    /// --columns`, `cctop serve`): [`crate::pane_draw::PaneDraw`] fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<crate::pane_draw::Drawn>,
+    /// The same for `bar`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bar_drawn: Option<crate::pane_draw::Drawn>,
 }
 
 /// Cells as the pane's Raster element takes them: `cells` is the base64 of
@@ -88,22 +101,25 @@ pub struct Raster {
 }
 
 impl Raster {
-    /// `spec` drawn at `cols` × `rows`.
-    pub fn of(spec: &ChartSpec, cols: u16, rows: u16) -> Raster {
+    /// `spec` drawn at `cols` × `rows` in `palette`.
+    pub fn of(spec: &ChartSpec, cols: u16, rows: u16, palette: Palette) -> Raster {
         Raster {
             cols,
             rows,
             cells: String::from_utf8(cctop_charts::encode_cells(&cctop_charts::render_cells(
-                spec, cols, rows,
+                spec,
+                cols,
+                rows,
+                cctop_charts::Theme::of(palette),
             )))
             .unwrap_or_default(),
         }
     }
 
     /// `spec` at its [`default_size`].
-    pub fn at_default(spec: &ChartSpec) -> Raster {
+    pub fn at_default(spec: &ChartSpec, palette: Palette) -> Raster {
         let (cols, rows) = default_size(spec);
-        Raster::of(spec, cols, rows)
+        Raster::of(spec, cols, rows, palette)
     }
 }
 
@@ -118,6 +134,8 @@ pub fn default_size(spec: &ChartSpec) -> (u16, u16) {
         Kind::Heat => (46, spec.series.len().clamp(1, 8) as u16),
         Kind::StackedBar => (98, 1),
         Kind::Progress => (30, 1),
+        Kind::TurnArea => (46, 5),
+        Kind::Hill => (46, 9),
     }
 }
 
@@ -153,16 +171,24 @@ pub struct AxisMark {
 pub struct Legend {
     pub role: Role,
     pub text: String,
+    /// What stands before the text: the shape the mark has in the chart's
+    /// cells, `■` for a solid one, so the key reads without colour. A `dim`
+    /// entry is its text alone.
+    pub glyph: char,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub max_turns: usize,
+    /// The page's slots, where a surface knows its width; else `max_turns`.
+    pub page_slots: Option<usize>,
     /// The chain's cost (this session and the ones it came from), PRD 4.
     pub chain_usd: Option<f64>,
     /// Fill each chart's `fallback_cells` (what `cctop query overview`
     /// serves the pane); the TUI draws the cells itself and skips them.
     pub fallback_cells: bool,
+    /// The palette those cells are drawn in.
+    pub palette: Palette,
 }
 
 pub fn build(state: &State) -> Overview {
@@ -170,8 +196,10 @@ pub fn build(state: &State) -> Overview {
         state,
         &Options {
             max_turns: DEFAULT_MAX_TURNS,
+            page_slots: None,
             chain_usd: None,
             fallback_cells: true,
+            palette: Palette::Dark,
         },
     )
 }
@@ -194,13 +222,14 @@ pub fn build_with(state: &State, opts: &Options) -> Overview {
         tool_calls(state, &per_turn, label),
     ];
     for c in charts.iter_mut().filter(|_| opts.fallback_cells) {
-        c.fallback_cells = Raster::at_default(&c.spec);
-        c.bar_fallback_cells = c.bar.as_ref().map(Raster::at_default);
+        c.fallback_cells = Raster::at_default(&c.spec, opts.palette);
+        c.bar_fallback_cells = c.bar.as_ref().map(|b| Raster::at_default(b, opts.palette));
     }
     Overview {
         schema: 1,
         charts,
         footer,
+        page: crate::overview_page::page(state, opts.page_slots.unwrap_or(max_turns)),
     }
 }
 
@@ -217,7 +246,7 @@ pub fn spend_footer(state: &State) -> String {
     }
 }
 
-fn axis(from: f64, to: f64, unit: &str) -> Axis {
+pub(crate) fn axis(from: f64, to: f64, unit: &str) -> Axis {
     Axis {
         from,
         to: to.max(from),
@@ -225,14 +254,22 @@ fn axis(from: f64, to: f64, unit: &str) -> Axis {
     }
 }
 
-fn point(x: f64, y: f64) -> Point {
+pub(crate) fn point(x: f64, y: f64) -> Point {
     Point { x, y, role: None }
 }
 
+/// An entry for a solid mark.
 fn legend(role: Role, text: impl Into<String>) -> Legend {
+    legend_as(role, '■', text)
+}
+
+/// An entry for a mark with a shape of its own: `▚` rebuilt, failed or held
+/// back, `▐` a helper agent, `━` a limit.
+fn legend_as(role: Role, glyph: char, text: impl Into<String>) -> Legend {
     Legend {
         role,
         text: text.into(),
+        glyph,
     }
 }
 
@@ -336,8 +373,14 @@ fn context(state: &State) -> Chart {
     }
     spec.forecast = forecast;
     if v.window > 0 {
+        // `≈` when the threshold is Claude Code's default, which cctop
+        // estimates: drawn `auto-compact ≈ 367k`.
         spec.thresholds.push(Threshold {
-            name: "auto-compact".into(),
+            name: if v.threshold_estimate() {
+                "auto-compact ≈".into()
+            } else {
+                "auto-compact".into()
+            },
             y: v.threshold as f64,
             role: Role::Warn,
         });
@@ -421,7 +464,9 @@ fn context(state: &State) -> Chart {
                 role: *role,
                 points: vec![point(0.0, tokens as f64)],
             });
-            bar_legend.push(legend(*role, format!("{} {}", group, fmt::tokens(tokens))));
+            let glyph = if *role == Role::Crit { '▚' } else { '■' };
+            let text = format!("{} {}", group, fmt::tokens(tokens));
+            bar_legend.push(legend_as(*role, glyph, text));
         }
         bar.finish()
     });
@@ -446,6 +491,9 @@ fn context(state: &State) -> Chart {
         bar_legend,
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
+        until_ms: None,
     }
 }
 
@@ -539,7 +587,7 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
     let now = if points.is_empty() {
         0.0
     } else {
-        minutes(state.clock_ms()).max(points.last().map_or(0.0, |p| p.x))
+        minutes(state.minute_ms()).max(points.last().map_or(0.0, |p| p.x))
     };
     // `now` on the axis only when the session has spent something.
     let points_now = (!points.is_empty()).then_some(now);
@@ -600,7 +648,7 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
         if let Some(m) = facts.halt_min() {
             text.push_str(&format!(" · halts in ~{:.0} min", m.ceil()));
         }
-        legend_rows.push(legend(Role::Warn, text));
+        legend_rows.push(legend_as(Role::Warn, '━', text));
     }
     // The account's spend limit (PRD 2): a line where the limit is, and the
     // limits panel's text at now.
@@ -613,7 +661,7 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
                 role: Role::Warn,
             });
         }
-        legend_rows.push(legend(Role::Warn, text.clone()));
+        legend_rows.push(legend_as(Role::Warn, '━', text.clone()));
         readouts.push(Readout {
             x: now,
             text: format!("now · {text}"),
@@ -688,6 +736,9 @@ fn spend(state: &State, chain_usd: Option<f64>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
+        until_ms: None,
     }
 }
 
@@ -702,20 +753,36 @@ fn jump_role(k: verdict::JumpKind) -> Role {
 // -- the per-turn charts --------------------------------------------------
 
 /// What the three per-turn charts read for the turns shown.
-struct PerTurn<'a> {
+pub(crate) struct PerTurn<'a> {
     turns: Vec<&'a Turn>,
-    costs: BTreeMap<usize, f64>,
+    pub(crate) costs: BTreeMap<usize, f64>,
     /// USD of the agents each turn launched.
     agents: BTreeMap<usize, f64>,
     /// The first located miss of each turn.
     located: BTreeMap<usize, &'a crate::requests::LocatedMiss>,
     /// The API's own miss reason, first of each turn.
     miss_label: BTreeMap<usize, String>,
-    first_call_turn: Option<usize>,
+    pub(crate) first_call_turn: Option<usize>,
+}
+
+/// The turns whose rebuild only the API's own reason tells of.
+pub(crate) fn rebuilt_unlocated(state: &State) -> std::collections::BTreeSet<usize> {
+    let located: std::collections::BTreeSet<usize> = state
+        .requests
+        .misses()
+        .iter()
+        .filter_map(|m| m.turn)
+        .collect();
+    let mut calls = state.agg.turns.iter().filter(|t| t.api_calls > 0);
+    let first = calls.next().map(|t| t.number);
+    let causes = state.agg.miss_causes_by_turn.iter().map(|(t, _)| *t);
+    causes
+        .filter(|t| Some(*t) != first && !located.contains(t))
+        .collect()
 }
 
 impl<'a> PerTurn<'a> {
-    fn of(state: &'a State, shown: &[&'a Turn]) -> PerTurn<'a> {
+    pub(crate) fn of(state: &'a State, shown: &[&'a Turn]) -> PerTurn<'a> {
         let mut located: BTreeMap<usize, &crate::requests::LocatedMiss> = BTreeMap::new();
         for m in state.requests.misses() {
             if let Some(t) = m.turn {
@@ -742,6 +809,13 @@ impl<'a> PerTurn<'a> {
                 .find(|t| t.api_calls > 0)
                 .map(|t| t.number),
         }
+    }
+
+    /// Whether the cache was rebuilt in `turn`: a located miss, or the API's
+    /// own miss reason, except in the first turn, which writes the cache.
+    pub(crate) fn rebuilt(&self, turn: usize) -> bool {
+        self.located.contains_key(&turn)
+            || (self.first_call_turn != Some(turn) && self.miss_label.contains_key(&turn))
     }
 
     fn x_axis(&self) -> Axis {
@@ -823,10 +897,7 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             }
         };
         let agent = pt.agents.get(&t.number).copied().filter(|a| *a > 0.0);
-        // The cache chart's precedence: a located miss, then the first turn's
-        // write (never a rebuild), then the API's own miss reason.
-        let miss = pt.located.contains_key(&t.number)
-            || (pt.first_call_turn != Some(t.number) && pt.miss_label.contains_key(&t.number));
+        let miss = pt.rebuilt(t.number);
         let role = if miss {
             any_miss = true;
             Some(Role::Crit)
@@ -915,13 +986,13 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
     });
     let mut legend_rows: Vec<Legend> = Vec::new();
     if any_agent {
-        legend_rows.push(legend(Role::S1, "with a helper agent"));
+        legend_rows.push(legend_as(Role::S1, '▐', "with a helper agent"));
     }
     if any_miss {
-        legend_rows.push(legend(Role::Crit, "cache rebuilt"));
+        legend_rows.push(legend_as(Role::Crit, '▚', "cache rebuilt"));
     }
     if any_long {
-        legend_rows.push(legend(Role::Warn, "past 200k"));
+        legend_rows.push(legend_as(Role::Warn, '━', "past 200k"));
     }
     Chart {
         id: "cost_per_turn",
@@ -942,6 +1013,9 @@ fn cost_per_turn(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
+        until_ms: None,
     }
 }
 
@@ -1041,12 +1115,13 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
     });
     let mut legend_rows: Vec<Legend> = Vec::new();
     if any_miss {
-        legend_rows.push(legend(Role::Crit, "rebuilt"));
+        legend_rows.push(legend_as(Role::Crit, '▚', "rebuilt"));
     }
     if any_drop {
-        legend_rows.push(legend(Role::Warn, "thinking dropped"));
+        legend_rows.push(legend_as(Role::Warn, '━', "thinking dropped"));
     }
-    // The countdown while the cache is warm.
+    // The countdown while the cache is warm, in sixtieths of its TTL
+    // (src/clock.rs): the bar moves only at a step.
     let ttl = state.cache_ttl_ms();
     let (bar, note) = match (state.cache_clock(), state.cache_warm()) {
         (Some(k), Some((true, _))) if k.remaining_ms > 0 && pt.first_call_turn.is_some() => {
@@ -1055,6 +1130,7 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             } else {
                 &verdict::CACHE_COUNTDOWN_5M
             }) as i64;
+            let shown = crate::clock::countdown_ms(k.remaining_ms, ttl);
             let mut bar = ChartSpec::new(
                 Kind::Progress,
                 axis(0.0, ttl as f64, "ms"),
@@ -1062,24 +1138,21 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
             );
             bar.series.push(Series {
                 name: "warm".into(),
-                role: if k.remaining_ms <= band {
-                    Role::Warn
-                } else {
-                    Role::Ok
-                },
-                points: vec![point(k.remaining_ms as f64, 1.0)],
+                role: if shown <= band { Role::Warn } else { Role::Ok },
+                points: vec![point(shown as f64, 1.0)],
             });
             (
                 Some(bar.finish()),
                 Some(format!(
                     "stays warm {}{}",
                     if k.approx { "≈ " } else { "" },
-                    spoken(k.remaining_ms)
+                    state.ages().spoken(k.remaining_ms)
                 )),
             )
         }
         _ => (None, None),
     };
+    let until = bar.as_ref().and(state.cache_expires_at_ms());
     Chart {
         id: "cache",
         title: "Prompt cache",
@@ -1099,6 +1172,9 @@ fn cache(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
+        until_ms: until,
     }
 }
 
@@ -1236,9 +1312,9 @@ fn tool_calls(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         })
         .collect();
     // The key under the heat map (POC 7): the dim entry has no swatch.
-    let mut legend_rows = vec![legend(Role::Dim, "turn →   brighter = more calls")];
+    let mut legend_rows = vec![legend(Role::Dim, "turn →   taller = more calls")];
     if !spec.markers.is_empty() {
-        legend_rows.push(legend(Role::Crit, "failed"));
+        legend_rows.push(legend_as(Role::Crit, '▚', "failed"));
     }
     if skill_row.is_some() {
         legend_rows.push(legend(Role::S1, "skill shell commands"));
@@ -1260,6 +1336,9 @@ fn tool_calls(state: &State, pt: &PerTurn, label: Option<String>) -> Chart {
         bar_legend: Vec::new(),
         fallback_cells: Raster::default(),
         bar_fallback_cells: None,
+        drawn: None,
+        bar_drawn: None,
+        until_ms: None,
     }
 }
 
@@ -1274,6 +1353,103 @@ mod tests {
     fn fixture(name: &str) -> State {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
         crate::load::state_from(&path, crate::ui::state::SessionInfo::from_fixture(&path))
+    }
+
+    use crate::clock::tests_support::{line_ms, settled_at};
+
+    const MIN: i64 = crate::clock::MINUTE_MS;
+
+    /// Fixture B at 214 lines runs a turn (the clock steps by the second);
+    /// the spend chart still holds within a minute and ends on it (#72),
+    /// a minute counted from the newest line like the shown clock's.
+    #[test]
+    fn the_spend_chart_holds_within_a_minute_while_a_turn_runs() {
+        let b = "fixtures/session-b.jsonl";
+        let t = line_ms(b, 214) + 80_000;
+        let s = settled_at(b, 214, t);
+        assert_eq!(s.clock_from_ms(), Some(line_ms(b, 214)));
+        assert_eq!(crate::clock::step_ms(&s), Some(1_000));
+        let one = build(&s);
+        let two = build(&settled_at(b, 214, t + 10_000));
+        assert_eq!(chart(&one, "spend"), chart(&two, "spend"));
+        let t0 = s.agg.turns[0]
+            .started_at
+            .as_deref()
+            .and_then(parse_ts_ms)
+            .unwrap();
+        let x = (line_ms(b, 214) + MIN - t0) as f64 / 60_000.0;
+        assert_eq!(chart(&one, "spend").axis[0].x, x);
+    }
+
+    #[test]
+    fn the_spend_chart_moves_at_the_minute() {
+        let b = "fixtures/session-b.jsonl";
+        let t = line_ms(b, 214) + 80_000;
+        let one = build(&settled_at(b, 214, t));
+        let two = build(&settled_at(b, 214, t + 40_000));
+        let (one, two) = (chart(&one, "spend"), chart(&two, "spend"));
+        assert!(one.spec.x.to != two.spec.x.to || one.axis[0].x != two.axis[0].x);
+    }
+
+    fn bar_x(o: &Overview) -> f64 {
+        chart(o, "cache").bar.as_ref().unwrap().series[0].points[0].x
+    }
+
+    /// Fixture R has a 5-minute cache: its bar moves in 5-second steps; a
+    /// 1-hour cache's in minutes.
+    #[test]
+    fn the_cache_bar_moves_in_sixtieths_of_its_ttl() {
+        let r = "fixtures/session-r.jsonl";
+        let last = line_ms(r, usize::MAX);
+        let one = build(&settled_at(r, usize::MAX, last + 30_000));
+        let two = build(&settled_at(r, usize::MAX, last + 32_000));
+        assert_eq!(
+            crate::clock::floor(last + 30_000, 5_000),
+            crate::clock::floor(last + 32_000, 5_000),
+            "the two clocks must share a step"
+        );
+        assert_eq!(chart(&one, "cache").bar, chart(&two, "cache").bar);
+        assert_eq!(bar_x(&one) % 5_000.0, 0.0, "{}", bar_x(&one));
+        let three = build(&settled_at(r, usize::MAX, last + 37_000));
+        assert_ne!(chart(&one, "cache").bar, chart(&three, "cache").bar);
+        let b = fixture("fixtures/session-b.jsonl");
+        assert_eq!(bar_x(&build(&b)) % 60_000.0, 0.0, "{}", bar_x(&build(&b)));
+    }
+
+    /// The cache chart names the moment its bar counts down to.
+    #[test]
+    fn the_cache_chart_carries_its_expiry() {
+        let r = "fixtures/session-r.jsonl";
+        let last = line_ms(r, usize::MAX);
+        let s = settled_at(r, usize::MAX, last + 30_000);
+        let o = build(&s);
+        assert!(chart(&o, "cache").bar.is_some());
+        assert_eq!(chart(&o, "cache").until_ms, s.cache_expires_at_ms());
+        assert_eq!(
+            serde_json::to_value(chart(&o, "cache")).unwrap()["until_ms"],
+            crate::query::summary(&s)["cache"]["expires_at_ms"]
+        );
+        let cold = build(&settled_at(r, usize::MAX, last + 400_000));
+        assert!(chart(&cold, "cache").bar.is_none());
+        let json = serde_json::to_value(chart(&cold, "cache")).unwrap();
+        assert!(json.get("until_ms").is_none(), "{json}");
+        let json = serde_json::to_value(chart(&o, "spend")).unwrap();
+        assert!(json.get("until_ms").is_none(), "{json}");
+    }
+
+    #[test]
+    fn rates_read_the_minute() {
+        let b = "fixtures/session-b.jsonl";
+        let t = crate::clock::floor(line_ms(b, 214), MIN) + 80_000;
+        let (one, two) = (settled_at(b, 214, t), settled_at(b, 214, t + 10_000));
+        let rates = |s: &State| {
+            let r = crate::metrics::cost::rates(&s.agg, s.cost.pricing(), s.minute_ms());
+            (r.usd_per_hour, r.input_tokens_per_min)
+        };
+        assert_eq!(rates(&one), rates(&two));
+        let (a, b) = (crate::query::summary(&one), crate::query::summary(&two));
+        assert_eq!(a["burn_rate"], b["burn_rate"]);
+        assert_eq!(a["input_rate"], b["input_rate"]);
     }
 
     fn chart<'a>(o: &'a Overview, id: &str) -> &'a Chart {
@@ -1336,7 +1512,8 @@ mod tests {
         for (spec, r) in rasters {
             assert_eq!((r.cols, r.rows), default_size(spec));
             let raw = decode(&r.cells);
-            let cells = cctop_charts::render_cells(spec, r.cols, r.rows);
+            let cells =
+                cctop_charts::render_cells(spec, r.cols, r.rows, &cctop_charts::Theme::DARK);
             assert_eq!(raw.len(), cells.len() * 12);
             let word = |i: usize| u32::from_le_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap());
             let colour = |c: Option<(u8, u8, u8)>| {
@@ -1435,8 +1612,10 @@ mod tests {
             &s,
             &Options {
                 max_turns: 40,
+                page_slots: None,
                 chain_usd: None,
                 fallback_cells: false,
+                palette: Palette::Dark,
             },
         );
         sane(&o);
@@ -1604,8 +1783,10 @@ mod tests {
             &s,
             &Options {
                 max_turns: 1,
+                page_slots: None,
                 chain_usd: None,
                 fallback_cells: false,
+                palette: Palette::Dark,
             },
         );
         assert_eq!(chart(&o, "cache").label.as_deref(), Some("last 1 turn"));
@@ -1634,6 +1815,65 @@ mod tests {
 
     fn legends(c: &Chart) -> Vec<&str> {
         c.legend.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    /// #78: a key shows the shape of its mark, so a chart reads without
+    /// colour. Every glyph but the plain swatch is one its chart draws, in
+    /// that entry's colour.
+    #[test]
+    fn legend_glyphs_are_what_the_chart_draws() {
+        let theme = cctop_charts::Theme::DARK;
+        let mut seen = std::collections::BTreeSet::new();
+        for name in ["a", "b", "c", "d", "r", "t", "w"] {
+            let mut s = fixture(&format!("fixtures/session-{name}.jsonl"));
+            if name == "b" {
+                // The cases no fixture has.
+                s.agg.turns.last_mut().unwrap().thinking_dropped_blocks = 3;
+                s.budget_usd = Some((10.0, 25.0, 15.0));
+                s.status_facts.exceeds_200k_tokens = true;
+            }
+            for c in &build(&s).charts {
+                let bar = c.bar.as_ref().map(|b| (b, &c.bar_legend));
+                // The spend chart's key also names its jumps.
+                let key = crate::ui::overview_view::spend_key(c);
+                for (spec, legend) in [Some((&c.spec, &key)), bar].into_iter().flatten() {
+                    let (cols, rows) = default_size(spec);
+                    let cells = cctop_charts::render_cells(spec, cols, rows, &theme);
+                    for l in legend.iter().filter(|l| l.role != Role::Dim) {
+                        let drawn = cells
+                            .iter()
+                            .any(|x| x.ch == l.glyph && x.fg == Some(theme.role(l.role)));
+                        assert!(l.glyph == '■' || drawn, "{name} {}: {l:?}", c.id);
+                        seen.insert((l.glyph, l.text.split(' ').next().unwrap().to_string()));
+                    }
+                }
+            }
+        }
+        for (glyph, text) in [
+            ('▚', "rebuilt"),
+            ('▚', "cache"),
+            ('▚', "failed"),
+            ('▚', "reserve"),
+            ('▐', "with"),
+            ('━', "past"),
+            ('━', "thinking"),
+            ('━', "budget"),
+            ('┃', "turn"),
+            ('■', "system"),
+        ] {
+            assert!(
+                seen.contains(&(glyph, text.into())),
+                "{glyph} {text}: {seen:?}"
+            );
+        }
+    }
+
+    /// On a light theme more calls are darker, so the key says taller.
+    #[test]
+    fn the_heat_maps_key_names_the_height() {
+        let o = build(&fixture("fixtures/session-b.jsonl"));
+        let key = &chart(&o, "tool_calls").legend[0];
+        assert_eq!(key.text, "turn →   taller = more calls");
     }
 
     fn markers<'a>(c: &'a Chart, kind: &str) -> Vec<&'a cctop_charts::Marker> {
@@ -1741,8 +1981,10 @@ mod tests {
             &s,
             &Options {
                 max_turns: 50,
+                page_slots: None,
                 chain_usd: Some(99.0),
                 fallback_cells: false,
+                palette: Palette::Dark,
             },
         );
         let cache = chart(&o, "cache");

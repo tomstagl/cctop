@@ -205,6 +205,19 @@ buttons and fields, `enter` press, `esc` leave. A resize is persisted to
 `pluginPanes: { dockColumns, inlineRows }` in `~/.claude.json`
 (`plugin_function_hooks_pane_resize`).
 
+`ctrl+x tab` is a toggle where one pane is open: from the chat it gives the
+pane the keyboard, from the pane it gives it back to the chat. A click on a
+Button of the pane presses it and leaves the keyboard where it is, in the chat
+or in the pane. So after `ctrl+x tab` and a click, `tab` goes on in the pane,
+and a second `ctrl+x tab` takes the keyboard away from it: `tab` and `enter`
+then do nothing in the pane, which looks as if the click had broken it (issue
+#106). Nothing on screen says who has the keyboard until `tab` marks a Button.
+The steps of the issue, from a pane that has just opened, work: the failure
+needs a pane that had the keyboard before the first of them.
+Measured in the e2e harness on 2.1.354 and 2.1.358, at 140 columns, with six
+orders of the keys and the click; the plugin as of #77 and today's behave the
+same.
+
 ### 5.4 Mutual exclusion with `/diff`
 
 From §4: `dockWidth` is computed only when `diffWidth === 0`, and
@@ -220,6 +233,17 @@ columns with the diff panel open:
 
 The engine emits no event for this. There is also no way for a plugin to read
 `replTab`; the only observable is whether renders arrive.
+
+Read on 2.1.354 (the e2e harness, 140 columns, fullscreen; issue #73): with
+the diff panel open the dock shows two tabs, `cctop  Diff`, and
+`$.ui.panes()` answers `{"id":"cctop","isShown":false,"isPlaced":true}` for
+as long as the diff shows, then `isShown: true` again within 3 s of the
+second `/diff`. So a plugin can read it after all, by asking `panes()` on its
+own timer (the pane does every 10 s). A render came 10 ms after the second
+`/diff`; an invalidate had been pending for 1.3 s then, so whether the engine
+draws a returning pane with nothing pending is not shown. A pane that stops
+invalidating while hidden should therefore not rely on a render to learn it
+is back.
 
 ### 5.5 Hotkeys: only the band above the prompt
 
@@ -269,6 +293,117 @@ segments is one truncating Text.
 - `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE` has nothing to do with panels: it
   only forces transcript writing in a `CLAUDE_CODE_CHILD_SESSION` so
   `--resume` can find it.
+
+### 5.8 Pictures on the wire
+
+Read on Claude Code 2.1.354 with `scripts/pane_e2e.py pictures` (#74): the
+real pane inside tmux, 140 columns, fixture B cut at line 700 as a live
+session, `CCTOP_PANE_TRACE=1` on, every byte the pane writes counted.
+
+- **Inside tmux, Claude Code writes pictures only for a known outer
+  terminal.** It logs `tmux images: passthrough on, focus events on, kitty
+  yes|no, iTerm2 yes|no` and takes the outer terminal from tmux, which learns
+  it from the attached client's XTVERSION answer. A detached session, or
+  passthrough off, gets the `Image`'s alt, and the blit answers a deny that
+  names the alt; with no client attached it gives no `tmux-passthrough` fix.
+  2.1.332 logs the same line, and writes pictures, with a kitty client attached.
+- **Framing, kitty:** `ESC P tmux; ESC ESC _G a=T,U=1,q=2,f=100,i=<id>,c=<cols>,r=<rows>,p=1,m=1;<base64> ESC ESC \`,
+  the base64 in `m=1` chunks, then an `a=p` placement without a payload.
+  Unicode placeholders (`U=1`): every picture of the tree is transmitted,
+  on screen or not. **iTerm2:** `ESC 7`, a cursor move, `ESC ] 1337 ;
+  File=inline=1;size=<n>;width=<cols>;height=<rows>;preserveAspectRatio=1;doNotMoveCursor=1:<base64> BEL`,
+  or `MultipartFile` + `FilePart`s + `FileEnd` for a large one. Only the
+  pictures on screen are sent (at 50 rows, 3 of 5).
+- **The payload is the plugin's base64, unchanged:** the SHA-256 of what the
+  pane sends and of what reaches the terminal agree, so a trace line and a
+  wire payload can be matched by hash.
+- **At mount** each chart is sent once on this build. Before #74 the probe
+  re-sent the first chart's PNG 124 to 155 ms after the mount, in every
+  picture terminal. The 1-cell probe of #74 (inside tmux only) sends 92
+  bytes twice: once in the tree, once as its blit on kitty; iTerm2 does not
+  send a blit of an unchanged source again.
+- **A blit right after a render is lost.** The tree a render hook returns is
+  mounted at the surface's next frame, after the hook returned. A `$.ui.blit`
+  that lands a few milliseconds behind the hook answers `{}`, and the tree's
+  older cells or picture are then on screen until the next render (#108; read
+  on 2.1.357 from the order of the calls, not from Claude Code's source).
+  Nothing tells a plugin when a tree is mounted, so the pane draws the final cells of its charts
+  in the tree, with the words of the same answer. It blits the probe, 200 ms
+  after its render, and the steps in between of a chart that moves (below).
+- **After one appended turn** the wire carries what the plugin sent: 4
+  pictures for its 4, on kitty and on iTerm2 (2.1.357, two runs each). With
+  the blits before #108 it carried 8: the other 4 were the pane's own older
+  tree, which went out as well. This page used to call those Claude Code's
+  re-sends.
+- **A resize:** three steps 100 ms apart drew one pass of the plugin's
+  (the 2 charts whose box changed), after the settle. Claude Code itself
+  re-sent the pictures already shown on each render it drew meanwhile:
+  5 on kitty, 9 on iTerm2 (3 pictures, 3 renders). With five steps 200 ms
+  apart on kitty, the plugin again sent one pass (2 pictures, after the
+  settle) and the wire carried 11: 9 re-sends at Claude Code's renders
+  during the drag. How many depends on where those renders fall: the build
+  before #74 showed the same re-sends on iTerm2, and none in one kitty run
+  whose renders bunched after the drag. That part is Claude Code's.
+
+- **Blits between two redraws are safe when a redraw has the last word** (#80,
+  2.1.357 in the harness: tmux 3.6a, 180 columns, the Overview in cells).
+  Motion runs in this order: a redraw with the new words and the old cells,
+  50 ms, four steps of blits 50 ms apart, then a redraw with the final cells.
+  A blit that the first tree paints over costs one step, not the end. In a
+  throwaway build with 8 steps, the first blit 100, 50 or 1 ms after the
+  render, 0 of 8 appends left the screen behind the answer and 0 of 119 blits
+  were denied; as built, 0 of 8 and 0 of 34 (`scripts/pane_e2e.py append --motion on`).
+- **A tree does not undo a blit where it gives a `Raster` the cells the tree
+  before it gave it.** Those cells look unchanged to Claude Code, and the
+  blit's stay on screen. So a burst that is cut off by an answer whose cells
+  are those from before it needs one tree in between with other cells
+  (`blitted` in `plugin/hooks/pane.tsx`).
+- **What a burst costs Claude Code** (`scripts/pane_e2e.py motion`: CPU by
+  `ps`, 25 appends a run, 22 of them with a burst, three runs without and
+  three with motion, in turns; tmux 3.6a, Intel Mac):
+
+  | | without motion | with motion | extra a burst |
+  |---|---|---|---|
+  | first measurement | 1.56, 1.50, 1.56 s | 2.50, 2.56, 2.46 s | 44 ms |
+  | second, on the final code | 1.54, 1.29, 1.38 s | 1.93, 2.26, 2.44 s | 37 ms |
+
+  Before it was built, 8 steps of 50 ms cost about 57 ms and 4 of 67 ms about
+  44, so most of it is probably the second redraw. An idle pane sent 0 bytes in 120 s
+  with motion on, with it off, and before #80. **The terminal's own CPU was not
+  measured** (#84): motion is off by default for that reason.
+- **A hover background and a `Raster`** (#80, pointer moves sent as SGR mouse
+  events; the plugin rendered nothing for any of them):
+
+  | Variant | Result |
+  |---|---|
+  | one `Raster` a turn, each in a Box with `hover.backgroundColor` | the background fills the empty cells; the bars keep their characters and colours |
+  | one whole `Raster` under an absolute Box with a hover background | wipes the bars of that turn |
+  | an absolute `Raster` shown on hover | works, but every cell is in the tree twice |
+
+### 5.9 Colours, and what a plugin learns of the theme
+
+Read on Claude Code 2.1.354 in the harness, no login (#78): a probe plugin
+logged `$.config.list()` and drew 440 test colours.
+
+- **The theme row:** `$.config.list()` has a row `key: "theme"` with the
+  options `auto, dark, light, light-daltonized, dark-daltonized, light-ansi,
+  dark-ansi`. An unset theme reports `dark`; `auto` reports `"auto"`, never
+  what it resolved to, so a plugin cannot tell its side.
+- **A change:** `/theme` raises `config.set` with `key: "theme"`. Right after
+  `next(e)` the list still answers the old value; the result of `next(e)`
+  (`{ value: "light" }`) is the new one.
+- **`Raster` colours in truecolor** are kept to four bits a channel:
+  `round(v / 17) * 17`. `#5F87AF` arrives as `#6688AA`.
+- **`Raster` colours at 256** are the entry of the colour cube and the grey
+  ramp nearest to that rounded colour, the later of two as near (438 of 440;
+  the other two are near-neutral greys beside a tie).
+- **`Text` colours at 256** follow another formula, `round(v / 51)` a channel,
+  not rounded first: a swatch and its chart can land on two entries unless the
+  colour is chosen for both (`a_swatch_and_its_mark_share_a_256_entry` in
+  `crates/cctop-charts/src/theme.rs`).
+- **Which depth:** 256 for Terminal.app without `COLORTERM`, for a plain
+  `xterm-256color` and inside tmux; truecolor for iTerm2.
+- The eighth blocks `▁▂▃▄▅▆▇█▏▎▍▌▋▊▉` pass a `Raster` unchanged.
 
 ## 6. Config keys touched (`~/.claude.json` unless noted)
 

@@ -52,7 +52,7 @@
       "name": "The cache was rebuilt",
       "retires_on": "3 turns",
       "rule": "A01",
-      "saving": "~111k once",
+      "saving": "≈$2.24 once",
       "since_turn": 8,
       "window_turns": 3
     },
@@ -80,7 +80,7 @@
       "name": "A long command blocked the turn",
       "retires_on": "3 turns",
       "rule": "A10",
-      "saving": "~1:38/turn",
+      "saving": "~1:38 once",
       "since_turn": 8,
       "window_turns": 5
     }

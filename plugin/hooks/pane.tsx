@@ -4,37 +4,57 @@
 // the engine's own events (model.ts) and, when the binary is installed, from
 // `cctop query` through the poller (poller.ts). The views (views/*.tsx) draw
 // the model; the Overview is the default.
-import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
+import type { ElementTable, EngineInterface, Register, RenderElement, RenderInput, RenderNode, RenderSurface, SessionMeasureInput, SessionUsage, Timer, ToolCallResult } from 'claude-code';
 import {
+  EVENT_ROWS,
   BREAKDOWN_DEBOUNCE_MS,
   breakdownDue,
   HIDDEN_STATUS,
+  HIDDEN_VERBS,
   initialModel,
+  needsRender,
   outcomeText,
-  overviewShown,
+  DETAILS,
+  detailOf,
   reduce,
+  screenOf,
   seatOf,
+  turnRunning,
   unsupportedVerbs,
   UNSUPPORTED,
+  failedVerbs,
   TESTED_WITH,
   type Action,
   type Binary,
   type Model,
+  type Placement,
   type SessionFacts,
+  type TurnState,
   type View,
+  isSupported,
+  motionOf,
 } from './model';
 import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
-import { chartsDecision, drawPicture, pictureHash, probeOf, startCharts, type ChartRenderer, type ChartsEnv, type ChartsMode, type Picture } from './charts';
-import { createPoller, writeMarker, type Poller, type PollerEngine } from './poller';
+import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, paletteOf, pictureKey, probeOf, startCharts, svgPictures, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Drawn, type Palette, type Picture, type PictureJob, type SvgCache } from './charts';
+import { MOTION_AFTER_MS, MOTION_STEP_MS, burstSteps, mayMove, type Blit, type Move, type MotionEnv } from './motion';
+import { createPoller, verbArgs, writeMarker, type Poller, type PollerEngine } from './poller';
+import type { Children } from './engine';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
-import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
+import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, pressTip, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
 import { missPlacements, nudgePlacement, placedTree, type PlacedRow } from './views/placed';
 import { ACT_ID, ACT_ROWS, renderAct, type ActActions } from './views/act';
-import { agentRows } from './views/agents';
+import { agentRows, type AgentsActions } from './views/agents';
+import type { AdvisorActions } from './views/advisor-page';
+import type { EventsActions } from './views/events';
 import { renderView } from './views/index';
-import { barFacts, type OverviewActions } from './views/overview';
-import { PALETTE, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
+import { barFacts, type OverviewActions, type OverviewCharts } from './views/overview';
+import { PALETTES, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './views/overview-charts';
+import { pageJobs, pageOf, pageTurns } from './views/overview-page';
+import { coachJobs, coachPageOf } from './views/coach-page';
+import type { FilesActions } from './views/files-page';
+import type { ToolsActions } from './views/tools-page';
+import { renderWidget } from './views/widget';
 
 // Re-exported so the checked-in `$` contract's own version (US-009) has one
 // source (`model.ts`, already imported by both this file and the views) and
@@ -42,6 +62,9 @@ import { PALETTE, maxTurnsFor, overviewOf, pictureJobs, type Pictures } from './
 export { TESTED_WITH };
 
 const PANE_ID = 'cctop';
+// The rows of a docked pane's screen that are not its body (Claude Code
+// 2.1.354): its `✕` above, the prompt with its rules and hints below.
+const ROWS_AROUND = 6;
 // Painted under the pane's body: nothing, so the session's own background
 // shows through instead of the surface's grey.
 const PANE_BACKGROUND = 'transparent';
@@ -50,7 +73,6 @@ const PANE_BACKGROUND = 'transparent';
 // $.command.register of that name (PRD open question 1, resolved 2026-09-12).
 // The skill stays the fallback path for builds without function hooks.
 const COMMAND = 'cctop-pane';
-const USAGE_POLL_MS = 1000;
 const VERSION_TIMEOUT_MS = 3000;
 // The least gap between two `$.ui.invalidate("ui.render")` calls: at most
 // four a second, the engine folds further (ten a second).
@@ -63,9 +85,26 @@ export const OPEN_SETTLE_MS = 800;
 // as hidden (the /diff panel took the dock after the open) and the status
 // line under the prompt says so.
 export const HIDDEN_AFTER_MS = 2000;
+// While the pane is open, hidden or not: how often the heartbeat runs. It
+// writes the marker (fresh against the 30 s its readers allow), reads
+// `$.ui.panes()` (a pane behind another tab, or waiting undrawn, is hidden;
+// one shown again resumes) and probes a quiet visible pane.
+export const HEARTBEAT_MS = 10_000;
+// A visible pane that has asked for no render this long gets one probe
+// invalidate, so the hidden watch never runs dry now that unchanged answers
+// draw nothing (#73). An unchanged tree sends no byte to the terminal.
+export const VISIBILITY_PROBE_MS = 60_000;
+// While a main turn is busy and the pane is shown: one render a second, the
+// due clock step of #72 (the shown clock moves by the second while busy), so
+// the turn's elapsed time moves between rounds and without the binary. It
+// reads nothing and builds no model; an unchanged tree sends no byte.
+export const CLOCK_TICK_MS = 1000;
 // How long after a render that drew the first Image its probe blit waits:
 // the tree is mounted at the surface's next frame, after the hook returned.
 export const PROBE_AFTER_MS = 200;
+// How long the pane's width must hold before the overview's pictures are
+// drawn at it (#74): a drag through many widths draws once, at the last.
+export const RESIZE_SETTLE_MS = 300;
 const INSTALL_HINT = 'needs the cctop binary: brew install tomstagl/tap/cctop';
 // The views in view-bar order; the `view` is the /cctop-pane argument.
 const VIEWS: { view: View; label: string }[] = [
@@ -77,7 +116,7 @@ const VIEWS: { view: View; label: string }[] = [
   { view: 'events', label: 'Events' },
   { view: 'advisor', label: 'Advisor' },
 ];
-const USAGE = `usage: /${COMMAND} [${VIEWS.map((v) => v.view).join('|')}|close]`;
+const USAGE = `usage: /${COMMAND} [${VIEWS.map((v) => v.view).join('|')}|full|close]`;
 // The `$.store` key under which `{ open, view }` survives a reload: an
 // interactive session.start reopens the pane on that view.
 const STORE_KEY = 'pane';
@@ -87,34 +126,82 @@ const MANIFEST = '.claude-plugin/plugin.json';
 // environment, and `register` resets it). The helpers that take `$` are
 // top-level functions: the validator refuses `$` handed to a closure.
 let model: Model = initialModel();
-// `$.session.usage()` is read from this timer alone while a turn runs, and
-// once after session.start and turn.complete: never inside a hook's own
+// Usage comes from the engine's own events (#73): `session.measure` pushes
+// the figures after each main turn and on a moved rate limit, and one
+// `$.session.usage()` read follows each main `turn.step` while the pane is
+// shown; one read more on open and after `/clear`. Never inside a hook's own
 // path before `next(e)`, so the pane costs the turn nothing.
-let usageTimer: Timer | null = null;
 // Whether this session's failed breakdown read or spool write is logged
 // already: once per session, and never retried in a loop (the next turn
 // simply tries again).
 let breakdownFailureLogged = false;
+// Whether this session's failed `cellPixels` read is logged already: once.
+let cellFailureLogged = false;
+// The same for a failed read of Claude Code's theme.
+let paletteFailureLogged = false;
 // charts.wasm, compiled and instantiated once per session.start (null until
 // then, and for good when it would not load: the query's cells are drawn).
 let chartRenderer: ChartRenderer | null = null;
 // The overview's pictures (US-007), rendered off the render hook: by key, the
-// picture and the hash of what it was drawn from, so only a changed chart is
-// drawn again. `mounted` is what the last render drew under each key (a
-// blit needs the same kind and size mounted), `chartsTimer` the pending
+// picture and the text it was drawn from (pictureKey), so only a changed chart is
+// drawn again. `chartsTimer` is the pending
 // refresh, `chartsBusy`/`chartsAgain` one refresh at a time with one more
-// after it, `probeTimer` the probe blit waiting for its Image to mount.
-let pictures = new Map<string, { hash: string; picture: Picture }>();
-let mounted = new Map<string, Picture>();
+// after it, `probeTimer` the probe blit waiting for the probe's Image to mount.
+let pictures = new Map<string, { key: string; picture: Picture }>();
 let chartsTimer: Timer | null = null;
 let chartsBusy = false;
 let chartsAgain = false;
 let probeTimer: Timer | null = null;
-// The overview's object is read again with the next refresh: its charts came
-// into view, or the turns that fit the width changed.
+// One short run of blits after a change (#80). `pictures` holds the final cells
+// all along; `now` (a chart's whole cells, by key) lies over them only while
+// the burst lasts, so to end it any way at all is to drop it and ask for one
+// redraw. It waits for the render that mounts the new words (noteRender), and
+// `timer` or `isBusy` says that it runs.
+type Burst = { moves: Move[]; steps: Blit[][]; next: number; now: Map<string, string>; timer: Timer | null; isBusy: boolean; began: number; blits: number };
+let burst: Burst | null = null;
+// The charts whose blits no tree has replaced yet, each with the cells it was
+// moving to: a burst was dropped, its redraw is still to come. Claude Code paints a Raster again only where a tree
+// gives it other cells than the tree before (read on 2.1.357), so cells that
+// go back to those of the last tree would leave a blit's on screen.
+const blitted = new Map<string, string>();
+// Hiding the pane dropped a burst whose final cells no tree has brought: the
+// pane asks for one when it is shown again.
+let isCutHidden = false;
+// A new width waiting to hold for RESIZE_SETTLE_MS: while it is armed no
+// refresh runs, and every trigger folds into the one after it.
+let resizeTimer: Timer | null = null;
+// The surface whose width the charts are drawn for, and the draws of others since its last (`isLead`).
+let lead: { surface: RenderSurface; rank: number; at: number } | null = null;
+let leadMisses = 0;
+const LEAD_MISSES = 3;
+const LEAD_GONE_MS = 2000;
+// The SVG charts of each app (#82).
+const svgs = new Map<RenderSurface, SvgCache>();
+// Asked for as the whole window (#83), and not opened another way since. Off
+// the fullscreen layout Claude Code seats that above the prompt, as tall as
+// it goes: then the docked layout is drawn there, not the short form.
+let isFullAsked = false;
+let lastSeat = '';
+// The width the charts were last drawn for; what waits for a resize to settle.
+let chartsColumns: number | null = null;
+let resizeQuery = false;
+let isHeld = false;
+const FULL_MIN_ROWS = 20;
+// Why `cctop --version` did not run: an app may not let a mod start programs.
+let binaryError = '';
+// The object behind the charts on screen (the overview's or the coach's) is
+// read again with the next refresh: they came into view, or the turns that fit
+// the width changed.
 let chartsQuery = false;
+// The reads of the charts' verb under way (`isChartRead`).
+let chartRead: object | null = null;
+// A redraw a model change asked for that waits for the refresh of its charts:
+// words and charts of one answer go to the screen in one tree (#108).
+let renderOwed = false;
 // Probe blits sent this session that came back saying nothing of the terminal.
 let probeTries = 0;
+// Whether the last tree drew the probe's own 1-cell Image (PROBE_KEY).
+let probeMounted = false;
 const PROBE_TRIES = 5;
 // The query poller, built at session.start and run while the pane is open
 // and the binary is present.
@@ -129,6 +216,10 @@ let renderPending = false;
 // Visibility watch: the timer that calls the pane hidden when an invalidate
 // draws no render, and the resolvers of opens waiting for their first render.
 let hiddenTimer: Timer | null = null;
+// The open pane's heartbeat (HEARTBEAT_MS).
+let heartbeatTimer: Timer | null = null;
+// The busy, shown pane's clock step (CLOCK_TICK_MS).
+let clockTimer: Timer | null = null;
 // The one deferred spool write a skipped breakdown read leaves behind.
 let breakdownTimer: Timer | null = null;
 let renderWaiters: (() => void)[] = [];
@@ -138,6 +229,14 @@ let statusPinned = false;
 // and what has been sent so far.
 let notifyOn = false;
 let notifyState: NotifyState = initialNotifyState();
+// The send trace (CCTOP_PANE_TRACE=1, read at session.start): one debug-log
+// line per picture leaving the pane, and what each key last carried, so a
+// tree is charged only for a source its key did not have. Off: nothing kept.
+let traceOn = false;
+const traceCarried = new Map<string, string>();
+// `CCTOP_PANE_ENGINE=off` (read at session.start): the pane polls instead of
+// holding one `cctop serve` open (#76).
+let engineOff = false;
 // One pane-side timer per booked rate-limit reset (key `reset-5h` / `reset-7d`):
 // a terminal ignores `at` and raises a notification at once, so the wait is
 // ours and the notification is sent only when the reset arrives.
@@ -174,7 +273,7 @@ function watchForRender($: EngineInterface): void {
   hiddenTimer?.cancel();
   hiddenTimer = $.clock.after(HIDDEN_AFTER_MS, () => {
     hiddenTimer = null;
-    markHidden($);
+    markHidden($, 'render');
   });
 }
 
@@ -183,14 +282,99 @@ function stopHiddenTimer(): void {
   hiddenTimer = null;
 }
 
-// The pane is open but the engine draws it nowhere: pin the status line
-// (once per transition) and tell the marker.
-function markHidden($: EngineInterface): void {
-  if (!model.open || model.visibility === 'hidden') return;
-  model = reduce(model, { type: 'visibility', visibility: 'hidden' });
-  $.ui.status(HIDDEN_STATUS);
-  statusPinned = true;
+// The pane is open but the engine draws it nowhere: the poller pauses (no
+// process nobody sees, #73) and the marker says so. Hidden by a missing
+// render (the /diff panel) pins the status line, once per transition; hidden
+// by `$.ui.panes()` (a tab behind another, a pane waiting undrawn) pins
+// none, the /diff wording being wrong there.
+function markHidden($: EngineInterface, by: 'render' | 'panes'): void {
+  if (!model.open) return;
+  if (endBurst() !== null) isCutHidden = true;
+  if (model.visibility === 'hidden') {
+    // `$.ui.panes()` saying so outranks a missing render: its "shown" again
+    // resumes the pane even if Claude Code asks for no tree on the way back.
+    if (by === 'panes' && model.hiddenBy !== 'panes') model = { ...model, hiddenBy: 'panes' };
+    // A poller started after the pane was found hidden (the binary answered
+    // late) pauses here at the latest, at the next heartbeat.
+    poller?.pause();
+    return;
+  }
+  model = { ...reduce(model, { type: 'visibility', visibility: 'hidden' }), hiddenBy: by };
+  if (by === 'render') {
+    $.ui.status(HIDDEN_STATUS);
+    statusPinned = true;
+  }
+  poller?.pause();
   updateMarker($);
+}
+
+// Starts the poller of an open pane; one already found hidden (the open
+// came before `cctop --version` answered) starts paused, and its showing
+// again resumes it.
+function startPoller(): void {
+  poller?.start();
+  if (model.visibility === 'hidden') poller?.pause();
+}
+
+// The pane is shown again: the poller runs one full round at once and its
+// timer again, so fresh figures arrive within one round.
+function unhide($: EngineInterface): void {
+  model = { ...model, hiddenBy: null };
+  unpinStatus($);
+  poller?.resume();
+  followClock($);
+  updateMarker($);
+  if (isCutHidden) {
+    isCutHidden = false;
+    requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  }
+}
+
+// Every HEARTBEAT_MS while the pane is open: the marker first (its own
+// heartbeat: `cctop split` and `cctop pane status` count one older than
+// 30 s as closed, and a hidden pane's paused poller writes none), then
+// where `$.ui.panes()` says the pane stands, then the probe of a quiet
+// visible pane.
+function heartbeat($: EngineInterface): void {
+  // The engine's lease: it ends itself after a minute without a line.
+  poller?.lease();
+  updateMarker($);
+  $.ui
+    .panes()
+    .then((panes) => {
+      // Not listed: closed under us, which `ui.close` handles.
+      const pane = panes.find((p) => p.id === PANE_ID);
+      if (!model.open || pane === undefined) return;
+      if (!pane.isShown || !pane.isPlaced) markHidden($, 'panes');
+      else if (model.hiddenBy === 'panes') {
+        model = reduce(model, { type: 'visibility', visibility: 'visible' });
+        unhide($);
+      } else if (model.hiddenBy === 'render') {
+        // Listed as shown, yet no render came: a host whose panes() does not
+        // know the /diff panel. One invalidate asks; a render resumes it.
+        return invalidateNow($);
+      }
+      return probeVisibility($);
+    })
+    .catch((err: unknown) => $.ui.log(`cctop: ui.panes failed: ${String(err)}`));
+}
+
+// One invalidate for a visible pane that asked for none in a minute: its
+// render, or the watch running out without one, says whether it is drawn.
+async function probeVisibility($: EngineInterface): Promise<void> {
+  if (!model.open || model.visibility === 'hidden') return;
+  const now = await clockNow($);
+  if (invalidatedAt === null || now - invalidatedAt >= VISIBILITY_PROBE_MS) invalidateAt($, now);
+}
+
+function startHeartbeat($: EngineInterface): void {
+  if (heartbeatTimer !== null) return;
+  heartbeatTimer = $.clock.every(HEARTBEAT_MS, () => heartbeat($));
+}
+
+function stopHeartbeat(): void {
+  heartbeatTimer?.cancel();
+  heartbeatTimer = null;
 }
 
 function unpinStatus($: EngineInterface): void {
@@ -202,30 +386,49 @@ function unpinStatus($: EngineInterface): void {
 // A render arrived: the pane is drawn, here and this wide. Settles every
 // open waiting on it and lifts the hidden status if it was pinned.
 function noteRender($: EngineInterface, e: RenderInput<'Pane'>, now: number): void {
-  const wasHidden = model.visibility === 'hidden';
+  // Hidden, or reopened while hidden (the visibility is `unknown` then).
+  const wasHidden = model.visibility === 'hidden' || model.hiddenBy !== null;
   const before = model;
+  const leads = isLead(e, now);
+  if (leads) lastSeat = isTallInline(e) ? 'tall' : e.props.placement;
   model = reduce(model, {
     type: 'render',
     at: now,
-    placement: seatOf(e.props.placement),
-    bodyColumns: e.props.bodyColumns,
-    viewportColumns: e.viewport?.columns ?? null,
+    placement: leads ? seatFor(e) : before.placement,
+    bodyColumns: leads ? e.props.bodyColumns : (before.bodyColumns ?? e.props.bodyColumns),
+    viewportColumns: leads ? (e.viewport?.columns ?? null) : before.viewportColumns,
   });
   // The view in force (a switch from the tasks list shows here too).
   model = reduce(model, { type: 'agents.viewed', id: e.props.view?.agentId ?? null });
   // A new width is a full redraw of the overview: its pictures at the new
-  // sizes, and its object again when the turns that fit changed.
-  if (overviewShown(model) && model.bodyColumns !== before.bodyColumns) {
+  // sizes, and its object again when the turns that fit changed. The first
+  // width draws at once; a later one once it has held (#74), so a drag
+  // through many widths draws once. Meanwhile the site clips what is drawn.
+  if (screenOf(model) !== null && model.bodyColumns !== before.bodyColumns) {
     // The read, like the pictures, a timer away: nothing is spawned from the render hook.
-    if (before.bodyColumns === null || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns)) chartsQuery = true;
-    scheduleCharts($);
+    // A binary that draws the charts at the pane's width (#77) draws its cells again for this one
+    // (polled pictures are the wasm's: no process for them). An engine that draws is told the width
+    // (the want carries it) and answers with the pictures.
+    const draws = (model.feed.kind === 'engine' && model.engineDraws) || (model.isColumnsSupported && modeOf(model) === 'cells');
+    if (before.bodyColumns === null || draws || maxTurnsFor(before.bodyColumns) !== maxTurnsFor(e.props.bodyColumns) || pageTurns(before.bodyColumns) !== pageTurns(e.props.bodyColumns)) resizeQuery = true;
+    if (before.bodyColumns === null) {
+      chartsQuery ||= resizeQuery;
+      resizeQuery = false;
+      scheduleCharts($);
+    }
+    else settleResize($);
   }
   stopHiddenTimer();
   unpinStatus($);
   const waiters = renderWaiters;
   renderWaiters = [];
   for (const resolve of waiters) resolve();
-  if (wasHidden) updateMarker($);
+  // This tree has the final cells of a burst that hiding cut off.
+  isCutHidden = false;
+  if (wasHidden) unhide($);
+  if (!leads) return;
+  blitted.clear();
+  startBurst($);
 }
 
 // Resolves on the next render of the pane, or after OPEN_SETTLE_MS without
@@ -241,7 +444,7 @@ function awaitRender($: EngineInterface): Promise<void> {
       resolve();
     };
     const timer = $.clock.after(OPEN_SETTLE_MS, () => {
-      markHidden($);
+      markHidden($, 'render');
       done();
     });
     renderWaiters.push(done);
@@ -283,12 +486,22 @@ function stopRenderTimer(): void {
 function replaceModel($: EngineInterface, next: Model): void {
   const before = model;
   model = next;
-  if (model.open || model.actOpen) requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
-  if (model.query.coach !== before.query.coach) coachChanged($);
+  // Only a change the pane draws asks for a render (#73): a tick's time, a
+  // usage read with the same figures or a toast's key change nothing on screen.
+  // One that moves the charts too waits for them (#108): the refresh asks for it.
+  const isRefreshing = chartsChanged($, before);
+  if ((model.open || model.actOpen) && needsRender(before, model)) {
+    if (isRefreshing) renderOwed = true;
+    else requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  }
+  // A new turn too, while the pane is open: a fire held back by the
+  // one-toast-per-turn rule is toasted then, now that an unchanged answer is
+  // not applied again (#73). A closed pane's last answer raises nothing.
+  if (model.query.coach !== before.query.coach || (model.open && model.turn.number !== before.turn.number)) coachChanged($);
   if (model.query.coach !== before.query.coach || model.query.summary !== before.query.summary) placeNotes($, model.query.coach !== before.query.coach, model.query.summary !== before.query.summary);
   if (model.queryAt !== before.queryAt) checkFilled($);
-  overviewChanged($, before);
   if (model.sessionId !== before.sessionId) {
+    endBurst();
     agentsAsked.clear();
     placedRows.clear();
     standing.clear();
@@ -296,7 +509,9 @@ function replaceModel($: EngineInterface, next: Model): void {
     // The act dialog acts on the old session's nudges: it closes.
     if (model.actOpen) closeAct($).catch((err: unknown) => $.ui.log(`cctop: act dialog close failed: ${String(err)}`));
   }
-  if (model.query.agents !== before.query.agents) agentsPolled($);
+  // Once per round that answered, changed or not: an agent the engine did
+  // not list yet is asked for again on the next poll.
+  if (model.queryAt !== before.queryAt) agentsPolled($);
 }
 
 // How many reads of `$.agent.list()` each running, unmapped id has caused (a
@@ -308,7 +523,7 @@ const AGENT_ASK_TRIES = 3;
 // An agent that starts mid-turn is not in `liveAgents` (read on turn.start /
 // turn.complete / the agents view opening): a running row the live list does
 // not map (as the Buttons map it) reads the list again, at most one read per
-// poll and AGENT_ASK_TRIES per id.
+// poll (at the end of each round that answered) and AGENT_ASK_TRIES per id.
 function agentsPolled($: EngineInterface): void {
   const agents = (model.query.agents as { agents?: unknown } | null | undefined)?.agents;
   if (!Array.isArray(agents)) return;
@@ -352,6 +567,7 @@ function overviewActions($: EngineInterface): OverviewActions {
     keys: (keys) => apply($, { type: 'overview.keys', keys }),
     readout: (chart, turn) => apply($, { type: 'overview.readout', chart, turn }),
     coach: () => selectView($, 'coach'),
+    nudge: coachActions($),
   };
 }
 
@@ -360,36 +576,132 @@ function modeOf(m: Model): ChartsMode {
   return m.charts === null ? 'cells' : chartsDecision(m.charts).mode;
 }
 
-// What changed for the overview's charts: body 1 just came into view (its
-// verb is read at once, not at the next tick), or its object or what the
-// pane knows of picture-or-cells moved while it is shown (the pictures are
+// Whether the verb behind the charts is being read for what is on screen now.
+// Polled, an answer that lands meanwhile was asked for the page before: its
+// charts are not drawn for this one, and the wasm would draw them for nothing
+// (#112). The engine names what it drew for (`drawnFor`), so nothing waits there.
+function isChartRead(): boolean {
+  return chartRead !== null && model.feed.kind !== 'engine';
+}
+
+// What changed for the charts on screen, the overview's or the coach's (#88):
+// they just came into view (their verb is read at once, not at the next tick), or their object or what the
+// pane knows of picture-or-cells, or the palette, moved while it is shown (the pictures are
 // drawn again, off the render hook; a new width is noteRender's).
-function overviewChanged($: EngineInterface, before: Model): void {
-  if (!overviewShown(model)) return;
-  const opened = !overviewShown(before);
-  if (opened) chartsQuery = true;
-  if (opened || model.query.overview !== before.query.overview || model.charts !== before.charts) scheduleCharts($);
+// Answers whether that drawing comes at once: not after a read of its verb or a resize.
+function chartsChanged($: EngineInterface, before: Model): boolean {
+  const screen = screenOf(model);
+  const opened = screenOf(before) !== screen;
+  // Another screen, or none: what moved is no longer on it, and the change redraws.
+  if (opened) endBurst();
+  if (screen === null) return false;
+  const recoloured = model.palette !== before.palette;
+  // Polled, the overview's cells come drawn in the palette: read again for another one.
+  // So do those of another body (#79), which an engine draws once the want names it.
+  const turned = screen === 'overview' && model.body !== before.body;
+  if (opened || recoloured || turned) chartsQuery = true;
+  if (recoloured || turned) endBurst();
+  // The engine's pictures (#77) are a change too, as is the engine starting or stopping to draw.
+  const isMoved = opened || recoloured || turned || model.query[screen] !== before.query[screen] || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws;
+  if (!isMoved) return false;
+  scheduleCharts($);
+  return !chartsQuery && resizeTimer === null && !isChartRead();
+}
+
+// (Re)arms the resize settle: the refresh waits until the width has held
+// RESIZE_SETTLE_MS, and one armed before it is folded into it.
+// Back at the width the charts are drawn for, with nothing else waiting, it
+// draws nothing: two phones of two widths move it to and fro at every redraw (#82).
+function settleResize($: EngineInterface): void {
+  endBurst();
+  resizeTimer?.cancel();
+  if (chartsTimer !== null) isHeld = true;
+  chartsTimer?.cancel();
+  chartsTimer = null;
+  resizeTimer = $.clock.after(RESIZE_SETTLE_MS, () => {
+    resizeTimer = null;
+    const isBack = model.bodyColumns === chartsColumns && !isHeld && !chartsQuery;
+    if (!isBack) chartsQuery ||= resizeQuery;
+    resizeQuery = false;
+    isHeld = false;
+    if (isBack) return;
+    scheduleCharts($);
+  });
 }
 
 // One refresh of the overview's pictures, a timer away: never inside a hook
 // (the render hook among them), and the triggers of one moment fold into it.
-// When asked, the overview's verb is read first, on its own.
+// When asked, the verb behind the charts is read first, on its own. Held while a
+// resize settles: the settle runs it.
 function scheduleCharts($: EngineInterface): void {
-  if (chartsTimer !== null) return;
+  if (resizeTimer !== null) isHeld = true;
+  if (chartsTimer !== null || resizeTimer !== null) return;
   chartsTimer = $.clock.after(1, () => {
     chartsTimer = null;
+    chartsColumns = model.bodyColumns;
     const ask = chartsQuery;
     chartsQuery = false;
-    if (ask) void poller?.queryNow('overview');
-    void refreshCharts($).catch((err: unknown) => $.ui.log(`cctop: charts failed: ${String(err)}`));
+    const draw = () => void refreshCharts($).catch((err: unknown) => $.ui.log(`cctop: charts failed: ${String(err)}`));
+    // The pictures wait for the read: drawn before it, a new set of turns
+    // would be a second pass. An answer that changed nothing draws here too.
+    const screen = screenOf(model);
+    if (ask && poller && screen !== null) {
+      // The newest read alone: one for a page left meanwhile holds nothing up.
+      const read = (chartRead = {});
+      const done = () => {
+        if (chartRead === read) chartRead = null;
+      };
+      // Its own answer is drawn with its words, in one render.
+      void poller.queryNow(screen, done).finally(() => {
+        done();
+        if (!isChartRead()) draw();
+      });
+    } else if (!isChartRead()) draw();
   });
 }
 
+// The charts of the page on screen at `columns`; `drawn` are the engine's own drawings.
+function jobsAt(columns: number, drawn?: ReadonlyMap<string, Drawn>): PictureJob[] {
+  const screen = screenOf(model);
+  if (screen === 'coach') {
+    const coach = coachPageOf(model.query.coach);
+    return coach === null ? [] : coachJobs(coach, columns, drawn);
+  }
+  const o = screen === null ? null : overviewOf(model.query.overview);
+  if (o === null) return [];
+  // A `cctop` without a page (before 0.12.0) keeps the overview it has, whole.
+  const page = pageOf(model.query.overview);
+  const detail = detailOf(model);
+  if (page !== null && detail === null) return pageJobs(page, columns, drawn);
+  return pictureJobs(o, columns, drawn, page === null || detail === null ? undefined : DETAILS[detail]);
+}
+
+// Whether this render's surface is the one whose width the charts are asked
+// for and drawn at. One session can be in a terminal and in an app at once,
+// each as wide as it is; if every render moved that width, the two would redraw
+// each other for ever (#82). One that shows charts leads before one in the short
+// form, then a terminal before an app. Another takes over once the one that led
+// has missed LEAD_MISSES draws and LEAD_GONE_MS: an app resized alone draws often.
+function isLead(e: RenderInput<'Pane'>, now: number): boolean {
+  const rank = (seatFor(e) === 'dock' ? 2 : 0) + (e.surface === 'terminal' ? 1 : 0);
+  if (lead !== null && lead.surface !== e.surface && rank <= lead.rank) {
+    leadMisses += 1;
+    if (leadMisses <= LEAD_MISSES || now - lead.at < LEAD_GONE_MS) return false;
+  }
+  lead = { surface: e.surface, rank, at: now };
+  leadMisses = 0;
+  return true;
+}
+
 // Draws the overview's pictures that changed (spec §5.4): one wasm call per
-// picture whose spec, size or mode moved since it was last drawn; a picture
-// mounted at the same kind and size is swapped in place with `$.ui.blit`,
-// anything else (a first draw, a new size, a refused blit) asks for one
-// redraw. Pictures no longer drawn are dropped.
+// picture whose spec, size, mode, palette or cell moved since it was last drawn, then
+// one redraw that carries them all with the words of the same answer. Never `$.ui.blit`
+// for the final cells: the surface mounts a tree at its next frame, after the hook returned,
+// so cells swapped in meanwhile are painted over by the older ones of that tree and stay so
+// until the next redraw (#108). Where motion is on, that redraw has the old cells of the charts
+// that move, blits show the engine's frames, and a second redraw brings the final ones (#80). Pictures no longer drawn are dropped. `imagePlan` keeps the tree
+// under what Claude Code takes: the charts past it are cells. Every picture is
+// set before the next `await` after the cell's pixels are read, so a render never mixes two plans.
 async function refreshCharts($: EngineInterface): Promise<void> {
   if (chartsBusy) {
     chartsAgain = true;
@@ -397,102 +709,308 @@ async function refreshCharts($: EngineInterface): Promise<void> {
   }
   chartsBusy = true;
   try {
+    // This pass has the last word on every chart. What a burst left on the way is redrawn, whatever else changed.
+    const cut = endBurst();
+    if (cut !== null) {
+      renderOwed = true;
+      traceBurst($, cut, 'cut');
+    }
+    if (screenOf(model) === null) return;
+    // The cell's pixels first: every picture of this pass is drawn at them.
+    const [cell, isMotion] = await Promise.all([readCellPixels($), motionAllowed($)]);
+    // A resize began while the pixels were read: the settle draws, once. So does
+    // the read of a page opened meanwhile: this answer is of the one before (#112).
+    if (resizeTimer !== null || chartsQuery || isChartRead()) return;
+    if (model.cellPx === null || model.cellPx.w !== cell.w || model.cellPx.h !== cell.h) {
+      apply($, { type: 'charts.cell', cell });
+      // An engine that draws pictures is told the cell (the want carries it).
+      poller?.reschedule();
+    }
+    const screen = screenOf(model);
+    const coach = screen === 'coach' ? coachPageOf(model.query.coach) : null;
     const o = overviewOf(model.query.overview);
+    const page = pageOf(model.query.overview);
+    const detail = detailOf(model);
     const columns = model.bodyColumns;
-    if (!overviewShown(model) || o === null || columns === null) return;
-    const mode = modeOf(model);
-    const jobs = pictureJobs(o, columns);
+    const palette = model.palette;
+    if (screen === null || columns === null || (screen === 'coach' ? coach === null : o === null)) return;
+    // The dashboard's bodies have no charts; the page's stay for the way back.
+    if (coach === null && page !== null && detail === null && (model.body === 'limits' || model.body === 'work')) return;
+    const body = coach === null ? detail : 'coach';
+    // An engine that draws (#77) draws every chart: the pane waits for its
+    // pictures at this width, cell, palette and body rather than call the wasm, and keeps
+    // what is on screen meanwhile.
+    const engineDrawing = model.feed.kind === 'engine' && model.engineDraws && columns >= 1 && columns <= 1024;
+    if (engineDrawing) {
+      const want = modeOf(model) === 'image' ? cell : null;
+      const f = model.drawnFor;
+      if (f === null || f.columns !== columns || f.palette !== palette || f.body !== body || (f.cell === null ? want !== null : want === null || f.cell.w !== want.w || f.cell.h !== want.h)) {
+        // The engine drew for another mode or palette (charts.info, a probe or the theme moved it): the want says so now, not at the engine's next line.
+        poller?.reschedule();
+        return;
+      }
+    }
+    const drawn = engineDrawing ? new Map(Object.entries(model.drawn)) : undefined;
+    const jobs = jobsAt(columns, drawn);
+    const plan = imagePlan(jobs, modeOf(model), cell);
     const keys = new Set(jobs.map((j) => j.key));
     for (const key of [...pictures.keys()]) if (!keys.has(key)) pictures.delete(key);
     let redraw = false;
-    const blits: Promise<void>[] = [];
+    const moves: Move[] = [];
     // The query's cells are drawn only until the wasm is there: its arrival is a change too.
-    const source = chartRenderer === null ? 'query' : 'wasm';
+    const fallback = chartRenderer === null ? 'query' : 'wasm';
+    const began = traceOn ? Date.now() : 0;
+    const count = { wasm: 0, native: 0, query: 0 };
     for (const job of jobs) {
-      const hash = `${pictureHash(job, mode)}:${source}`;
-      if (pictures.get(job.key)?.hash === hash) continue;
-      const picture = drawPicture(chartRenderer, job, mode);
+      const mode: ChartsMode = plan.has(job.key) ? 'image' : 'cells';
+      // `cctop`'s own drawing of this box (#77): no wasm call.
+      const native = nativePicture(job, mode, cell, palette);
+      const source = native !== null ? 'native' : fallback;
+      // A drawing of `cctop`'s is its own key: a new one for the same spec is drawn too.
+      const key = `${pictureKey(job, mode, cell, palette)}:${source}` + (native === null ? '' : `:${native.kind === 'image' ? native.png : native.cells}`);
+      const before = pictures.get(job.key);
+      // The cells a dropped burst was moving to, while its blits are on screen.
+      const owed = blitted.get(job.key);
+      const isDrawn = before?.key === key;
+      if (isDrawn && owed === undefined) continue;
+      if (!isDrawn) count[source] += 1;
+      const picture = isDrawn ? before.picture : (native ?? drawPicture(chartRenderer, job, mode, cell, palette));
       if (picture === null) {
         pictures.delete(job.key);
         redraw = true;
         continue;
       }
-      pictures.set(job.key, { hash, picture });
-      const shown = mounted.get(job.key);
-      if (shown === undefined || shown.kind !== picture.kind || shown.cols !== picture.cols || shown.rows !== picture.rows) {
-        redraw = true;
-        continue;
+      const was = before?.picture;
+      const isSame = was !== undefined && samePicture(was, picture);
+      pictures.set(job.key, { key, picture: isSame ? was : picture });
+      // A spec that moved below a pixel, or in what is not drawn: the same
+      // picture, already where it goes. Nothing is sent.
+      if (isSame && owed === undefined) continue;
+      redraw = true;
+      if (picture.kind !== 'raster' || was?.kind !== 'raster' || was.cols !== picture.cols || was.rows !== picture.rows) continue;
+      const frames = isMotion && !isSame && native !== null ? (job.native?.frames ?? []) : [];
+      const from = owed ?? was.cells;
+      if (frames.length > 0 || (owed !== undefined && from !== picture.cells)) {
+        moves.push({ key: job.key, cols: picture.cols, rows: picture.rows, ...(job.spans === undefined ? {} : { spans: job.spans }), from, frames });
       }
-      blits.push(blitPicture($, job.key, picture).then((ok) => {
-        if (ok) mounted.set(job.key, picture);
-        else redraw = true;
-      }));
     }
-    await Promise.all(blits);
-    if (redraw && model.open) await requestRender($);
+    // A chart left in the middle of a burst goes through one tree with the
+    // cells it was moving to, whether it moves again or not: they differ from
+    // the last tree's where a blit painted, so that one is painted, and the new ones after it.
+    const steps = burstSteps(moves);
+    const kept = steps === null ? moves.filter((m) => blitted.has(m.key)).map((m) => ({ ...m, frames: [] })) : moves;
+    if (kept.length > 0) burst = { moves: kept, steps: steps ?? [], next: 0, now: new Map(kept.map((m) => [m.key, m.from])), timer: null, isBusy: false, began: 0, blits: 0 };
+    // Counts and time only, never chart data.
+    if (traceOn) $.ui.log(`cctop: charts pass wasm=${count.wasm} native=${count.native} query=${count.query} ${Date.now() - began}ms`, { to: 'debug' });
+    if (redraw) renderOwed = true;
   } finally {
     chartsBusy = false;
     if (chartsAgain) {
       chartsAgain = false;
       scheduleCharts($);
     }
+    if (renderOwed) {
+      renderOwed = false;
+      if (model.open || model.actOpen) await requestRender($);
+    }
   }
 }
 
+// Whether the charts of this pass may move: asked only where motion is on, the
+// pane is shown and a chart came with frames for cells it does not show yet.
+// Then the person's setting and the window's focus, both of now. A setting
+// that cannot be read counts as reduced motion, a focus as focused. The casts
+// are for the 2.1.332 types.
+async function motionAllowed($: EngineInterface): Promise<boolean> {
+  // Only a terminal takes blits.
+  if (!motionOf(model).on || lead?.surface !== 'terminal' || !model.open || model.visibility === 'hidden') return false;
+  const isNews = Object.values(model.drawn).some((d) => {
+    const p = pictures.get(d.key)?.picture;
+    return (d.frames ?? []).length > 0 && p?.kind === 'raster' && p.cells !== d.cells;
+  });
+  if (!isNews) return false;
+  const [reduced, focus] = await Promise.all([
+    $.settings.read({ key: 'prefersReducedMotion' }).catch(() => true),
+    $.state.get({ plugin: "engine", key: "focus" } as never).then((read) => (read as unknown as { value?: unknown } | undefined)?.value, () => 'unknown'),
+  ]);
+  return mayMove(reduced, focus);
+}
+
+// Drops the burst: from here on every render draws the final cells. Answers
+// the one it dropped; whoever ends one that began sees to a redraw.
+function endBurst(): Burst | null {
+  const b = burst;
+  b?.timer?.cancel();
+  burst = null;
+  if (b !== null && b.blits > 0) {
+    for (const m of b.moves) {
+      const p = pictures.get(m.key)?.picture;
+      blitted.set(m.key, p?.kind === 'raster' ? p.cells : (m.frames.at(-1) ?? m.from));
+    }
+  }
+  return b;
+}
+
+// After the render that has the new words over the old cells: the first step,
+// once the tree is mounted.
+function startBurst($: EngineInterface): void {
+  if (burst === null || burst.timer !== null || burst.isBusy || burst.next > 0) return;
+  burst.began = Date.now();
+  burst.timer = $.clock.after(MOTION_AFTER_MS, () => void stepBurst($));
+}
+
+// One step: its blits, then the next one's timer. After the last step, and at
+// once after a blit that was denied, the redraw that brings the final cells.
+// It is asked for only when the blits are answered, so none comes after it.
+async function stepBurst($: EngineInterface): Promise<void> {
+  const b = burst;
+  if (b === null) return;
+  b.timer = null;
+  const step = b.steps[b.next];
+  let isDenied = false;
+  if (step !== undefined) {
+    b.isBusy = true;
+    b.blits += step.length;
+    isDenied = await Promise.all(step.map((s) => $.ui.blit({ requestId: PANE_ID, ...s }))).then(
+      (answers) => answers.some((a) => a.deny !== undefined),
+      () => true,
+    );
+    b.isBusy = false;
+    // Ended meanwhile: whoever did has asked for the redraw.
+    if (burst !== b) return;
+    // A render from here on draws this step.
+    for (const m of b.moves) {
+      const cells = m.frames[b.next];
+      if (cells !== undefined) b.now.set(m.key, cells);
+    }
+    b.next += 1;
+  }
+  if (step !== undefined && !isDenied) {
+    b.timer = $.clock.after(MOTION_STEP_MS, () => void stepBurst($));
+    return;
+  }
+  endBurst();
+  traceBurst($, b, isDenied ? 'denied' : 'done');
+  await requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+}
+
+// One trace line a burst, to the debug log only: counts and time, never cells.
+function traceBurst($: EngineInterface, b: Burst, how: 'done' | 'denied' | 'cut'): void {
+  if (traceOn && b.steps.length > 0) $.ui.log(`cctop: burst ${b.next} steps ${b.blits} blits ${b.began === 0 ? 0 : Date.now() - b.began}ms ${how}`, { to: 'debug' });
+}
+
+// The pixels a PNG gives one cell, from the engine's `cellPixels` (the size
+// of a cell as the terminal said it; none in tmux, nor before 2.1.353, which
+// has no such value). The cast is for the 2.1.332 types. A failed read is
+// 16 × 32, logged once per session.
+async function readCellPixels($: EngineInterface): Promise<CellPx> {
+  try {
+    const read = (await $.state.get({ plugin: "engine", key: "cellPixels" } as never)) as unknown as { value?: unknown } | undefined;
+    const v = read?.value as { width?: unknown; height?: unknown } | null | undefined;
+    if (v === null || typeof v !== 'object' || typeof v.width !== 'number' || typeof v.height !== 'number') return DEFAULT_CELL;
+    return cellPx({ width: v.width, height: v.height });
+  } catch (err) {
+    if (!cellFailureLogged) {
+      cellFailureLogged = true;
+      $.ui.log(`cctop: cellPixels unreadable, pictures at 16 × 32 px a cell: ${String(err)}`);
+    }
+    return DEFAULT_CELL;
+  }
+}
+
+// Whether two pictures are the same on screen: kind, box and bytes.
+function samePicture(a: Picture, b: Picture): boolean {
+  if (a.cols !== b.cols || a.rows !== b.rows) return false;
+  if (a.kind === 'image') return b.kind === 'image' && a.png === b.png;
+  return b.kind === 'raster' && a.cells === b.cells;
+}
+
 function stopChartTimers(): void {
+  endBurst();
   chartsTimer?.cancel();
   chartsTimer = null;
+  resizeTimer?.cancel();
+  resizeTimer = null;
   probeTimer?.cancel();
   probeTimer = null;
 }
 
-// Swaps one mounted picture: an Image's source or a Raster's cells, at the
-// size it is mounted. True when the surface took it.
-function blitPicture($: EngineInterface, key: string, picture: Picture): Promise<boolean> {
-  const args =
-    picture.kind === 'image'
-      ? { requestId: PANE_ID, key, source: { png: picture.png }, columns: picture.cols, rows: picture.rows }
-      : { requestId: PANE_ID, key, cells: picture.cells, columns: picture.cols, rows: picture.rows };
-  return $.ui.blit(args).then(
-    (answer) => answer.deny === undefined,
-    (err: unknown) => {
-      $.ui.log(`cctop: chart blit failed: ${String(err)}`);
-      return false;
-    },
-  );
+// The pictures a render draws: the final ones, or while a chart moves the step that is on screen.
+const picturesForRender = {
+  get: (key: string): Picture | undefined => {
+    const picture = pictures.get(key)?.picture;
+    const cells = burst?.now.get(key);
+    return cells === undefined || picture?.kind !== 'raster' ? picture : { ...picture, cells };
+  },
+};
+
+// Whether the pane still asks the terminal (inside tmux only, #74): its
+// 1-cell probe Image is drawn at the bottom of the docked pane while the
+// overview shows pictures, until the answer is in or PROBE_TRIES ran out.
+function probeShown(): boolean {
+  return model.charts !== null && needsProbe(model.charts) && probeTries < PROBE_TRIES && screenOf(model) !== null;
 }
 
-// The pictures a render may draw, each one it draws noted as mounted.
-function picturesForRender(): Pictures {
-  mounted = new Map();
-  return {
-    get: (key) => {
-      const p = pictures.get(key)?.picture;
-      if (p !== undefined) mounted.set(key, p);
-      return p;
-    },
-  };
-}
-
-// After a render that drew an Image while the terminal's answer is not known:
-// the probe blit (§5.3) once the Image is mounted, a moment after the tree.
+// After a render that drew the probe's Image: the probe blit (§5.3) of the
+// same tiny source once it is mounted, a moment after the tree. A chart is
+// never sent twice for it.
 function probeAfterRender($: EngineInterface): void {
-  if (probeTimer !== null || probeTries >= PROBE_TRIES || model.charts === null || model.charts.probe !== 'unknown') return;
-  const first = [...mounted.entries()].find(([, p]) => p.kind === 'image');
-  if (first === undefined) return;
-  const [key, picture] = first;
-  if (picture.kind !== 'image') return;
+  if (probeTimer !== null || !probeMounted || !probeShown()) return;
   probeTimer = $.clock.after(PROBE_AFTER_MS, () => {
     probeTimer = null;
-    if (mounted.get(key) !== picture) return;
-    void probeCharts($, PANE_ID, key, picture.png);
+    if (!probeMounted || !probeShown()) return;
+    void probeCharts($, PANE_ID, PROBE_KEY, PROBE_PNG);
   });
 }
 
-// What the agents view's Buttons do: a run's row opens its detail, `back` the
-// list (view state); an agent's row puts its transcript in the main view.
-function agentsActions($: EngineInterface): { open(run: string | null): void; jump(agentId: string): void } {
-  return { open: (run) => apply($, { type: 'agents.run', run }), jump: (agentId) => viewAgent($, agentId) };
+// The Files page's presses: its prompt goes to the box as the coach's do.
+function filesActions($: EngineInterface): FilesActions {
+  return {
+    fill: (text) => fillPrompt($, text),
+    every: () => apply($, { type: 'files.body', body: 'every' }),
+    page: () => apply($, { type: 'files.body', body: 'page' }),
+  };
+}
+
+// The Tools page's: both its prompts go to the box the same way.
+function toolsActions($: EngineInterface): ToolsActions {
+  return {
+    fill: (text) => fillPrompt($, text),
+    table: () => apply($, { type: 'tools.body', body: 'table' }),
+    page: () => apply($, { type: 'tools.body', body: 'page' }),
+  };
+}
+
+// The Events page's, and those of the log behind it.
+function eventsActions($: EngineInterface): EventsActions {
+  return {
+    fill: (text) => fillPrompt($, text),
+    show: (body) => apply($, { type: 'events.body', body }),
+    earlier: () => apply($, { type: 'events.earlier' }),
+  };
+}
+
+// What the Advisor view's Buttons do: the tip's own press and its snooze are
+// the coach's; `show` is view state.
+function advisorActions($: EngineInterface): AdvisorActions {
+  const coach = coachActions($);
+  return {
+    press: (b) => pressTip(b, coach),
+    snooze: coach.snooze,
+    show: (body) => apply($, { type: 'advisor.body', body }),
+  };
+}
+
+// What the agents view's Buttons do: a run's row opens its detail, `back` where
+// it was opened (view state); an agent's row puts its transcript in the main
+// view. The page's prompt goes to the box as the coach's do.
+function agentsActions($: EngineInterface): Omit<AgentsActions, 'el' | 'height'> {
+  return {
+    open: (run) => apply($, { type: 'agents.run', run }),
+    jump: (agentId) => viewAgent($, agentId),
+    fill: (text) => fillPrompt($, text),
+    show: (body) => apply($, { type: 'agents.body', body }),
+  };
 }
 
 // `$.ui.view`: an agent's transcript in Claude Code's main view, or `{}` back
@@ -541,35 +1059,118 @@ function readNotifyEnv($: EngineInterface): Promise<void> {
     .catch((err: unknown) => $.ui.log(`cctop: env read failed: ${String(err)}`));
 }
 
+// `CCTOP_PANE_ENGINE=off` keeps the pane on polling; read once per session.start.
+function readEngineEnv($: EngineInterface): Promise<void> {
+  return $.env
+    .get("CCTOP_PANE_ENGINE")
+    .then((value) => {
+      engineOff = value === 'off';
+    })
+    .catch((err: unknown) => $.ui.log(`cctop: env read failed: ${String(err)}`));
+}
+
+// `CCTOP_PANE_TRACE=1` turns the send trace on; read once per session.start.
+function readTraceEnv($: EngineInterface): Promise<void> {
+  return $.env
+    .get("CCTOP_PANE_TRACE")
+    .then((value) => {
+      traceOn = value === '1';
+      traceCarried.clear();
+    })
+    .catch((err: unknown) => $.ui.log(`cctop: env read failed: ${String(err)}`));
+}
+
+// The first 8 hex digits of the SHA-256 of `text` (the base64 as it leaves
+// the plugin). A built-in; it runs only while tracing.
+async function sha8(text: string): Promise<string> {
+  const subtle = (globalThis as unknown as { crypto: { subtle: { digest(a: string, d: Uint8Array): Promise<ArrayBuffer> } } }).crypto.subtle;
+  const bytes = new (globalThis as unknown as { TextEncoder: new () => { encode(s: string): Uint8Array } }).TextEncoder().encode(text);
+  const digest = new Uint8Array(await subtle.digest('SHA-256', bytes));
+  let hex = '';
+  for (const b of digest.subarray(0, 4)) hex += b.toString(16).padStart(2, '0');
+  return hex;
+}
+
+// One trace line for a picture leaving the pane (#74), to the debug log only:
+// `cctop: send blit|tree <key> <bytes>B <sha8> <epoch ms>`. A no-op while off.
+// The hash runs off the caller (a render hook among them).
+function traceSend($: EngineInterface, how: 'blit' | 'tree', key: string, data: string): void {
+  if (!traceOn) return;
+  traceCarried.set(key, data);
+  const at = Date.now();
+  void sha8(data).then(
+    (hash) => $.ui.log(`cctop: send ${how} ${key} ${data.length}B ${hash} ${at}`, { to: 'debug' }),
+    (err: unknown) => $.ui.log(`cctop: send trace unavailable: ${String(err)}`, { to: 'debug' }),
+  );
+}
+
+// Every `Image` of a returned tree whose source its key did not carry yet.
+function traceTree($: EngineInterface, tree: RenderNode): void {
+  if (!traceOn || typeof tree === 'string') return;
+  const node = tree as { type?: unknown; props?: { key?: unknown; source?: { png?: unknown } }; children?: RenderNode[] };
+  if (node.type === 'Image' && typeof node.props?.key === 'string' && typeof node.props.source?.png === 'string') {
+    if (traceCarried.get(node.props.key) !== node.props.source.png) traceSend($, 'tree', node.props.key, node.props.source.png);
+  }
+  for (const child of node.children ?? []) traceTree($, child);
+}
+
 // What the terminal says of itself, one literal `$.env.get` each (the
 // validator reads the names off the source). Unset and empty are absent.
 async function readChartsEnv($: EngineInterface, config: string | undefined): Promise<ChartsEnv> {
   const set = (v: string | undefined): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
-  const [override, termProgram, kitty, tmux, iterm] = await Promise.all([
+  const [override, termProgram, term, kitty, tmux, zellij, screen, noColor] = await Promise.all([
     $.env.get("CCTOP_PANE_CHARTS"),
     $.env.get("TERM_PROGRAM"),
+    $.env.get("TERM"),
     $.env.get("KITTY_WINDOW_ID"),
     $.env.get("TMUX"),
-    $.env.get("ITERM_SESSION_ID"),
+    $.env.get("ZELLIJ"),
+    $.env.get("STY"),
+    $.env.get("NO_COLOR"),
   ]);
-  const env: ChartsEnv = { kitty: set(kitty) !== undefined, tmux: set(tmux) !== undefined, iterm: set(iterm) !== undefined };
+  const env: ChartsEnv = {
+    kitty: set(kitty) !== undefined,
+    tmux: set(tmux) !== undefined,
+    zellij: set(zellij) !== undefined,
+    screen: set(screen) !== undefined,
+  };
+  if (set(noColor) !== undefined) env.noColor = true;
   if (set(override) !== undefined) env.override = set(override);
   if (config !== undefined) env.config = config;
   if (set(termProgram) !== undefined) env.termProgram = set(termProgram);
+  if (set(term) !== undefined) env.term = set(term);
   return env;
 }
 
-// `[pane] charts` from `cctop query config`; undefined when the binary is
-// missing, older than the verb, or answers something else.
-function readChartsConfig($: EngineInterface): Promise<string | undefined> {
+// What decides about motion (#80): the terminal's own words, read beside
+// what `readChartsEnv` already knows.
+async function readMotionEnv($: EngineInterface, charts: ChartsEnv, config: string | undefined): Promise<MotionEnv> {
+  const [override, termVersion, lcTerminal] = await Promise.all([$.env.get("CCTOP_PANE_MOTION"), $.env.get("TERM_PROGRAM_VERSION"), $.env.get("LC_TERMINAL")]);
+  const { termProgram, tmux, zellij, screen, noColor } = charts;
+  return {
+    ...(override ? { override } : {}),
+    ...(config !== undefined ? { config } : {}),
+    ...(termProgram !== undefined ? { termProgram } : {}),
+    ...(termVersion ? { termVersion } : {}),
+    ...(lcTerminal ? { lcTerminal } : {}),
+    tmux: tmux === true,
+    zellij: zellij === true,
+    screen: screen === true,
+    ...(noColor === true ? { noColor } : {}),
+  };
+}
+
+// `[pane]` from `cctop query config`: `charts` and `motion`, each undefined
+// when the binary is missing, older than it, or answers something else.
+function readPaneConfig($: EngineInterface): Promise<{ charts?: string; motion?: string }> {
   return $.process
     .run(['cctop', 'query', 'config'], { timeoutMs: VERSION_TIMEOUT_MS })
     .then((result) => {
-      if (result.exitCode !== 0) return undefined;
-      const charts = (JSON.parse(result.stdout) as { pane?: { charts?: unknown } }).pane?.charts;
-      return typeof charts === 'string' ? charts : undefined;
+      if (result.exitCode !== 0) return {};
+      const { charts, motion } = (JSON.parse(result.stdout) as { pane?: { charts?: unknown; motion?: unknown } }).pane ?? {};
+      return { ...(typeof charts === 'string' ? { charts } : {}), ...(typeof motion === 'string' ? { motion } : {}) };
     })
-    .catch(() => undefined);
+    .catch(() => ({}));
 }
 
 // US-006: compile charts.wasm once (a literal path, here, for the validator),
@@ -585,10 +1186,37 @@ async function initCharts($: EngineInterface, detected: Promise<void>): Promise<
   chartRenderer = runtime.renderer;
   // The config is the binary's to say: only asked once it is known to be there.
   await detected;
-  const config = model.binary === 'present' ? await readChartsConfig($) : undefined;
-  const env = await readChartsEnv($, config);
+  const config = model.binary === 'present' ? await readPaneConfig($) : {};
+  const env = await readChartsEnv($, config.charts);
+  apply($, { type: 'motion.info', env: await readMotionEnv($, env, config.motion) });
   apply($, { type: 'charts.info', info: { env, probe: 'unknown', wasm: runtime.wasm } });
+  // The want asks for frames where charts may move.
+  if (motionOf(model).on) poller?.reschedule();
   updateMarker($);
+}
+
+// Claude Code's theme, as `/config` lists it: light or dark (#78). Read at
+// session.start and at each open (another session may have changed it), never
+// awaited by a hook. Unreadable: what was known stays, dark at first, logged
+// once per session.
+async function readPalette($: EngineInterface): Promise<void> {
+  try {
+    const row = (await $.config.list()).find((r) => r.key === 'theme');
+    setPalette($, paletteOf(row?.value));
+  } catch (err) {
+    if (paletteFailureLogged) return;
+    paletteFailureLogged = true;
+    $.ui.log(`cctop: theme unreadable, charts drawn for a ${model.palette} one: ${String(err)}`, { to: 'debug' });
+  }
+}
+
+// The charts, their key and the accents in the other palette: the engine is
+// told (the want carries it), or the overview is read again (overviewChanged).
+function setPalette($: EngineInterface, palette: Palette): void {
+  if (model.palette === palette) return;
+  apply($, { type: 'charts.palette', palette });
+  updateMarker($);
+  poller?.reschedule();
 }
 
 // How the pane draws charts now: `Image` or `Raster`.
@@ -601,8 +1229,8 @@ export function chartsRenderer(): ChartRenderer | null {
   return chartRenderer;
 }
 
-// The probe blit (§5.3): the first time a chart is drawn as an `Image`, the
-// same source is blitted once. A `deny` naming the alt means the terminal
+// The probe blit (§5.3): inside tmux, once the probe's own 1-cell `Image` is
+// mounted, its tiny source is blitted once. A `deny` naming the alt means the terminal
 // draws the alt, so the session is cells; `fix` (tmux's passthrough) goes to
 // the marker. A deny that says nothing of the terminal (not mounted yet, no
 // surface) leaves it unknown: a later render tries again, PROBE_TRIES times.
@@ -610,6 +1238,7 @@ export async function probeCharts($: EngineInterface, requestId: string, key: st
   if (model.charts === null || model.charts.probe !== 'unknown') return;
   try {
     probeTries += 1;
+    traceSend($, 'blit', key, png);
     const answer = await $.ui.blit({ requestId, key, source: { png } });
     const probe = probeOf(answer);
     if (probe === 'unknown') return;
@@ -698,9 +1327,66 @@ function clearResetTimers(): void {
 // and a round runs at once (turn.complete may not follow an interrupt).
 function noteStop($: EngineInterface): void {
   apply($, { type: 'turn.stop', at: Date.now() });
-  stopUsageTimer();
-  poller?.reschedule();
+  followState($);
   poller?.pollNow();
+}
+
+// `session.state`: the one source for busy, waiting and idle where Claude
+// Code has it. A prompt that waits on the person is read at once, since the
+// cadence drops to the idle one, and so is the end of a busy this load did
+// not see start (the first open's own command): its rounds left out the
+// advice. At idle, a note held back by a turn this load did not see start
+// is placed.
+function noteState($: EngineInterface, status: TurnState): void {
+  // Joined holds until the first idle, through a prompt that waited.
+  const joined = model.turn.isJoined && model.turn.state !== 'idle';
+  apply($, { type: 'session.state', status });
+  followState($);
+  if (status === 'waiting' || (status === 'idle' && joined)) poller?.pollNow();
+  if (status === 'idle') {
+    placeNotes($, false, false);
+    turnEndedHidden();
+  }
+}
+
+// A main turn ended while the pane is hidden (its poller paused): one round
+// of the coach and the summary, so toasts, notifications and placed rows
+// still come at the turn's end. Nothing while idle, and nothing closed.
+function turnEndedHidden(): void {
+  if (model.open && model.visibility === 'hidden' && poller?.paused() === true) void poller.tick(HIDDEN_VERBS);
+}
+
+// The poll cadence and the clock step, as the turn state now asks.
+function followState($: EngineInterface): void {
+  poller?.reschedule();
+  followClock($);
+}
+
+// A busy main turn in a shown pane: the clock steps by the second.
+function clockTicks(): boolean {
+  return model.open && model.visibility !== 'hidden' && model.turn.state === 'busy' && turnRunning(model);
+}
+
+// Starts or stops the clock step as clockTicks() now says.
+function followClock($: EngineInterface): void {
+  if (!clockTicks()) {
+    stopClockTimer();
+    return;
+  }
+  if (clockTimer === null) clockTimer = $.clock.every(CLOCK_TICK_MS, () => clockTick($));
+}
+
+function clockTick($: EngineInterface): void {
+  if (!clockTicks()) {
+    stopClockTimer();
+    return;
+  }
+  requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+}
+
+function stopClockTimer(): void {
+  clockTimer?.cancel();
+  clockTimer = null;
 }
 
 // What the coach view's Buttons do. None of it acts on the session: `fill`
@@ -725,6 +1411,7 @@ function coachActions($: EngineInterface): CoachActions {
     },
     light: (light: LightId | 'none') => apply($, { type: 'coach.light', light }),
     next: (id) => apply($, { type: 'coach.next', id }),
+    body: (body) => apply($, { type: 'coach.body', body }),
     act: (id) => openAct($, id),
   };
 }
@@ -747,7 +1434,7 @@ function placeNotes($: EngineInterface, coachMoved: boolean, summaryMoved: boole
     standingTaken.summary = true;
     for (const m of misses) standing.add(m.id);
   }
-  if (model.turn.state !== 'busy') {
+  if (!turnRunning(model)) {
     for (const { id, row } of [...(nudge === null ? [] : [nudge]), ...misses]) {
       if (placedRows.has(id) || standing.has(id)) continue;
       placedRows.set(id, row);
@@ -933,7 +1620,7 @@ function snoozeRule($: EngineInterface, rule: string, flag: '--snooze' | '--snoo
   const id = model.sessionId;
   if (id === null) return;
   $.process
-    .run(['cctop', 'query', 'coach', flag, rule, '--session', id, '--surface', 'pane'], { timeoutMs: 5000 })
+    .run(['cctop', 'query', 'coach', flag, rule, '--session', id, '--surface', 'pane', ...verbArgs('coach', model)], { timeoutMs: 5000 })
     .then((result) => {
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}`);
       // The session rotated (`/clear`) while the binary ran: the answer is
@@ -942,6 +1629,11 @@ function snoozeRule($: EngineInterface, rule: string, flag: '--snooze' | '--snoo
       const answer = JSON.parse(result.stdout) as { snooze?: unknown };
       if (typeof answer.snooze === 'string') notice($, `cctop: ${answer.snooze}`);
       apply($, { type: 'query', verb: 'coach', data: answer });
+      // The engine last sent the coach before the snooze: the next comes in full.
+      const has = isSupported(model, 'advisor-page');
+      poller?.fresh(has ? ['coach', 'advisor-page'] : ['coach']);
+      // The Advisor page names the tip too: without an engine it is asked for here.
+      if (has) void poller?.queryNow('advisor-page');
     })
     .catch((err: unknown) => $.ui.log(`cctop: snooze failed: ${String(err)}`));
 }
@@ -1018,15 +1710,32 @@ function announce($: EngineInterface, check: SelfCheck): Promise<void> {
   });
 }
 
+// The child calls of Claude Code 2.1.337 and later, which 2.1.332's types
+// lack. The validator lets `$.process` be neither read nor tested as a value,
+// so each call is cast where it is made; where `open` is missing the first
+// call throws a TypeError, and the poller polls (#76).
+type NewerProcess = { open: Children['open']; send: Children['send']; read: Children['read']; close: Children['close'] };
+
+function childrenOf($: EngineInterface): Children {
+  return {
+    open: (request) => ($.process as unknown as NewerProcess).open(request),
+    send: (args) => ($.process as unknown as NewerProcess).send(args),
+    read: (args) => ($.process as unknown as NewerProcess).read(args),
+    close: (args) => ($.process as unknown as NewerProcess).close(args),
+  };
+}
+
 // The slice of `$` the poller runs on: the validator follows `$` only into
 // functions declared in this file, so the calls are spelled here.
 function pollerEngine($: EngineInterface): PollerEngine {
   return {
-    clock: { now: () => clockNow($), every: (ms, fn) => $.clock.every(ms, fn) },
+    child: childrenOf($),
+    engineOff: () => engineOff,
+    clock: { now: () => clockNow($), every: (ms, fn) => $.clock.every(ms, fn), after: (ms, fn) => $.clock.after(ms, fn) },
     process: { run: (argv, init) => $.process.run(argv, init) },
     session: { id: () => $.session.id() },
     fs: { write: (path, text) => $.fs.write(path, text) },
-    ui: { log: (text) => $.ui.log(text) },
+    ui: { log: (text, options) => $.ui.log(text, options) },
     home: () => $.env.get('HOME'),
   };
 }
@@ -1036,6 +1745,7 @@ function makePoller($: EngineInterface): Poller {
     pollerEngine($),
     () => model,
     (next) => replaceModel($, next),
+    () => rotated($),
   );
 }
 
@@ -1047,12 +1757,18 @@ function detectBinary($: EngineInterface): Promise<void> {
   return $.process
     .run(['cctop', '--version'], { timeoutMs: VERSION_TIMEOUT_MS })
     .then(
-      (result): Binary => (result.exitCode === 0 ? 'present' : 'missing'),
-      (): Binary => 'missing',
+      (result): Binary => {
+        binaryError = result.exitCode === 0 ? '' : `exit ${result.exitCode}`;
+        return result.exitCode === 0 ? 'present' : 'missing';
+      },
+      (err: unknown): Binary => {
+        binaryError = (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? '';
+        return 'missing';
+      },
     )
     .then((binary) => {
       apply($, { type: 'binary', binary });
-      if (binary === 'present' && model.open) poller?.start();
+      if (binary === 'present' && model.open) startPoller();
     })
     .catch((err: unknown) => $.ui.log(`cctop: binary detection failed: ${String(err)}`));
 }
@@ -1154,21 +1870,28 @@ function readAgentLimits($: EngineInterface): Promise<void> {
 function followSession($: EngineInterface): void {
   poller
     ?.sync()
-    .then(async (rotated) => {
-      // A new session is a new spool: its first failure is worth one line too.
-      if (rotated) {
-        breakdownFailureLogged = false;
-        // The old session's bookings: the next usage read books afresh.
-        clearResetTimers();
-        notifyState.scheduledReset.clear();
-      }
-      // Before the first query of a rotated session: its transcript path
-      // and the limits the model dropped with the old session.
-      await readSessionInfo($);
-      if (rotated) await readAgentLimits($);
-      if (!rotated || !model.open) return;
+    .then((rotated) => (rotated ? undefined : readSessionInfo($)))
+    .catch((err: unknown) => $.ui.log(`cctop: session.id failed: ${String(err)}`));
+}
+
+// The session has a new id: a turn, a round or the timer saw it first.
+function rotated($: EngineInterface): void {
+  // A new session is a new spool: its first failure is worth one line too.
+  breakdownFailureLogged = false;
+  // The old session's bookings: the next usage read books afresh.
+  clearResetTimers();
+  notifyState.scheduledReset.clear();
+  // Before the first query of a rotated session: its transcript path
+  // and the limits the model dropped with the old session.
+  readSessionInfo($)
+    // The engine reads the new transcript by its path, now known.
+    .then(() => poller?.sync())
+    .then(() => readAgentLimits($))
+    .then(() => {
+      if (!model.open) return;
       readUsage($);
-      void poller?.tick();
+      // Hidden: the hidden pane's round only; its showing runs the full one.
+      void poller?.tick(poller.paused() ? HIDDEN_VERBS : undefined);
     })
     .catch((err: unknown) => $.ui.log(`cctop: session.id failed: ${String(err)}`));
 }
@@ -1228,20 +1951,36 @@ function readModelName($: EngineInterface): void {
     .catch((err: unknown) => $.ui.log(`cctop: session.model failed: ${String(err)}`));
 }
 
-function stopUsageTimer(): void {
-  usageTimer?.cancel();
-  usageTimer = null;
+// A main step's response is in: the figures moved (context, cost, the
+// cache), and one read brings them while the pane is shown. The step itself
+// is never read: it can carry the model's words.
+function noteStep($: EngineInterface): void {
+  if (model.open && model.visibility !== 'hidden') readUsage($);
 }
 
-function startUsageTimer($: EngineInterface): void {
-  if (usageTimer !== null) return;
-  usageTimer = $.clock.every(USAGE_POLL_MS, () => {
-    if (model.turn.state !== 'busy') {
-      stopUsageTimer();
-      return;
-    }
-    readUsage($);
-  });
+// `session.measure`: the figures `$.session.usage()` would answer, pushed
+// after each main turn and on a moved rate limit; free, so taken whether the
+// pane is open or not. Applied onto the last reading, each figure the event
+// carries replacing its own (`startedAt` stays; `promptCache`, which 2.1.332
+// does not send, is taken when present), so a read and a measure of the same
+// moment are equal and the same figures change nothing drawn.
+function noteMeasure($: EngineInterface, e: SessionMeasureInput): void {
+  const usage: SessionUsage = {
+    ...(model.usage ?? { startedAt: 0 }),
+    context: { ...e.context },
+    rateLimits: e.rateLimits.map((l) => ({ ...l })),
+  };
+  if (e.cost !== undefined) usage.cost = { ...e.cost };
+  const cache = (e as { promptCache?: object }).promptCache;
+  if (cache !== undefined) (usage as { promptCache?: object }).promptCache = { ...cache };
+  clockNow($)
+    .then((at) => {
+      apply($, { type: 'usage', usage, at });
+      // Notifications belong to the open pane (plugin/README.md): a measure
+      // taken while it is closed books no reset and cancels none.
+      if (model.open) notifyResets($, usage, at);
+    })
+    .catch((err: unknown) => $.ui.log(`cctop: session.measure failed: ${String(err)}`));
 }
 
 // Remembers `{ open, view }` so the next session.start can reopen the pane
@@ -1252,13 +1991,34 @@ function persistPane($: EngineInterface): void {
     .catch((err: unknown) => $.ui.log(`cctop: store.set failed: ${String(err)}`));
 }
 
+// The seat a render is drawn for.
+function seatFor(e: RenderInput<'Pane'>): Placement {
+  const seat = seatOf(e.props.placement);
+  return seat === 'inline' && isTallInline(e) ? 'dock' : seat;
+}
+
+// The tallest seat above the prompt: more than the third an ordinary one has,
+// to which Esc brings it back.
+function isTallInline(e: RenderInput<'Pane'>): boolean {
+  const rows = e.props.scroll.bodyRows;
+  return isFullAsked && e.props.placement === 'inline' && rows >= FULL_MIN_ROWS && rows > (e.viewport?.rows ?? 0) * 0.4;
+}
+
 // Opens the pane (an open id is merely retitled) on `view` when given. Never
 // asks for `focus`: the keyboard stays the person's. The timers and the
 // poller run only while the pane is open, so they start here. Resolves to
 // the sentence for the person once the engine's first render (or its
 // absence, OPEN_SETTLE_MS later) says where the pane went.
-async function openPane($: EngineInterface, view?: View): Promise<string> {
-  await $.ui.open({ id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND });
+async function openPane($: EngineInterface, view?: View, isFull = false): Promise<string> {
+  void readPalette($);
+  isFullAsked = isFull;
+  // Who drew it before it was closed may be gone.
+  if (!model.open) lead = null;
+  // The whole window until Escape, which gives the pane back its dock.
+  // The casts are for the 2.1.332 types, which have no `full`; one that refuses it opens the pane.
+  const pane = { id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND };
+  if (isFull) await $.ui.open({ ...pane, placement: 'full' } as typeof pane).catch(() => $.ui.open(pane));
+  else await $.ui.open(pane);
   const opened = model.open;
   const label = view === undefined ? undefined : VIEWS.find((v) => v.view === view)?.label;
   const openedAt = opened ? model.openedAt : await clockNow($);
@@ -1267,10 +2027,18 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     ...model,
     open: true,
     view: view ?? model.view,
+    // Opened, or asked for by name, the Overview, the Coach, the Files, the Tools, the Agents, the Events and the Advisor are their page, never what is behind it.
+    ...(!opened || view === 'overview' ? { body: 'overview' } : {}),
+    ...(!opened || view === 'coach' ? { coachBody: 'page' as const } : {}),
+    ...(!opened || view === 'files' ? { filesBody: 'page' as const } : {}),
+    ...(!opened || view === 'tools' ? { toolsBody: 'page' as const } : {}),
+    ...(!opened || view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}),
+    ...(!opened || view === 'events' ? { eventsBody: 'page' as const, eventRows: EVENT_ROWS } : {}),
+    ...(!opened || view === 'advisor' ? { advisorBody: 'page' as const } : {}),
     openedAt,
     visibility: opened && model.visibility === 'visible' ? 'visible' : 'unknown',
   };
-  overviewChanged($, before);
+  chartsChanged($, before);
   persistPane($);
   if (model.view === 'agents') void readAgents($);
   if (!opened) {
@@ -1281,8 +2049,11 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
     // The id first, so a `/clear` since the last look does not wipe the
     // usage read next.
     await poller?.sync();
-    if (model.binary === 'present') poller?.start();
-    if (model.turn.state === 'busy') startUsageTimer($);
+    // Closed while the id was read: nothing starts on a closed pane.
+    if (!model.open) return 'cctop pane closed';
+    if (model.binary === 'present') startPoller();
+    startHeartbeat($);
+    followClock($);
     readUsage($);
     updateMarker($);
   }
@@ -1290,6 +2061,8 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
   await invalidateNow($);
   await rendered;
   updateMarker($);
+  if (isFull && lastSeat === 'full' && model.visibility === 'visible') return `cctop pane fills the window (${model.bodyColumns} columns): Esc puts it back beside the transcript.`;
+  if (lastSeat === 'tall' && model.visibility === 'visible') return 'cctop pane drawn above the prompt, as tall as it goes: Esc makes it small again, /tui fullscreen gives it the whole window.';
   return outcomeText(model, label);
 }
 
@@ -1299,12 +2072,20 @@ async function openPane($: EngineInterface, view?: View): Promise<string> {
 // is a no-op the second time round.
 function paneClosed($: EngineInterface): void {
   if (!model.open) return;
-  model = { ...model, open: false, visibility: 'unknown' };
+  model = { ...model, open: false, visibility: 'unknown', hiddenBy: null, lastRoundMs: null };
   poller?.stop();
-  stopUsageTimer();
+  stopHeartbeat();
+  stopClockTimer();
+  const isRenderDue = renderOwed || renderTimer !== null;
+  renderOwed = false;
+  isCutHidden = false;
   stopRenderTimer();
   stopHiddenTimer();
   stopChartTimers();
+  // The redraw that waited for its charts or its turn is cancelled: the act dialog, still open, asks again.
+  if (isRenderDue && model.actOpen) {
+    requestRender($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
+  }
   unpinStatus($);
   persistPane($);
   updateMarker($);
@@ -1315,12 +2096,17 @@ async function closePane($: EngineInterface): Promise<void> {
   paneClosed($);
 }
 
+// The bar's `Full window`: the person's own press, which the engine asks for.
+function openFull($: EngineInterface): void {
+  openPane($, undefined, true).catch((err: unknown) => $.ui.log(`cctop: full window failed: ${String(err)}`));
+}
+
 // A view-bar press: the view changes, the choice is remembered, the pane
-// redraws.
+// redraws. Every view opens on its page, also from what is behind it.
 function selectView($: EngineInterface, view: View): void {
   const before = model;
-  model = { ...model, view };
-  overviewChanged($, before);
+  model = { ...model, view, ...(view === 'overview' ? { body: 'overview' } : {}), ...(view === 'coach' ? { coachBody: 'page' as const } : {}), ...(view === 'files' ? { filesBody: 'page' as const } : {}), ...(view === 'tools' ? { toolsBody: 'page' as const } : {}), ...(view === 'agents' ? { agentsBody: 'page' as const, openRun: null } : {}), ...(view === 'events' ? { eventsBody: 'page' as const, eventRows: EVENT_ROWS } : {}), ...(view === 'advisor' ? { advisorBody: 'page' as const } : {}) };
+  chartsChanged($, before);
   if (view === 'agents') void readAgents($);
   persistPane($);
   invalidateNow($).catch((err: unknown) => $.ui.log(`cctop: redraw failed: ${String(err)}`));
@@ -1335,7 +2121,9 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   const el = $.ui.resolve(e);
   const { Box, Text } = el;
   const columns = e.props.bodyColumns;
-  if (seatOf(e.props.placement) !== 'dock') {
+  const seat = seatFor(e);
+  if (seat === 'widget') return renderWidget(model, el);
+  if (seat !== 'dock') {
     return (
       <Box flexDirection="column">
         {renderView(model, el, columns, 'inline', now)}
@@ -1343,21 +2131,45 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
       </Box>
     );
   }
-  // Raster and Image are the terminal's: elsewhere body 1 draws blank boxes.
-  const charts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender() } : undefined;
+  const isTerminal = e.surface === 'terminal';
+  const charts: OverviewCharts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender } : { el: $.ui.resolve(e), pictures: appPictures(e.surface, columns) };
+  const { Image } = charts.el;
+  if (isTerminal) probeMounted = probeShown();
+  const bar = viewBar($, el, columns, (e.props.placement as string) === 'full' || isTallInline(e));
+  const screenRows = e.viewport?.rows;
+  const height = screenRows === undefined ? undefined : (isTallInline(e) ? e.props.scroll.bodyRows : screenRows - ROWS_AROUND) - bar.rows;
   return (
-    <Box flexDirection="column">
-      {viewBar($, el, columns)}
-      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), ...(charts ? { charts } : {}) })}
+    <Box flexDirection="column" {...(isTerminal ? {} : { mono: true })}>
+      {bar.el}
+      {renderView(model, el, columns, 'dock', now, { el, coach: coachActions($), overview: overviewActions($), agents: agentsActions($), files: filesActions($), tools: toolsActions($), events: eventsActions($), advisor: advisorActions($), charts, ...(height === undefined ? {} : { height }) })}
+      {model.binary === 'missing' && !isTerminal && binaryError !== '' && <Text wrap="wrap">{`cctop did not start here: ${binaryError}`}</Text>}
       {model.binary === 'missing' && <Text wrap="truncate">{INSTALL_HINT}</Text>}
       {model.stale && <Text wrap="truncate">cctop query stale</Text>}
+      {failedVerbs(model).map(({ verb, error }) => (
+        <Text key={`failed-${verb}`} wrap="truncate">
+          {verb}: query failed · {error}
+        </Text>
+      ))}
       {unsupportedVerbs(model).map((verb) => (
         <Text key={verb} wrap="truncate">
           {verb}: {UNSUPPORTED}
         </Text>
       ))}
+      {isTerminal && Image !== undefined && probeMounted && (
+        <Box>
+          <Image key={PROBE_KEY} source={{ png: PROBE_PNG }} columns={1} rows={1} alt=" " />
+        </Box>
+      )}
     </Box>
   );
+}
+
+// An app's charts at its own width (#82): drawn in the render, since an SVG is
+// text the wasm writes in a moment, and kept per app until they change.
+function appPictures(surface: RenderSurface, columns: number): Pictures {
+  const cache: SvgCache = svgs.get(surface) ?? new Map();
+  svgs.set(surface, cache);
+  return svgPictures(chartRenderer, jobsAt(columns), model.palette, cache);
 }
 
 // The act dialog's tree: the items and the selected one's detail, drawn by
@@ -1369,7 +2181,7 @@ function buildAct($: EngineInterface, e: RenderInput<'Pane'>): RenderElement {
 
 // The view bar, the pane's first row: `cctop  Overview  Tools  …`. The
 // current view is an inverse Text; the others are plain Buttons (a click,
-// or Enter after `ctrl+x tab` and `tab`, switches). No hotkeys: the docked
+// or Enter after `ctrl+x tab` and `tab`, switches). No hotkeys but `f`, for a pane that has the keys: the docked
 // pane never reads them (docs/claude-code-panels.md §5.5), and the band
 // above the prompt that used to carry them cost the transcript a row, so
 // the bar lives here alone. Tabs that do not fit on one line continue on
@@ -1378,11 +2190,12 @@ function viewBar(
   $: EngineInterface,
   el: Pick<ElementTable<'terminal'>, 'Box' | 'Text' | 'Button'>,
   columns: number,
-): RenderElement {
+  isFull: boolean,
+): { el: RenderElement; rows: number } {
   const { Box, Text, Button } = el;
   const lines: RenderElement[][] = [
     [
-      <Text wrap="truncate" color={PALETTE.accent} bold>
+      <Text wrap="truncate" color={PALETTES[model.palette].accent} bold>
         {BAR_LEAD}
       </Text>,
     ],
@@ -1417,6 +2230,13 @@ function viewBar(
     used += gap + width;
     prevActive = active;
   }
+  // The whole window, and the way back from it. `f` presses it while the pane has the keys.
+  const line = lines.at(-1);
+  const wide = isFull ? FULL_BACK : FULL_LABEL;
+  if (line !== undefined && used + 3 + wide.length + 2 <= columns) {
+    line.push(<Text wrap="truncate">{'   '}</Text>, isFull ? <Text dimColor>{wide}</Text> : <Button key="full" label={wide} plain dimColor hotkey="f" onPress={() => openFull($)} />);
+    used += 3 + wide.length + (isFull ? 0 : 3);
+  }
   // While an agent's transcript is in the main view: the way back.
   if (model.viewedAgent !== null) {
     const line = lines.at(-1);
@@ -1444,7 +2264,7 @@ function viewBar(
       </Text>,
     );
   }
-  return (
+  const bar = (
     <Box flexDirection="column">
       {lines.map((line, i) => (
         <Box key={`view-bar-${i}`} flexDirection="row">
@@ -1453,13 +2273,17 @@ function viewBar(
       ))}
     </Box>
   );
+  return { el: bar, rows: lines.length };
 }
+const FULL_LABEL = 'Full';
+const FULL_BACK = 'Esc: back';
 // The label before the first tab: whose bar this is.
 const BAR_LEAD = 'cctop';
 
 export const register: Register = (on) => {
   model = initialModel();
-  stopUsageTimer();
+  stopHeartbeat();
+  stopClockTimer();
   stopRenderTimer();
   stopHiddenTimer();
   breakdownTimer?.cancel();
@@ -1468,6 +2292,9 @@ export const register: Register = (on) => {
   statusPinned = false;
   notifyOn = false;
   notifyState = initialNotifyState();
+  traceOn = false;
+  engineOff = false;
+  traceCarried.clear();
   clearResetTimers();
   agentsAsked.clear();
   invalidatedAt = null;
@@ -1479,12 +2306,27 @@ export const register: Register = (on) => {
   standing.clear();
   standingTaken = { coach: false, summary: false };
   pictures = new Map();
-  mounted = new Map();
+  renderOwed = false;
   chartsBusy = false;
   chartsAgain = false;
   stopChartTimers();
+  isCutHidden = false;
+  blitted.clear();
   probeTries = 0;
+  probeMounted = false;
+  lead = null;
+  leadMisses = 0;
+  isFullAsked = false;
+  lastSeat = '';
+  chartsColumns = null;
+  resizeQuery = false;
+  isHeld = false;
+  svgs.clear();
+  binaryError = '';
+  cellFailureLogged = false;
+  paletteFailureLogged = false;
   chartsQuery = false;
+  chartRead = null;
 
   // The command is declared once the session is ready; session.start is
   // awaited before the first prompt, so the command is listed from turn one.
@@ -1495,13 +2337,17 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const check = await selfCheck($);
     breakdownFailureLogged = false;
+    cellFailureLogged = false;
+    paletteFailureLogged = false;
     await readNotifyEnv($);
+    await readTraceEnv($);
+    await readEngineEnv($);
     apply($, { type: 'session.start', at: check.now, selfCheck: check.problems.length === 0 ? 'ok' : check.problems.join('; ') });
     poller = makePoller($);
     await $.command.register({
       name: COMMAND,
       description: 'Open the cctop dashboard pane',
-      argumentHint: '[view|close]',
+      argumentHint: '[view|full|close]',
       immediate: true,
     });
     const result = await next(e);
@@ -1509,6 +2355,7 @@ export const register: Register = (on) => {
     readModelName($);
     const detected = detectBinary($);
     void initCharts($, detected).catch((err: unknown) => $.ui.log(`cctop: charts init failed: ${String(err)}`));
+    void readPalette($);
     void detected.then(() => restorePane($, e.isInteractive));
     return result;
   }).catch(($, e, next) => {
@@ -1516,13 +2363,29 @@ export const register: Register = (on) => {
     return next(e);
   });
 
+  // `/theme` and `/config`: the charts follow at once. Right after `next(e)`
+  // `$.config.list()` still answers the theme before, so the result counts.
+  on('config.set', { key: 'theme' }, async ($, e, next) => {
+    const result = await next(e);
+    if (result.deny === undefined) setPalette($, paletteOf(result.value));
+    return result;
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: config.set failed: ${next.error.message ?? next.error.kind}`);
+    return next(e);
+  });
+
   // While the pane is closed the turn and tool hooks keep the books and
   // follow the session id, nothing else: no timer, no poll, no usage read.
+  // turn.start and turn.complete are raised for subagents and teammates too
+  // (`e.agentId`): those move the agent list alone, never the main turn's books.
   on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      void readAgents($);
+      return next(e);
+    }
     apply($, { type: 'turn.start', at: await clockNow($) });
     void readAgents($);
-    if (model.open) startUsageTimer($);
-    poller?.reschedule();
+    followState($);
     followSession($);
     return next(e);
   }).catch(($, e, next) => {
@@ -1531,12 +2394,18 @@ export const register: Register = (on) => {
   });
 
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      const answer = await next(e);
+      void readAgents($);
+      return answer;
+    }
     apply($, { type: 'turn.complete', at: await clockNow($), durationMs: e.durationMs, reason: e.reason });
     placeNotes($, false, false);
-    stopUsageTimer();
-    poller?.reschedule();
+    followState($);
+    // Where Claude Code has `session.state`, its idle is the turn's end.
+    if (!model.turn.isStateReported) turnEndedHidden();
+    // The turn's figures come by `session.measure`, raised after it.
     const result = await next(e);
-    if (model.open) readUsage($);
     void writeBreakdown($);
     void readAgentLimits($);
     void readAgents($);
@@ -1551,6 +2420,41 @@ export const register: Register = (on) => {
   on('session.stop', ($, e, next) => {
     noteStop($);
     return next(e);
+  });
+
+  // Busy, waiting or idle from the engine. 2.1.332 has no `session.state`, and
+  // a hook that names an unknown event stops the whole module from loading: so
+  // the glob. The matcher keeps every other `session.*` event (each transcript
+  // row, each `$.session` read of any plugin) from being sent here; the cast is
+  // for the 2.1.332 types, which know no `status`.
+  on('session.*', { status: ['busy', 'waiting', 'idle'] } as never, ($, e, next) => {
+    if ((next.event as string) === 'session.state') noteState($, (e as { status: TurnState }).status);
+    return next(e);
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: session.state failed: ${next.error.message ?? next.error.kind}`);
+    return next(e);
+  });
+
+  // The engine's measurement: the usage figures pushed, observed and passed on.
+  on('session.measure', ($, e, next) => {
+    noteMeasure($, e);
+    return next(e);
+  }).catch(($, e, next) => {
+    $.ui.log(`cctop: session.measure failed: ${next.error.message ?? next.error.kind}`);
+    return next(e);
+  });
+
+  // Each model request of a turn: the stream passes through untouched and
+  // unread (it carries the model's words); once a main step's response is
+  // in, its figures are read. A subagent's step reads nothing.
+  on('turn.step', async function* ($, e, next) {
+    const result = yield* next(e);
+    if (e.agentId === undefined) noteStep($);
+    return result;
+  }).catch(async function* ($, e, next) {
+    $.ui.log(`cctop: turn.step failed: ${next.error.message ?? next.error.kind}`);
+    // Nothing beneath has run: pass it on. Otherwise its result stands.
+    if (!next.called) return yield* next(e);
   });
 
   on('session.compact', async ($, e, next) => {
@@ -1605,6 +2509,11 @@ export const register: Register = (on) => {
         return { text: 'cctop pane closed' };
       }
       return { text: await openPane($) };
+    }
+    const full = /^full(?:\s+(\S+))?$/.exec(arg);
+    if (full !== null) {
+      const wanted = VIEWS.find((v) => v.view === full[1]);
+      return full[1] !== undefined && wanted === undefined ? { text: USAGE } : { text: await openPane($, wanted?.view, true) };
     }
     const view = VIEWS.find((v) => v.view === arg);
     if (view === undefined) return { text: USAGE };
@@ -1674,8 +2583,10 @@ export const register: Register = (on) => {
     const { Box, Text } = $.ui.resolve(e);
     try {
       const tree = buildPane($, e, now);
-      model = { ...model, lastTree: tree };
+      // Another surface may not have the elements of this one.
+      if (e.surface === lead?.surface) model = { ...model, lastTree: tree };
       probeAfterRender($);
+      traceTree($, tree);
       return tree;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1685,7 +2596,7 @@ export const register: Register = (on) => {
           <Text color="red" wrap="truncate">
             cctop render error: {message}
           </Text>
-          {model.lastTree}
+          {e.surface === lead?.surface ? model.lastTree : null}
         </Box>
       );
     }

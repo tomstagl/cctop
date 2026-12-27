@@ -56,7 +56,7 @@ EXACT = {
     "≈ without OTel": "≈ unless OpenTelemetry is on",
     "est when computed from the transcript alone": "≈ when read from the transcript alone",
     "est without the status-line shim": "≈ until cctop install",
-    "est until a compaction has been observed": "≈ until the first compaction has been seen",
+    "≈ while Claude Code's default window applies; est until a compaction or Claude Code's own figure": "≈ while Claude Code's default window applies, until a compaction or Claude Code's own figure is seen",
 }
 
 # ---- parse the coach's rules from src/advisor/rules/{token,events,outcome}.rs ----
@@ -117,7 +117,7 @@ GUIDE = {
     "process_rss": ("How much memory the Claude Code process holds.",
         "A figure that only grows over a long session is a hint to end it at a natural boundary.", []),
     "context_size": ("How much of the model's attention window is occupied right now. It drives both cost (a bigger context costs more even when cached) and answer quality, which degrades as a session crowds toward the limit.",
-        "If it's growing fast, check the Tools panel's <em>tokens → ctx</em> column for which single tool call pushed the most in before reaching for anything else.", []),
+        "If it's growing fast, open the Tools panel: it names the largest results and the turn each came in, before reaching for anything else.", []),
     "context_window": ("The ceiling this session is filling toward. It changes with the model, so the same context size means a different amount of headroom on different models.",
         "Compare it against context size to see real headroom — there's nothing to configure here directly.", []),
     "context_prefix": ("The fixed cost paid on every single turn regardless of task: system prompt, CLAUDE.md, tool definitions, skills. A bloated prefix taxes the whole session, forever.",
@@ -245,7 +245,7 @@ READS = {
     "agent_state": "◐ Explore  find render call sites  0:41", "agent_tokens": "92k  opus",
     "mcp_rss": "mcp playwright  188 MB", "mcp_calls": "9 calls · p95 2.1s",
     "file_touches": "R×6  E×5", "file_lines": "+210 −31", "file_rereads": "re-read ⚠",
-    "advice_saving": "~4k/turn",
+    "advice_saving": "≈$1.81/turn",
     "coach_context": "◐ context  396k ▇▇▇▇▁▁▁▁▁▁ 40% · ≈$.08/call",
     "coach_cache": "○ cache    warm 50m (1h) ≈",
     "coach_limits": "○ limits   — no status line",
@@ -259,7 +259,7 @@ PANELS = [
      "Header", "The header is drawn in every view, terminal and docked."),
     ("coach", "c", "Coach",
      "The four lights behind Console's cells — context, cache, limits, rework — and the one nudge the coach keeps on the act line.",
-     "Coach", "○ quiet · ◐ watch · ● act. <kbd>c</kbd> opens the card; the cells read the same four lights."),
+     "Coach", "○ quiet · ◐ watch · ● act. <kbd>c</kbd>, then <kbd>e</kbd>, opens the card; the cells read the same four lights."),
     ("context", "1", "Context",
      "How full the context window is, how fast it's filling, and how many turns are left before the next compaction rewrites it.",
      "Context", "Amber inside Claude Code's own warn band (20k under the autocompact threshold), red at the block."),
@@ -273,14 +273,14 @@ PANELS = [
      "What the current turn is actually waiting on — the model, a tool, a hook, a permission prompt, or nothing at all.",
      "Turn", "Hook and permission timings become exact after <code>cctop install</code>."),
     ("tools", "5", "Tools",
-     "Call counts, error rates, latency, and exactly how many tokens each tool pushed into context.",
-     "Tools", "<kbd>s</kbd> sorts the table, <kbd>f</kbd> filters it."),
+     "Which turn filled the context and with what, what to ask for next time, and what is still broken.",
+     "Tools", "<kbd>e</kbd> shows every tool with calls, errors and times; there <kbd>s</kbd> sorts and <kbd>f</kbd> filters."),
     ("agents-mcp", "6", "Agents & MCP",
-     "Subagents and MCP server processes running alongside the main thread, and what each is costing.",
-     "Agents & MCP", "Subagents have their own context; their tokens are not in panel 2."),
+     "What the helpers of each turn cost, who failed or still works, the team, workflow runs, and the servers that need you.",
+     "Agents & MCP", "<kbd>Enter</kbd> opens every helper with its waste, <kbd>e</kbd> the servers' processes. Subagents have their own context; their tokens are not in panel 2."),
     ("files", "7", "Files",
-     "Every file this session touched, how much changed, and which reads were wasted re-reads.",
-     "Files", "Line counts come from git; outside a repository the column stays empty."),
+     "Which file Claude keeps reading, what was read most often, what changed most, and the edits no test has seen.",
+     "Files", "<kbd>e</kbd> lists every file. Lines count from the commit the session started on; outside a repository the page counts edits."),
 ]
 ORDER = [p[0] for p in PANELS] + ["events", "advisor"]
 TITLES = {p[0]: (p[1], p[2]) for p in PANELS}
@@ -401,9 +401,15 @@ for slug, num, name, blurb, md_key, note in PANELS:
     page(slug, name, f"What the {name} panel shows in cctop, what each reading means, and what to do about it.", body, crumb=name)
 
 # ---- Events (no metrics.md table — it's a log, not a computed reading) ----
-events_body = opener("8", "Events", "The chronological stream every other panel is built from: tool calls starting and finishing, hooks firing, permission prompts opening and closing, compactions, and notes cctop records about the session. Nothing here is aggregated — it's the raw timeline.",
-    "The newest line is at the bottom; <kbd>f</kbd> filters by kind.") + """<article class="entry" id="events">
-<div class="mg"><h3>The timeline</h3><span class="reads">reads as<br><code>20:41:17 perm   Bash allowed (auto)</code></span></div>
+events_body = opener("8", "Events", "When trouble began, what made it good and what is still open; behind it the log: tool calls, hooks, permission prompts, compactions, and notes cctop records about the session.",
+    "<kbd>e</kbd> shows the log with the newest line at the bottom, <kbd>/</kbd> searches it, <kbd>Enter</kbd> has it full screen.") + """<article class="entry" id="page">
+<div class="mg"><h3>What is still open</h3><span class="reads">reads as<br><code>Fine until turn 11; one thing is still open: git push</code></span></div>
+<dl>
+<dt>What it means</dt><dd>A bar a turn: its tool calls, with the failed ones on top. One colour says that something made them good later, red that they are still open. Lines lead from the turns to at most three things: what is open first, then the latest fix and the failure it made good. The same failure is one thing with a count, and the rest is counted in one line. Whether a failure is solved is judged by what ran later, never by what anyone wrote, and in doubt it counts as open. <a href="tools.html#open_failures">The rule</a>. In a long session several turns share a bar. Times are UTC.</dd>
+<dt class="act">What to do</dt><dd>Read the sentence at the top after a break. While something is open the line that starts with <code>Next:</code> says what to ask Claude for, and <kbd>a</kbd> drafts the prompt.</dd>
+</dl></article>
+<article class="entry" id="events">
+<div class="mg"><h3>The log</h3><span class="reads">reads as<br><code>20:41:17 perm   Bash allowed (auto)</code></span></div>
 <dl>
 <dt>What it means</dt><dd>The other panels show you totals and rates; Events shows you the order things happened in. That's what you need to reconstruct why one particular turn was slow or expensive, rather than just knowing that it was. Each line is a time, a kind — <code>tool</code>, <code>hook</code>, <code>perm</code>, <code>agent</code>, <code>compact</code>, <code>api</code>, <code>note</code>, <code>away</code>, <code>coach</code> (a nudge fired, was acted on, expired or was snoozed), <code>cost</code> (a priced moment: a named cache miss, a cold write, a model switch, a loop fire) — and what happened.</dd>
 <dt class="act">What to do</dt><dd>Use it to find the exact moment things went sideways — a run of tool errors, a compaction, a long permission wait — then switch to the relevant numbered panel for the detail behind that moment.</dd>
@@ -442,7 +448,7 @@ for cls, what in CLASSES:
     <ul class="rules">{"".join(items)}</ul>
   </div>
 </section>''')
-advisor_body = opener("9", "Advisor", f"{RULE_COUNT} deterministic rules over the same data the other panels show — no model call, no network, never a keyword in your prompt. Each rule fires on a concrete threshold from this session's own evidence (a tool result, a denial kind, an interrupt marker, an API-error line, a git operation) and says what it found and the change to make. The coach keeps one nudge in a slot by class — NOW interrupts, NEXT waits for the turn's end, LATER waits for a free slot — with a fixed lifetime per class, a cooldown per rule, and an <em>acted</em> test that retires the nudge the moment you did the thing. <kbd>x</kbd> snoozes it for five turns, <kbd>X</kbd> for the session; three snoozes in a row and the rule stays quiet on its own. The Advisor panel lists the slot's occupant first, then what is queued behind it.",
+advisor_body = opener("9", "Advisor", f"{RULE_COUNT} deterministic rules over the same data the other panels show — no model call, no network, never a keyword in your prompt. Each rule fires on a concrete threshold from this session's own evidence (a tool result, a denial kind, an interrupt marker, an API-error line, a git operation) and says what it found and the change to make. The coach keeps one nudge in a slot by class — NOW interrupts, NEXT waits for the turn's end, LATER waits for a free slot — with a fixed lifetime per class, a cooldown per rule, and an <em>acted</em> test that retires the nudge the moment you did the thing. <kbd>x</kbd> snoozes it for five turns, <kbd>X</kbd> for the session; three snoozes in a row and the rule stays quiet on its own. The panel opens on what the best tip saves, as one number beside your last turn; <kbd>e</kbd> lists every tip with its evidence, the slot's occupant first, then what is queued behind it.",
     'Ask a running session about any of them — the bundled <code>cctop-insights</code> skill answers from the same numbers — or run <code>cctop advise</code>. <code>cctop coach-stats</code> shows how often each rule fired, was acted on or snoozed.') \
     + "\n".join(entry(*row) for row in sections.get("Advisor", [])) \
     + f"""

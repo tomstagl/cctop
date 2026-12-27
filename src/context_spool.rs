@@ -54,6 +54,10 @@ struct Spool {
     categories: Vec<Category>,
     #[serde(default, deserialize_with = "count_opt")]
     autocompact_threshold: Option<u64>,
+    /// `false` when Claude Code will not compact on its own: its threshold
+    /// is then not where anything happens.
+    #[serde(default)]
+    is_autocompact_enabled: Option<bool>,
     #[serde(default)]
     mcp_tools: Vec<Tool>,
     skills: Option<Skills>,
@@ -96,7 +100,7 @@ pub fn parse(text: &str) -> Option<SpoolCapture> {
         model: s.model.clone(),
         used_tokens: s.tokens,
         window_tokens: s.window,
-        used_pct: (s.window > 0).then(|| s.tokens as f64 / s.window as f64 * 100.0),
+        used_pct: (s.window > 0).then_some(s.tokens as f64 / s.window as f64 * 100.0),
         categories: s
             .categories
             .iter()
@@ -105,7 +109,10 @@ pub fn parse(text: &str) -> Option<SpoolCapture> {
             .collect(),
         free_tokens: sum("free"),
         autocompact_buffer: sum("buffer"),
-        autocompact_window: s.autocompact_threshold,
+        autocompact_window: None,
+        autocompact_threshold: s
+            .autocompact_threshold
+            .filter(|_| s.is_autocompact_enabled != Some(false)),
         mcp_tools: Some((
             s.mcp_tools.len() as u64,
             s.mcp_tools.iter().map(|t| t.tokens).sum(),
@@ -129,7 +136,7 @@ pub fn path_in(home: &std::path::Path, session_id: &str) -> PathBuf {
 
 /// Delete context spools untouched for longer than the hook spools'
 /// [`crate::hooks::PRUNE_AFTER_MS`]: one file per session, never read again
-/// once its session is over.
+/// once its session is over. Called by the daily [`crate::spool_sweep`].
 pub fn prune(home: &std::path::Path, now_ms: i64) -> usize {
     crate::hooks::prune_dir(&home.join("context"), now_ms)
 }
@@ -213,7 +220,8 @@ mod tests {
         );
         assert_eq!(c.free_tokens, Some(850_000));
         assert_eq!(c.autocompact_buffer, Some(33_000));
-        assert_eq!(c.autocompact_window, Some(967_000));
+        assert_eq!(c.autocompact_threshold, Some(967_000));
+        assert_eq!(c.autocompact_window, None, "a threshold, not a window");
         assert_eq!(c.mcp_tools, Some((2, 900)));
         assert_eq!(c.skills, Some((4, 1200)));
     }
@@ -223,7 +231,24 @@ mod tests {
         let s = parse(r#"{"v":1,"at":5,"tokens":10,"window":100,"model":null}"#).unwrap();
         assert_eq!(s.capture.skills, None);
         assert_eq!(s.capture.autocompact_window, None);
+        assert_eq!(s.capture.autocompact_threshold, None);
         assert_eq!(s.capture.free_tokens, None);
+    }
+
+    #[test]
+    fn no_threshold_when_claude_code_says_auto_compact_is_off() {
+        // Turned off where cctop cannot see it (`/config`): the figure is
+        // not where Claude Code compacts, so it is not passed on (#95).
+        let off = SPOOL.replace(
+            "\"is_autocompact_enabled\":true",
+            "\"is_autocompact_enabled\":false",
+        );
+        assert_eq!(parse(&off).unwrap().capture.autocompact_threshold, None);
+        let unsaid = SPOOL.replace("\"is_autocompact_enabled\":true,", "");
+        assert_eq!(
+            parse(&unsaid).unwrap().capture.autocompact_threshold,
+            Some(967_000)
+        );
     }
 
     #[test]
@@ -244,7 +269,7 @@ mod tests {
         let c = s.capture;
         assert_eq!((c.used_tokens, c.window_tokens), (11, 100));
         assert_eq!(c.categories, [("Messages".to_string(), 6)]);
-        assert_eq!(c.autocompact_window, Some(90));
+        assert_eq!(c.autocompact_threshold, Some(90));
         assert_eq!(c.mcp_tools, Some((1, 2)));
         assert_eq!(c.skills, Some((3, 8)));
     }

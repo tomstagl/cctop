@@ -65,7 +65,7 @@ mockup = must_sub(r"^( ▸ .*)$", r'<b class="nudge">\1</b>', mockup, "the act l
 mockup = must_sub(r"^(─── \w+ ─+ .*)$", r'<span class="d">\1</span>', mockup, "the rule line", re.M)
 # panel mockup: the fenced block under "**Panel view.**" in the same section
 panel_mockup = html.escape(must_search(r"\*\*Panel view\.\*\*.*?\n```\n(.*?)\n```", readme, "the panel-view fence", re.S))
-panel_mockup = must_sub(r"╭(coach|[○◐●] \w+)", r'╭<span class="t">\1</span>', panel_mockup, "the panel-view card title")
+panel_mockup = must_sub(r"^(   Start fresh .*)$", r'<span class="t">\1</span>', panel_mockup, "the panel view's band", re.M)
 
 # The demo block needs assets produced by `make demo`; drop it until they exist.
 if not pathlib.Path("site/assets/two-pane.png").exists():
@@ -96,7 +96,7 @@ EXACT = {
     "≈ without OTel": "≈ unless OpenTelemetry is on",
     "est when computed from the transcript alone": "≈ when read from the transcript alone",
     "est without the status-line shim": "≈ until cctop install",
-    "est until a compaction has been observed": "≈ until the first compaction has been seen",
+    "≈ while Claude Code's default window applies; est until a compaction or Claude Code's own figure": "≈ while Claude Code's default window applies, until a compaction or Claude Code's own figure is seen",
 }
 md = pathlib.Path("docs/metrics.md").read_text().splitlines()
 # a formula may name another reading by its identifier; spell it out

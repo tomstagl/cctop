@@ -1,4 +1,5 @@
-//! Events: the newest-last log, with a full-height searchable view.
+//! Events: the page of when trouble began and what is still open (#92), and
+//! behind `e` the newest-last log, with a full-height searchable view.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -41,20 +42,45 @@ fn line_for(
         Span::styled(format!(" {} ", clock(e.at)), dim),
         Span::styled(format!("{:<7}", e.kind.label()), kind_style(t, e.kind)),
     ];
-    match highlight.filter(|h| !h.is_empty()) {
-        Some(h) if text.to_lowercase().contains(&h.to_lowercase()) => {
-            let lower = text.to_lowercase();
-            let i = lower.find(&h.to_lowercase()).unwrap();
-            spans.push(Span::raw(text[..i].to_string()));
+    match highlight.and_then(|h| found(&text, h)) {
+        Some(at) => {
+            spans.push(Span::raw(text[..at.start].to_string()));
             spans.push(Span::styled(
-                text[i..i + h.len()].to_string(),
+                text[at.clone()].to_string(),
                 Style::default().add_modifier(Modifier::REVERSED),
             ));
-            spans.push(Span::raw(text[i + h.len()..].to_string()));
+            spans.push(Span::raw(text[at.end..].to_string()));
         }
-        _ => spans.push(Span::raw(text)),
+        None => spans.push(Span::raw(text)),
     }
     Line::from(spans)
+}
+
+/// Where `text` holds `what`, whatever the case. Letter by letter: a letter in
+/// lower case can be longer than itself (`İ`), so a place in the lower case
+/// text is none in `text`.
+fn found(text: &str, what: &str) -> Option<std::ops::Range<usize>> {
+    let what: String = what.chars().flat_map(char::to_lowercase).collect();
+    if what.is_empty() {
+        return None;
+    }
+    text.char_indices().find_map(|(from, _)| {
+        let mut lower = String::new();
+        for (i, c) in text[from..].char_indices() {
+            lower.extend(c.to_lowercase());
+            if lower.len() >= what.len() {
+                return lower
+                    .starts_with(&what)
+                    .then_some(from..from + i + c.len_utf8());
+            }
+        }
+        None
+    })
+}
+
+/// The log is on the screen, in the panel or full screen.
+fn is_log(state: &State) -> bool {
+    state.events_ui.log || state.overlay == Some(Events.id())
 }
 
 impl Panel for Events {
@@ -66,19 +92,37 @@ impl Panel for Events {
     }
     fn summary(&self, state: &State) -> Option<String> {
         let ui = &state.events_ui;
-        match &ui.search {
+        match ui.search.as_ref().filter(|_| is_log(state)) {
             Some(q) => Some(format!("/{q}{}", if ui.editing { "▏" } else { "" })),
             None => Some(format!("{}", state.events.len())),
         }
     }
     fn captures_input(&self, state: &State) -> bool {
-        state.events_ui.editing || state.events_ui.search.is_some()
+        is_log(state) && (state.events_ui.editing || state.events_ui.search.is_some())
     }
 
     fn handle_key(&mut self, key: KeyEvent, state: &mut State) -> Handled {
         let total = state.events.len();
         let in_overlay = state.overlay == Some(self.id());
+        let is_log = is_log(state);
         let ui = &mut state.events_ui;
+        if !is_log {
+            match key.code {
+                KeyCode::Enter if total > 0 => {
+                    state.overlay = Some(self.id());
+                    ui.scroll = None;
+                }
+                KeyCode::Char('e') if total > 0 => ui.log = true,
+                KeyCode::Char('j') | KeyCode::Down if ui.top_max.get() > 0 => {
+                    ui.top = (ui.top + 1).min(ui.top_max.get())
+                }
+                KeyCode::Char('k') | KeyCode::Up if ui.top_max.get() > 0 => {
+                    ui.top = ui.top.min(ui.top_max.get()).saturating_sub(1)
+                }
+                _ => return Handled::No,
+            }
+            return Handled::Yes;
+        }
         if ui.editing {
             match key.code {
                 KeyCode::Esc => {
@@ -111,6 +155,7 @@ impl Panel for Events {
             KeyCode::Char('n') if ui.search.is_some() => ui.jump_to_match(&state.events, true),
             KeyCode::Char('N') if ui.search.is_some() => ui.jump_to_match(&state.events, false),
             KeyCode::Esc if ui.search.is_some() => ui.search = None,
+            KeyCode::Esc | KeyCode::Char('e') if !in_overlay => ui.log = false,
             KeyCode::Char('j') | KeyCode::Down => {
                 let cur = ui.scroll.unwrap_or(total.saturating_sub(1));
                 ui.scroll = Some((cur + 1).min(total.saturating_sub(1)));
@@ -127,7 +172,15 @@ impl Panel for Events {
     }
 
     fn render(&self, frame: &mut Frame, inner: Rect, state: &State) {
-        let n = inner.height as usize;
+        let (ui, n) = (&state.events_ui, inner.height as usize);
+        if !ui.log {
+            let page = crate::events_page::page(state);
+            let (rows, max) =
+                crate::ui::events_page::page_rows_at(&state.theme, &page, inner.width, n, ui.top);
+            ui.top_max.set(max);
+            frame.render_widget(Paragraph::new(rows), inner);
+            return;
+        }
         let lines: Vec<Line> = state
             .events
             .tail(n)
@@ -178,6 +231,18 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
+    #[test]
+    fn a_search_finds_letters_whose_lower_case_is_longer() {
+        let at = |text: &str, what: &str| super::found(text, what).map(|r| text[r].to_string());
+        assert_eq!(at("run İab", "ab").as_deref(), Some("ab"));
+        assert_eq!(at("run İ", "i\u{307}").as_deref(), Some("İ"));
+        assert_eq!(at("Cargo TEST", "test").as_deref(), Some("TEST"));
+        assert_eq!(at("ΟΔΟΣ", "ΟΔΟΣ").as_deref(), Some("ΟΔΟΣ"));
+        assert_eq!(at("größe", "ÖSS"), None);
+        assert_eq!(at("abc", ""), None);
+        assert_eq!(at("", "a"), None);
+    }
+
     fn fixture_app() -> App {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-a.jsonl");
         let mut app = App::new(
@@ -201,6 +266,7 @@ mod tests {
     fn events_panel_on_fixture() {
         let mut app = fixture_app();
         app.state.open = Some(8);
+        app.handle_key(key('e'));
         let out = render_to_string(&app, 60, 51);
         assert!(out.contains("8 Events ─ "), "{out}");
         // Newest at the bottom: the fixture's last line is the cost-state.
@@ -224,6 +290,7 @@ mod tests {
     fn overlay_scroll_and_search() {
         let mut app = fixture_app();
         app.state.open = Some(8);
+        app.handle_key(key('e'));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.state.overlay, Some(8));
         let out = render_to_string(&app, 80, 24);

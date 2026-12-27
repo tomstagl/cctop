@@ -1,0 +1,43 @@
+---
+source: crates/cctop-charts/tests/render.rs
+expression: "cells_text(&cells, f.cols)"
+---
+.......................................███
+....................................▅▅▅███
+....................................██████
+..............................▂▂▂▇▇▇██████
+........................▁▁▁...████████████
+............▂▂▂...▅▅▅██████▃▃▃████████████
+......▃▃▃▂▂▂███▆▆▆████████████████████████
+▆▆▆███████████████████████████████████████
+██████████████████████████████████████████
+
+fg
+.......................................aaa
+....................................bbbaaa
+....................................bbbaaa
+..............................cccdddbbbaaa
+........................eee...cccdddbbbaaa
+............fff...eeeeeeeeeeeecccdddbbbaaa
+......fffgggffffffeeeeeeeeeeeecccdddbbbaaa
+ggggggfffgggffffffeeeeeeeeeeeecccdddbbbaaa
+ggggggfffgggffffffeeeeeeeeeeeecccdddbbbaaa
+
+bg
+.......................................aaa
+.......................................aaa
+....................................bbbaaa
+....................................bbbaaa
+..............................cccdddbbbaaa
+.....................eeeeee...cccdddbbbaaa
+............fff...eeeeeeeeeeeecccdddbbbaaa
+...gggfffgggffffffeeeeeeeeeeeecccdddbbbaaa
+ggggggfffgggffffffeeeeeeeeeeeecccdddbbbaaa
+
+a #dd2222
+b #dd4433
+c #ee8866
+d #ee6644
+e #ee9977
+f #eeaa88
+g #eecc99

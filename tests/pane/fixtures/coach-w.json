@@ -34,7 +34,8 @@
       "number": "13m",
       "source": "transcript",
       "text": "warm 13m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789291176727
     },
     {
       "alt": null,
@@ -54,31 +55,143 @@
     {
       "alt": null,
       "approx": false,
-      "figure": 9.0,
-      "glyph": "◐",
+      "figure": 0.0,
+      "glyph": "○",
       "id": "rework",
-      "level": "watch",
+      "level": "quiet",
       "lines": [
         "no check yet this session",
         "no failed calls",
         "rewind 0 checkpoints this turn"
       ],
-      "number": "9 unchecked",
+      "number": "ok",
       "source": "transcript",
-      "text": "edits 9 ✓ none 15h36",
-      "unit": "unchecked"
+      "text": "edits 0 ✓ none",
+      "unit": "ok"
     }
   ],
   "lines": {
-    "l0": "◐757k ≈$.22 · ○cache 13m · ○5h — · ◐edits 9",
-    "l1": "◐76% ○— ○13m ◐9 unchecked",
-    "l2": "◐○○◐"
+    "l0": "◐757k ≈$.22 · ○cache 13m · ○5h — · ○edits 0",
+    "l1": "◐76% ○— ○13m ○ok",
+    "l2": "◐○○○"
   },
   "model": "claude-fable-5-1",
   "next": null,
   "next_row": "next     —",
   "nudge": null,
   "nudges_this_hour": 0,
+  "page": {
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": [],
+      "text": "never rebuilt, 85% reused"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "calm": true,
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 21.5429405
+                },
+                {
+                  "x": 2.0,
+                  "y": 13.2082025
+                },
+                {
+                  "x": 3.0,
+                  "y": 14.934537
+                },
+                {
+                  "x": 4.0,
+                  "y": 14.5500215
+                },
+                {
+                  "x": 5.0,
+                  "y": 15.38470375
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 5.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 21.5429405,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$21.54"
+      },
+      {
+        "name": "turn 5",
+        "value": "$15.38"
+      }
+    ],
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "x": 5.0
+      }
+    ],
+    "tests": {
+      "marks": [],
+      "name": "Tests",
+      "quiet": 0,
+      "short": [
+        "no test run yet"
+      ],
+      "text": "no test run yet"
+    },
+    "tip": {
+      "before": "",
+      "side": "",
+      "then": "",
+      "title": "Nothing to do right now",
+      "why": []
+    },
+    "waiting": "watch"
+  },
   "queued": 0,
   "quiet_row": "  quiet · nothing to act on · 0 nudges this hour",
   "recent": [],

@@ -5,16 +5,18 @@
 //! miss) is A01's trigger; A22 folded into it.
 
 use super::{
-    about_usd, calls_per_turn, count, human_turns_since, model_short, money, percent, phrase,
-    recent_turns, spoken, usd_label, PriceKind,
+    about, calls_per_turn, count, human_turns_since, miss_usd, model_short, money, percent, phrase,
+    recent_turns, spoken, usd, usd_label, worth_per_turn, PriceKind,
 };
-use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words};
+use crate::advisor::{ActionKind, Advice, Rule, Saving, Urgency, Words, HANDOFF, PLAIN};
+use crate::cells::Cells;
 use crate::harness_facts::context_suggestions as ctx_rules;
 use crate::metrics::context::Mode;
 use crate::phase::ToolClass;
 use crate::requests::LocatedCause;
 use crate::ui::fmt;
 use crate::ui::State;
+use crate::worth::{Per, Worth};
 
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
@@ -57,9 +59,18 @@ impl Rule for CacheMiss {
         &[
             Words {
                 variant: "",
+                tip: "Avoid the next cache rebuild",
+                next: "{habit}",
+                when: "if the cache stays",
+                why: [
+                    "In turn {turn} {cause}.",
+                    "*{tokens}* tokens were written again{usd}.",
+                    "{habit}",
+                ],
                 body: "At turn {turn} {cause}, so {tokens} cached tokens were written again at the cache-write price{usd}. {habit}",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -77,11 +88,13 @@ impl Rule for CacheMiss {
             .rev()
             .find(|m| m.tokens >= MISS_TOKENS && human_turns_since(state, m.turn) < 3)?;
         let model = model_short(state);
-        let price = usd_label(state, miss.tokens, PriceKind::CacheWrite);
-        let located = state
-            .requests
-            .miss_for(&miss.message_id)
-            .filter(|m| !matches!(m.cause, LocatedCause::Unlocated));
+        let written = state.requests.miss_for(&miss.message_id);
+        // At the price of what wrote it, as the Coach's cache line has it.
+        let paid = written
+            .and_then(|m| miss_usd(state, m))
+            .or_else(|| usd(state, miss.tokens, PriceKind::CacheWrite));
+        let price = usd_label(paid);
+        let located = written.filter(|m| !matches!(m.cause, LocatedCause::Unlocated));
         let old_cli =
             !crate::harness_facts::first_seen::RENDERED.at_most(state.agg.version.as_deref());
         let tools_action = if old_cli {
@@ -141,15 +154,14 @@ impl Rule for CacheMiss {
         let tail = format!(" · {} re-written{price}", fmt::tokens(miss.tokens));
         // The shim's figures are the content: shorten the lead-in before clipping them.
         let head = if shim
-            && 2 + "cache miss: ".chars().count() + what.chars().count() + tail.chars().count()
-                > crate::coach::WIDTH
+            && 2 + "cache miss: ".cells() + what.cells() + tail.cells() > crate::coach::WIDTH
         {
             "miss: "
         } else {
             "cache miss: "
         };
         let room = crate::coach::WIDTH
-            .saturating_sub(2 + head.chars().count() + tail.chars().count())
+            .saturating_sub(2 + head.cells() + tail.cells())
             .max(1);
         let what = if located.is_some() || shim {
             fmt::clip(&what, room)
@@ -177,13 +189,14 @@ impl Rule for CacheMiss {
         a.action = action;
         a.action_text = action_text;
         a.saving = Saving::OneOff(miss.tokens);
+        a.worth = Worth::of(paid, miss.tokens, Per::Once);
         a.window_turns = 3;
         let (cause, habit) = miss_words(&miss.kind, located.map(|l| &l.cause), old_cli);
         a.hole("turn", miss.turn.to_string());
         a.hole("cause", cause);
         a.hole("habit", habit);
         a.hole("tokens", fmt::tokens(miss.tokens));
-        a.hole("usd", about_usd(state, miss.tokens, PriceKind::CacheWrite));
+        a.hole("usd", about(paid));
         Some(a)
     }
 }
@@ -287,9 +300,18 @@ impl Rule for CacheExpiry {
         &[
             Words {
                 variant: "",
+                tip: "Reply before the cache expires",
+                next: "Answer before the cache expires, or start fresh.",
+                when: "if you reply in time",
+                why: [
+                    "You were away for {gap} before turn {turn}, longer than the cache's {ttl} lifetime.",
+                    "*{tokens}* tokens were written again{usd}.",
+                    "A reply in time only re-reads them.",
+                ],
                 body: "You were away for {gap} before turn {turn}, longer than the cache's {ttl} lifetime, so {tokens} tokens were written again{usd}. Answering within that time, or batching questions into one message, keeps the cache warm; when the task is done, a hand-off note and /clear is cheaper.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -322,18 +344,20 @@ impl Rule for CacheExpiry {
         if human_turns_since(state, turn) >= 3 {
             return None;
         }
+        let paid = usd(state, write, PriceKind::CacheWrite);
         let ttl_label = if ttl_ms >= 3_600_000 { "1 h" } else { "5 min" };
         let mut a = Advice::new("A02", "cache-expiry", Urgency::Later);
         a.headline = format!(
             "Cache expired before turn {turn} · {} re-written{}",
             fmt::tokens(write),
-            usd_label(state, write, PriceKind::CacheWrite)
+            usd_label(paid)
         );
         a.evidence = format!("{} idle > {ttl_label} TTL", fmt::duration_ms(gap));
         a.action = format!(
             "batch your questions or answer within the TTL ({ttl_label} on this session); done? hand-off note + /clear"
         );
         a.saving = Saving::OneOff(write);
+        a.worth = Worth::of(paid, write, Per::Once);
         a.window_turns = 3;
         a.hole("gap", spoken(gap));
         a.hole("turn", turn.to_string());
@@ -346,7 +370,7 @@ impl Rule for CacheExpiry {
             },
         );
         a.hole("tokens", fmt::tokens(write));
-        a.hole("usd", about_usd(state, write, PriceKind::CacheWrite));
+        a.hole("usd", about(paid));
         Some(a)
     }
 }
@@ -366,9 +390,18 @@ impl Rule for RunawayResult {
         &[
             Words {
                 variant: "",
+                tip: "Keep tool output small",
+                next: "Ask for short output, or let a helper read the long one.",
+                when: "next time, if small",
+                why: [
+                    "{tool} results fill *{tokens}* tokens, {share} of the window.",
+                    "Every later call re-reads them.",
+                    "Narrow commands keep the rest of the session cheaper.",
+                ],
                 body: "{tool} results take up {tokens} tokens since the last /clear or compaction, {share} of the window. They stay in context and every later call re-reads them. Narrow the command (head, grep, Glob), or let a subagent read it and return a summary.",
-                fix_prompt: Some("Keep tool output small from here on: pipe long commands through head or grep, use Glob and ranged reads, and hand big explorations to a subagent that returns a summary."),
+                fix_prompt: Some(SMALL_OUTPUT_PROMPT),
                 foot: "goes away at the next /clear or compaction",
+                ..PLAIN
             },
         ]
     }
@@ -465,11 +498,48 @@ impl Rule for RunawayResult {
         } else {
             biggest.result_tokens_est
         };
+        a.worth = worth_per_turn(state, shown);
         a.hole("tool", super::ident(&name));
         a.hole("tokens", fmt::tokens(shown));
         a.hole("share", percent(shown as f64 / window as f64 * 100.0));
         Some(a)
     }
+}
+
+/// What A03 and the Tools page ask Claude for.
+pub(crate) const SMALL_OUTPUT_PROMPT: &str = "Keep tool output small from here on: pipe long commands through head or grep, use Glob and ranged reads, and hand big explorations to a subagent that returns a summary.";
+/// A03's advice for what no command narrows; the end of its body.
+pub(crate) const SUMMARY: &str = "let a subagent read it and return a summary";
+
+/// What A04 and the Files page ask Claude for.
+pub(crate) const CHURN_PROMPT: &str =
+    "After an Edit, trust the tool result — don't re-read the file before the next edit.";
+pub(crate) const REREAD_PROMPT: &str = "You already have {file} in context: don't read it whole again. Read only the lines you need, with offset and limit.";
+
+/// Why a file stands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reread {
+    /// Edited, read again and edited, over and over.
+    Churn,
+    /// Read whole again and again with no edit in between.
+    Whole,
+}
+
+/// The one file read too often: A04 speaks of it, and the Files page marks
+/// it. Churn goes first; of two alike the one read more, then the later path.
+pub(crate) fn reread(files: &crate::files::Files) -> Option<(&crate::files::FileStats, Reread)> {
+    let all = || files.files.values();
+    let churn = all()
+        .filter(|f| f.edit_reread_edit >= 2)
+        .max_by_key(|f| (f.edit_reread_edit, f.reads));
+    let whole = || {
+        all()
+            .filter(|f| f.reread_warning())
+            .max_by_key(|f| (f.reads_since_edit, f.reads))
+    };
+    churn
+        .map(|f| (f, Reread::Churn))
+        .or_else(|| whole().map(|f| (f, Reread::Whole)))
 }
 
 /// A04 — edit → re-read → edit churn on one file, or a file read ≥ 3×
@@ -487,15 +557,33 @@ impl Rule for Rereads {
         &[
             Words {
                 variant: "churn",
-                body: "{file} went through edit, re-read, edit {n} times. The Edit result already shows the new text, so each re-read puts about {tokens} tokens into the context again.",
-                fix_prompt: Some("After an Edit, trust the tool result — don't re-read the file before the next edit."),
+                tip: "Stop re-reading after each edit",
+                next: "Ask Claude to trust the result of its edit.",
+                when: "if one read is skipped",
+                why: [
+                    "{file} was edited and read again *{n} times*.",
+                    "Each read adds {size}.",
+                    "The edit's own result already shows the new text.",
+                ],
+                body: "{file} went through edit, re-read, edit {n} times. The Edit result already shows the new text, so each re-read puts {size} into the context again.",
+                fix_prompt: Some(CHURN_PROMPT),
                 foot: "goes away after three turns",
+                ..PLAIN
             },
             Words {
                 variant: "",
-                body: "{file} was read {n} times with no edit in between, and each read puts about {tokens} tokens into the context again. A ranged read (offset and limit) costs a fraction; better, Claude keeps the lines it needs in its own notes.",
-                fix_prompt: Some("You already have {file} in context: don't read it whole again. Read only the lines you need, with offset and limit."),
+                tip: "Stop reading the same file again",
+                next: "Ask Claude to keep the lines it needs.",
+                when: "if one read is skipped",
+                why: [
+                    "{file} was read *{n} times* with no edit in between.",
+                    "Each read adds {size}.",
+                    "Reading only the lines needed costs a fraction.",
+                ],
+                body: "{file} was read {n} times with no edit in between, and each read puts {size} into the context again. A ranged read (offset and limit) costs a fraction; better, Claude keeps the lines it needs in its own notes.",
+                fix_prompt: Some(REREAD_PROMPT),
                 foot: "goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -512,7 +600,7 @@ impl Rule for Rereads {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| p.to_string())
         };
-        let per_read = |path: &str| -> u64 {
+        let per_read = |path: &str| -> Option<u64> {
             let tail = short(path);
             state
                 .tools
@@ -521,55 +609,60 @@ impl Rule for Rereads {
                 .filter(|c| c.name == "Read" && c.paths.contains(&tail))
                 .map(|c| c.result_tokens_est)
                 .max()
-                .unwrap_or(1_000)
+        };
+        // Not a guess where no read was seen.
+        let size = |read: Option<u64>| match read {
+            Some(n) => format!("about {} tokens", fmt::tokens(n)),
+            None => "the whole file".into(),
+        };
+        let brief = |read: Option<u64>| match read {
+            Some(n) => format!("~{} tokens", fmt::tokens(n)),
+            None => "the whole file".into(),
+        };
+        // What one read put into the context; nothing where none was seen.
+        let worth = |read: Option<u64>| {
+            let tokens = read.unwrap_or(0);
+            let paid = usd(state, tokens, PriceKind::CacheWrite);
+            Worth::of(paid, tokens, Per::Once)
         };
         let mut a = Advice::new("A04", "reread", Urgency::Later);
-        if let Some(f) = state
-            .files
-            .files
-            .values()
-            .filter(|f| f.edit_reread_edit >= 2)
-            .max_by_key(|f| f.edit_reread_edit)
-        {
-            let tokens = per_read(&f.path);
+        let (f, why) = reread(&state.files)?;
+        if why == Reread::Churn {
+            let read = per_read(&f.path);
+            a.worth = worth(read);
+            let tokens = read.unwrap_or(1_000);
             a.headline = format!(
                 "{}: edit → re-read → edit ×{}",
                 short(&f.path),
                 f.edit_reread_edit
             );
             a.evidence = format!(
-                "each re-read re-injects ~{} tokens the Edit result already showed",
-                fmt::tokens(tokens)
+                "each re-read re-injects {} the Edit result already showed",
+                brief(read)
             );
             a.action =
                 "queue: 'after an Edit, trust the result — don't re-read before the next edit'"
                     .into();
-            a.action_text =
-                "After an Edit, trust the tool result — don't re-read the file before the next edit."
-                    .into();
+            a.action_text = CHURN_PROMPT.into();
             a.action_kind = ActionKind::Prompt;
             a.saving = Saving::Tokens(tokens);
             a.variant = "churn";
             a.hole("file", super::ident(&short(&f.path)));
             a.hole("n", f.edit_reread_edit.to_string());
-            a.hole("tokens", fmt::tokens(tokens));
+            a.hole("size", size(read));
             return Some(a);
         }
-        let f = state
-            .files
-            .files
-            .values()
-            .filter(|f| f.reread_warning())
-            .max_by_key(|f| f.reads_since_edit)?;
-        let tokens = per_read(&f.path);
+        let read = per_read(&f.path);
+        a.worth = worth(read);
+        let tokens = read.unwrap_or(1_000);
         a.headline = format!(
             "{} was read {}× with no edit in between",
             short(&f.path),
             f.reads_since_edit
         );
         a.evidence = format!(
-            "each read re-injects ~{} tokens{}",
-            fmt::tokens(tokens),
+            "each read re-injects {}{}",
+            brief(read),
             if f.bash_reads > 0 {
                 format!(" · {} via Bash", f.bash_reads)
             } else {
@@ -580,7 +673,7 @@ impl Rule for Rereads {
         a.saving = Saving::Tokens(tokens);
         a.hole("file", super::ident(&short(&f.path)));
         a.hole("n", f.reads_since_edit.to_string());
-        a.hole("tokens", fmt::tokens(tokens));
+        a.hole("size", size(read));
         Some(a)
     }
 }
@@ -600,9 +693,18 @@ impl Rule for ExploreRun {
         &[
             Words {
                 variant: "",
+                tip: "Let a helper agent search",
+                next: "Ask Claude to let an Explore agent do the rest.",
+                when: "if a helper searches",
+                why: [
+                    "Claude made *{n}* read-only calls in a row in this chat.",
+                    "They added {tokens} tokens that every later call re-reads.",
+                    "An Explore agent searches in its own context and returns a summary.",
+                ],
                 body: "Claude made {n} read-only calls in a row in the main thread, adding {tokens} tokens to the context. Those files ride along on every later request. An Explore subagent does the same search in its own context and hands back a short summary.",
                 fix_prompt: Some("Use an Explore subagent for the rest of this search and give me a short summary."),
                 foot: "goes away when the search ends or an agent starts",
+                ..PLAIN
             },
         ]
     }
@@ -629,6 +731,7 @@ impl Rule for ExploreRun {
                 .into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Tokens(tokens);
+        a.worth = worth_per_turn(state, tokens);
         a.retires_on = "the run ending or an Agent spawn";
         a.mark = agent_calls(state);
         a.hole("n", n.to_string());
@@ -664,15 +767,33 @@ impl Rule for IdleMcp {
         &[
             Words {
                 variant: "",
+                tip: "Turn off an idle MCP server",
+                next: "Type */mcp* and turn it off for this project.",
+                when: "if you turn it off",
+                why: [
+                    "{server} has been idle for {idle}.",
+                    "Its {count} add about *{tokens}* tokens to every request.",
+                    "Without it every call is smaller.",
+                ],
                 body: "{server} has been idle for {idle}, yet its {count}, about {tokens} tokens, ride along in every request{loads}. Turn it off for this project with /mcp (or list it under disabledMcpjsonServers in your settings), or rely on deferred tool loading.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
             Words {
                 variant: "plugin",
+                tip: "Turn off an unused plugin",
+                next: "Type */plugin* and turn it off for this project.",
+                when: "if you turn it off",
+                why: [
+                    "{plugin} was not used in {startups} startups.",
+                    "It adds about *{tokens}* tokens to every request.",
+                    "Without it every call is smaller.",
+                ],
                 body: "The plugin {plugin} adds about {tokens} always-on tokens to every request and has not been used for {startups} startups. Disable it for this project with /plugin.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -724,7 +845,7 @@ impl Rule for IdleMcp {
                     .get(server.trim_start_matches("mcp:"))
                     .copied()
                     .unwrap_or(0);
-                a.headline = format!("{server} idle for {}", fmt::duration_ms(idle_ms));
+                a.headline = format!("{server} idle for {}", state.ages().long(idle_ms));
                 a.evidence = format!(
                     "{count} tool schemas ≈ {} tokens in every request{}",
                     fmt::tokens(tokens),
@@ -739,8 +860,9 @@ impl Rule for IdleMcp {
                 a.action_text = "/mcp".into();
                 a.action_kind = ActionKind::Slash;
                 a.saving = Saving::Tokens(tokens);
+                a.worth = worth_per_turn(state, tokens);
                 a.hole("server", super::ident(&server));
-                a.hole("idle", spoken(idle_ms));
+                a.hole("idle", state.ages().spoken(idle_ms));
                 a.hole("count", super::count(count, "tool schema", "tool schemas"));
                 a.hole("tokens", fmt::tokens(tokens));
                 a.hole(
@@ -766,6 +888,7 @@ impl Rule for IdleMcp {
                 a.action_text = "/plugin".into();
                 a.action_kind = ActionKind::Slash;
                 a.saving = Saving::Tokens(tokens);
+                a.worth = worth_per_turn(state, tokens);
                 a.variant = "plugin";
                 a.hole("plugin", super::ident(&name));
                 a.hole("tokens", fmt::tokens(tokens));
@@ -814,15 +937,33 @@ impl Rule for ThinkingShare {
         &[
             Words {
                 variant: "fable",
+                tip: "Use less thinking for routine edits",
+                next: "Type */effort medium*.",
+                when: "with less thinking",
+                why: [
+                    "*{share}* of the output of the last five turns was thinking, mostly on edits.",
+                    "Thinking is billed as output.",
+                    "/effort medium is enough here; raise it again for design.",
+                ],
                 body: "{share} of Claude's output over the last five turns was thinking, at effort {effort}, on turns that were mostly edits. Thinking is billed as output and routine edits rarely need it. Use /effort medium for this stretch and raise it again for design or debugging.",
                 fix_prompt: None,
                 foot: "goes away when the effort level drops",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Use less thinking for routine edits",
+                next: "Type */effort medium* right after the next /clear.",
+                when: "with less thinking",
+                why: [
+                    "*{share}* of the output of the last five turns was thinking, mostly on edits.",
+                    "Thinking is billed as output.",
+                    "Set /effort medium at the next /clear: now it would rebuild the cache.",
+                ],
                 body: "{share} of Claude's output over the last five turns was thinking, at effort {effort}, on turns that were mostly edits. Thinking is billed as output and routine edits rarely need it. On this model the effort level is part of the system prompt, so a change mid-session rebuilds the cache: switch to /effort medium at the next /clear.",
                 fix_prompt: None,
                 foot: "goes away when the effort level drops",
+                ..PLAIN
             },
         ]
     }
@@ -867,10 +1008,11 @@ impl Rule for ThinkingShare {
         let model = state.model().unwrap_or("");
         let idx = crate::harness_facts::effort_cost_index(model, &effort);
         let idx_medium = crate::harness_facts::effort_cost_index(model, "medium");
-        let share = match (idx, idx_medium) {
-            (Some(i), Some(m)) if i > 0.0 => (i - m).max(0.0) / i,
-            _ => 0.3,
+        let known = match (idx, idx_medium) {
+            (Some(i), Some(m)) if i > 0.0 => Some((i - m).max(0.0) / i),
+            _ => None,
         };
+        let share = known.unwrap_or(0.3);
         let per_turn = (out as f64 / 5.0 * share) as u64;
         let mut a = Advice::new("A08", "thinking", Urgency::Later);
         a.headline = format!(
@@ -890,6 +1032,11 @@ impl Rule for ThinkingShare {
         a.action_text = "/effort medium".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::Tokens(per_turn.max(1));
+        // Without the model's own index the share is a guess: it ranks only.
+        if known.is_some() {
+            let paid = usd(state, per_turn, PriceKind::Output);
+            a.worth = Worth::of(paid, per_turn, Per::Turn);
+        }
         a.window_turns = 5;
         a.mark = effort_rank(&effort);
         if model.contains("fable") {
@@ -963,15 +1110,33 @@ impl Rule for FreshInputSpike {
         &[
             Words {
                 variant: "paste",
+                tip: "Give Claude the path, not the paste",
+                next: "Give the path next time, and let Claude read what it needs.",
+                when: "with a path instead",
+                why: [
+                    "Turn {turn} carried a paste of {lines}.",
+                    "That is about *{tokens}* tokens{usd}, and every call re-reads them.",
+                    "With a path Claude reads only the part it needs.",
+                ],
                 body: "Turn {turn} carried a paste of about {tokens} tokens ({lines}){usd}. It was written to the cache on that turn's first call and every later call re-reads it. For a file, give Claude the path and let it read the part it needs; for a log, paste the last 100 lines.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
             Words {
                 variant: "",
+                tip: "Send less new text at once",
+                next: "Give the path next time, and let Claude read what it needs.",
+                when: "with a path instead",
+                why: [
+                    "Turn {turn} sent about *{tokens}* tokens of new input{usd}.",
+                    "They stay in context, and every call re-reads them.",
+                    "With a path Claude reads only the part it needs.",
+                ],
                 body: "Turn {turn} sent about {tokens} tokens of uncached input on its first call{usd}, and they stay in context for the rest of the session. For a file, give Claude the path and let it read the part it needs; for a log, paste the last 100 lines.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -1000,7 +1165,9 @@ impl Rule for FreshInputSpike {
                 spike.then_some((t, fresh, approx && pasted > t.first_call_input, paste))
             })
             .max_by_key(|(_, fresh, _, _)| *fresh)?;
+        let paid = usd(state, fresh, PriceKind::Input);
         let mut a = Advice::new("A11", "fresh-input", Urgency::Later);
+        a.worth = Worth::of(paid, fresh, Per::Once);
         a.headline = match paste {
             Some(p) => format!(
                 "Turn {} pasted {}{} tokens ({} lines){}",
@@ -1008,13 +1175,13 @@ impl Rule for FreshInputSpike {
                 if approx { "≈" } else { "~" },
                 fmt::tokens(fresh),
                 p.lines,
-                usd_label(state, fresh, PriceKind::Input)
+                usd_label(paid)
             ),
             None => format!(
                 "Turn {} sent ~{} tokens of uncached input{}",
                 t.number,
                 fmt::tokens(fresh),
-                usd_label(state, fresh, PriceKind::Input)
+                usd_label(paid)
             ),
         };
         a.evidence = match paste {
@@ -1038,7 +1205,7 @@ impl Rule for FreshInputSpike {
         }
         a.hole("turn", t.number.to_string());
         a.hole("tokens", fmt::tokens(fresh));
-        a.hole("usd", about_usd(state, fresh, PriceKind::Input));
+        a.hole("usd", about(paid));
         Some(a)
     }
 }
@@ -1056,9 +1223,18 @@ impl Rule for ChattyTurns {
         &[
             Words {
                 variant: "",
+                tip: "Put several requests in one message",
+                next: "Collect what you want to say, then send it once.",
+                when: "if you save one turn",
+                why: [
+                    "You sent *{n}* prompts in the last hour, half of them {median} characters or less.",
+                    "Every turn re-reads {ctx} tokens{usd}.",
+                    "One longer message pays that once.",
+                ],
                 body: "You sent {n} prompts in the last hour, with a median of {median} characters. Every turn re-reads the whole {ctx}-token context{usd}, so many small prompts multiply that cost. One message with several instructions pays it once, and usually gets a more coherent answer.",
                 fix_prompt: None,
                 foot: "a tip, nothing to type · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -1093,7 +1269,9 @@ impl Rule for ChattyTurns {
             return None;
         }
         let ctx = state.context().size;
+        let paid = usd(state, ctx, PriceKind::CacheRead);
         let mut a = Advice::new("A12", "chatty", Urgency::Later);
+        a.worth = Worth::of(paid, ctx, Per::Once);
         a.headline = format!(
             "{} prompts in the last hour, median {median} chars",
             recent.len()
@@ -1101,7 +1279,7 @@ impl Rule for ChattyTurns {
         a.evidence = format!(
             "each turn re-sends the full context ({}{})",
             fmt::tokens(ctx),
-            usd_label(state, ctx, PriceKind::CacheRead)
+            usd_label(paid)
         );
         a.action =
             "batch related instructions into one prompt; queue follow-ups while a turn runs".into();
@@ -1110,7 +1288,7 @@ impl Rule for ChattyTurns {
         a.hole("n", recent.len().to_string());
         a.hole("median", median.to_string());
         a.hole("ctx", fmt::tokens(ctx));
-        a.hole("usd", about_usd(state, ctx, PriceKind::CacheRead));
+        a.hole("usd", about(paid));
         Some(a)
     }
 }
@@ -1129,9 +1307,18 @@ impl Rule for SubagentModel {
         &[
             Words {
                 variant: "",
+                tip: "Use Sonnet for search agents",
+                next: "Ask for search helpers on Sonnet.",
+                when: "if it runs on Sonnet",
+                why: [
+                    "The {agent} agent made {searches} searches and no edits on Opus.",
+                    "That cost about *{opus}*; on Sonnet it is about {sonnet}.",
+                    "The main thread can stay on Opus.",
+                ],
                 body: "The {agent} agent made {searches} searches and no edits on Opus, about {opus}. The same work on Sonnet would have cost about {sonnet}. Search and summary agents rarely need the most capable model; keep Opus for the main thread.",
                 fix_prompt: Some("Run search and summary subagents on sonnet (model: \"sonnet\"), keep opus for the main thread."),
                 foot: "a tip · goes away after three turns",
+                ..PLAIN
             },
         ]
     }
@@ -1148,10 +1335,9 @@ impl Rule for SubagentModel {
             .filter(|a| a.model.contains("opus") && a.edits() == 0 && a.search_calls() >= 5)
             .max_by_key(|a| a.usage.total())?;
         let pricing = state.cost.pricing();
-        let opus = pricing.estimate(&ag.usage, &ag.model).unwrap_or(0.0);
-        let sonnet = pricing
-            .estimate(&ag.usage, "claude-sonnet-5")
-            .unwrap_or(0.0);
+        let paid = pricing.estimate_all(ag.usages(), &ag.model);
+        let cheaper = pricing.estimate_all(ag.usages(), "claude-sonnet-5");
+        let (opus, sonnet) = (paid.unwrap_or(0.0), cheaper.unwrap_or(0.0));
         // At $5/MTok input-equivalent.
         let saved_tokens = ((opus - sonnet).max(0.0) / 5.0 * 1e6) as u64;
         let mut a = Advice::new("A14", "subagent-model", Urgency::Later);
@@ -1171,6 +1357,8 @@ impl Rule for SubagentModel {
         a.action_text = "Run search and summary subagents on sonnet (model: \"sonnet\"), keep opus for the main thread.".into();
         a.action_kind = ActionKind::Prompt;
         a.saving = Saving::Tokens(saved_tokens.max(1));
+        let less = paid.zip(cheaper).map(|(paid, less)| paid - less);
+        a.worth = Worth::of(less, 0, Per::Once);
         a.hole("agent", super::ident(&ag.agent_type));
         a.hole("searches", ag.search_calls().to_string());
         a.hole("opus", money(opus));
@@ -1222,9 +1410,18 @@ impl Rule for AgentsWaste {
         &[
             Words {
                 variant: "",
+                tip: "Look at why agents failed",
+                next: "Open the agents view and see which ones failed.",
+                when: "if they had paid off",
+                why: [
+                    "Agents cost about {total} this session.",
+                    "About *{waste}* of it, {share}, brought nothing back.",
+                    "A narrower task, or a prompt that asks for a result, usually fixes it.",
+                ],
                 body: "Agents cost about {total} this session and about {waste} of it ({share}) went to agents whose work did not come back; most of it, about {top_usd}, to {top}. Before launching more of the same kind, open the agents view (6, then Enter) to see why: a prompt that asks for a result, or a narrower task, usually fixes it.",
                 fix_prompt: None,
                 foot: "goes away when you open the agents view or the waste drops under 10 %",
+                ..PLAIN
             },
         ]
     }
@@ -1278,6 +1475,7 @@ impl Rule for AgentsWaste {
             .map(|r| r.tokens)
             .sum();
         a.saving = Saving::OneOff(wasted_tokens.max(1));
+        a.worth = Worth::of(Some(t.waste_usd), wasted_tokens, Per::Once);
         a.retires_on = "the view opened or the waste share under 10 %";
         a.mark = state.agents_view_opens;
         let why = match top {
@@ -1335,9 +1533,18 @@ impl Rule for BigPrefix {
         &[
             Words {
                 variant: "",
-                body: "Every request starts with the same {prefix} tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about {per_turn} a turn at {calls} per turn.{biggest} /context shows what fills it, and i on cctop's Context panel breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
+                tip: "Trim what every request carries",
+                next: "Type */context* and see what takes the most room.",
+                when: "if you cut a fifth",
+                why: [
+                    "Every request starts with the same *{prefix}* tokens.",
+                    "{each}",
+                    "A shorter CLAUDE.md and fewer tools make every call smaller.",
+                ],
+                body: "Every request starts with the same {prefix} tokens: system prompt, CLAUDE.md, tool schemas, skills and plugins. Even as a cache read that costs about {per_turn} a turn at {calls} per turn.{biggest} /context shows what fills it, and i on the Context panel of cctop run breaks the prefix down. Then trim CLAUDE.md, move rarely used rules into skills, and turn off the MCP servers (/mcp) and plugins (/plugin) this project doesn't use.",
                 fix_prompt: None,
-                foot: "goes away when you open the breakdown (i or m on Context)",
+                foot: "goes away when you open the breakdown (i or m on Context in cctop run)",
+                ..PLAIN
             },
         ]
     }
@@ -1355,7 +1562,7 @@ impl Rule for BigPrefix {
         }
         let cpt = calls_per_turn(state);
         let per_turn_tokens = (prefix as f64 * cpt) as u64;
-        let per_turn_usd = super::usd(state, per_turn_tokens, PriceKind::CacheRead);
+        let per_turn_usd = usd(state, per_turn_tokens, PriceKind::CacheRead);
         let calibrated = matches!(r.mode, Mode::Calibrated { .. });
         if per_turn_usd.is_none_or(|u| u < 0.25) && !(calibrated && prefix >= PREFIX_TOKENS) {
             return None;
@@ -1386,12 +1593,21 @@ impl Rule for BigPrefix {
         a.action_kind = ActionKind::Slash;
         // Assumes a fifth of the prefix is trimmable.
         a.saving = Saving::Tokens(per_turn_tokens / 5);
+        let fifth = per_turn_usd.map(|usd| usd / 5.0);
+        a.worth = Worth::of(fifth, per_turn_tokens / 5, Per::Turn);
         a.retires_on = "an inspector opened (i or m on Context)";
         a.mark = state.inspector_opens;
         a.hole("prefix", fmt::tokens(prefix));
         a.hole(
             "per_turn",
             per_turn_usd.map(money).unwrap_or_else(|| "?".into()),
+        );
+        a.hole(
+            "each",
+            match per_turn_usd {
+                Some(usd) => format!("That costs about {} per turn.", money(usd)),
+                None => "Every call re-reads them.".to_string(),
+            },
         );
         a.hole("calls", count(cpt.round() as usize, "call", "calls"));
         a.hole(
@@ -2199,6 +2415,20 @@ mod tests {
     }
 
     #[test]
+    fn of_two_files_alike_the_one_read_more_stands_out() {
+        for (churn, since) in [(4, 0), (0, 3)] {
+            let mut files = crate::files::Files::default();
+            for (path, reads) in [("/p/a.rs", 60), ("/p/b.rs", 21)] {
+                let mut f = crate::files::FileStats::default();
+                f.path = path.into();
+                (f.reads, f.edit_reread_edit, f.reads_since_edit) = (reads, churn, since);
+                files.files.insert(f.path.clone(), f);
+            }
+            assert_eq!(reread(&files).unwrap().0.path, "/p/a.rs");
+        }
+    }
+
+    #[test]
     fn a25_explore_run_is_bash_aware_and_retires_on_an_agent_spawn() {
         let mut s = a25();
         let a = ExploreRun.evaluate(&s).expect("fires");
@@ -2525,8 +2755,7 @@ mod tests {
         let mut cheap = State::new(Pricing::bundled());
         for id in ["0000000000000000a", "0000000000000000b"] {
             let mut a = mk(id);
-            a.usage.cache_read = 40_000;
-            a.usage.output = 500;
+            crate::advisor::rules::witness::spent(&mut a, 40_000, 500);
             cheap.agents.insert(id.into(), a);
         }
         notify(&mut cheap, "0000000000000000a", "failed", "");
@@ -2642,9 +2871,18 @@ impl Rule for CacheCountdown {
         &[
             Words {
                 variant: "",
+                tip: "Reply before the cache expires",
+                next: "Reply now, even with one word.",
+                when: "if you reply in time",
+                why: [
+                    "The cache of your {tokens}-token context expires in *{left}*.",
+                    "After that your next message writes it all again.",
+                    "A reply before then only re-reads it.",
+                ],
                 body: "The cache holding your {tokens}-token context expires in {left}. A reply before then is a cache read{warm}; after that, the next message writes it all again{cold}. If the task is done, a hand-off note and /clear is cheaper than keeping it warm.",
                 fix_prompt: None,
                 foot: "goes away with the next API call",
+                ..PLAIN
             },
         ]
     }
@@ -2693,9 +2931,9 @@ impl Rule for CacheCountdown {
         if one_hour && idle_ms < 60_000 && state.waiting().is_none() {
             return None;
         }
-        let left = crate::coach::short_duration(clock.remaining_ms);
-        let warm = super::usd(state, rewrite, super::PriceKind::CacheRead);
-        let cold = super::usd(state, rewrite, super::PriceKind::CacheWrite);
+        let left = state.ages().short(clock.remaining_ms);
+        let warm = usd(state, rewrite, PriceKind::CacheRead);
+        let cold = usd(state, rewrite, PriceKind::CacheWrite);
         let mut a = Advice::new("A19", "cache-countdown", Urgency::Now);
         a.headline = if one_hour {
             format!(
@@ -2719,16 +2957,13 @@ impl Rule for CacheCountdown {
         a.action = "reply now to keep the cache · done? /clear + hand-off note".into();
         a.action_kind = ActionKind::Advice;
         a.saving = Saving::OneOff(rewrite);
+        a.worth = Worth::of(cold, rewrite, Per::Once);
         a.retires_on = "the next API call";
         a.mark = state.agg.api_calls() as u64;
-        let clause = |v: Option<f64>| {
-            v.map(|v| format!(", about {}", money(v)))
-                .unwrap_or_default()
-        };
         a.hole("tokens", fmt::tokens(rewrite));
-        a.hole("left", spoken(clock.remaining_ms));
-        a.hole("warm", clause(warm));
-        a.hole("cold", clause(cold));
+        a.hole("left", state.ages().spoken(clock.remaining_ms));
+        a.hole("warm", about(warm));
+        a.hole("cold", about(cold));
         Some(a)
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
@@ -2755,9 +2990,18 @@ impl Rule for SwitchWindow {
         &[
             Words {
                 variant: "",
+                tip: "Switch back to the old model",
+                next: "Type */model* and pick the old one.",
+                when: "if you switch back",
+                why: [
+                    "{what} while the cache was warm.",
+                    "The next request writes all *{tokens}* tokens again{usd}.",
+                    "Switching back in time saves that.",
+                ],
                 body: "{what} while the cache was warm. The new model can't read the old one's cache, so the next request writes all {tokens} tokens again{usd}. Switch back with /model before the cache expires{left}, or switch right after a /clear when the context is small.",
                 fix_prompt: None,
                 foot: "goes away after a switch back or a /clear",
+                ..PLAIN
             },
         ]
     }
@@ -2814,11 +3058,11 @@ impl Rule for SwitchWindow {
         let tokens = hook.and_then(|s| s.context_tokens).unwrap_or(ctx);
         let price = hook
             .and_then(|s| s.estimated_cache_write_usd)
-            .or_else(|| super::usd(state, tokens, super::PriceKind::CacheWrite));
+            .or_else(|| usd(state, tokens, PriceKind::CacheWrite));
         let left = state
             .cache_clock()
             .filter(|c| c.remaining_ms > 0)
-            .map(|c| crate::coach::short_duration(c.remaining_ms));
+            .map(|c| state.ages().short(c.remaining_ms));
         a.headline = format!(
             "Switch re-reads {} uncached{}",
             fmt::tokens(tokens),
@@ -2840,6 +3084,7 @@ impl Rule for SwitchWindow {
         a.action_text = "/model".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::OneOff(tokens);
+        a.worth = Worth::of(price, tokens, Per::Once);
         a.retires_on = "a /model back or a /clear";
         a.mark = at as u64;
         a.hole(
@@ -2854,18 +3099,13 @@ impl Rule for SwitchWindow {
             },
         );
         a.hole("tokens", fmt::tokens(tokens));
-        a.hole(
-            "usd",
-            price
-                .map(|p| format!(", about {}", money(p)))
-                .unwrap_or_default(),
-        );
+        a.hole("usd", about(price));
         a.hole(
             "left",
             state
                 .cache_clock()
                 .filter(|c| c.remaining_ms > 0)
-                .map(|c| format!(" (in {})", spoken(c.remaining_ms)))
+                .map(|c| format!(" (in {})", state.ages().spoken(c.remaining_ms)))
                 .unwrap_or_default(),
         );
         Some(a)
@@ -2908,9 +3148,18 @@ impl Rule for ColdSwitch {
         &[
             Words {
                 variant: "",
+                tip: "Switch models now if you want to",
+                next: "Type */model* now, and keep it until the next /clear.",
+                when: "than switching later",
+                why: [
+                    "The cache is cold.",
+                    "The next request writes all *{ctx}* tokens again whatever you do.",
+                    "A /model or /effort change adds nothing to that.",
+                ],
                 body: "The cache is cold, so the next request writes the whole {ctx}-token context again whatever you do: a /model or /effort change costs nothing extra right now. This project switches often ({n} times); pick the model for the next stretch and hold it until the next /clear.",
                 fix_prompt: None,
                 foot: "goes away with the next API call",
+                ..PLAIN
             },
         ]
     }
@@ -2936,6 +3185,9 @@ impl Rule for ColdSwitch {
         a.action_text = "/model".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::OneOff(state.context().size);
+        let ctx = state.context().size;
+        let paid = usd(state, ctx, PriceKind::CacheWrite);
+        a.worth = Worth::of(paid, ctx, Per::Once);
         a.retires_on = "the next API call";
         a.mark = state.agg.api_calls() as u64;
         a.hole("ctx", fmt::tokens(state.context().size));
@@ -2962,9 +3214,19 @@ impl Rule for ContextCost {
         &[
             Words {
                 variant: "",
+                tip: "Start fresh after this task",
+                next: "Ask for a hand-off note, then type */clear*.",
+                when: "if you start fresh",
+                why: [
+                    "Claude re-reads *{ctx} tokens* on every call.",
+                    "{price}",
+                    "{gain}",
+                ],
+                then: "Then /clear, then start with the note.",
                 body: "At {ctx} tokens every call re-reads the whole context: about {per_call} a call and {per_turn} a turn at this session's {calls} per turn, against {at_100k} a turn at 100k. The next 30 calls cost about {next30}. {when}: /compact with a focus, or a hand-off note and /clear, brings it back down.",
-                fix_prompt: None,
+                fix_prompt: Some(HANDOFF),
                 foot: "goes away after a /compact or /clear",
+                ..PLAIN
             },
         ]
     }
@@ -2991,15 +3253,20 @@ impl Rule for ContextCost {
         let at_100k = g.per_turn_at_100k;
         let mut a = Advice::new("A23", "context-reset", Urgency::Next);
         a.headline = format!(
-            "ctx {} → ≈{}/call, ≈{}/turn (was ≈{})",
+            "ctx {} → ≈{}/call, ≈{}/usual turn",
             fmt::tokens(v.size),
             crate::coach::usd_short(g.per_call),
-            crate::coach::usd_short(g.per_turn),
-            crate::coach::usd_short(at_100k)
+            crate::coach::usd_short(g.per_turn)
         );
         a.evidence = format!(
-            "{:.0} calls per turn on this session · next 30 calls ≈{}",
+            "{:.0} call{} a turn, ≈{} at 100k · next 30 calls ≈{}",
             g.calls_per_turn,
+            if g.calls_per_turn.round() == 1.0 {
+                ""
+            } else {
+                "s"
+            },
+            crate::coach::usd_short(at_100k),
             crate::coach::usd_short(g.next_30_calls)
         );
         a.action = if clean {
@@ -3011,6 +3278,7 @@ impl Rule for ContextCost {
         a.action_kind = ActionKind::Slash;
         a.saving =
             Saving::Tokens((v.size.saturating_sub(100_000) as f64 * g.calls_per_turn) as u64);
+        a.worth = Worth::fresh(state);
         a.next_row_only = !(big && clean);
         a.retires_on = "a /compact or /clear";
         a.mark = boundaries_and_compacts(state);
@@ -3027,11 +3295,53 @@ impl Rule for ContextCost {
             "when",
             phrase("A23", "when", if clean { "clean" } else { "not_clean" }),
         );
+        let (price, gain) = fresh_sentences(state);
+        a.hole("price", price);
+        a.hole("gain", gain);
         Some(a)
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
         boundaries_and_compacts(state) > fired.mark
     }
+}
+
+/// The size a session starts at after `/clear`, where cctop knows it: a
+/// resumed session's first call already carried the old chat.
+fn known_fresh(state: &State) -> Option<String> {
+    let fresh = state.fresh_context();
+    (fresh * 2 <= state.context().size).then(|| fmt::tokens(fresh))
+}
+
+/// What a fresh start is worth, in two sentences with bold parts: what the
+/// last turn cost beside the first one, and what one like it would save (the
+/// session's one estimate, `State::fresh_turn`); without a price the first is
+/// empty and the second names tokens.
+pub(crate) fn fresh_sentences(state: &State) -> (String, String) {
+    use crate::verdict::money;
+    let tokens = || match known_fresh(state) {
+        Some(fresh) => format!("A fresh start begins at *about {fresh} tokens*."),
+        None => "A fresh start re-reads *far less*.".to_string(),
+    };
+    let Some(f) = state.fresh_turn() else {
+        return (String::new(), tokens());
+    };
+    let first = crate::verdict::turn_costs(state).first().copied();
+    let price = match first {
+        Some((turn, usd)) if turn != f.turn && usd <= f.last => format!(
+            "Your last turn cost *{}*, the first one {}.",
+            money(f.last),
+            money(usd)
+        ),
+        _ => format!("Your last turn cost *{}*.", money(f.last)),
+    };
+    let worth = Worth::fresh(state);
+    let gain = match worth.figure() {
+        Some(usd) if matches!(worth, Worth::Usd { .. }) => {
+            format!("A fresh start would save *about {usd} per turn*.")
+        }
+        _ => tokens(),
+    };
+    (price, gain)
 }
 
 fn boundaries_and_compacts(state: &State) -> u64 {
@@ -3063,6 +3373,21 @@ fn boundaries_and_compacts(state: &State) -> u64 {
     (clears + compacts) as u64
 }
 
+/// The minutes between two wake-ups of `/loop 90s`, `5m`, `1h`, `1d`, at
+/// least one.
+fn loop_minutes(arg: &str) -> Option<f64> {
+    let (n, unit) = arg.split_at_checked(arg.len().checked_sub(1)?)?;
+    let minutes = match unit {
+        "s" => 1.0 / 60.0,
+        "m" => 1.0,
+        "h" => 60.0,
+        "d" => 24.0 * 60.0,
+        _ => return None,
+    };
+    let n: u32 = n.parse().ok().filter(|n| *n > 0)?;
+    Some((f64::from(n) * minutes).max(1.0))
+}
+
 /// A27 — a `/loop` or `/goal` is armed on a large context: every wake-up
 /// re-reads it.
 pub struct LoopArmed;
@@ -3077,9 +3402,33 @@ impl Rule for LoopArmed {
         &[
             Words {
                 variant: "",
-                body: "A /loop or /goal wakes this session on a timer, and every wake-up re-reads the whole {ctx}-token context even when nothing changed: about {per_hour} tokens an hour at one wake-up every {interval}. /clear before arming the loop, widen the interval, or narrow it to the check it needs.",
+                tip: "Make the loop cheaper",
+                next: "Type */clear* before the loop goes on.",
+                when: "after a /clear",
+                why: [
+                    "The loop wakes this session every {interval}.",
+                    "Each time it {reads}, about *{per_hour} tokens* an hour.",
+                    "A /clear first, or a longer interval, cuts that.",
+                ],
+                body: "A /loop or /goal wakes this session on a timer, and every wake-up re-reads the whole {ctx}-token context even when nothing changed: about {per_hour} tokens an hour at one wake-up every {interval}{cold}. /clear before arming the loop, widen the interval, or narrow it to the check it needs.",
                 fix_prompt: None,
                 foot: "goes away after a /clear",
+                ..PLAIN
+            },
+            Words {
+                variant: "unknown",
+                tip: "Make the loop cheaper",
+                next: "Type */clear* before the loop goes on.",
+                when: "after a /clear",
+                why: [
+                    "A loop or a goal wakes this session on its own.",
+                    "Each time it re-reads *{ctx} tokens*, even when nothing changed.",
+                    "A /clear first, or fewer wake-ups, cuts that.",
+                ],
+                body: "A /loop or /goal wakes this session on its own, and every wake-up re-reads the whole {ctx}-token context even when nothing changed. /clear before arming the loop, let it wake less often, or narrow it to the check it needs.",
+                fix_prompt: None,
+                foot: "goes away after a /clear",
+                ..PLAIN
             },
         ]
     }
@@ -3101,21 +3450,49 @@ impl Rule for LoopArmed {
             return None;
         }
         let loop_row = state.history.last("/loop");
-        let interval = loop_row
+        // Another first word is part of the prompt, and none is no interval.
+        let known = loop_row
             .and_then(|r| r.arg.clone())
-            .unwrap_or_else(|| "5m".into());
-        let minutes: f64 = interval
-            .trim_end_matches('m')
-            .parse::<f64>()
-            .unwrap_or(5.0)
-            .max(1.0);
-        let per_hour = (60.0 / minutes) as u64 * ctx;
+            .and_then(|a| loop_minutes(&a).map(|m| (a, m)));
         let mut a = Advice::new("A27", "loop-armed", Urgency::Next);
-        a.headline = format!(
-            "/loop {interval} on {} ctx ≈ {} cache-read tok/h idle",
-            fmt::tokens(ctx),
-            fmt::tokens(per_hour)
-        );
+        a.hole("ctx", fmt::tokens(ctx));
+        if let Some((interval, minutes)) = known {
+            let hourly = |tokens: u64| (60.0 / minutes * tokens as f64) as u64;
+            let per_hour = fmt::tokens(hourly(ctx));
+            // By then the cache is gone, and all of it is written again.
+            let is_cold = minutes * 60_000.0 > state.cache_ttl_ms() as f64;
+            let kind = match is_cold {
+                true => PriceKind::CacheWrite,
+                false => PriceKind::CacheRead,
+            };
+            let less = hourly(ctx.saturating_sub(state.fresh_context()));
+            a.worth = Worth::of(usd(state, less, kind), less, Per::Hour);
+            let tokens = fmt::tokens(ctx);
+            a.headline = format!("/loop {interval} on {tokens} ctx ≈ {per_hour} tok/h idle");
+            a.hole(
+                "reads",
+                match is_cold {
+                    true => format!("writes {tokens} tokens again"),
+                    false => format!("re-reads {tokens} tokens"),
+                },
+            );
+            a.hole(
+                "cold",
+                match is_cold {
+                    true => ", at the price of writing them, because the cache has expired by then"
+                        .into(),
+                    false => String::new(),
+                },
+            );
+            a.hole("per_hour", per_hour);
+            a.hole("interval", spoken((minutes * 60_000.0) as i64));
+        } else {
+            a.variant = "unknown";
+            a.headline = format!(
+                "/loop or /goal on {} ctx, interval not known",
+                fmt::tokens(ctx)
+            );
+        }
         a.evidence = format!(
             "{} · each wake-up re-reads the whole context",
             if state.session.session_crons > 0 {
@@ -3135,9 +3512,6 @@ impl Rule for LoopArmed {
             .iter()
             .filter(|b| b.kind == crate::metrics::usage::BoundaryKind::Clear)
             .count() as u64;
-        a.hole("ctx", fmt::tokens(ctx));
-        a.hole("per_hour", fmt::tokens(per_hour));
-        a.hole("interval", spoken((minutes * 60_000.0) as i64));
         Some(a)
     }
     fn acted(&self, state: &State, fired: &Advice) -> bool {
@@ -3168,15 +3542,33 @@ impl Rule for ColdResume {
         &[
             Words {
                 variant: "",
+                tip: "Start fresh if the task is done",
+                next: "Type */clear* if the task is done.",
+                when: "if you start fresh",
+                why: [
+                    "No call for {idle}, so the cache is gone.",
+                    "Your next message writes all *{tokens}* tokens again{usd}.",
+                    "{after}",
+                ],
                 body: "No call for {idle}, longer than the cache's {ttl} lifetime: the cache is gone and your next message writes all {tokens} tokens again{usd}. If the task is done, a hand-off note and /clear start the next one at a fraction of the size; if not, /compact halves what comes back.",
                 fix_prompt: None,
                 foot: "goes away with the next API call or a /clear",
+                ..PLAIN
             },
             Words {
                 variant: "resume",
+                tip: "Start fresh if the task is done",
+                next: "Type */clear* if the task is done.",
+                when: "if you start fresh",
+                why: [
+                    "Claude Code says the cache has likely expired.",
+                    "Your next message writes all *{tokens}* tokens again{usd}.",
+                    "{after}",
+                ],
                 body: "Claude Code's resume says the cache has likely expired, so your next message writes all {tokens} tokens again{usd}. If the task is done, a hand-off note and /clear start the next one at a fraction of the size; if not, /compact halves what comes back.",
                 fix_prompt: None,
                 foot: "goes away with the next API call or a /clear",
+                ..PLAIN
             },
         ]
     }
@@ -3196,8 +3588,17 @@ impl Rule for ColdResume {
         let ended = state.agg.current_turn().is_some_and(|t| {
             t.duration_ms.is_some() || t.last_stop_reason.as_deref() == Some("end_turn")
         });
-        let primary =
-            ended && idle > state.cache_ttl_ms() && state.cache_warm().is_some_and(|(w, _)| !w);
+        // Idle past the TTL, or the cache ran out while the session sat
+        // idle: then the rule fires at the expiry the shown clock stops at
+        // (src/clock.rs), not a step later because the newest line came
+        // a moment after the last call.
+        let ran_out_idle = state
+            .cache_expires_at_ms()
+            .zip(state.last_line_at_ms)
+            .is_some_and(|(e, last)| last <= e && e <= now);
+        let primary = ended
+            && (idle > state.cache_ttl_ms() || ran_out_idle)
+            && state.cache_warm().is_some_and(|(w, _)| !w);
         let secondary = state
             .session
             .resume
@@ -3209,10 +3610,13 @@ impl Rule for ColdResume {
             return None;
         }
         let rewrite = secondary.and_then(|r| r.context_tokens).unwrap_or(ctx);
+        let paid = secondary
+            .and_then(|r| r.estimated_cache_write_usd)
+            .or_else(|| usd(state, rewrite, PriceKind::CacheWrite));
         let mut a = Advice::new("A30", "cold-resume", Urgency::Next);
         a.headline = format!(
             "Idle {} · cache cold · next msg re-writes {}",
-            fmt::duration_ms(idle),
+            state.ages().long(idle),
             fmt::tokens(rewrite)
         );
         a.evidence = format!(
@@ -3229,22 +3633,20 @@ impl Rule for ColdResume {
             } else {
                 "Claude Code's resume says the cache likely expired".into()
             },
-            secondary
-                .and_then(|r| r.estimated_cache_write_usd)
-                .or_else(|| super::usd(state, rewrite, super::PriceKind::CacheWrite))
-                .map(|u| format!(" · ≈{}", crate::coach::usd_short(u)))
+            paid.map(|u| format!(" · ≈{}", crate::coach::usd_short(u)))
                 .unwrap_or_default()
         );
         a.action = "Done? /clear + hand-off note · else /compact (½)".into();
         a.action_text = "/clear".into();
         a.action_kind = ActionKind::Slash;
         a.saving = Saving::OneOff(rewrite / 2);
+        a.worth = Worth::fresh(state);
         a.retires_on = "the next API call or a /clear";
         a.mark = state.agg.api_calls() as u64;
         if !primary {
             a.variant = "resume";
         }
-        a.hole("idle", spoken(idle));
+        a.hole("idle", state.ages().spoken(idle));
         a.hole(
             "ttl",
             if state.cache_ttl_ms() >= 3_600_000 {
@@ -3254,13 +3656,13 @@ impl Rule for ColdResume {
             },
         );
         a.hole("tokens", fmt::tokens(rewrite));
+        a.hole("usd", about(paid));
         a.hole(
-            "usd",
-            secondary
-                .and_then(|r| r.estimated_cache_write_usd)
-                .or_else(|| super::usd(state, rewrite, super::PriceKind::CacheWrite))
-                .map(|u| format!(", about {}", money(u)))
-                .unwrap_or_default(),
+            "after",
+            match known_fresh(state) {
+                Some(fresh) => format!("After /clear it is about {fresh}."),
+                None => "After /clear it is far less.".to_string(),
+            },
         );
         Some(a)
     }
@@ -3432,10 +3834,7 @@ mod phase5_tests {
         assert!(LoopArmed.evaluate(&s).is_none(), "nothing armed");
         let s = a27();
         let a = LoopArmed.evaluate(&s).expect("fires");
-        assert_eq!(
-            a.headline,
-            "/loop 5m on 180k ctx ≈ 2.16M cache-read tok/h idle"
-        );
+        assert_eq!(a.headline, "/loop or /goal on 180k ctx, interval not known");
         assert_eq!(a.action_text, "/clear");
         assert!(LoopArmed.cooldown_turns() > 1_000, "once per session");
         // From history with an interval.
@@ -3457,6 +3856,21 @@ mod phase5_tests {
         small.apply(&prompt("2026-01-01T10:00:00Z"));
         small.apply(&response("m1", "2026-01-01T10:00:05Z", 2, 0, 50_000));
         assert!(LoopArmed.evaluate(&small).is_none());
+    }
+
+    /// The shown clock reads cold from the expiry on (src/clock.rs): the
+    /// rule fires there too, not a minute later because the last line came
+    /// a second after the last call.
+    #[test]
+    fn a30_fires_when_the_cache_expires() {
+        let mut s = a30_idle();
+        let expiry = s.cache_expires_at_ms().unwrap();
+        assert!(s.last_line_at_ms.unwrap() > s.last_api_call_ms().unwrap());
+        s.set_clock(expiry - 1_000);
+        assert!(ColdResume.evaluate(&s).is_none(), "still warm");
+        s.set_clock(expiry + 2_000);
+        assert_eq!(s.clock_ms(), expiry);
+        assert!(ColdResume.evaluate(&s).is_some(), "cold at the expiry");
     }
 
     #[test]
@@ -3497,5 +3911,19 @@ mod phase5_tests {
         small.apply(&Line::parse(r#"{"type":"assistant","timestamp":"2026-01-01T10:00:05Z","message":{"id":"m1","model":"claude-opus-5","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":2,"cache_creation_input_tokens":40000,"output_tokens":10}}}"#).unwrap());
         small.now_ms = t("2026-01-01T12:14:06Z");
         assert!(ColdResume.evaluate(&small).is_none());
+    }
+
+    /// The saving is the last turn's, these figures a usual one's: said, or
+    /// they contradict each other.
+    #[test]
+    fn a_fresh_start_says_which_turn_its_costs_are_of() {
+        let s = crate::advisor_page::tests_support::named("a");
+        let a = crate::advisor_page::tests_support::tip_of("A23", &s);
+        assert!(a.headline.ends_with("/usual turn"), "{}", a.headline);
+        assert!(
+            a.evidence.contains("calls a turn, ≈$.18 at 100k"),
+            "{}",
+            a.evidence
+        );
     }
 }

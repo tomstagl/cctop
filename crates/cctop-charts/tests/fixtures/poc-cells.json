@@ -1,0 +1,56 @@
+[
+  {
+    "cols": 98,
+    "name": "context",
+    "rows": 8,
+    "sha256": "f3ea2e83b79366007304a05bd33ff5b3e4da612a648c195a0920a4fffaa7023f"
+  },
+  {
+    "cols": 103,
+    "name": "composition",
+    "rows": 1,
+    "sha256": "e8b0b60b1a97e39a7f359425d4968d1b8bc796d0fec2502f638393967d5069aa"
+  },
+  {
+    "cols": 46,
+    "name": "spend",
+    "rows": 8,
+    "sha256": "2db551f067848217718e2288684102c01f7a11db70d31bffd592c9a0fd087688"
+  },
+  {
+    "cols": 42,
+    "name": "cost_per_turn",
+    "rows": 8,
+    "sha256": "de314cc5693a167bce5256091f073298e887e1a8def7cb4c5b20fe450b206f96"
+  },
+  {
+    "cols": 42,
+    "name": "cache",
+    "rows": 2,
+    "sha256": "7baf197f78091ab85830c2b3727175a6a2da81204bfd55e712cbacd14e3450e2"
+  },
+  {
+    "cols": 30,
+    "name": "countdown",
+    "rows": 1,
+    "sha256": "b3521ee163b8df228e7214eb1ba5e747dcf29e1e9a2353364cf04ef7135aec2c"
+  },
+  {
+    "cols": 28,
+    "name": "tool_calls",
+    "rows": 6,
+    "sha256": "f5f7e058c578550ab6f251cdb5da04733a744272e10f75ab32d3e7eb878d9730"
+  },
+  {
+    "cols": 42,
+    "name": "context_page",
+    "rows": 5,
+    "sha256": "5909b6fc45ff0d6b62bca5b30bf9910fe67abc44a4a6f07d681166b0290469d1"
+  },
+  {
+    "cols": 42,
+    "name": "coach_page",
+    "rows": 9,
+    "sha256": "b4e778861422788baef26167c4d12c38485baacc9cd5eb29fd4090ab17186480"
+  }
+]

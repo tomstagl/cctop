@@ -51,7 +51,7 @@
     <p class="lede">Claude Code shows you the conversation. cctop shows you what is underneath it: how full the context is and when it will be compacted, what each turn costs and why, how close you are to your usage limit, what the model is waiting on right now, which tools are filling the context — and one concrete change to make about it. Live, next to your session, without touching it.</p>
     <ul class="spec">
       <li><span>Opens with</span><span><code>/cctop</code> — docked inside Claude Code when the build allows it, otherwise as a split of your terminal beside it. One command; it decides.</span></li>
-      <li><span>Runs in</span><span>tmux, zellij, WezTerm, Kitty, iTerm2 — or no multiplexer at all in the docked panel.</span></li>
+      <li><span>Runs in</span><span>tmux, zellij, WezTerm, Kitty, iTerm2, Ghostty — or no multiplexer at all in the docked panel.</span></li>
       <li><span>Reads</span><span>What Claude Code already writes under <code>~/.claude</code>, plus the process tree. It changes nothing about your session.</span></li>
       <li><span>Sends</span><span>Nothing. No account, no telemetry, no model call.</span></li>
       <li><span>Install</span><span><span class="install"><code id="install-line">brew install tomstagl/tap/cctop</code><button id="copy" type="button" hidden>copy</button></span><span class="also">or <code>cargo install --git https://github.com/tomstagl/cctop cctop-tui</code> · then <code>claude plugin add tomstagl/cctop</code> and type <code>/cctop</code></span></span></li>
@@ -104,7 +104,7 @@
         <p class="do"><b>Do</b><span>WAITING and you didn't notice? Look at the session — nothing happens until you answer, and the cache entry keeps expiring on its clock.</span></p></div></li>
       <li><span class="n k">1–6</span><div><h3>The six cells</h3>
         <p><strong>ctx</strong>: how full the window is and what is left before autocompact — amber inside Claude Code's own band, red at the block. <strong>5h</strong>: the 5-hour window and its reset. <strong>cache</strong>: how long the entry that holds your context stays warm, and the TTL. <strong>spend</strong>: the session's whole spend and the burn rate. <strong>✓ / ✗</strong>: the last check and the rework light's state — <code>ok</code>, <code>3 open</code>, <code>4 unchecked</code>. <strong>calls</strong>: the tool calls so far and the errors among them.</p>
-        <p class="do"><b>Do</b><span>Read the reds first; the act line under the cells is usually about one of them. Press the digit for the body behind it; <kbd>c</kbd> opens the coach card with the four lights and the why behind each.</span></p></div></li>
+        <p class="do"><b>Do</b><span>Read the reds first; the act line under the cells is usually about one of them. Press the digit for the body behind it; <kbd>c</kbd> opens the coach: one tip with why, and behind <kbd>e</kbd> the four lights.</span></p></div></li>
       <li><span class="n k">▸</span><div><h3>The act line</h3>
         <p>The coach's slot, whole: what it found and the change to make, with its class — <strong>NOW</strong> interrupts, <strong>NEXT</strong> waits for the turn's end, <strong>LATER</strong> waits for a free slot — and the turn it fired on. A permission prompt or a question pre-empts it in red. While nothing has fired it reads the state line: the steer window, the silent run.</p>
         <p class="do"><b>Do</b><span><kbd>a</kbd> opens the advisor body with the evidence; there <kbd>Enter</kbd> acts on it, <kbd>x</kbd> snoozes it for five turns, <kbd>X</kbd> for the session. Snooze the wrong ones: three in a row and the rule stays quiet.</span></p></div></li>
@@ -180,7 +180,7 @@
     <div class="advice">
       <div class="adv"><span class="h">▸ rm is denied by your rules</span><br><span class="a">tell Claude the alternative — it cannot run this</span> <span class="s">NOW · A45</span></div>
       <div class="adv"><span class="h">▸ Edited 1 src file, no test/build run yet</span><br><span class="a">queue: 'run make check, fix failures' or /goal</span> <span class="s">NEXT · A32</span></div>
-      <div class="adv"><span class="h">▸ ctx 333k → ≈$.18/call, ≈$6.3/turn (was ≈$2.2)</span><br><span class="a">clean stop: /compact &lt;focus&gt;, or hand-off + /clear</span> <span class="s">NEXT · A23</span></div>
+      <div class="adv"><span class="h">▸ ctx 333k → ≈$.18/call, ≈$6.3/usual turn</span><br><span class="a">clean stop: /compact &lt;focus&gt;, or hand-off + /clear</span> <span class="s">NEXT · A23</span></div>
     </div>
     <p>You don't have to read the card to use it. Ask the session in plain words — <em>"why is my cache hit ratio low?"</em>, <em>"what should I do next?"</em> — and the bundled <code>cctop-insights</code> skill answers from the same numbers, with one change to make. <code>cctop coach-stats</code> shows, per rule, how often it fired, was acted on or snoozed, so a rule that is wrong for you demotes itself.</p>
   </div>
@@ -195,13 +195,13 @@
       <div>
         <span class="eyebrow">Docked panel</span>
         <h3>Inside Claude Code, above the prompt</h3>
-        <p>On a Claude Code build with function hooks enabled, the dashboard docks inside Claude Code itself, drawn in its own frame and colours — no multiplexer needed. Seven views: the Overview (Console, Fig. 2 — the cells, the act line and home are Claude Code's own clickable chrome), the Coach, then Tools, Agents, Files, Events and the Advisor. The Coach view is the same card the terminal's <kbd>c</kbd> shows, with buttons: <code>fill</code> writes the nudge's action into your prompt box — nothing is ever submitted for you — <code>snooze</code> and <code>why</code> do what the keys do. The coach's one-line form sits under the prompt. Click a view name in the top row, or give the pane the keyboard with <kbd>ctrl</kbd>+<kbd>x</kbd> <kbd>Tab</kbd>.</p>
-        <figure><div class="term"><pre>@PANEL_MOCKUP@</pre></div><figcaption><b>Fig. 3</b>The Coach view of the docked panel: the state line, four lights, the nudge with its buttons, and the detail frame of the highest light.</figcaption></figure>
+        <p>On a Claude Code build with function hooks enabled, the dashboard docks inside Claude Code itself, drawn in its own frame and colours — no multiplexer needed. Seven views: the Overview (Console, Fig. 2 — the cells, the act line and home are Claude Code's own clickable chrome), the Coach, then Tools, Agents, Files, Events and the Advisor. The Coach view is the same page the terminal's <kbd>c</kbd> shows, with buttons: the first puts the tip's prompt into your prompt box — nothing is ever submitted for you — <code>Snooze</code> keeps it quiet, and <code>Why?</code> opens the whole advice, what is next and the four lights. Click a view name in the top row, or give the pane the keyboard with <kbd>ctrl</kbd>+<kbd>x</kbd> <kbd>Tab</kbd>.</p>
+        <figure><div class="term"><pre>@PANEL_MOCKUP@</pre></div><figcaption><b>Fig. 3</b>The Coach view of the docked panel: what every turn cost and what one would cost after /clear, the tip with why and its prompt, and the last cache rebuild and test runs. A made-up session.</figcaption></figure>
       </div>
       <div>
         <span class="eyebrow">Terminal split</span>
         <h3>Beside Claude Code, in your terminal</h3>
-        <p>Everywhere else, <code>/cctop</code> opens the same dashboard as its own process in a right-hand split of tmux, zellij, WezTerm, Kitty or iTerm2 — the view in Fig. 2. You keep working on the left. It needs 35 columns; 45 % of a 132-column window gives 54, two cells to a row, and 80 puts three in a row.</p>
+        <p>Everywhere else, <code>/cctop</code> opens the same dashboard as its own process in a right-hand split of tmux, zellij, WezTerm, Kitty, iTerm2 or Ghostty — the view in Fig. 2. You keep working on the left. It needs 35 columns; 45 % of a 132-column window gives 54, two cells to a row, and 80 puts three in a row.</p>
         <p>If neither can attach, <code>/cctop</code> prints exactly what is missing and how to fix it — or run <code>cctop run --session &lt;id&gt;</code> by hand in a second terminal.</p>
       </div>
     </div>
@@ -217,7 +217,7 @@
     <h3>Optional: exact rate limits and tool timings</h3>
     <p><code>cctop install</code> wraps your status line with a tiny shim and registers itself for Claude Code's hook events. It shows you the diff of <code>~/.claude/settings.json</code>, backs the file up to <code>~/.cctop/backups/</code>, and asks before writing anything. With it, the Limits panel shows your real rate limits and the timings drop their <code>≈</code>. Without it, every panel still works from the transcript alone.</p>
     <h3>Works in</h3>
-    <ul class="hosts"><li>tmux</li><li>zellij</li><li>WezTerm</li><li>Kitty</li><li>iTerm2</li><li>docked panel — no multiplexer</li></ul>
+    <ul class="hosts"><li>tmux</li><li>zellij</li><li>WezTerm</li><li>Kitty</li><li>iTerm2</li><li>Ghostty</li><li>docked panel — no multiplexer</li></ul>
   </div>
 </section>
 

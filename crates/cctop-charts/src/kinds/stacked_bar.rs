@@ -1,22 +1,13 @@
 //! The window's composition: one segment per series in order, each as wide
 //! as its first point's `y` is of the x axis; what is left is the track.
 //! A `dim` segment is space nothing uses (free) and is drawn as the track;
-//! a `crit` segment is space held back (the buffer) and is drawn deep, so
-//! the bar's end marks it without shouting.
+//! a `crit` segment is space held back (the buffer).
 
-use super::frac;
-use crate::canvas::{rect, rounded, solid, Canvas};
+use super::{frac, track};
+use crate::canvas::{rect, rounded, solid, Canvas, Hatch};
 use crate::grid::Grid;
 use crate::spec::{ChartSpec, Role};
 use crate::theme::Theme;
-
-fn colour(t: &Theme, role: Role) -> crate::spec::Rgb {
-    match role {
-        Role::Dim => t.track,
-        Role::Crit => t.deep(role),
-        r => t.role(r),
-    }
-}
 
 /// Each segment's (start, end) as fractions of the width, and its role.
 fn segments(spec: &ChartSpec) -> Vec<(f64, f64, Role)> {
@@ -34,34 +25,63 @@ fn segments(spec: &ChartSpec) -> Vec<(f64, f64, Role)> {
     out
 }
 
+/// Cells: each segment starts on a cell of its own and ends at its share in
+/// eighths, never on a cell's edge, so there is always a gap to the next one.
+/// Free space is the low track, the reserve a checker.
 pub(super) fn cells(spec: &ChartSpec, g: &mut Grid, t: &Theme) {
-    let w = g.w;
-    for c in 0..w {
-        g.column(c, 0, g.h, t.track);
-    }
-    // Rounded edges tile the width; a segment that rounds to nothing still
-    // gets one column while there is room.
-    let mut end = 0;
-    for (_, b, role) in segments(spec) {
-        let start = end;
-        end = ((b * w as f64).round() as usize).max(start + 1).min(w);
-        for c in start..end {
-            g.column(c, 0, g.h, colour(t, role));
+    let width = g.cols * 8;
+    let segments = segments(spec);
+    let n = segments.len();
+    // Every row is the same; the cell the next segment starts in.
+    let mut start = 0;
+    for (i, (_, b, role)) in segments.into_iter().enumerate() {
+        if start >= g.cols {
+            break;
         }
+        // At least half a cell, and a cell left for each segment to come.
+        let room = g.cols.saturating_sub(n - 1 - i) * 8;
+        let end = ((b * width as f64).round() as usize)
+            .min(room)
+            .max(start * 8 + 4);
+        let next = end.div_ceil(8);
+        for row in 0..g.rows {
+            match role {
+                Role::Dim => track(g, row, start, next, t),
+                Role::Crit => (start..next).for_each(|x| g.put(x, row, '▚', t.crit, None)),
+                _ => {
+                    let end = if end % 8 == 0 { end - 1 } else { end };
+                    g.run(row, start, end - start * 8, t.role(role));
+                }
+            }
+        }
+        start = next;
+    }
+    for row in 0..g.rows {
+        track(g, row, start, g.cols, t);
     }
 }
 
+/// Pictures: the same, with a gap of a stroke after each segment.
 pub(super) fn picture(spec: &ChartSpec, cv: &mut Canvas, t: &Theme) {
     let (top, bh) = (cv.h * 3.0 / 16.0, cv.h * 10.0 / 16.0);
-    let track = rounded(0.0, top, cv.w, bh, bh / 2.0);
-    let Some(mask) = cv.mask(&track) else { return };
-    cv.fill(track, &solid(t.track, 1.0));
-    for (a, b, role) in segments(spec) {
-        let (x0, x1) = (a as f32 * cv.w, b as f32 * cv.w);
-        cv.fill_masked(
-            rect(x0, top, x1 - x0, bh),
-            &solid(colour(t, role), 1.0),
-            &mask,
-        );
+    let Some(mask) = cv.mask(&rounded(0.0, top, cv.w, bh, bh / 2.0)) else {
+        return;
+    };
+    let (w, u) = (cv.w, cv.u);
+    let part = |a: f64, b: f64, gap: f32| {
+        let (x0, x1) = (a as f32 * w, b as f32 * w);
+        rect(x0, top, (x1 - gap).max(x0 + u) - x0, bh)
+    };
+    let segments = segments(spec);
+    let end = segments.last().map_or(0.0, |s| s.1);
+    if end < 1.0 {
+        cv.fill_masked(part(end, 1.0, 0.0), &solid(t.track, 1.0), &mask);
+    }
+    for (a, b, role) in segments {
+        match role {
+            Role::Dim => cv.fill_masked(part(a, b, u), &solid(t.track, 1.0), &mask),
+            Role::Crit => cv.hatch(part(a, b, 0.0), t.crit, Hatch::Checker, Some(&mask)),
+            _ => cv.fill_masked(part(a, b, u), &solid(t.role(role), 1.0), &mask),
+        }
     }
 }

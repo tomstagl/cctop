@@ -3,7 +3,8 @@
 // views draw the model. Kept pure so it is testable from plain data.
 import type { RenderElement, SessionUsage } from 'claude-code';
 import type { LiveAgent } from './agentmap';
-import type { ChartsInfo, Probe } from './charts';
+import { chartsDecision, type CellPx, type ChartsInfo, type Drawn, type Palette, type Probe } from './charts';
+import { motionChoice, type MotionChoice, type MotionEnv } from './motion';
 
 export type TurnState = 'idle' | 'busy' | 'waiting';
 export type View = 'coach' | 'overview' | 'tools' | 'agents' | 'files' | 'events' | 'advisor';
@@ -24,7 +25,7 @@ export type Visibility = 'unknown' | 'visible' | 'hidden';
 /** The Claude Code version this hooks module's `$` contract was checked
  * against (`plugin/.claude/types/claude-code.d.ts`'s own first line);
  * `scripts/check-plugin-types.sh` catches drift, the header badge shows it. */
-export const TESTED_WITH = '2.1.337';
+export const TESTED_WITH = '2.1.358';
 
 /** The narrowest terminal (whole screen, columns) at which the fullscreen
  * renderer docks a pane beside the transcript; below it the pane is drawn
@@ -32,12 +33,27 @@ export const TESTED_WITH = '2.1.337';
 export const MIN_DOCK_COLUMNS = 110;
 
 /** The `cctop query` verbs the pane polls, in the order one tick runs them. */
-export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'] as const;
-/** Verbs a busy tick (every 2 s) skips: they change at turn boundaries, the idle tick reads them. */
+export const QUERY_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools-page', 'tools', 'files-page', 'files', 'agents-page', 'agents', 'advisor-page', 'advice', 'events-page', 'events'] as const;
+/** Verbs an older `cctop` lacks with nothing lost but a page: the view draws what it drew before, and says nothing. */
+export const OPTIONAL_VERBS: readonly QueryVerb[] = ['tools-page', 'files-page', 'agents-page', 'advisor-page', 'events-page'];
+/** The newest events the log behind the Events page starts with, and how many more a press adds. */
+export const EVENT_ROWS = 50;
+/** Verbs a tick skips while a turn runs: they change at turn boundaries, the ticks between turns read them. */
 export const IDLE_ONLY_VERBS: readonly QueryVerb[] = ['advice'];
+/** The one round a hidden pane runs when a main turn ends (#73): the coach's toasts and notifications and the placed transcript rows come from these. */
+export const HIDDEN_VERBS: readonly QueryVerb[] = ['coach', 'summary'];
 /** Verbs read only while the pane shows them: the overview's charts are drawn for body 1 of the Overview alone. */
 export const SHOWN_ONLY_VERBS: readonly QueryVerb[] = ['overview'];
 export type QueryVerb = (typeof QUERY_VERBS)[number];
+
+/** The bodies behind the Overview page's charts (#79), each with the overview's charts it shows (src/pane_draw.rs `Screen`). */
+export const DETAILS = {
+  context: ['context'],
+  cache: ['cache'],
+  cost: ['spend', 'cost_per_turn'],
+  tools: ['tool_calls'],
+} as const satisfies Record<string, readonly string[]>;
+export type Detail = keyof typeof DETAILS;
 /** The parsed JSON of the last successful `cctop query <verb>`, per verb. */
 export type QueryData = Partial<Record<QueryVerb, unknown>>;
 /** What a section draws when its verb is not in this binary's `cctop query --help`. */
@@ -56,8 +72,13 @@ export type ToolStats = {
 export type Turn = {
   /** Turns started this session (0 before the first `turn.start`). */
   number: number;
+  /** What the session is doing: `session.state` where Claude Code has it, else read off the main loop's turns. */
   state: TurnState;
-  /** When the current turn started; null while idle. */
+  /** A `session.state` was heard: it alone sets `state` from then on. */
+  isStateReported: boolean;
+  /** The session was not idle when this load first heard of it: a turn it did not see start, until that ends. */
+  isJoined: boolean;
+  /** When the main loop's current turn started; null between turns, and in a turn this load did not see start. */
   startedAt: number | null;
   /** `durationMs` and `reason` of the last `turn.complete`. */
   lastDurationMs: number | null;
@@ -80,9 +101,32 @@ export type SessionFacts = {
 /** What `$.agent.limits()` said: how many agents run at once, how deep they nest, whether they may run in the background. */
 export type AgentLimits = { concurrent: number; depth: number; isBackgroundEnabled: boolean };
 
+/**
+ * Where the pane's figures come from (#76): one `cctop serve` process, or
+ * polling with `cctop query` and why. The marker carries it for `cctop pane status`.
+ */
+export type Feed = { kind: 'engine' } | { kind: 'poll'; why: 'off' | 'no process.open' | 'no serve' | 'no hello' | 'exited' };
+
+/** What the engine's pictures were drawn for: the pane's body width, for pictures the cell's pixels (#77), the palette, and the page's detail (#79; null: the page). */
+export type DrawnFor = { columns: number; cell: CellPx | null; palette: Palette; body: string | null };
+
 export type Model = {
+  /** Where the figures come from: the engine, or polling and why. */
+  feed: Feed;
+  /** Whether the engine's hello said it draws the charts, in either palette (`drawsCharts`; #77, #78). */
+  engineDraws: boolean;
+  /** The overview's charts as the engine drew them, by picture key; merged from each round's `pictures`. */
+  drawn: Readonly<Record<string, Drawn>>;
+  /** What `drawn` was drawn for; null before the engine drew. */
+  drawnFor: DrawnFor | null;
+  /** The pixels a PNG gives one cell, as the last charts pass read them; null before one. */
+  cellPx: CellPx | null;
+  /** The side of Claude Code's theme: what the charts, their key and the accents are drawn in (#78). */
+  palette: Palette;
   /** What the pane knows of picture-or-cells (charts.ts); null until `initCharts` has read the environment. */
   charts: ChartsInfo | null;
+  /** What decides whether a changed chart may ease to its new values (motion.ts, #80); null until `initCharts` has read it. */
+  motion: MotionEnv | null;
   /** The last `$.session.usage()` answer and when it was read. */
   usage: SessionUsage | null;
   usageAt: number | null;
@@ -110,10 +154,17 @@ export type Model = {
   // `query.summary`; every other figure (tokens & cost breakdown, burn rate,
   // tools, files, agents, advice, events) comes from the query JSON alone.
   query: QueryData;
-  /** When the last tick in which every called verb parsed ended; null before one. */
+  /** When the last tick in which a verb answered ended; null before one. */
   queryAt: number | null;
+  /** Why each verb's last query failed, until it answers again: the footer
+   * names it, and its view says so instead of drawing an empty answer. */
+  queryErrors: Partial<Record<QueryVerb, string>>;
   /** The verbs `cctop query --help` lists; null until the poller has read it. */
   verbs: readonly QueryVerb[] | null;
+  /** Whether the binary answers several verbs over one load (`cctop query round`). */
+  isRoundSupported: boolean;
+  /** Whether `cctop query --help` lists `--columns` and `--palette`: the overview then comes with its charts drawn at the pane's width in its palette (#77, #78). */
+  isColumnsSupported: boolean;
   view: View;
   open: boolean;
   /** When the pane was last opened (the marker's `openedAt`); null before the first open. */
@@ -131,6 +182,12 @@ export type Model = {
    * problems in one line (the marker's `selfCheck`); null before it ran. */
   selfCheck: string | null;
   visibility: Visibility;
+  /** Why the pane counts as hidden: no render came after an invalidate (`render`,
+   * the /diff panel), or `$.ui.panes()` lists it as not shown or not placed
+   * (`panes`); null while it is not hidden. */
+  hiddenBy: 'render' | 'panes' | null;
+  /** How long the last full poller round took (ms); null before one. */
+  lastRoundMs: number | null;
   /** When the engine last asked for the pane's tree; null before the first render. */
   renderedAt: number | null;
   /** `e.props.bodyColumns` of the last render: cells across the body. */
@@ -143,6 +200,19 @@ export type Model = {
   coachLight: 'context' | 'cache' | 'limits' | 'rework' | 'none' | null;
   /** The coach view: the "Up next" row open in place (its rule id); null = closed. */
   coachNext: string | null;
+  /** What the Coach view shows: its page (#88), or all that is behind `Why?`. */
+  coachBody: 'page' | 'why';
+  /** What the Files view shows: its page (#91), or every file behind it. */
+  filesBody: 'page' | 'every';
+  /** What the Tools view shows: its page (#89), or the table of every tool behind it. */
+  toolsBody: 'page' | 'table';
+  /** What the Agents view shows: its page (#90), or the list of every helper, teammate and server behind it. */
+  agentsBody: 'page' | 'list';
+  /** What the Events view shows: its page (#92), or the log behind it; and how many of the newest events that has. */
+  eventsBody: 'page' | 'log';
+  eventRows: number;
+  /** What the Advisor view shows: its page (#93), or every tip with its evidence behind it. */
+  advisorBody: 'page' | 'list';
   /** The text the coach last put in the prompt box (`$.prompt.fill` said it took): the card's "nothing has been sent" line. Cleared by the next turn. */
   coachFilled: string | null;
   /** `id:fired_at_ms` of the nudge last toasted, and the turn it was toasted in (one toast per turn). */
@@ -154,13 +224,17 @@ export type Model = {
   actSel: string | null;
   /** What the last action in the dialog did, drawn in it (toasts are held while it is open). */
   actNote: string | null;
-  /** Console's open body (its id): the overview's charts (`context`, key 1) by default, as spec §5.2 opens the Overview; `0` is events, the way home. */
+  /**
+   * What the Overview shows: `overview`, the page (#79), or the body behind
+   * one of its numbers. On a binary without the overview verb it is
+   * Console's open body: `overview` is `context`, `0` events, the way home.
+   */
   body: string;
   /** Console's rule line expanded into the key map (`? keys` pressed). */
   keys: boolean;
   /** The overview's picked readout per per-turn chart (chart id → turn), a turn number's press; absent = the latest turn. Cleared by a new turn and by pressing the picked turn again. */
   readouts: Record<string, number>;
-  /** The agents view's open workflow run (its id, a `Button` press); null = the list. */
+  /** The agents view's open workflow run (its id, a `Button` press); null = the page or the list. */
   openRun: string | null;
   /** `$.agent.list()` as last read: what the agent rows' ids are mapped against (agentmap.ts). */
   liveAgents: LiveAgent[];
@@ -177,6 +251,8 @@ export type Action =
   | { type: 'turn.complete'; at: number; durationMs: number; reason: string }
   /** `session.stop`: the person's Stop; ends a running turn like turn.complete, with no duration. */
   | { type: 'turn.stop'; at: number }
+  /** `session.state`: what the session is doing, raised on a change and again after a reload. */
+  | { type: 'session.state'; status: TurnState }
   | { type: 'tool.start'; name: string; at: number }
   // `startedAt` is the matching `tool.start`'s `at`: the hook keeps it in its
   // closure, so concurrent calls of the same tool time themselves apart.
@@ -190,13 +266,30 @@ export type Action =
   | { type: 'session.info'; facts: SessionFacts }
   | { type: 'agent.limits'; limits: AgentLimits }
   | { type: 'charts.info'; info: ChartsInfo }
+  | { type: 'motion.info'; env: MotionEnv }
   // A probe blit's answer; `fix` is `$.ui.blit`'s stable code when it was denied.
   | { type: 'charts.probe'; probe: Probe; fix?: string }
-  | { type: 'verbs'; verbs: readonly QueryVerb[] }
+  // `verbs: null`: unknown again, `cctop query --help` is read at the next tick.
+  | { type: 'verbs'; verbs: readonly QueryVerb[] | null; isRoundSupported: boolean; isColumnsSupported?: boolean }
   | { type: 'query'; verb: QueryVerb; data: unknown }
-  // One poller tick ended; `ok` when every verb it called parsed.
+  // A verb's query failed (a non-zero exit, unparsable JSON, its entry in a round's `errors`).
+  | { type: 'query.failed'; verb: QueryVerb; error: string }
+  // One round's answers: `answers` holds the verbs whose answer changed,
+  // `answered` every verb that answered (its error, if any, is cleared).
+  | { type: 'round'; answers: QueryData; answered: readonly QueryVerb[]; pictures?: Readonly<Record<string, Drawn | null>>; drawnFor?: DrawnFor }
+  // The engine's hello: whether it draws the charts.
+  | { type: 'engine.hello'; draws: boolean }
+  // The cell's pixels the pictures are drawn at, read by a charts pass.
+  | { type: 'charts.cell'; cell: CellPx }
+  // Claude Code's theme was read or changed.
+  | { type: 'charts.palette'; palette: Palette }
+  // How long the last full round took: a slow one stretches the poll interval.
+  | { type: 'round.timed'; ms: number }
+  // One poller tick ended; `ok` when a verb it called answered.
   | { type: 'tick'; at: number; ok: boolean }
   | { type: 'stale'; stale: boolean }
+  // Where the figures come from now: the engine, or polling and why.
+  | { type: 'feed'; feed: Feed }
   // The engine asked for the pane's tree: it is being drawn, here and this wide.
   | { type: 'render'; at: number; placement: Placement; bodyColumns: number; viewportColumns: number | null }
   | { type: 'visibility'; visibility: Visibility }
@@ -204,6 +297,13 @@ export type Action =
   // An "Up next" row pressed: opens it, or closes it when it is the open one.
   | { type: 'coach.next'; id: string }
   | { type: 'coach.filled'; text: string | null }
+  | { type: 'coach.body'; body: 'page' | 'why' }
+  | { type: 'files.body'; body: 'page' | 'every' }
+  | { type: 'tools.body'; body: 'page' | 'table' }
+  | { type: 'agents.body'; body: 'page' | 'list' }
+  | { type: 'events.body'; body: 'page' | 'log' }
+  | { type: 'advisor.body'; body: 'page' | 'list' }
+  | { type: 'events.earlier' }
   | { type: 'coach.toasted'; key: string; turn: number }
   | { type: 'act.open'; id: string | null }
   | { type: 'act.close' }
@@ -216,6 +316,24 @@ export type Action =
   | { type: 'agents.live'; agents: LiveAgent[] }
   | { type: 'agents.viewed'; id: string | null };
 
+/**
+ * The engine's pictures after a round's: merged by key (`null` drops one).
+ * Drawn for another width, cell, palette or body, they replace what was there: the engine
+ * sends every picture again then. Null when nothing moves.
+ */
+function drawnAfter(model: Model, pictures: Readonly<Record<string, Drawn | null>> | undefined, drawnFor: DrawnFor | undefined): Pick<Model, 'drawn' | 'drawnFor'> | null {
+  if (drawnFor === undefined) return null;
+  const same = model.drawnFor !== null && model.drawnFor.columns === drawnFor.columns && JSON.stringify(model.drawnFor.cell) === JSON.stringify(drawnFor.cell) && model.drawnFor.palette === drawnFor.palette && model.drawnFor.body === drawnFor.body;
+  const entries = Object.entries(pictures ?? {});
+  if (same && entries.length === 0) return null;
+  const drawn: Record<string, Drawn> = same ? { ...model.drawn } : {};
+  for (const [key, d] of entries) {
+    if (d === null) delete drawn[key];
+    else drawn[key] = d;
+  }
+  return { drawn, drawnFor: same ? model.drawnFor : drawnFor };
+}
+
 /** The least time between two reads of /context's breakdown for the spool. */
 export const BREAKDOWN_DEBOUNCE_MS = 15_000;
 
@@ -226,7 +344,14 @@ export function breakdownDue(model: Model, now: number): boolean {
 
 export function initialModel(): Model {
   return {
+    feed: { kind: 'poll', why: 'no process.open' },
+    engineDraws: false,
+    drawn: {},
+    drawnFor: null,
+    cellPx: null,
+    palette: 'dark',
     charts: null,
+    motion: null,
     usage: null,
     usageAt: null,
     lastBreakdownAt: null,
@@ -234,6 +359,8 @@ export function initialModel(): Model {
     turn: {
       number: 0,
       state: 'idle',
+      isStateReported: false,
+      isJoined: false,
       startedAt: null,
       lastDurationMs: null,
       lastReason: null,
@@ -248,7 +375,10 @@ export function initialModel(): Model {
     agentLimits: null,
     query: {},
     queryAt: null,
+    queryErrors: {},
     verbs: null,
+    isRoundSupported: false,
+    isColumnsSupported: false,
     view: 'overview',
     open: false,
     openedAt: null,
@@ -259,19 +389,28 @@ export function initialModel(): Model {
     loadedAt: null,
     selfCheck: null,
     visibility: 'unknown',
+    hiddenBy: null,
+    lastRoundMs: null,
     renderedAt: null,
     bodyColumns: null,
     viewportColumns: null,
     contextHistory: [],
     coachLight: null,
     coachNext: null,
+    coachBody: 'page',
+    filesBody: 'page',
+    toolsBody: 'page',
+    agentsBody: 'page',
+    eventsBody: 'page',
+    advisorBody: 'page',
+    eventRows: EVENT_ROWS,
     coachFilled: null,
     coachToasted: null,
     coachToastTurn: null,
     actOpen: false,
     actSel: null,
     actNote: null,
-    body: 'context',
+    body: 'overview',
     keys: false,
     readouts: {},
     openRun: null,
@@ -282,6 +421,14 @@ export function initialModel(): Model {
 
 const EMPTY_TOOL: ToolStats = { calls: 0, errors: 0, durationsMs: [], tokensToCtx: 0 };
 
+/** The Advisor's list closes with its last tip: the next one opens on the page. */
+function closedList(model: Model): Model {
+  if (model.advisorBody === 'page') return model;
+  const answer = model.query['advisor-page'];
+  const tips = answer !== null && typeof answer === 'object' ? (answer as { tips?: unknown }).tips : undefined;
+  return Array.isArray(tips) && tips.length === 0 ? { ...model, advisorBody: 'page' } : model;
+}
+
 export function reduce(model: Model, action: Action): Model {
   switch (action.type) {
     case 'session.start':
@@ -289,7 +436,22 @@ export function reduce(model: Model, action: Action): Model {
         ...model,
         loadedAt: action.at,
         selfCheck: action.selfCheck ?? null,
-        turn: { ...model.turn, state: 'idle', startedAt: null, runningTool: null },
+        // After a reload in the middle of a turn, `session.state` arrives while
+        // session.start is still checking the surfaces: what it said stands.
+        turn: model.turn.isStateReported ? model.turn : { ...model.turn, state: 'idle', startedAt: null, runningTool: null },
+      };
+    case 'session.state':
+      if (model.turn.isStateReported && model.turn.state === action.status) return model;
+      return {
+        ...model,
+        turn: {
+          ...model.turn,
+          state: action.status,
+          isStateReported: true,
+          // Only the first state heard can be a turn already under way. Busy with
+          // no turn.start later on is a command or a background agent.
+          isJoined: action.status !== 'idle' && (model.turn.isStateReported ? model.turn.isJoined : model.turn.startedAt === null),
+        },
       };
     case 'turn.start':
       return {
@@ -298,7 +460,7 @@ export function reduce(model: Model, action: Action): Model {
         readouts: {},
         // The draft the coach filled was sent or replaced: its line goes.
         coachFilled: null,
-        turn: { ...model.turn, number: model.turn.number + 1, state: 'busy', startedAt: action.at, toolMs: 0 },
+        turn: { ...model.turn, number: model.turn.number + 1, state: model.turn.isStateReported ? model.turn.state : 'busy', isJoined: false, startedAt: action.at, toolMs: 0 },
       };
     case 'turn.complete': {
       // The turn's closing context size, from the engine's last usage read.
@@ -309,7 +471,9 @@ export function reduce(model: Model, action: Action): Model {
         contextHistory,
         turn: {
           ...model.turn,
-          state: 'idle',
+          // A background agent can outlive the turn: the session is busy until it says so itself.
+          state: model.turn.isStateReported ? model.turn.state : 'idle',
+          isJoined: false,
           startedAt: null,
           lastDurationMs: action.durationMs,
           lastReason: action.reason,
@@ -319,8 +483,8 @@ export function reduce(model: Model, action: Action): Model {
     }
     case 'turn.stop':
       // No turn under way: nothing to end (and no duration to compute).
-      if (model.turn.state !== 'busy') return model;
-      return { ...model, turn: { ...model.turn, state: 'idle', startedAt: null, runningTool: null } };
+      if (model.turn.state === 'idle') return model;
+      return { ...model, turn: { ...model.turn, state: model.turn.isStateReported ? model.turn.state : 'idle', isJoined: false, startedAt: null, runningTool: null } };
     case 'tool.start':
       return { ...model, turn: { ...model.turn, runningTool: { name: action.name, startedAt: action.at } } };
     case 'tool.end': {
@@ -344,6 +508,8 @@ export function reduce(model: Model, action: Action): Model {
     case 'session.compact':
       return { ...model, compactions: model.compactions + 1 };
     case 'usage':
+      // The same figures again: only when they were read moves.
+      if (model.usage !== null && sameFigures(model.usage, action.usage)) return { ...model, usageAt: action.at };
       return { ...model, usage: action.usage, usageAt: action.at };
     case 'breakdown.read':
       return { ...model, lastBreakdownAt: action.at };
@@ -357,6 +523,8 @@ export function reduce(model: Model, action: Action): Model {
       return JSON.stringify(model.agentLimits) === JSON.stringify(action.limits) ? model : { ...model, agentLimits: action.limits };
     case 'charts.info':
       return { ...model, charts: action.info };
+    case 'motion.info':
+      return { ...model, motion: action.env };
     case 'charts.probe': {
       if (model.charts === null || model.charts.probe === action.probe) return model;
       const { fix: _old, ...rest } = model.charts;
@@ -376,19 +544,30 @@ export function reduce(model: Model, action: Action): Model {
         // The old transcript's path and rules: the next read is the new session's.
         sessionFacts: null,
         agentLimits: null,
+        body: 'overview',
         usage: null,
         usageAt: null,
         lastBreakdownAt: null,
-        turn: { ...model.turn, number: model.turn.state === 'idle' ? 0 : 1, lastDurationMs: null, lastReason: null },
+        turn: { ...model.turn, number: model.turn.startedAt === null ? 0 : 1, lastDurationMs: null, lastReason: null },
         tools: {},
         compactions: 0,
         query: {},
         queryAt: null,
+        queryErrors: {},
+        drawn: {},
+        drawnFor: null,
         stale: false,
         contextHistory: [],
         coachToasted: null,
         coachToastTurn: null,
         coachNext: null,
+        coachBody: 'page',
+        filesBody: 'page',
+        toolsBody: 'page',
+        agentsBody: 'page',
+        eventsBody: 'page',
+        advisorBody: 'page',
+        eventRows: EVENT_ROWS,
         coachFilled: null,
         actSel: null,
         actNote: null,
@@ -398,13 +577,34 @@ export function reduce(model: Model, action: Action): Model {
         viewedAgent: null,
       };
     case 'verbs':
-      return { ...model, verbs: action.verbs };
+      return { ...model, verbs: action.verbs, isRoundSupported: action.isRoundSupported, isColumnsSupported: action.isColumnsSupported ?? model.isColumnsSupported };
     case 'query':
-      return { ...model, query: { ...model.query, [action.verb]: action.data } };
+      return closedList({ ...model, query: { ...model.query, [action.verb]: action.data }, queryErrors: without(model.queryErrors, [action.verb]) });
+    case 'round': {
+      const changed = Object.keys(action.answers) as QueryVerb[];
+      const queryErrors = without(model.queryErrors, [...changed, ...action.answered]);
+      const pictures = drawnAfter(model, action.pictures, action.drawnFor);
+      // Nothing new and no error to clear: the same model, so nothing is drawn again.
+      if (changed.length === 0 && queryErrors === model.queryErrors && pictures === null) return model;
+      return closedList({ ...model, query: changed.length === 0 ? model.query : { ...model.query, ...action.answers }, queryErrors, ...(pictures ?? {}) });
+    }
+    case 'engine.hello':
+      return model.engineDraws === action.draws ? model : { ...model, engineDraws: action.draws };
+    case 'charts.cell':
+      return model.cellPx !== null && model.cellPx.w === action.cell.w && model.cellPx.h === action.cell.h ? model : { ...model, cellPx: action.cell };
+    case 'charts.palette':
+      return model.palette === action.palette ? model : { ...model, palette: action.palette };
+    case 'query.failed':
+      return model.queryErrors[action.verb] === action.error ? model : { ...model, queryErrors: { ...model.queryErrors, [action.verb]: action.error } };
+    case 'round.timed':
+      return model.lastRoundMs === action.ms ? model : { ...model, lastRoundMs: action.ms };
     case 'tick':
       return action.ok ? { ...model, queryAt: action.at } : model;
     case 'stale':
       return model.stale === action.stale ? model : { ...model, stale: action.stale };
+    case 'feed':
+      // Another feed: the engine's pictures are its own, and go with it.
+      return JSON.stringify(model.feed) === JSON.stringify(action.feed) ? model : { ...model, feed: action.feed, engineDraws: false, drawn: {}, drawnFor: null };
     case 'render':
       return {
         ...model,
@@ -420,6 +620,21 @@ export function reduce(model: Model, action: Action): Model {
       return model.coachLight === action.light ? model : { ...model, coachLight: action.light };
     case 'coach.next':
       return { ...model, coachNext: model.coachNext === action.id ? null : action.id };
+    case 'coach.body':
+      return model.coachBody === action.body ? model : { ...model, coachBody: action.body };
+    case 'files.body':
+      return model.filesBody === action.body ? model : { ...model, filesBody: action.body };
+    case 'tools.body':
+      return model.toolsBody === action.body ? model : { ...model, toolsBody: action.body };
+    case 'agents.body':
+      return model.agentsBody === action.body ? model : { ...model, agentsBody: action.body };
+    // The log starts with the newest ones each time.
+    case 'events.body':
+      return model.eventsBody === action.body ? model : { ...model, eventsBody: action.body, eventRows: EVENT_ROWS };
+    case 'advisor.body':
+      return model.advisorBody === action.body ? model : { ...model, advisorBody: action.body };
+    case 'events.earlier':
+      return { ...model, eventRows: model.eventRows + EVENT_ROWS };
     case 'coach.filled':
       return model.coachFilled === action.text ? model : { ...model, coachFilled: action.text };
     case 'act.open':
@@ -450,6 +665,105 @@ export function reduce(model: Model, action: Action): Model {
   }
 }
 
+/**
+ * Every key of the Model, labelled: `drawn` when a view, the footer or the
+ * view bar reads it (a change needs a render), `books` when only the
+ * module's own bookkeeping does (the marker, timers, the debounce). A new
+ * key does not compile until it is labelled here; when unsure, `drawn`.
+ */
+export const MODEL_KEYS: Readonly<Record<keyof Model, 'drawn' | 'books'>> = {
+  feed: 'books',
+  engineDraws: 'books',
+  drawn: 'books',
+  drawnFor: 'books',
+  cellPx: 'books',
+  palette: 'drawn',
+  charts: 'drawn',
+  motion: 'books',
+  usage: 'drawn',
+  usageAt: 'books',
+  lastBreakdownAt: 'books',
+  modelName: 'drawn',
+  turn: 'drawn',
+  tools: 'drawn',
+  compactions: 'drawn',
+  binary: 'drawn',
+  sessionId: 'drawn',
+  sessionFacts: 'drawn',
+  agentLimits: 'drawn',
+  query: 'drawn',
+  queryAt: 'books',
+  queryErrors: 'drawn',
+  verbs: 'drawn',
+  isRoundSupported: 'drawn',
+  isColumnsSupported: 'books',
+  view: 'drawn',
+  open: 'drawn',
+  openedAt: 'books',
+  stale: 'drawn',
+  placement: 'drawn',
+  version: 'drawn',
+  lastTree: 'books',
+  loadedAt: 'books',
+  selfCheck: 'books',
+  visibility: 'books',
+  hiddenBy: 'books',
+  lastRoundMs: 'books',
+  renderedAt: 'books',
+  bodyColumns: 'drawn',
+  viewportColumns: 'drawn',
+  contextHistory: 'drawn',
+  coachLight: 'drawn',
+  coachNext: 'drawn',
+  coachBody: 'drawn',
+  filesBody: 'drawn',
+  toolsBody: 'drawn',
+  agentsBody: 'drawn',
+  eventsBody: 'drawn',
+  advisorBody: 'drawn',
+  eventRows: 'drawn',
+  coachFilled: 'drawn',
+  coachToasted: 'books',
+  coachToastTurn: 'books',
+  actOpen: 'drawn',
+  actSel: 'drawn',
+  actNote: 'drawn',
+  body: 'drawn',
+  keys: 'drawn',
+  readouts: 'drawn',
+  openRun: 'drawn',
+  liveAgents: 'drawn',
+  viewedAgent: 'drawn',
+};
+
+const DRAWN_KEYS = (Object.keys(MODEL_KEYS) as (keyof Model)[]).filter((key) => MODEL_KEYS[key] === 'drawn');
+
+/** Whether going from `before` to `after` changed anything the pane draws: a drawn key holding another value. */
+export function needsRender(before: Model, after: Model): boolean {
+  if (before === after) return false;
+  return DRAWN_KEYS.some((key) => before[key] !== after[key]);
+}
+
+// The same JSON value, whatever order the keys of its objects come in: a
+// measure and a read of the same moment list them differently.
+function sameFigures(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(rb, k) && sameFigures(ra[k], rb[k]));
+}
+
+/** Whether a turn of the main loop is under way: one this load saw start, or one it joined in the middle. */
+export function turnRunning(model: Model): boolean {
+  const { state, startedAt, isJoined } = model.turn;
+  return state !== 'idle' && (startedAt !== null || isJoined);
+}
+
 /** The status line pinned under the prompt while an open pane is not drawn. */
 export const HIDDEN_STATUS = 'cctop pane hidden behind the /diff panel: run /diff to show it';
 
@@ -475,20 +789,69 @@ export function outcomeText(model: Model, viewLabel?: string): string {
   return `${subject} drawn above the prompt: /tui fullscreen docks it beside the transcript.`;
 }
 
+/** Whether a changed chart may move here, and why (motion.ts); not before both decisions are in. */
+export function motionOf(model: Model): MotionChoice {
+  if (model.charts === null || model.motion === null) return { on: false, why: 'unmeasured' };
+  return motionChoice(model.motion, chartsDecision(model.charts).mode);
+}
+
 /** Whether the pane shows the overview's charts: Console's body 1, docked. */
 export function overviewShown(model: Model): boolean {
   // The Overview view is the charts (POC 7): whatever body Console last had open.
   return model.open && model.view === 'overview' && model.placement === 'dock';
 }
 
-/** Whether `verb` may be polled: unknown until `--help` is read, then as listed. */
-export function isSupported(model: Model, verb: QueryVerb): boolean {
-  return model.verbs === null || model.verbs.includes(verb);
+/**
+ * Whose charts the pane shows: the Overview's, the Coach page's (#88; only a
+ * `cctop` that sends a page has one), or nobody's.
+ */
+export function screenOf(model: Model): 'overview' | 'coach' | null {
+  if (overviewShown(model)) return 'overview';
+  const page = (model.query.coach as { page?: unknown } | null | undefined)?.page;
+  const isShown = model.open && model.view === 'coach' && model.placement === 'dock' && model.coachBody === 'page';
+  return isShown && typeof page === 'object' && page !== null ? 'coach' : null;
 }
 
-/** The verbs this binary lacks, for the sections that read `UNSUPPORTED`. */
+/** The detail the Overview has open, or null: the page, or a body without charts. */
+export function detailOf(model: Model): Detail | null {
+  return Object.prototype.hasOwnProperty.call(DETAILS, model.body) ? (model.body as Detail) : null;
+}
+
+/** Whether `verb` may be polled: unknown until `--help` or the engine's hello is read, then as listed. An optional one waits for that: a binary without it would answer with an error. */
+export function isSupported(model: Model, verb: QueryVerb): boolean {
+  return model.verbs === null ? !OPTIONAL_VERBS.includes(verb) : model.verbs.includes(verb);
+}
+
+// `errors` without `verbs`: the same object when none of them is in it.
+function without(errors: Partial<Record<QueryVerb, string>>, verbs: readonly QueryVerb[]): Partial<Record<QueryVerb, string>> {
+  if (!verbs.some((verb) => verb in errors)) return errors;
+  const out = { ...errors };
+  for (const verb of verbs) delete out[verb];
+  return out;
+}
+
+/** The verbs whose last query failed and that are still asked for, in poll order, each with the first line of its error. */
+export function failedVerbs(model: Model): { verb: QueryVerb; error: string }[] {
+  return QUERY_VERBS.flatMap((verb) => {
+    const error = model.queryErrors[verb];
+    // A verb read only while its view shows is not asked for elsewhere: its
+    // failure is not this view's.
+    const asked = !SHOWN_ONLY_VERBS.includes(verb) || overviewShown(model);
+    return error === undefined || !asked ? [] : [{ verb, error: error.split('\n')[0] ?? '' }];
+  });
+}
+
+/**
+ * What a view draws in place of `verb`'s answer when its query failed before
+ * it ever answered (an earlier answer is kept and drawn); null otherwise.
+ */
+export function failedBeforeAnswer(model: Model, verb: QueryVerb): string | null {
+  return model.query[verb] === undefined && model.queryErrors[verb] !== undefined ? `cctop query ${verb} failed` : null;
+}
+
+/** The verbs this binary lacks, for the sections that read `UNSUPPORTED`: not those nobody misses. */
 export function unsupportedVerbs(model: Model): QueryVerb[] {
-  return model.verbs === null ? [] : QUERY_VERBS.filter((verb) => !isSupported(model, verb));
+  return model.verbs === null ? [] : QUERY_VERBS.filter((verb) => !isSupported(model, verb) && !OPTIONAL_VERBS.includes(verb));
 }
 
 /** The p-th percentile (0..1, nearest rank) of `values`; 0 when empty. */
@@ -533,8 +896,9 @@ const LIMIT_KEYS: Record<string, { key: string; label: string }> = {
 
 // The engine-native rows: Context as `tokens / window (percent %)`, one row
 // per rate-limit window with its countdown, and the cost with two decimals.
-// A figure the engine left out is drawn as `?`, never as 0.
-export function usageRows(usage: SessionUsage, now: number): UsageRow[] {
+// A figure the engine left out is drawn as `?`, never as 0. `countdown`
+// prints the time to a reset (the views pass the pane's own age rule).
+export function usageRows(usage: SessionUsage, now: number, countdown: (ms: number) => string = formatCountdown): UsageRow[] {
   const rows: UsageRow[] = [];
   const { tokens, window } = usage.context;
   const percent =
@@ -547,7 +911,7 @@ export function usageRows(usage: SessionUsage, now: number): UsageRow[] {
     let value = `${Math.round(limit.percentUsed)} %`;
     if (limit.resetsAt !== undefined) {
       const resetsAt = Date.parse(limit.resetsAt);
-      if (!Number.isNaN(resetsAt)) value += `, resets in ${formatCountdown(resetsAt - now)}`;
+      if (!Number.isNaN(resetsAt)) value += `, resets in ${countdown(resetsAt - now)}`;
     }
     rows.push({ key: named.key, label: named.label, value });
   }

@@ -1,4 +1,6 @@
-// The Agents & MCP view: subagents as the TUI's agents view lists them
+// The Agents view: the page of agents-page.tsx (#90), and behind a press of
+// its last line, or from a `cctop` that sends no page, the list with everything
+// it leaves out: subagents as the TUI's agents view lists them
 // (state glyph, type, model family, elapsed, tokens, priced cost, what came
 // back, waste with its reason), the team the session leads as a second
 // group (glyph, name, model, elapsed, context, tokens, its own cost with
@@ -10,11 +12,13 @@
 // `detail` (or `detail_narrow` below 116 body columns), verbatim, under a
 // `back` Button (workflows PRD §4.4).
 import type { ElementTable, RenderElement } from 'claude-code';
-import type { Model } from '../model';
-import { DASH, at, formatBytes, formatDuration, formatUsd, isMissing, measured, stringAt, tokensOf } from './format';
+import { failedBeforeAnswer, isSupported, type Model } from '../model';
+import { agentsPageOf, renderAgentsPage } from './agents-page';
+import { backRow } from './band';
+import { DASH, ageLong, agesOf, at, formatBytes, formatDuration, formatUsd, isMissing, measured, shownClock, stringAt, tokensOf, type Ages } from './format';
 import { NEEDS_BINARY, type Color, type ViewElements } from './overview';
 import { mapAgents, type AgentRow } from '../agentmap';
-import { THEME, seg, type Line } from './frame';
+import { THEME, seg, width, type Line } from './frame';
 import { bodyWidth, line, panel, row, type Cell, type FrameRow } from './table';
 
 const W = { glyph: 10, model: 6, prefix: 3, kind: 6, elapsed: 6, tokens: 6, cost: 5, ret: 5, rss: 7, calls: 9, restarts: 4, status: 16, ctx: 5, teamCost: 6, turns: 5 };
@@ -90,6 +94,24 @@ function agentCells(a: unknown, inner: number): Cell[] {
   return cells;
 }
 
+/** A row per server that needs you, as the page counts them: one that needs a login has not failed too, one that runs has not stopped. */
+function serverCells(data: unknown): Cell[][] {
+  const live = new Set(listAt(data, 'mcp').map((m) => stringAt(m, 'name')));
+  const told = new Set<string>();
+  const kinds: [string, string, Color][] = [
+    ['mcp_needs_auth', 'needs a login', 'yellow'],
+    ['mcp_failed', 'failed to start', 'red'],
+    ['mcp_stopped', 'stopped', 'yellow'],
+  ];
+  return kinds.flatMap(([key, words, color]) =>
+    listAt(data, key).flatMap((name) => {
+      if (typeof name !== 'string' || told.has(name) || (key === 'mcp_stopped' && live.has(name))) return [];
+      told.add(name);
+      return [[{ text: 'mcp', width: W.prefix, dim: true }, { text: name }, { text: words, width: width(words), color }]];
+    }),
+  );
+}
+
 function mcpCells(m: unknown): Cell[] {
   const rss = measured(m, 'rss');
   const calls = measured(m, 'calls');
@@ -103,13 +125,13 @@ function mcpCells(m: unknown): Cell[] {
   ];
 }
 
-function taskCells(t: unknown, now: number): Cell[] {
+function taskCells(t: unknown, now: number, ages: Ages): Cell[] {
   const started = at(t, 'started_at_ms');
   return [
     { text: 'bg', width: W.prefix, dim: true },
     { text: stringAt(t, 'kind') ?? DASH, width: W.kind },
     { text: stringAt(t, 'description') ?? '', dim: true },
-    { text: typeof started === 'number' ? formatDuration(now - started) : DASH, width: W.elapsed, right: true },
+    { text: typeof started === 'number' ? ageLong(ages, now - started) : DASH, width: W.elapsed, right: true },
     { text: [stringAt(t, 'id')?.slice(0, 8), stringAt(t, 'status')].filter((x) => x !== undefined && x !== null).join(' '), width: W.status, dim: true },
   ];
 }
@@ -187,7 +209,17 @@ export const DETAIL_WIDE = 116;
 
 /** The elements the agents view presses with, and what a press does; built in pane.tsx over `$`. */
 export type AgentsElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text' | 'Button'>;
-export type AgentsActions = { el: AgentsElements; open(run: string | null): void; jump(agentId: string): void };
+export type AgentsActions = {
+  el: AgentsElements;
+  open(run: string | null): void;
+  jump(agentId: string): void;
+  /** Puts `text` in an empty prompt box; never sends it. */
+  fill?(text: string): void;
+  /** The list of them all, and back to the page. */
+  show?(body: 'page' | 'list'): void;
+  /** The rows the page has, where the pane knows. */
+  height?: number;
+};
 
 /** The run's row as the TUI's group line: dim, its `✗N` red when agents failed. */
 function runLine(w: unknown): Line {
@@ -235,6 +267,8 @@ export function renderAgents(model: Model, el: ViewElements, columns: number, no
   const data = model.query.agents;
   const p = { hotkey: '6', title: 'Agents & MCP', summary: model.binary === 'missing' ? undefined : agentsSummary(data, bodyWidth(columns)) };
   if (model.binary === 'missing') return panel(p, [line(NEEDS_BINARY, { key: 'agent_state' })], columns, el);
+  const failed = failedBeforeAnswer(model, 'agents');
+  if (failed !== null) return panel({ ...p, summary: undefined }, [line(failed, { key: 'agent_state' })], columns, el);
   const inner = bodyWidth(columns);
   const fel = actions?.el ?? el;
   // The runs the query drew a row for; an older binary's entry without one
@@ -262,6 +296,19 @@ export function renderAgents(model: Model, el: ViewElements, columns: number, no
     for (const a of agents) if (at(a, 'workflow') === model.openRun) rows.push(agentRow(a));
     return panel(p, rows, columns, fel);
   }
+  const page = isSupported(model, 'agents-page') ? agentsPageOf(model.query['agents-page']) : null;
+  const { fill, show, height } = actions ?? {};
+  if (page !== null && model.agentsBody === 'page') {
+    const canPress = actions !== undefined && fill !== undefined && show !== undefined;
+    return renderAgentsPage(page, columns, {
+      el: fel,
+      palette: model.palette,
+      filled: model.coachFilled,
+      isMono: model.charts?.env.noColor === true,
+      ...(canPress ? { actions: { fill, list: () => show('list'), open: (run: string) => actions.open(run) } } : {}),
+      ...(height === undefined ? {} : { height }),
+    });
+  }
   const rows: FrameRow[] = [];
   // A run's agents are its row, not a row each (the TUI's list).
   for (const a of agents) {
@@ -284,7 +331,17 @@ export function renderAgents(model: Model, el: ViewElements, columns: number, no
   }
   if (isMissing(data, 'mcp')) rows.push(line(`mcp: ${stringAt(data, 'mcp', 'hint') ?? DASH}`, { key: 'mcp_rss' }));
   for (const m of listAt(data, 'mcp')) rows.push(row(mcpCells(m), inner, 'mcp_rss'));
-  for (const t of listAt(data, 'tasks')) rows.push(row(taskCells(t, now), inner));
+  for (const cells of serverCells(data)) rows.push(row(cells, inner, 'mcp_calls'));
+  // The pane's own age: by the answer's clock while idle (whole minutes, #72).
+  for (const t of listAt(data, 'tasks')) rows.push(row(taskCells(t, shownClock(model, now), agesOf(model)), inner));
   if (rows.length === 0) rows.push(line('no subagents, MCP servers or background tasks'));
-  return panel(p, rows, columns, fel);
+  const list = panel(p, rows, columns, fel);
+  if (page === null || actions === undefined || show === undefined) return list;
+  const { Box, Button } = actions.el;
+  return (
+    <Box flexDirection="column">
+      {backRow('every helper', 'agents', columns, el, 'rule_agents', { Button, id: 'agents-page-back', onPress: () => show('page') })}
+      {list}
+    </Box>
+  );
 }

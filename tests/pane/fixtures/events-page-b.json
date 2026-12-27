@@ -1,0 +1,95 @@
+{
+  "caption": {
+    "keys": [
+      {
+        "paint": "open",
+        "words": [
+          "failed, open",
+          "open"
+        ]
+      }
+    ],
+    "one": [
+      "Tool calls in each turn.",
+      "Calls in each turn."
+    ],
+    "shared": [
+      "Tool calls, {n} turns to a bar.",
+      "Calls, {n} turns a bar."
+    ]
+  },
+  "headline": "7 things are still open",
+  "log": [
+    "All 306 events",
+    "306 events"
+  ],
+  "more": "and 4 more still open",
+  "next": {
+    "button": {
+      "kind": "fill",
+      "label": "Put the prompt in the box",
+      "short": "Put in the box",
+      "text": "Run the `git lorem` command from turn 5 again; I will allow it this time."
+    },
+    "text": "ask Claude to run git lorem again, and allow it this time."
+  },
+  "notes": [
+    {
+      "names": [
+        "lorem_i denied"
+      ],
+      "said": [
+        "14:34, needs your approval",
+        "14:34"
+      ],
+      "state": "open",
+      "turn": 5
+    },
+    {
+      "names": [
+        "rm denied"
+      ],
+      "said": [
+        "14:35, denied by your settings",
+        "14:35"
+      ],
+      "state": "open",
+      "turn": 5
+    },
+    {
+      "names": [
+        "git lorem denied"
+      ],
+      "said": [
+        "14:45, needs your approval",
+        "14:45"
+      ],
+      "state": "open",
+      "turn": 5
+    }
+  ],
+  "turns": [
+    {
+      "calls": 21,
+      "open": 1
+    },
+    {
+      "calls": 49,
+      "open": 1
+    },
+    {
+      "calls": 1
+    },
+    {
+      "calls": 59,
+      "open": 2
+    },
+    {
+      "calls": 6,
+      "open": 3
+    },
+    {
+      "calls": 4
+    }
+  ]
+}

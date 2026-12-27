@@ -34,7 +34,8 @@
       "number": "56m",
       "source": "transcript",
       "text": "warm 56m (1h) ≈",
-      "unit": "m"
+      "unit": "m",
+      "until_ms": 1789400987982
     },
     {
       "alt": null,
@@ -55,9 +56,9 @@
       "alt": null,
       "approx": false,
       "figure": 1.0,
-      "glyph": "◐",
+      "glyph": "○",
       "id": "rework",
-      "level": "watch",
+      "level": "quiet",
       "lines": [
         "last check `python3 - lorem_i lorem…` ok 26m ago",
         "fails: Denied 4 · Other 2",
@@ -65,14 +66,14 @@
       ],
       "number": "1 open",
       "source": "transcript",
-      "text": "1 correction · edits 3 ✓ none 25m",
+      "text": "1 correction · edits 0 ✓ python3 - l… 26m ago",
       "unit": "open"
     }
   ],
   "lines": {
-    "l0": "◐193k ≈$.11 · ○cache 56m · ○5h — · ◐corrections 1 · ▸ reply now · a one-word answer unblocks the task",
-    "l1": "◐19% ○— ○56m ◐1 open ▸",
-    "l2": "◐○○◐"
+    "l0": "◐193k ≈$.11 · ○cache 56m · ○5h — · ○corrections 1 · ▸ reply now · a one-word answer unblocks the task",
+    "l1": "◐19% ○— ○56m ○1 open ▸",
+    "l2": "◐○○○"
   },
   "model": "claude-opus-5",
   "next": {
@@ -124,18 +125,159 @@
     "fired_at_ms": 1789397627982,
     "fix_prompt": null,
     "foot": "goes away when you reply",
-    "headline": "◆ WAITING 4:00 · Claude asked a question",
+    "headline": "◆ WAITING 4m · Claude asked a question",
     "id": "A41",
-    "line1": "▸ ◆ WAITING 4:00 · Claude asked a question",
+    "line1": "▸ ◆ WAITING 4m · Claude asked a question",
     "line2": "  reply now · a one-word answer unblocks the task",
     "line3": "  NOW · fired at call 1 · +3 queued (n)",
     "name": "Claude is waiting for you",
     "queued": 3,
     "retires_on": "your reply",
-    "saving": "~4:00/turn",
+    "saving": "",
     "since_turn": 6
   },
   "nudges_this_hour": 1,
+  "page": {
+    "cache": {
+      "marks": [],
+      "name": "Cache",
+      "quiet": 0,
+      "short": [],
+      "text": "never rebuilt, 99% reused"
+    },
+    "charts": [
+      {
+        "id": "cost",
+        "spec": {
+          "calm": true,
+          "forecast": null,
+          "kind": "hill",
+          "markers": [],
+          "roles": [
+            "warm"
+          ],
+          "series": [
+            {
+              "name": "cost",
+              "points": [
+                {
+                  "x": 1.0,
+                  "y": 2.305902
+                },
+                {
+                  "x": 2.0,
+                  "y": 5.9486715
+                },
+                {
+                  "x": 3.0,
+                  "y": 0.3335055
+                },
+                {
+                  "x": 4.0,
+                  "y": 9.2632675
+                },
+                {
+                  "x": 5.0,
+                  "y": 1.835973
+                },
+                {
+                  "x": 6.0,
+                  "y": 0.126822
+                }
+              ],
+              "role": "warm"
+            }
+          ],
+          "thresholds": [],
+          "x": {
+            "from": 1.0,
+            "to": 6.0,
+            "unit": "turn"
+          },
+          "y": {
+            "from": 0.0,
+            "to": 9.2632675,
+            "unit": "USD"
+          }
+        },
+        "title": "Cost of each turn"
+      }
+    ],
+    "ends": [
+      {
+        "name": "turn 1",
+        "value": "$2.31"
+      },
+      {
+        "name": "turn 6",
+        "value": "$0.13"
+      }
+    ],
+    "slots": [
+      {
+        "fold": 0,
+        "x": 1.0
+      },
+      {
+        "fold": 0,
+        "x": 2.0
+      },
+      {
+        "fold": 0,
+        "x": 3.0
+      },
+      {
+        "fold": 0,
+        "x": 4.0
+      },
+      {
+        "fold": 0,
+        "x": 5.0
+      },
+      {
+        "fold": 0,
+        "x": 6.0
+      }
+    ],
+    "tests": {
+      "marks": [
+        {
+          "glyph": "✓",
+          "role": "ok",
+          "x": 4.0
+        }
+      ],
+      "name": "Tests",
+      "quiet": 0,
+      "short": [
+        "26m ago"
+      ],
+      "text": "26m ago"
+    },
+    "tip": {
+      "before": "",
+      "class": "NOW",
+      "rule": "A41",
+      "side": "now",
+      "then": "",
+      "title": "Answer Claude",
+      "why": [
+        {
+          "bold": false,
+          "text": "Claude asked a question "
+        },
+        {
+          "bold": true,
+          "text": "4 minutes"
+        },
+        {
+          "bold": false,
+          "text": " ago. Nothing moves until you answer. A one-word reply is enough; /btw asks a side question first if you need a detail."
+        }
+      ]
+    },
+    "waiting": "watch"
+  },
   "queued": 3,
   "quiet_row": "  quiet · nothing to act on · 1 nudge this hour",
   "recent": [],
@@ -147,9 +289,10 @@
   "start_line": null,
   "state": {
     "kind": "◆ WAITING",
-    "line": "◆ WAITING 4:00 · Claude asked a question",
+    "line": "◆ WAITING 4m · Claude asked a question",
+    "since_ms": 1789397387982,
     "tokens": [
-      "4:00",
+      "4m",
       "Claude asked a question"
     ]
   },
