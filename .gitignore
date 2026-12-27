@@ -15,3 +15,6 @@ ralph/.last-branch
 ralph/logs/
 tasks/design-site/cctop-site-redesign.html
 __pycache__/
+# The same for the probe of issue 81, started with --plugin-dir.
+scripts/host-probe/.claude-plugin/types/
+scripts/host-probe/tsconfig.json

@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>host probe</title>
+<style>body{font:16px system-ui;margin:2rem;color-scheme:light dark}</style>
+<p>The page of check 5. <b id="n">0</b> ticks, <span id="v"></span>.</p>
+<script>
+let n = 0;
+const show = () => { document.getElementById('n').textContent = n; document.getElementById('v').textContent = document.visibilityState; };
+setInterval(() => { n += 1; document.title = `host probe ${n} ${document.visibilityState}`; show(); }, 1000);
+document.addEventListener('visibilitychange', show);
+show();
+</script>
