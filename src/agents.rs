@@ -750,7 +750,9 @@ impl Collector {
     pub fn read(&mut self, session_dir: &Path) -> BTreeMap<String, Agent> {
         let dir = session_dir.join("subagents");
         let mut out = BTreeMap::new();
-        for (path, id, run) in agent_files(&dir) {
+        let files = agent_files(&dir);
+        self.files.retain(|p, _| files.iter().any(|(q, ..)| p == q));
+        for (path, id, run) in files {
             let meta = std::fs::read_to_string(meta_path(path.parent().unwrap_or(&dir), &id)).ok();
             let file = match self.files.entry(path.clone()) {
                 Entry::Occupied(e) if e.get().meta == meta && !e.get().lines.is_replaced() => {
@@ -996,6 +998,24 @@ mod tests {
 
     fn session_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-a")
+    }
+
+    #[test]
+    fn a_collector_forgets_a_deleted_transcript() {
+        let dir = std::env::temp_dir().join(format!("cctop-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("subagents")).unwrap();
+        let path = |id: &str| dir.join(format!("subagents/agent-{id}.jsonl"));
+        for id in ["a", "b"] {
+            std::fs::write(path(id), "{}\n").unwrap();
+        }
+        let mut c = Collector::default();
+        assert_eq!(c.read(&dir).len(), 2);
+        std::fs::remove_file(path("a")).unwrap();
+        assert_eq!(c.read(&dir).len(), 1);
+        assert_eq!(c.files.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(c.read(&dir).is_empty() && c.files.is_empty());
     }
 
     #[test]

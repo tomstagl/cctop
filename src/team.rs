@@ -882,6 +882,7 @@ impl Collector {
         team.apply_spawns(spawns, pricing, now_ms);
         // Each member's transcripts, in the order they are found.
         let mut transcripts: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        let mut found: std::collections::HashSet<PathBuf> = Default::default();
         // The one-shot read always scans (FR-7: a finished session's team is
         // in the transcripts alone); the files older than the lead's first
         // line are skipped by `candidates`, and the heads are ten lines each.
@@ -891,6 +892,7 @@ impl Collector {
             }
             team.looked_in.push(dir.clone());
             for (path, _) in candidates(&dir, lead) {
+                found.insert(path.clone());
                 let Some(head) = self.head(&path).filter(|h| h.team == name) else {
                     continue;
                 };
@@ -900,6 +902,9 @@ impl Collector {
                 transcripts.entry(head.agent).or_default().push(path);
             }
         }
+        // What is gone is forgotten.
+        self.heads.retain(|p, _| found.contains(p));
+        self.members.retain(|m, _| transcripts.contains_key(m));
         for (member, paths) in transcripts {
             let told = self.told(&member, &paths, pricing);
             team.member(&member, pricing).take_lines(told);
