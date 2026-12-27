@@ -95,7 +95,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State) {
     let Some(ui) = &state.picker else { return };
     let rows = ui.visible();
     let w = area.width.min(96);
-    let h = (rows.len() as u16 + 4).clamp(5, area.height);
+    let h = (rows.len() as u16 + 4).max(5).min(area.height);
     let rect = Rect::new(
         area.x + (area.width - w) / 2,
         area.y + (area.height - h) / 2,

@@ -261,6 +261,31 @@ impl Drop for Pty {
     }
 }
 
+/// A plain `kill` ends it as `q` does: the terminal is its old self again.
+#[test]
+fn a_killed_run_gives_the_terminal_back() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = temp_home();
+    let session = fixture("session-a.jsonl");
+    let args = ["run", "--session", session.to_str().unwrap()];
+    let mut pty = Pty::spawn(home, &args, 100, 40);
+    pty.settle(Duration::from_millis(500), Duration::from_secs(20));
+    let at = Instant::now();
+    // SAFETY: a signal to our own child, which has not been waited for.
+    unsafe { libc::kill(pty.child.id() as libc::pid_t, libc::SIGTERM) };
+    let ended = loop {
+        if let Some(status) = pty.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(at.elapsed() < Duration::from_secs(5), "still running");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    pty.settle(Duration::from_millis(200), Duration::from_secs(2));
+    let bytes = pty.bytes_since(at);
+    assert!(ended.success(), "{ended}");
+    assert!(contains(&bytes, b"\x1b[?1049l"), "{}", escaped(&bytes));
+}
+
 /// Its terminal gone, `cctop run` ends by itself and as `q` ends it: the
 /// advisor's writer lock is released (#113). crossterm reads the end of the
 /// input for ever, at a full core.

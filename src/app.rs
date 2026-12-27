@@ -684,7 +684,9 @@ impl App {
         if self.state.view == crate::ui::state::View::Coach && self.coach_key(key) {
             return;
         }
-        if let Some(id) = self.state.open {
+        // The panel under the coach view is not on the screen: no key is its own.
+        let is_coach = self.state.view == crate::ui::state::View::Coach;
+        if let Some(id) = self.state.open.filter(|_| !is_coach) {
             // The open panel's own keys (sort, filter, Enter) come first;
             // Esc closes it; anything else is global.
             if self.route_to(id, key) == Handled::Yes {
@@ -1444,8 +1446,9 @@ impl Tty {
 #[cfg(unix)]
 static HANGUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Note a hangup instead of dying of it, so the loop ends as `q` ends it.
-/// Started with it ignored (`nohup`), it stays so.
+/// Note a hangup or a plain `kill` instead of dying of it, so the loop ends as
+/// `q` ends it and the terminal is its old self. One ignored at the start
+/// (`nohup`) stays so.
 #[cfg(unix)]
 fn note_hangup() {
     extern "C" fn on_hangup(_: libc::c_int) {
@@ -1454,8 +1457,10 @@ fn note_hangup() {
     let handler = on_hangup as extern "C" fn(libc::c_int);
     // SAFETY: the handler only stores to an atomic.
     unsafe {
-        if libc::signal(libc::SIGHUP, handler as libc::sighandler_t) == libc::SIG_IGN {
-            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        for signal in [libc::SIGHUP, libc::SIGTERM] {
+            if libc::signal(signal, handler as libc::sighandler_t) == libc::SIG_IGN {
+                libc::signal(signal, libc::SIG_IGN);
+            }
         }
     }
 }
@@ -1752,6 +1757,27 @@ mod tests {
         app.state.console_offset_max.set(30); // the terminal grew
         app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
         assert_eq!(app.state.console_offset, 29, "the first k moves one row");
+    }
+
+    /// `c` over an open panel: its keys must not work unseen, where `i` opened
+    /// an overlay nobody drew and `q` no longer quit.
+    #[test]
+    fn a_panel_under_the_coach_view_gets_no_key() {
+        for (panel, keys) in [('1', "im"), ('6', "f"), ('9', "/")] {
+            let mut app = App::new(
+                crate::ui::panels::all(),
+                Box::new(|l, s: &mut State| s.apply(l)),
+            );
+            app.state = crate::advisor::tests_support::state_with_turns(3);
+            app.state.view = crate::ui::state::View::Dashboard;
+            let mut press = |code| app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+            press(KeyCode::Char(panel));
+            press(KeyCode::Enter);
+            press(KeyCode::Char('c'));
+            keys.chars().for_each(|k| press(KeyCode::Char(k)));
+            press(KeyCode::Char('q'));
+            assert!(app.quit, "panel {panel}: q after {keys}");
+        }
     }
 
     #[test]

@@ -42,20 +42,40 @@ fn line_for(
         Span::styled(format!(" {} ", clock(e.at)), dim),
         Span::styled(format!("{:<7}", e.kind.label()), kind_style(t, e.kind)),
     ];
-    match highlight.filter(|h| !h.is_empty()) {
-        Some(h) if text.to_lowercase().contains(&h.to_lowercase()) => {
-            let lower = text.to_lowercase();
-            let i = lower.find(&h.to_lowercase()).unwrap();
-            spans.push(Span::raw(text[..i].to_string()));
+    match highlight.and_then(|h| found(&text, h)) {
+        Some(at) => {
+            spans.push(Span::raw(text[..at.start].to_string()));
             spans.push(Span::styled(
-                text[i..i + h.len()].to_string(),
+                text[at.clone()].to_string(),
                 Style::default().add_modifier(Modifier::REVERSED),
             ));
-            spans.push(Span::raw(text[i + h.len()..].to_string()));
+            spans.push(Span::raw(text[at.end..].to_string()));
         }
-        _ => spans.push(Span::raw(text)),
+        None => spans.push(Span::raw(text)),
     }
     Line::from(spans)
+}
+
+/// Where `text` holds `what`, whatever the case. Letter by letter: a letter in
+/// lower case can be longer than itself (`İ`), so a place in the lower case
+/// text is none in `text`.
+fn found(text: &str, what: &str) -> Option<std::ops::Range<usize>> {
+    let what = what.to_lowercase();
+    if what.is_empty() {
+        return None;
+    }
+    text.char_indices().find_map(|(from, _)| {
+        let mut lower = String::new();
+        for (i, c) in text[from..].char_indices() {
+            lower.extend(c.to_lowercase());
+            if lower.len() >= what.len() {
+                return lower
+                    .starts_with(&what)
+                    .then_some(from..from + i + c.len_utf8());
+            }
+        }
+        None
+    })
 }
 
 /// The log is on the screen, in the panel or full screen.
@@ -210,6 +230,17 @@ mod tests {
     use crate::ui::state::{SessionInfo, State};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
+
+    #[test]
+    fn a_search_finds_letters_whose_lower_case_is_longer() {
+        let at = |text: &str, what: &str| super::found(text, what).map(|r| text[r].to_string());
+        assert_eq!(at("run İab", "ab").as_deref(), Some("ab"));
+        assert_eq!(at("run İ", "i\u{307}").as_deref(), Some("İ"));
+        assert_eq!(at("Cargo TEST", "test").as_deref(), Some("TEST"));
+        assert_eq!(at("größe", "ÖSS"), None);
+        assert_eq!(at("abc", ""), None);
+        assert_eq!(at("", "a"), None);
+    }
 
     fn fixture_app() -> App {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/session-a.jsonl");
