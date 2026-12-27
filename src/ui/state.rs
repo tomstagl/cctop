@@ -2996,11 +2996,13 @@ impl State {
             .min_by_key(|(_, at)| *at)
     }
 
-    /// What the model is waiting on, if anything.
+    /// What the model is waiting on, if anything. A wait with no recorded
+    /// start begins at the exact clock: the shown one may stand up to a
+    /// minute back, and the wait would be that old at once.
     pub fn waiting(&self) -> Option<Waiting> {
         self.waiting_parts().map(|(kind, since)| Waiting {
             kind,
-            since_ms: since.unwrap_or(self.clock_ms()),
+            since_ms: since.unwrap_or(self.exact_clock_ms()),
         })
     }
 

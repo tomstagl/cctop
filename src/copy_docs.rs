@@ -50,7 +50,7 @@ pub fn fired_examples() -> std::collections::BTreeMap<(String, String), Fired> {
             }
             for idle_ms in [30_000, 600_000] {
                 s.clock_override = true;
-                s.now_ms = s.last_line_at_ms.unwrap_or(0) + idle_ms;
+                s.set_clock(s.last_line_at_ms.unwrap_or(0) + idle_ms);
                 for r in &rules {
                     let Some(a) = r.evaluate(&s) else { continue };
                     let e = out
@@ -77,6 +77,7 @@ pub fn fired_examples() -> std::collections::BTreeMap<(String, String), Fired> {
         if s.now_ms != 0 {
             s.clock_override = true;
         }
+        s.set_clock(s.now_ms);
         for r in &rules {
             let Some(a) = r.evaluate(&s) else { continue };
             let key = (r.id().to_string(), a.variant.to_string());

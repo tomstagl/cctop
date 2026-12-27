@@ -317,6 +317,32 @@ mod tests {
         e.evaluate(s).iter().any(|f| f.rule == rule)
     }
 
+    /// The shown clock may stand up to a minute back; a wait whose start no
+    /// one recorded begins now, not there.
+    #[test]
+    fn a_wait_with_no_start_does_not_fire_at_once() {
+        let at = |s: &str| crate::metrics::cost::parse_ts_ms(s).unwrap();
+        let mut s = State::new(crate::metrics::Pricing::bundled());
+        s.session.alive = true;
+        s.apply(&Line::parse(
+            r#"{"type":"assistant","message":{"id":"m","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t1","name":"AskUserQuestion","input":{}}],"usage":{"input_tokens":1,"output_tokens":1}}}"#,
+        )
+        .unwrap());
+        s.last_line_at_ms = Some(at("2026-01-01T10:00:00Z"));
+        s.set_clock(at("2026-01-01T12:00:59Z"));
+        assert!(
+            s.exact_clock_ms() - s.clock_ms() >= 30_000,
+            "a coarse clock"
+        );
+        assert_eq!(
+            s.waiting().map(|w| w.kind),
+            Some(crate::ui::state::WaitingKind::Question)
+        );
+        assert_eq!(check(RuleId::WaitingOnYou, &s, 0), None);
+        let engine = crate::advisor::Engine::for_state(&s);
+        assert!(engine.current.iter().all(|a| a.rule != "A41"));
+    }
+
     /// Every level-triggered rule fires exactly once per crossing.
     #[test]
     fn each_rule_fires_once_per_crossing() {

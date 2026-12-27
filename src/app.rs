@@ -1992,6 +1992,25 @@ mod tests {
         assert_ne!(a.frame_key().shown_ms, key.shown_ms);
     }
 
+    /// The tick hooks run before the clock is settled, so the frame after a
+    /// tick that changes the step is drawn on the new one.
+    #[test]
+    fn a_tick_that_changes_the_step_shows_it_in_the_next_frame() {
+        let mut a = attached_at("fixtures/session-b.jsonl", 738, true);
+        a.state.clock_override = false;
+        a.state.last_line_at_ms = Some(now_ms() - 2 * 3_600_000 - 30_500);
+        a.state.session.status = crate::ui::state::SessionStatus::Idle;
+        a.collect();
+        assert!(a.state.ages().minutes, "idle and cold: by the minute");
+        a.tick_hooks.push(Box::new(|s: &mut State| {
+            s.session.status = crate::ui::state::SessionStatus::Busy;
+            true
+        }));
+        a.collect();
+        assert!(!a.state.ages().minutes, "busy: by the second");
+        assert!(a.state.exact_clock_ms() - a.state.clock_ms() < 1_000);
+    }
+
     #[test]
     fn a_toast_moves_the_key_when_it_expires() {
         let (mut a, t0) = idle_b();
