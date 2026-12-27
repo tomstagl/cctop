@@ -212,6 +212,8 @@ or in the pane. So after `ctrl+x tab` and a click, `tab` goes on in the pane,
 and a second `ctrl+x tab` takes the keyboard away from it: `tab` and `enter`
 then do nothing in the pane, which looks as if the click had broken it (issue
 #106). Nothing on screen says who has the keyboard until `tab` marks a Button.
+The steps of the issue, from a pane that has just opened, work: the failure
+needs a pane that had the keyboard before the first of them.
 Measured in the e2e harness on 2.1.354 and 2.1.358, at 140 columns, with six
 orders of the keys and the click; the plugin as of #77 and today's behave the
 same.
