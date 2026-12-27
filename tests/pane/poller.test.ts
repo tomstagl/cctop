@@ -133,7 +133,7 @@ test('a tick reads the verbs once, runs every verb in order and parses the JSON'
   assert.equal(model().queryAt, T0);
   assert.equal(model().stale, false);
   await poller.tick();
-  assert.equal($.process.calls.filter((argv) => argv[2] === '--help').length, 1, '--help is read once');
+  assert.equal($.process.calls.filter((argv) => argv[2] === '--help').length, 2, '--help is read before the first round and after each later one');
 });
 
 test('cadence: 2 s while busy, 10 s idle, re-evaluated on each turn change', async () => {
@@ -344,6 +344,39 @@ test('a round longer than the engine hands over: one process a verb from the nex
   assert.deepEqual(queries($).map((argv) => argv[2]), ['round', ...POLLED]);
   assert.deepEqual(model().query.summary, fixture('summary'));
   assert.deepEqual(model().verbs, [...QUERY_VERBS]);
+});
+
+test('an answer that was cut off says nothing of the verbs', async () => {
+  // `--help` fails: the pane asks without knowing the verbs, after a round it knew.
+  const scripts = roundScripts();
+  const { $, poller, model } = bootPoller(scripts);
+  await poller.tick();
+  $.process.script[roundKey(POLLED)] = new Error('timed out');
+  await poller.tick();
+  assert.equal(model().verbs, null);
+  $.process.script['cctop query --help'] = new Error('timed out');
+  const asked = POLLED.filter((v) => !OPTIONAL_VERBS.includes(v));
+  $.process.script[roundKey(asked)] = { ...ok('{"schema":1,"ans'), isStdoutTruncated: true };
+  await poller.tick();
+  assert.equal(model().verbs, null, 'not the round\'s own list');
+  assert.equal(model().isRoundSupported, false);
+  // Read later: the verbs are known, and the round that did not fit is not asked again.
+  $.process.script['cctop query --help'] = ok(HELP_ROUND);
+  await poller.tick();
+  assert.deepEqual(model().verbs, [...QUERY_VERBS]);
+  assert.equal(model().isRoundSupported, false);
+});
+
+test('a binary swapped for one with the round while the pane is open: rounds from the tick after the next', async () => {
+  const { $, poller, model } = bootPoller(binaryScripts());
+  await poller.tick();
+  assert.equal(model().isRoundSupported, false);
+  Object.assign($.process.script, roundScripts());
+  await poller.tick();
+  assert.equal(model().isRoundSupported, true);
+  const before = queries($).length;
+  await poller.tick();
+  assert.deepEqual(queries($).slice(before).map((argv) => argv[2]), ['round']);
 });
 
 test('a round answered after the session rotated or the poller stopped is dropped', async () => {
@@ -618,7 +651,7 @@ test('a rotated session id: the next tick follows it, swaps the markers and drop
   assert.equal(tick2.length, QUERY_VERBS.length, 'the same round queried the new id');
   assert.ok(tick2.every((argv) => argv[4] === NEXT), JSON.stringify(tick2));
   assert.ok(!$.ui.logs.some((l) => l.includes('no session matches')), 'the old id is never queried again');
-  assert.equal($.process.calls.filter((argv) => argv[2] === '--help').length, 1, 'the verbs are the binary’s, read once');
+  assert.equal($.process.calls.filter((argv) => argv[2] === '--help').length, 2, 'the verbs are the binary’s, not the session’s: read as without a rotation');
   assert.deepEqual(model().query.summary, fixture('summary'));
   assert.equal(model().stale, false);
   // The new session's failures are its own: logged once again.

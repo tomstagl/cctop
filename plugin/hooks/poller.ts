@@ -316,12 +316,23 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     dispatch({ type: 'stale', stale: now - since > staleAfter(pollInterval(model, model.lastRoundMs)) });
   };
 
+  // A round's answer was cut off: rounds stay off until `--help` reads
+  // differently, a sign of another binary. `help`: as it read first since then.
+  let cut: { help: string | null } | null = null;
+  let lastHelp: string | null = null;
+
   const readVerbs = async (): Promise<readonly QueryVerb[] | null> => {
     try {
       const result = await $.process.run(['cctop', 'query', '--help'], { timeoutMs: QUERY_TIMEOUT_MS });
       if (result.exitCode !== 0) throw new Error(`exit ${result.exitCode}`);
+      // The same binary: nothing to say, and no redraw.
+      const known = getModel().verbs;
+      if (known !== null && result.stdout === lastHelp) return known;
+      lastHelp = result.stdout;
       const verbs = parseQueryVerbs(result.stdout);
-      dispatch({ type: 'verbs', verbs, isRoundSupported: hasRound(result.stdout), isColumnsSupported: hasColumns(result.stdout) });
+      if (cut !== null && cut.help !== null && cut.help !== result.stdout) cut = null;
+      if (cut !== null) cut.help = result.stdout;
+      dispatch({ type: 'verbs', verbs, isRoundSupported: cut === null && hasRound(result.stdout), isColumnsSupported: hasColumns(result.stdout) });
       return verbs;
     } catch (err) {
       // Unknown until the next tick: every verb is tried meanwhile.
@@ -437,7 +448,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       if (getModel().sessionId !== sessionId || generation !== gen) return false;
       if (result.isStdoutTruncated) {
         // More than the engine hands over from one process: one process a verb from here on.
-        dispatch({ type: 'verbs', verbs: getModel().verbs ?? verbs, isRoundSupported: false });
+        cut = { help: null };
+        dispatch({ type: 'verbs', verbs: getModel().verbs, isRoundSupported: false });
         failed('round', 'the answer was cut off, asking each verb on its own');
         return false;
       }
@@ -511,7 +523,8 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     if (only === undefined && engineWanted()) {
       if (startEngine(sessionId)) return;
     } else if (only === undefined) noteFeed();
-    if (getModel().verbs === null) await readVerbs();
+    const isHelpRead = getModel().verbs === null;
+    if (isHelpRead) await readVerbs();
     // A stop (the pane closed) ends the round: no query after it, no tick,
     // no marker; the next start's first answers are the baseline.
     const gen = generation;
@@ -538,6 +551,9 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     poller.reschedule();
     await updateStale();
     await writeMarker($, getModel());
+    // Verb by verb, `--help` is read again for the next round: the binary may
+    // have been replaced by one with the round. It loads no session.
+    if (!isHelpRead && generation === gen && !getModel().isRoundSupported) await readVerbs();
   };
 
   // ---- The engine (#76).
