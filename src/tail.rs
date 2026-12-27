@@ -193,7 +193,10 @@ impl Reader {
                 return Ok(());
             }
         }
-        self.offset += read_lines(&mut BufReader::new(file), &mut self.partial, each);
+        // No further than it was then: what a rewrite puts behind that place
+        // is no next line. An append's lines come with the next read.
+        let seen = std::io::Read::take(file, len - self.offset);
+        self.offset += read_lines(&mut BufReader::new(seen), &mut self.partial, each);
         Ok(())
     }
 }
@@ -423,6 +426,27 @@ mod tests {
             .unwrap();
         f.write_all(format!("{}\n", line(9)).as_bytes()).unwrap();
         assert_eq!(read(&mut r).unwrap(), ["9"]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_rewritten_while_it_is_read_is_no_append() {
+        let path = temp("reader-during");
+        let text = |lines: &[usize]| -> String { lines.iter().map(|n| line(*n) + "\n").collect() };
+        std::fs::write(&path, text(&[1, 2])).unwrap();
+        let mut r = Reader::new(&path);
+        let mut seen = 0;
+        r.read(|_| {
+            seen += 1;
+            if seen == 2 {
+                std::fs::write(&path, text(&[5, 6, 7])).unwrap();
+            }
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        assert_eq!(seen, 2, "7 stands where the next line would");
+        assert_eq!(read(&mut r), Err(Rewound));
+        assert_eq!(read(&mut r).unwrap(), ["5", "6", "7"]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
