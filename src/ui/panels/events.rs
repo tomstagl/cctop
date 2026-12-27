@@ -60,7 +60,7 @@ fn line_for(
 /// lower case can be longer than itself (`İ`), so a place in the lower case
 /// text is none in `text`.
 fn found(text: &str, what: &str) -> Option<std::ops::Range<usize>> {
-    let what = what.to_lowercase();
+    let what: String = what.chars().flat_map(char::to_lowercase).collect();
     if what.is_empty() {
         return None;
     }
@@ -237,6 +237,7 @@ mod tests {
         assert_eq!(at("run İab", "ab").as_deref(), Some("ab"));
         assert_eq!(at("run İ", "i\u{307}").as_deref(), Some("İ"));
         assert_eq!(at("Cargo TEST", "test").as_deref(), Some("TEST"));
+        assert_eq!(at("ΟΔΟΣ", "ΟΔΟΣ").as_deref(), Some("ΟΔΟΣ"));
         assert_eq!(at("größe", "ÖSS"), None);
         assert_eq!(at("abc", ""), None);
         assert_eq!(at("", "a"), None);

@@ -697,6 +697,10 @@ impl App {
                 return;
             }
         }
+        // Nor do the digits choose what is not on the screen.
+        if is_coach && matches!(key.code, KeyCode::Char('0'..='9')) {
+            return;
+        }
         match key.code {
             KeyCode::Char('q') | KeyCode::Char('c') if ctrl_c || key.code == KeyCode::Char('q') => {
                 self.quit = true
@@ -762,7 +766,7 @@ impl App {
                 }
                 .min(max);
             }
-            KeyCode::Char('a') if self.state.open.is_none() => {
+            KeyCode::Char('a') if self.state.open.is_none() && !is_coach => {
                 // Console: the advisor body.
                 reset_scroll(&mut self.state);
                 self.state.console_body = Some(crate::dashboard::ADVISOR_BODY);
@@ -774,7 +778,7 @@ impl App {
             }
             KeyCode::Char('a') | KeyCode::Char('A') => {
                 // The open panel, else the nudge.
-                let panel = self.state.open.unwrap_or(9);
+                let panel = self.state.open.filter(|_| !is_coach).unwrap_or(9);
                 match crate::ask::compose(&self.state, panel) {
                     Some(text) => {
                         self.state.ask_send_ok = true;
@@ -1448,14 +1452,18 @@ static HANGUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 /// Note a hangup or a plain `kill` instead of dying of it, so the loop ends as
 /// `q` ends it and the terminal is its old self. One ignored at the start
-/// (`nohup`) stays so.
+/// (`nohup`) stays so. A second `kill` ends it at once: the loop may be stuck.
 #[cfg(unix)]
 fn note_hangup() {
-    extern "C" fn on_hangup(_: libc::c_int) {
+    extern "C" fn on_hangup(signal: libc::c_int) {
         HANGUP.store(true, std::sync::atomic::Ordering::Relaxed);
+        if signal == libc::SIGTERM {
+            // SAFETY: may be called in a handler.
+            unsafe { libc::signal(signal, libc::SIG_DFL) };
+        }
     }
     let handler = on_hangup as extern "C" fn(libc::c_int);
-    // SAFETY: the handler only stores to an atomic.
+    // SAFETY: the handler only stores to an atomic and calls `signal`.
     unsafe {
         for signal in [libc::SIGHUP, libc::SIGTERM] {
             if libc::signal(signal, handler as libc::sighandler_t) == libc::SIG_IGN {
@@ -1763,6 +1771,7 @@ mod tests {
     /// an overlay nobody drew and `q` no longer quit.
     #[test]
     fn a_panel_under_the_coach_view_gets_no_key() {
+        let press = |app: &mut App, code| app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
         for (panel, keys) in [('1', "im"), ('6', "f"), ('9', "/")] {
             let mut app = App::new(
                 crate::ui::panels::all(),
@@ -1770,12 +1779,17 @@ mod tests {
             );
             app.state = crate::advisor::tests_support::state_with_turns(3);
             app.state.view = crate::ui::state::View::Dashboard;
-            let mut press = |code| app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
-            press(KeyCode::Char(panel));
-            press(KeyCode::Enter);
-            press(KeyCode::Char('c'));
-            keys.chars().for_each(|k| press(KeyCode::Char(k)));
-            press(KeyCode::Char('q'));
+            press(&mut app, KeyCode::Char(panel));
+            press(&mut app, KeyCode::Enter);
+            let open = app.state.open;
+            press(&mut app, KeyCode::Char('c'));
+            keys.chars().for_each(|k| press(&mut app, KeyCode::Char(k)));
+            press(&mut app, KeyCode::Char('7'));
+            press(&mut app, KeyCode::Char('a'));
+            assert!(app.state.ask.as_ref().is_none_or(|(of, _)| *of == 9));
+            app.state.ask = None;
+            assert_eq!(app.state.open, open);
+            press(&mut app, KeyCode::Char('q'));
             assert!(app.quit, "panel {panel}: q after {keys}");
         }
     }

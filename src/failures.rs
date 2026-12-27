@@ -931,6 +931,10 @@ impl<'a> Reader<'a> {
             (self.is_exiting, self.is_ending, self.first) = was;
             (self.before, self.statuses) = status;
             self.acts.truncate(from);
+            // A text for one of them is still to come, and is nobody's now.
+            for doc in self.heredocs.iter_mut().filter(|d| d.acts.end > from) {
+                doc.acts = usize::MAX - 1..usize::MAX;
+            }
             self.functions.push(word);
             return;
         }
@@ -2106,6 +2110,12 @@ mod tests {
             acts(line);
             first_of(line);
         }
+        // Nor is a text for its commands one for those after it.
+        let key = |text: &str| {
+            let line = format!("f() {{ cat <<A; }}; python3 -c 'x'\n{text}\nA");
+            acts(&line)[0].key.clone()
+        };
+        assert_eq!(key("one"), key("two"));
         // The status is still that of what ran before the function.
         let of = acts("make\nf() { a; b; }\nexit $?");
         assert!(of[0].can_fail, "{of:?}");
