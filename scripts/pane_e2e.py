@@ -29,6 +29,7 @@
     scripts/pane_e2e.py engine --feed poll --bin B  # the latency alone, of a polling pane (a binary without serve)
     scripts/pane_e2e.py memory                      # `cctop serve` alone on fixture W (50+ subagents): RSS, peak, CPU; no Claude Code
     scripts/pane_e2e.py memory --session big.jsonl --agents 0   # the same row for another session
+    scripts/pane_e2e.py states --seconds 60         # CPU and bytes with the plugin off, the pane closed, open and hidden, idle and with lines arriving
     scripts/pane_e2e.py redraw --charts cells       # Claude Code's CPU per full redraw of the overview (resizes, minus Tools' own)
     scripts/pane_e2e.py redraw --charts image --feed poll --n 6   # the same for pictures, polling
     options (memory): --polls N (fresh polls, 30), --seconds N (shown and idle, 60), --rounds N (`query round` runs, 6)
@@ -206,7 +207,7 @@ class Pane:
     """One Claude Code with the pane docked. Use as a context manager."""
 
     def __init__(self, tree, binary, cols=140, rows=50, session=None, env=None, dock=None, settings=None, args=(), pane=True, live=False, git=False, bytes=False,
-                 passthrough=False, outer=None, count_open=False, theme="dark", tmux=True, registered=False):  # fmt: skip
+                 passthrough=False, outer=None, count_open=False, theme="dark", tmux=True, registered=False, plugin=True):  # fmt: skip
         """`settings` is merged into Claude Code's settings.json, `args` go on its
         command line; with `pane=False` it stops once the plugin is loaded:
         no `/cctop-pane`, no queries. With `live=True` the fixture reads as a
@@ -225,10 +226,11 @@ class Pane:
         so it takes `TERM_PROGRAM` at its word: truecolor for iTerm.app, where
         inside tmux it writes 256 colours. With `registered=True` the session
         copy has a session id that the registry in the private HOME names as
-        running (with this script's own pid), so `status()` reaches it."""
+        running (with this script's own pid), so `status()` reaches it. With
+        `plugin=False` Claude Code starts without cctop's plugin."""
         self.tree, self.cols, self.rows, self.pane, self.live, self.bytes = Path(tree), cols, rows, pane, live, bytes
         self.passthrough, self.outer, self.count_open = passthrough, outer, count_open
-        self.theme, self.tmux = theme, tmux
+        self.theme, self.tmux, self.plugin = theme, tmux, plugin
         self.client = None
         self.dir = Path(tempfile.mkdtemp(prefix="cctop-e2e-"))
         self.socket = self.dir.name
@@ -314,11 +316,12 @@ class Pane:
         # TMUX is kept, as any program started inside tmux sees it (unless `tmux=False`).
         words = " ".join(f"'{k}={v}'" for k, v in values.items())
         inside = ' "TMUX=$TMUX" "TMUX_PANE=$TMUX_PANE"' if self.tmux else ""
+        plugin = f" --plugin-dir '{self.dir}/plugin'" if self.plugin else ""
         run = self.dir / "run.sh"
         run.write_text(
             f"#!/bin/bash\ncd '{work}'\nexec env -i {words}{inside} '{claude}'"
             f" --debug-file '{self.log}' --strict-mcp-config --mcp-config '{{\"mcpServers\":{{}}}}'"
-            f" --plugin-dir '{self.dir}/plugin'{''.join(' ' + shlex.quote(a) for a in args)}\n"
+            f"{plugin}{''.join(' ' + shlex.quote(a) for a in args)}\n"
         )
         run.chmod(0o755)
 
@@ -338,8 +341,15 @@ class Pane:
         # check slower, not red. A step that never comes is this script's
         # failure (an exception), not the pane's.
         self._need("Claude Code's prompt", lambda s: "❯" in s)
+        if not self.plugin:
+            self._settle()
+            if self.bytes:
+                self._count()
+            return self
         self._need("the plugin", lambda _: "self-check" in self._log())
         if not self.pane:
+            if self.bytes:
+                self._count()
             return self
         if self.bytes and self.count_open:
             self._count()
@@ -550,7 +560,10 @@ class Pane:
         return [int(p) for p in out.split()]
 
     def claude_pid(self):
-        """This run's Claude Code (its plugin folder is this run's)."""
+        """This run's Claude Code (its plugin folder is this run's; without the plugin the one tmux started)."""
+        if not self.plugin:
+            pid = self._tmux("display-message", "-p", "#{pane_pid}").strip()
+            return int(pid) if pid else None
         out = subprocess.run(["pgrep", "-f", f"plugin-dir {self.dir}/plugin"], capture_output=True, text=True).stdout
         pids = [int(p) for p in out.split()]
         return pids[0] if pids else None
@@ -1162,6 +1175,55 @@ def check_motion(tree, binary, runs=3, appends=25, gap=2.6, most=0.060):
         if extra > most:
             problems.append(f"{extra * 1000:.0f} ms a burst, at most {most * 1000:.0f}")
     return "; ".join(said), problems
+
+
+STATES = ("plugin off", "pane closed", "pane open", "pane hidden")
+
+
+def check_states(tree, binary, only, seconds):
+    """What cctop costs in each state (#84): the CPU of Claude Code and of
+    every `cctop` it runs, and the bytes written to the terminal, over
+    `seconds` idle and over as long with a line of fixture B arriving every
+    3 s. One Claude Code after another. Prints a table and judges nothing."""
+    lines = (Path(tree) / "fixtures/session-b.jsonl").read_text().splitlines(keepends=True)
+    print(f"| state | Claude Code, idle {seconds} s | cctop, idle | bytes, idle | Claude Code, lines arriving {seconds} s | cctop | bytes |\n|---|---|---|---|---|---|---|")
+    for state in STATES:
+        if only not in state:
+            continue
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as first:
+            first.writelines(lines[:700])
+            first.flush()
+            with Pane(tree, binary, 140, 50, first.name, {"CCTOP_PANE_CHARTS": "cells"}, live=True, git=True, bytes=True,
+                      plugin=state != "plugin off", pane=state in ("pane open", "pane hidden")) as pane:  # fmt: skip
+                if state == "pane hidden":
+                    pane.keys("/diff")
+                    if not pane.wait(lambda _: re.search(r"^\s*cctop\s+Diff\b", pane.body(), re.M), 30):
+                        raise RuntimeError(f"pane_e2e: /diff showed no Diff tab; the screen:\n{pane.text()}")
+                time.sleep(20)
+                pid = pane.claude_pid()
+                if pid is None:
+                    raise RuntimeError("pane_e2e: no Claude Code process for this run")
+
+                def spent(work):
+                    engines = pane.engines()
+                    asked = len(pane.calls().splitlines())
+                    before = (cpu_seconds(pid), sum(map(cpu_seconds, engines)), sum(len(c) for _, c in pane.chunks()))
+                    work()
+                    polled = len(pane.calls().splitlines()) - asked
+                    after = (cpu_seconds(pid), sum(map(cpu_seconds, engines)), sum(len(c) for _, c in pane.chunks()))
+                    own = f"{after[1] - before[1]:.2f} s" + (f" and {polled} starts" if polled else "")
+                    return f"{after[0] - before[0]:.2f} s | {own} | {after[2] - before[2]:,}"
+
+                def arriving():
+                    end = time.time() + seconds
+                    for line in lines[700:]:
+                        if time.time() >= end:
+                            break
+                        with open(pane.session, "a") as f:
+                            f.write(line)
+                        time.sleep(3)
+
+                print(f"| {state} | {spent(lambda: time.sleep(seconds))} | {spent(arriving)} |", flush=True)
 
 
 def charts_drawn_by(binary, charts, feed, mode, passes):
@@ -2543,7 +2605,7 @@ def check_autocompact(tree, binary, name, env, settings, args, want):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "agents", "events", "advisor", "append", "hover", "motion", "pace", "engine", "memory", "redraw"])
+    p.add_argument("what", choices=["check", "shot", "autocompact", "steady", "quiet", "hidden", "pictures", "theme", "coach", "files", "tools", "agents", "events", "advisor", "append", "hover", "motion", "pace", "engine", "memory", "redraw", "states"])
     p.add_argument("out", nargs="?", default="pane-e2e")
     p.add_argument("--tree", default=Path(__file__).resolve().parent.parent)
     p.add_argument("--bin")
@@ -2596,6 +2658,9 @@ def main():
             failed |= bool(problems)
             print(f"{'FAIL' if problems else 'ok  '} {a.what}, {feed}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
+    if a.what == "states":
+        check_states(a.tree, binary, a.only, a.seconds)
+        return
     if a.what == "motion":
         said, problems = check_motion(a.tree, binary)
         print(f"{'FAIL' if problems else 'ok  '} motion: {said}" + "".join(f"\n       {x}" for x in problems))
@@ -2671,8 +2736,16 @@ def main():
             print(f"{'FAIL' if problems else 'ok  '} {name}: {said}" + "".join(f"\n       {x}" for x in problems), flush=True)
         sys.exit(1 if failed else 0)
     layouts = [l for l in LAYOUTS if a.only in " ".join(map(str, l))]
+
+    def one(layout):
+        # A step that never comes is this layout's problem: the others still count.
+        try:
+            return check_layout(a.tree, binary, *layout, extra_env=extra_env, feed=a.feed)
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            return [str(e)]
+
     with ThreadPoolExecutor(a.jobs) as pool:
-        results = list(pool.map(lambda l: check_layout(a.tree, binary, *l, extra_env=extra_env, feed=a.feed), layouts))
+        results = list(pool.map(one, layouts))
     for layout, problems in zip(layouts, results):
         print(f"{'FAIL' if problems else 'ok  '} {layout_name(*layout)}" + "".join(f"\n       {x}" for x in problems))
     sys.exit(1 if any(results) or not layouts else 0)

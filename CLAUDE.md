@@ -21,6 +21,7 @@ make check-types                 # d.ts + harness_facts version vs installed `cl
 make check-contract              # what CI's `contract` job runs: scripts/test-extract-dts.sh, the §A load check (no model call), the d.ts surface diff, the validator, the pins (needs `zstd` on PATH)
 scripts/regen-dts.sh                                    # plugin/.claude/types/claude-code.d.ts, in full, from the installed claude (one model call, logged in)
 python3 -I scripts/extract-dts.py "$(command -v claude)" out.d.ts   # the d.ts surface read from the binary, no credentials (what CI diffs)
+make bench                       # how the cost of reading a session grows with it (tests/growth.rs, 100 MB made up; CI runs it on Linux)
 make wasm                        # plugin/hooks/charts.wasm from crates/cctop-charts (isolated toolchain at ~/.cctop-toolchain if present); tests/wasm_fresh.rs fails when the sources moved
 # the isolated toolchain: rustup-init with RUSTUP_HOME=~/.cctop-toolchain/rustup CARGO_HOME=~/.cctop-toolchain/cargo, --no-modify-path, then `rustup target add wasm32-unknown-unknown`; the Makefile finds it, PATH and shell config stay untouched
 make check-pane                  # the docked pane end to end: real claude in a private tmux, real plugin and binary, recorded session, no login, no model call; `scripts/pane_e2e.py shot <dir>` saves every view as text and picture; `… coach` checks the Coach page and its presses; `… files` the Files page on a real repository (`scripts/files-session.py`); `… tools` the Tools page on a made-up session (`scripts/tools-session.py`); `… agents`, `… events` and `… advisor` those pages likewise; `… append` a growing session, whose charts and figures must be the answer's after each append, with the engine and polling (`append --motion on`, `quiet --motion on`: with moving charts); `… hover` the pointer over a turn; `… motion` Claude Code's CPU per burst, alone on the machine (at most 60 ms); `… pace` a 5-hour limit that rises over real status lines, and the tip to slow down it must give; `… theme` checks the charts' colours in a dark and a light theme; `… quiet` / `… hidden --seconds 60` count the idle pane's bytes, renders and queries, and the queries under /diff
@@ -33,7 +34,7 @@ Pane (TypeScript, Node ≥ 22, no bun):
 npm run typecheck                                       # tsconfig.json (plugin/, noUncheckedIndexedAccess on, as the validator checks it), tsconfig.oldest.json (plugin/ against the oldest supported contract, tests/contract/) and tsconfig.test.json (tests/pane, flag off)
 npm test                                                # tsc -p tsconfig.test.json → node --test '.test-build/tests/pane/**/*.test.js'
 node --test .test-build/tests/pane/poller.test.js       # one file, after the tsc step above
-CCTOP_WASM_TIMING=1 npm test                             # also asserts the 30 ms per-chart wasm budget (plain npm test asserts < 100 ms and prints the times)
+CCTOP_WASM_TIMING=1 npm test                             # the per-chart wasm budgets themselves (plain npm test lets three times as much through and prints the times)
 claude plugin validate --strict ./plugin
 ```
 

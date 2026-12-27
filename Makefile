@@ -1,4 +1,4 @@
-.PHONY: wasm build demo site check check-types check-contract check-facts check-pane
+.PHONY: wasm build demo site check check-types check-contract check-facts check-pane bench
 build:
 	cargo build --release
 site:
@@ -21,6 +21,9 @@ check-contract:
 	./scripts/check-contract.sh
 check-facts:
 	python3 scripts/check-harness-facts.py
+# How the cost of reading a session grows with it, on a made-up one of 100 MB (tests/growth.rs).
+bench:
+	cargo test --release --test growth -- --ignored --nocapture --test-threads 1
 # The docked pane in a real Claude Code, with a recorded session (needs claude and tmux, no login).
 check-pane: build
 	python3 scripts/pane_e2e.py check

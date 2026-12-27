@@ -1985,6 +1985,260 @@ hooks are off or before its module is accepted.
     Claude Code version:
     Result: pending
 
+121. **Which picture protocol Claude Code picks in iTerm2** (#84).
+    Setup: iTerm2, not in tmux. `claude --debug-file /tmp/caps.log`, then
+    `/cctop-pane`, then quit.
+    Expected: `grep -iE "terminal capabilities|images:" /tmp/caps.log` gives a line.
+    Write it down in full: it names the picture protocol, or none.
+    Claude Code version:
+    iTerm2 version:
+    Result: pending
+
+122. **What pictures cost in iTerm2, against cells** (#84).
+    Setup: iTerm2, not in tmux, on mains power. The same session resumed
+    twice (`claude --resume`): once with `CCTOP_PANE_CHARTS=image`, once with
+    `CCTOP_PANE_CHARTS=cells`, `/cctop-pane` on the Overview. Send the same
+    prompt in both, one that takes at least a minute.
+    Read: Activity Monitor's CPU time of `iTerm2` and of every process whose
+    name begins with `iTerm` (one of them decodes the pictures) at the prompt
+    and 60 s later. The difference is the cost.
+    Expected: two figures written down. With pictures more than twice as
+    much means the default stays cells.
+    Claude Code version:
+    iTerm2 version:
+    Result: pending
+
+123. **Whether an idle pane keeps iTerm2 awake** (#84).
+    Setup: iTerm2, `"prefersReducedMotion": true` in Claude Code's settings,
+    no turn running, on mains power, no other tab with output.
+    Read: the CPU time of `iTerm2` over 60 s with the pane open, then over
+    60 s with it closed (`ctrl+x x`).
+    Expected: both figures written down, less than 1 s apart.
+    Claude Code version:
+    Result: pending
+    Automated reading: `scripts/pane_e2e.py quiet` counts what the idle pane
+    writes to the terminal. What iTerm2 does with it is a person's check.
+
+124. **Whether a chart sent twice can be seen** (#84).
+    Setup: Ghostty or kitty, `/cctop-pane` on the Overview, a turn with
+    several tool calls.
+    Expected: watch one chart for the whole turn: it changes from the old
+    picture to the new one, without an empty box or a blink between them.
+    Claude Code version:
+    Terminal and version:
+    Result: pending
+
+125. **How fast a plugin's own code runs in a logged-in session** (#84).
+    Setup: a folder with the probe plugin of this item: `.claude-plugin/plugin.json`
+    with `{"name": "loop", "version": "0.0.1", "description": "loop"}`,
+    `hooks/hooks.json` with `{"modules": ["./loop.ts"]}` and `hooks/loop.ts`:
+
+    ```ts
+    export const register = (on) => {
+      on('session.start', async ($, e, next) => {
+        const from = performance.now();
+        let x = 0;
+        for (let i = 0; i < 20_000_000; i++) x = (x + i * 7) % 1000003;
+        $.ui.log(`loop ${Math.round(performance.now() - from)} ms ${x}`);
+        return next(e);
+      });
+    };
+    ```
+
+    `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 claude --plugin-dir <folder>`, logged
+    in. The same loop in `node -e` on the same machine.
+    Expected: both times written down. Ten times slower or more than Node
+    says that the plugin's code is interpreted, as the harness (logged out)
+    found.
+    Claude Code version:
+    Result: pending
+
+126. **Ghostty against iTerm2** (#84).
+    Setup: the same session resumed in each, windows of the same size, on
+    mains power, the pane on the Overview.
+    Read: the terminal's CPU time over 60 s in four states: idle and in
+    front, idle behind another window, a turn running and in front, a turn
+    running behind.
+    Expected: eight figures written down. They go into the page on terminals
+    (#85).
+    Claude Code version:
+    Terminal versions:
+    Result: pending
+
+127. **Whether iTerm2 keeps drawing after output has ended** (#84).
+    Setup: iTerm2 with its frame-rate meter on (Preferences › Advanced,
+    "Show frame rate"), `cctop run` on a session where a turn just ended.
+    Expected: the meter stands near 60 while output comes, and falls to 0
+    about 3 s after the last change. Write down how long it takes.
+    iTerm2 version:
+    Result: pending
+
+128. **A large session's share of iTerm2's CPU** (#84).
+    Setup: iTerm2, a session of 50 MB or more (`ls -lhS ~/.claude/projects/*/*.jsonl | head`),
+    resumed and idle.
+    Read: the CPU time of `iTerm2`, of `claude` and of `cctop` over 60 s
+    with the pane closed, then over 60 s with it open.
+    Expected: six figures written down; `cctop` below 1 s in its minute.
+    Claude Code version:
+    Result: pending
+
+129. **The colours of the ramp in Terminal.app** (#84).
+    Setup: Terminal.app, `/cctop-pane` on the Overview with a session whose
+    context has grown over many turns.
+    Expected: the steps of the ramp are told apart, no two neighbours that
+    mean different things have one colour, and nothing is unreadable. Say
+    whether it shows 256 colours or truecolor (`echo $COLORTERM`).
+    Claude Code version:
+    macOS version:
+    Result: pending
+
+130. **The two columns of a wide dock** (#84).
+    Setup: a window of 220 columns or more. Drag the pane's divider to the
+    left, or press `ctrl+x left` until it stops.
+    Expected: `!cctop pane status` says more than 90 columns, the Overview
+    has two charts side by side, and the width is the same after Claude Code
+    was started again.
+    Claude Code version:
+    Result: pending
+
+131. **What still runs while the pane is hidden, and after it closed** (#84).
+    Setup: `claude --debug-file /tmp/hidden.log` in a git repository with a
+    change, `/cctop-pane`, a minute with the pane shown, `/diff` for a minute,
+    `/diff` again, then `ctrl+x x` and one more minute.
+    Read: `grep "ui.render settled" /tmp/hidden.log | grep "key=cctop" | cut -c12-16 | uniq -c`
+    (renders by minute), and
+    `pgrep -fl "cctop serve"` at the end of each minute.
+    Expected: no render of the pane in the minute behind `/diff` and in the
+    one after it closed; the engine is gone after closing.
+    Claude Code version:
+    Result: pending
+    Automated reading: `scripts/pane_e2e.py hidden` finds no query and an
+    engine with less than 0.05 s of CPU behind `/diff`.
+
+#### Claude Desktop and VS Code (#81)
+
+Checks 132 to 137 use a throwaway mod, `scripts/host-probe`, which is not part
+of the plugin. To load it in the apps, add its folder to the `env` of
+`~/.claude/settings.json`, start the app again and open a new local session
+(take the line out afterwards):
+
+    "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/absolute/path/to/cctop/scripts/host-probe" }
+
+In a terminal, `claude --plugin-dir scripts/host-probe` does the same. In each
+session type `/host-probe`: a pane opens whose first line names the surface,
+the placement and the room, with a button for each check. Where the command or
+the pane does not come, write down what the app says instead: that is an answer
+too. Read CPU in Activity Monitor, `% CPU` of the app's processes with View ›
+All Processes, Hierarchically, averaged over half a minute.
+
+132. **Can a mod start a program there?** (#81)
+    Setup: the Code tab of Claude Desktop, then the VS Code panel.
+    `/host-probe`, press `1a run`, then `1b open`.
+    Expected: `1a process.run: exit 0, "hello"` and `1b process.open:
+    {"stream":"stdout","text":"hello\n"}`, as in a terminal. Otherwise copy the
+    error word for word. The pane's way to its data depends on this (#82, #83).
+    Desktop version, and what it said:
+    VS Code extension version, and what it said:
+    Result: pending
+    Automated reading: in a terminal both lines come (2.1.358, 2026-12-27).
+
+133. **A still `Svg`, drawn again every 2 s, on Desktop** (#81).
+    Setup: `/host-probe`, then `2 redraw every 2 s`.
+    Expected: blue bars, 312 pixels wide, new ones every 2 s, without a flash
+    between two drawings.
+    Read: the app's CPU before the press, during, and after `stop`.
+    Desktop version:
+    CPU before / during / after:
+    Result: pending
+
+134. **An animation in an `Svg`** (#81).
+    Setup: Desktop, then VS Code. `3a move once`, wait 10 s; `3b loop`, wait
+    30 s; `stop`. Then once more with the system's reduced motion on.
+    Expected: `3a` grows the bars for half a second and stands still, and the
+    CPU is back at its value from before; `3b` moves for ever and shows what a
+    loop costs; with reduced motion neither moves.
+    Desktop: plays / CPU after 3a / during 3b / reduced motion:
+    VS Code: plays / CPU after 3a / during 3b / reduced motion:
+    Result: pending
+
+135. **A region that ticks, on Desktop** (#81).
+    Setup: `4 tick`, 30 s with the window in front, then 30 s with another app
+    in front, then the pane hidden behind another one.
+    Expected: the number goes up by one a second, and the line says `window has
+    the focus`, then `has no focus`. Write down whether it went on counting
+    while the pane was hidden.
+    Desktop version:
+    CPU in front / behind / hidden:
+    Result: pending
+
+136. **A local page in Desktop's Browser pane** (#81).
+    Setup: `python3 -m http.server 8765 --bind 127.0.0.1 --directory scripts/host-probe/page`
+    in a terminal, and `scripts/host-probe/page/launch.json` copied to
+    `.claude/launch.json` of the project that is open. Start `host-probe` from
+    the Browser pane's list.
+    Expected: the page shows a number that goes up each second and `visible`.
+    Hide the pane for 30 s and show it again: write down how far the number
+    went on meanwhile, and the CPU while hidden. Claude takes no screenshot of
+    the page by itself.
+    Desktop version:
+    Result: pending
+
+137. **Where VS Code puts the pane** (#81).
+    Setup: the VS Code panel wider than 800 pixels, `/host-probe`, then
+    dragged below 800.
+    Expected: the first line says `dock` while wide and `inline` with 12 rows
+    below. Write down the line in both widths.
+    VS Code extension version:
+    Result: pending
+
+Checks 138 to 140 need the plugin itself in the app (installed at user scope,
+`/cctop-pane` in a new local session) and only make sense where check 132 says
+that programs can be started.
+
+138. **The charts on Claude Desktop** (#82).
+    Setup: the Code tab, a session of ten turns or more, `/cctop-pane
+    overview`, then `/cctop-pane coach`. Once in the light and once in the dark
+    appearance.
+    Expected: every chart is drawn, fills its box and lines up with the labels
+    beside it (a tool's row with its name, the turn numbers under their
+    columns); the band above the Overview is a closed box; the colours fit the
+    background; a chart changes with a new turn without a flash. The large line
+    over the Coach's chart is larger than the text.
+    Desktop version:
+    CPU of the app with the pane open and nothing going on:
+    Result: pending
+
+139. **The charts in VS Code** (#82).
+    Setup: as 138, in the VS Code panel wider than 800 pixels.
+    Expected: as 138. Below 800 pixels the pane is the short form, without charts.
+    VS Code extension version:
+    Result: pending
+
+140. **One session in a terminal and in an app** (#82).
+    Setup: a session in a terminal with the pane open, the same one opened in
+    Claude Desktop, both windows on screen, at clearly different widths.
+    Expected: each pane is laid out for its own width; with no turn running
+    neither flickers, and `cctop pane status` shows the same width each time.
+    Desktop version:
+    Result: pending
+
+141. **The minimised pane on Claude Desktop** (#83).
+    Setup: as 138, then minimise the pane.
+    Expected: a percentage and a gauge with the name Context, readable without a
+    press; expanded again it is the pane as before.
+    Desktop version:
+    Result: pending
+
+142. **`cctop split` in Ghostty** (#86).
+    Setup: Ghostty 1.3 or later on macOS, not in tmux, two windows; Claude Code
+    in the one that is not in front. In it `!sleep 5; cctop split`, and at once
+    click the other window. macOS asks once whether Ghostty may be controlled.
+    Expected: `cctop run` opens in the right half of the window with the
+    session (1.4 or later; 1.3 splits the window in front), and `q` closes only
+    that half.
+    Ghostty version:
+    Result: pending
+
 ### Run notes (automated, 2026-09-14)
 
 An agent drove Claude Code 2.1.270 in a 162×45 tmux window

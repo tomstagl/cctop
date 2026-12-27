@@ -30,6 +30,9 @@ jobs:
       # so CI does not diff them).
       - run: make wasm
         if: matrix.os == 'ubuntu-latest'
+      # The cost of a large session grows with it, not faster (#84).
+      - run: make bench
+        if: matrix.os == 'ubuntu-latest'
   pane:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest

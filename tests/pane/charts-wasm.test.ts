@@ -182,30 +182,31 @@ test('the memory is capped at 64 MiB and the module imports nothing', () => {
   assert.equal(max, 1024, 'memory maximum in 64 KiB pages');
 });
 
-// The budget is 30 ms a chart. Wall-clock timing is at the mercy of the
-// machine (a loaded laptop, a shared CI runner, the suite's parallel files),
-// so by default the assertion is 100 ms: a regression of kind, not of
-// jitter. `CCTOP_WASM_TIMING=1` asserts the 30 ms budget itself, for a run
-// on a quiet machine. The fastest of 5 runs is asserted (a neighbour's work
-// only ever slows a run); the medians are reported as the test's
-// diagnostics either way.
+// The plugin runs this wasm 13 to 34 times slower than Node does (#84), so a
+// time that looks small here is not: 0.5 ms is up to 17 ms in the pane, and a
+// picture of 23 ms is most of a second, which is why `cctop` draws them
+// wherever it can. Cells are what the pane may draw itself. The budgets are
+// for a quiet machine (`CCTOP_WASM_TIMING=1`); otherwise three times as much
+// is let through, so another program does not turn the suite red. The fastest
+// of 9 runs counts, the medians are the test's diagnostics.
 const STRICT = process.env.CCTOP_WASM_TIMING === '1';
-const BUDGET_MS = STRICT ? 30 : 100;
+const BUDGETS_MS = { cells: 0.5, png1x: 15, png2x: 30 };
 
-test(`each chart renders in under ${BUDGET_MS} ms (budget 30 ms${STRICT ? '' : ', asserted with CCTOP_WASM_TIMING=1'}; fastest of 5 after a warm-up, median reported)`, (t) => {
+test(`each chart renders within its budget: ${Object.entries(BUDGETS_MS).map(([k, v]) => `${k} ${v} ms`).join(', ')}${STRICT ? '' : ' (times three without CCTOP_WASM_TIMING=1)'}`, (t) => {
   const rows: string[] = [];
   for (const f of fixtures) {
     for (const [label, scale, mode] of [['png1x', 1, 0], ['png2x', 2, 0], ['cells', 1, 1]] as const) {
       render(f, scale, mode);
       const times: number[] = [];
-      for (let n = 0; n < 5; n++) {
+      for (let n = 0; n < 9; n++) {
         const a = now();
         render(f, scale, mode);
         times.push(now() - a);
       }
       times.sort((x, y) => x - y);
-      rows.push(`${f.name} ${f.cols}x${f.rows} ${label}: fastest ${times[0]!.toFixed(2)} ms, median ${times[2]!.toFixed(2)} ms`);
-      assert.ok(times[0]! < BUDGET_MS, `${f.name} ${label} took ${times[0]!.toFixed(1)} ms (asserted ${BUDGET_MS}, budget 30; median ${times[2]!.toFixed(1)})`);
+      rows.push(`${f.name} ${f.cols}x${f.rows} ${label}: fastest ${times[0]!.toFixed(2)} ms, median ${times[4]!.toFixed(2)} ms`);
+      const most = BUDGETS_MS[label] * (STRICT ? 1 : 3);
+      assert.ok(times[0]! < most, `${f.name} ${label} took ${times[0]!.toFixed(2)} ms, at most ${most} (median ${times[4]!.toFixed(2)})`);
     }
   }
   for (const r of rows) t.diagnostic(r);
