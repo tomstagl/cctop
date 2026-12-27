@@ -790,7 +790,7 @@ impl AgentWatcher {
         let dir = session_dir.join("subagents");
         let (tx, rx) = std_mpsc::channel();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if res.is_ok() {
+            if crate::tail::is_change(res) {
                 let _ = tx.send(());
             }
         })

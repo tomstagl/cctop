@@ -1026,10 +1026,7 @@ impl TeamWatcher {
             let tx = self.event_tx.clone();
             self.watcher =
                 notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                    // inotify reports every open and close of a watched
-                    // directory's files (the tailers' own reads): only a
-                    // file appearing, going or being rewritten is news.
-                    if res.is_ok_and(|e| !matches!(e.kind, notify::EventKind::Access(_))) {
+                    if crate::tail::is_change(res) {
                         let _ = tx.send(());
                     }
                 })

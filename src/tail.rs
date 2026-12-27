@@ -103,6 +103,13 @@ impl Drop for Tailer {
     }
 }
 
+/// Whether a watcher's event may mean new content. inotify also reports each
+/// open and close of a watched file, so of every read of ours: one that woke
+/// the next read would never let it rest.
+pub(crate) fn is_change(event: notify::Result<notify::Event>) -> bool {
+    event.is_ok_and(|e| !matches!(e.kind, notify::EventKind::Access(_)))
+}
+
 /// The file shrank: the [`Reader`] is back at byte 0 and gave out nothing.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Rewound;
@@ -242,7 +249,7 @@ impl Worker {
         // Watch the parent so we also see the file being created or replaced.
         let (ev_tx, ev_rx) = std_mpsc::channel::<()>();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if res.is_ok() {
+            if is_change(res) {
                 let _ = ev_tx.send(());
             }
         })
@@ -426,6 +433,40 @@ mod tests {
             .unwrap();
         f.write_all(format!("{}\n", line(9)).as_bytes()).unwrap();
         assert_eq!(read(&mut r).unwrap(), ["9"]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_read_of_a_watched_file_is_no_change() {
+        use notify::event::{AccessKind, AccessMode, EventKind, ModifyKind};
+        let is = |kind| is_change(Ok(notify::Event::new(kind)));
+        assert!(!is(EventKind::Access(AccessKind::Open(AccessMode::Any))));
+        assert!(is(EventKind::Modify(ModifyKind::Any)));
+        assert!(is(EventKind::Any));
+    }
+
+    /// Our own reads are no reason to read again: the tailer rests.
+    #[test]
+    fn a_tailer_does_not_wake_itself() {
+        let _tailers = TEST_TAILERS.lock().unwrap_or_else(|e| e.into_inner());
+        let path = temp("rests");
+        std::fs::write(&path, line(1) + "\n").unwrap();
+        let (tx, rx) = std_mpsc::channel::<()>();
+        let mut w = notify::recommended_watcher(move |res| {
+            if is_change(res) {
+                let _ = tx.send(());
+            }
+        })
+        .unwrap();
+        w.watch(&path, RecursiveMode::NonRecursive).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        while rx.try_recv().is_ok() {}
+        let mut r = Reader::new(&path);
+        for _ in 0..20 {
+            let _ = r.read(|_| ControlFlow::Continue(()));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(rx.try_iter().count(), 0);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
