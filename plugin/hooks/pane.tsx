@@ -1745,6 +1745,7 @@ function makePoller($: EngineInterface): Poller {
     pollerEngine($),
     () => model,
     (next) => replaceModel($, next),
+    () => rotated($),
   );
 }
 
@@ -1869,21 +1870,25 @@ function readAgentLimits($: EngineInterface): Promise<void> {
 function followSession($: EngineInterface): void {
   poller
     ?.sync()
-    .then(async (rotated) => {
-      // A new session is a new spool: its first failure is worth one line too.
-      if (rotated) {
-        breakdownFailureLogged = false;
-        // The old session's bookings: the next usage read books afresh.
-        clearResetTimers();
-        notifyState.scheduledReset.clear();
-      }
-      // Before the first query of a rotated session: its transcript path
-      // and the limits the model dropped with the old session.
-      await readSessionInfo($);
-      // The engine reads the new transcript by its path, now known.
-      if (rotated) await poller?.sync();
-      if (rotated) await readAgentLimits($);
-      if (!rotated || !model.open) return;
+    .then((rotated) => (rotated ? undefined : readSessionInfo($)))
+    .catch((err: unknown) => $.ui.log(`cctop: session.id failed: ${String(err)}`));
+}
+
+// The session has a new id: a turn, a round or the timer saw it first.
+function rotated($: EngineInterface): void {
+  // A new session is a new spool: its first failure is worth one line too.
+  breakdownFailureLogged = false;
+  // The old session's bookings: the next usage read books afresh.
+  clearResetTimers();
+  notifyState.scheduledReset.clear();
+  // Before the first query of a rotated session: its transcript path
+  // and the limits the model dropped with the old session.
+  readSessionInfo($)
+    // The engine reads the new transcript by its path, now known.
+    .then(() => poller?.sync())
+    .then(() => readAgentLimits($))
+    .then(() => {
+      if (!model.open) return;
       readUsage($);
       // Hidden: the hidden pane's round only; its showing runs the full one.
       void poller?.tick(poller.paused() ? HIDDEN_VERBS : undefined);
@@ -2010,7 +2015,10 @@ async function openPane($: EngineInterface, view?: View, isFull = false): Promis
   // Who drew it before it was closed may be gone.
   if (!model.open) lead = null;
   // The whole window until Escape, which gives the pane back its dock.
-  await $.ui.open({ id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND, ...(isFull ? { placement: 'full' as const } : {}) });
+  // The casts are for the 2.1.332 types, which have no `full`; one that refuses it opens the pane.
+  const pane = { id: PANE_ID, title: 'cctop', backgroundColor: PANE_BACKGROUND };
+  if (isFull) await $.ui.open({ ...pane, placement: 'full' } as typeof pane).catch(() => $.ui.open(pane));
+  else await $.ui.open(pane);
   const opened = model.open;
   const label = view === undefined ? undefined : VIEWS.find((v) => v.view === view)?.label;
   const openedAt = opened ? model.openedAt : await clockNow($);
@@ -2127,7 +2135,7 @@ function buildPane($: EngineInterface, e: RenderInput<'Pane'>, now: number): Ren
   const charts: OverviewCharts = e.surface === 'terminal' ? { el: $.ui.resolve(e), pictures: picturesForRender } : { el: $.ui.resolve(e), pictures: appPictures(e.surface, columns) };
   const { Image } = charts.el;
   if (isTerminal) probeMounted = probeShown();
-  const bar = viewBar($, el, columns, e.props.placement === 'full' || isTallInline(e));
+  const bar = viewBar($, el, columns, (e.props.placement as string) === 'full' || isTallInline(e));
   const screenRows = e.viewport?.rows;
   const height = screenRows === undefined ? undefined : (isTallInline(e) ? e.props.scroll.bodyRows : screenRows - ROWS_AROUND) - bar.rows;
   return (

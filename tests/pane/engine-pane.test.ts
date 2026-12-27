@@ -883,3 +883,29 @@ for (const held of ['its charts are drawn', 'a redraw held back by the last one'
   await b.advance(300);
   assert.equal((b.$.ui.invalidates['ui.render'] ?? 0) - asked, 1, 'the dialog is drawn with the answer');
 });
+
+test('a pane closed while the session id is read leaves no engine', async () => {
+  // Whichever of the open's reads it is that is slow.
+  for (let slow = 0; slow < 5; slow++) {
+    const b = boot();
+    await b.start();
+    await settle();
+    const id = b.$.session.id;
+    let [asked, isHeld] = [0, true];
+    const held: (() => void)[] = [];
+    b.$.session.id = (async () => {
+      if (asked++ >= slow && isHeld) await new Promise<void>((resolve) => held.push(resolve));
+      return id();
+    }) as typeof id;
+    void b.command();
+    await settle();
+    await settle();
+    await b.dispatch('ui.close', { id: 'cctop' }, () => ({}));
+    isHeld = false;
+    held.forEach((answer) => answer());
+    for (let i = 0; i < 4; i++) await settle();
+    const left = b.opened().filter((child) => !child.closed);
+    // The first read is the command's own: it opens the pane after this close.
+    if (b.marker()?.open !== true) assert.equal(left.length, 0, `read ${slow} was slow`);
+  }
+});

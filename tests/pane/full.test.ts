@@ -60,6 +60,16 @@ test('/cctop-pane full opens the whole window, a view after it that view', async
   assert.match(await p.run('full nope', 72, 'dock'), /^usage: .*\|full\|close/);
 });
 
+test('a Claude Code that refuses the seat opens the pane as ever', async () => {
+  const p = await boot();
+  const open = p.$.ui.open;
+  p.$.ui.open = (async (args: { placement?: string }) => {
+    if (args.placement !== undefined) throw new Error('unknown key placement');
+    return open(args as Parameters<typeof open>[0]);
+  }) as typeof open;
+  assert.match(await p.run('full', 105, 'dock'), /docked beside the transcript/);
+});
+
 test('the bar has a key for it, and Esc brings the dock and its key back', async () => {
   const p = await boot();
   await p.run('overview', 105, 'dock');

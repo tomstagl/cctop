@@ -793,6 +793,25 @@ test('/clear between turns: the open pane follows the new id at the next turn, w
   assert.ok(!rows.some((r) => r.includes('stale')));
 });
 
+test('/clear in an idle session: the timer sees it, and the context is read again without a turn', async () => {
+  const { $, start, open, turnStart, turnComplete, render } = bootHooks(binaryScripts());
+  await start();
+  await settle();
+  await open();
+  await settle();
+  await turnStart();
+  await turnComplete();
+  await settle();
+  $.session.scripted.id = NEXT;
+  $.session.scripted.usage = { startedAt: 0, context: { tokens: 12_000, window: 200_000 }, rateLimits: [] };
+  Object.assign($.process.script, rotatedScripts());
+  $.clock.tick(10_000);
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(readMarker($, NEXT_MARKER)?.open, true);
+  const rows = await render(80, 'inline');
+  assert.ok(rows.some((r) => r.includes('context 12k / 200k (6 %)')), JSON.stringify(rows));
+});
+
 test('/clear while the pane is closed: the markers follow the id and nothing is polled', async () => {
   const { $, start, turnStart } = bootHooks(binaryScripts());
   await start();

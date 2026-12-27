@@ -268,7 +268,8 @@ export function wantedVerbs(model: Model, only?: readonly QueryVerb[]): QueryVer
   );
 }
 
-export function createPoller($: PollerEngine, getModel: () => Model, setModel: (model: Model) => void): Poller {
+/** `onRotated`: the session has a new id, whoever noticed it first (a turn, a round or the timer). */
+export function createPoller($: PollerEngine, getModel: () => Model, setModel: (model: Model) => void, onRotated?: () => void): Poller {
   let active = false;
   // The pane is open but not shown: no timer, no full round.
   let isPaused = false;
@@ -512,11 +513,16 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     if (engineMode()) restartEngine(id);
     if (rotated) await writeMarker($, { ...before, open: false });
     await writeMarker($, getModel());
+    if (rotated) onRotated?.();
     return rotated;
   };
 
   const round = async (only?: readonly QueryVerb[]): Promise<void> => {
+    // A stop (the pane closed) ends the round: no engine, no query after it, no
+    // tick, no marker; the next start's first answers are the baseline.
+    const gen = generation;
     await sync();
+    if (gen !== generation) return;
     const sessionId = getModel().sessionId;
     if (sessionId === null || getModel().binary !== 'present') return;
     // A full round of an open that may have the engine starts it instead:
@@ -526,9 +532,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
     } else if (only === undefined) noteFeed();
     const isHelpRead = getModel().verbs === null;
     if (isHelpRead) await readVerbs();
-    // A stop (the pane closed) ends the round: no query after it, no tick,
-    // no marker; the next start's first answers are the baseline.
-    const gen = generation;
+    if (gen !== generation) return;
     const model = getModel();
     const wanted = wantedVerbs(model, only);
     // A tick counts when a verb answered: a verb that failed is named on
@@ -718,7 +722,10 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
           startedAt = now;
           // A start paused at once (the pane was found hidden) runs no
           // round: its resume runs the full one.
-          return active && !isPaused ? poller.tick() : undefined;
+          if (!active || isPaused) return undefined;
+          // The round of the open before this one is dropped: one follows it.
+          if (inflight !== null) followUp = true;
+          return poller.tick();
         })
         .catch((err: unknown) => $.ui.log(`cctop: poll failed: ${err instanceof Error ? err.message : String(err)}`));
     },
