@@ -46,6 +46,7 @@ declare var __dirname: string;
 
 // Bare timers for a test that has to let promise chains settle.
 declare function setTimeout(fn: () => void, ms: number): unknown;
+declare function setImmediate(fn: () => void): unknown;
 
 declare var Buffer: { from(data: string, encoding: 'base64'): Uint8Array };
 declare var process: { env: Record<string, string | undefined> };

@@ -65,7 +65,7 @@ async function boot(env: Record<string, string> = ENV, children?: null, pane?: R
     return blit(args);
   };
   b.$.ui.renderListeners.push(() => {
-    setTimeout(() => {
+    setImmediate(() => {
       const at = ms;
       void b.render().then((tree) => {
         for (const [key, cells] of rasters(tree)) {
@@ -74,7 +74,7 @@ async function boot(env: Record<string, string> = ENV, children?: null, pane?: R
         }
         trees.push({ at, text: renderToText(tree, BODY).join('\n'), cells: new Map(chartNodes(tree as RenderElement, 'Raster').map((r) => [String(r.props?.key), r.props?.cells])) });
       });
-    }, 0);
+    });
   });
   /** The clock in steps of ten, everything settled after each; in larger ones once a burst is long over. */
   const run = async (total: number): Promise<void> => {

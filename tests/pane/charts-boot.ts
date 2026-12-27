@@ -15,7 +15,7 @@ export const MARKER = `/home/user/.cctop/pane/${SESSION}.json`;
 export const MANIFEST = '/plugins/cctop/.claude-plugin/plugin.json';
 export const manifest = readFileSync(join(__dirname, '..', '..', '..', 'plugin', '.claude-plugin', 'plugin.json'), 'utf8');
 export const ok = (stdout: string): ProcessRunResult => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false });
-export const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+export const settle = () => new Promise<void>((resolve) => void setImmediate(resolve));
 
 export const CHART_VERBS = ['summary', 'dashboard', 'overview', 'coach', 'tools', 'files', 'agents', 'advice', 'events'];
 export const CHART_HELP = `Commands:\n${CHART_VERBS.map((v) => `  ${v}  x`).join('\n')}\n\nOptions:\n      --columns <COLUMNS>  The asker's width\n      --palette <PALETTE>  The background\n`;
