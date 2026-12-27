@@ -205,6 +205,17 @@ buttons and fields, `enter` press, `esc` leave. A resize is persisted to
 `pluginPanes: { dockColumns, inlineRows }` in `~/.claude.json`
 (`plugin_function_hooks_pane_resize`).
 
+`ctrl+x tab` is a toggle where one pane is open: from the chat it gives the
+pane the keyboard, from the pane it gives it back to the chat. A click on a
+Button of the pane presses it and leaves the keyboard where it is, in the chat
+or in the pane. So after `ctrl+x tab` and a click, `tab` goes on in the pane,
+and a second `ctrl+x tab` takes the keyboard away from it: `tab` and `enter`
+then do nothing in the pane, which looks as if the click had broken it (issue
+#106). Nothing on screen says who has the keyboard until `tab` marks a Button.
+Measured in the e2e harness on 2.1.354 and 2.1.358, at 140 columns, with six
+orders of the keys and the click; the plugin as of #77 and today's behave the
+same.
+
 ### 5.4 Mutual exclusion with `/diff`
 
 From §4: `dockWidth` is computed only when `diffWidth === 0`, and
