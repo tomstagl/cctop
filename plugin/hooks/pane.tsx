@@ -157,11 +157,11 @@ let probeTimer: Timer | null = null;
 // `timer` or `isBusy` says that it runs.
 type Burst = { moves: Move[]; steps: Blit[][]; next: number; now: Map<string, string>; timer: Timer | null; isBusy: boolean; began: number; blits: number };
 let burst: Burst | null = null;
-// The charts whose blits no tree has replaced yet: a burst was dropped, its
-// redraw is still to come. Claude Code paints a Raster again only where a tree
+// The charts whose blits no tree has replaced yet, each with the cells it was
+// moving to: a burst was dropped, its redraw is still to come. Claude Code paints a Raster again only where a tree
 // gives it other cells than the tree before (read on 2.1.357), so cells that
 // go back to those of the last tree would leave a blit's on screen.
-const blitted = new Set<string>();
+const blitted = new Map<string, string>();
 // Hiding the pane dropped a burst whose final cells no tree has brought: the
 // pane asks for one when it is shown again.
 let isCutHidden = false;
@@ -677,24 +677,30 @@ async function refreshCharts($: EngineInterface): Promise<void> {
       const source = native !== null ? 'native' : fallback;
       // A drawing of `cctop`'s is its own key: a new one for the same spec is drawn too.
       const key = `${pictureKey(job, mode, cell, palette)}:${source}` + (native === null ? '' : `:${native.kind === 'image' ? native.png : native.cells}`);
-      if (pictures.get(job.key)?.key === key) continue;
-      count[source] += 1;
-      const picture = native ?? drawPicture(chartRenderer, job, mode, cell, palette);
+      const before = pictures.get(job.key);
+      // The cells a dropped burst was moving to, while its blits are on screen.
+      const owed = blitted.get(job.key);
+      const isDrawn = before?.key === key;
+      if (isDrawn && owed === undefined) continue;
+      if (!isDrawn) count[source] += 1;
+      const picture = isDrawn ? before.picture : (native ?? drawPicture(chartRenderer, job, mode, cell, palette));
       if (picture === null) {
         pictures.delete(job.key);
         redraw = true;
         continue;
       }
-      const was = pictures.get(job.key)?.picture;
-      pictures.set(job.key, { key, picture: was !== undefined && samePicture(was, picture) ? was : picture });
+      const was = before?.picture;
+      const isSame = was !== undefined && samePicture(was, picture);
+      pictures.set(job.key, { key, picture: isSame ? was : picture });
       // A spec that moved below a pixel, or in what is not drawn: the same
       // picture, already where it goes. Nothing is sent.
-      if (was !== undefined && samePicture(was, picture)) continue;
+      if (isSame && owed === undefined) continue;
       redraw = true;
       if (picture.kind !== 'raster' || was?.kind !== 'raster' || was.cols !== picture.cols || was.rows !== picture.rows) continue;
-      const frames = isMotion && native !== null ? (job.native?.frames ?? []) : [];
-      if (frames.length > 0 || blitted.has(job.key)) {
-        moves.push({ key: job.key, cols: picture.cols, rows: picture.rows, ...(job.spans === undefined ? {} : { spans: job.spans }), from: was.cells, frames });
+      const frames = isMotion && !isSame && native !== null ? (job.native?.frames ?? []) : [];
+      const from = owed ?? was.cells;
+      if (frames.length > 0 || (owed !== undefined && from !== picture.cells)) {
+        moves.push({ key: job.key, cols: picture.cols, rows: picture.rows, ...(job.spans === undefined ? {} : { spans: job.spans }), from, frames });
       }
     }
     // A chart left in the middle of a burst goes through one tree with the
@@ -744,7 +750,12 @@ function endBurst(): Burst | null {
   const b = burst;
   b?.timer?.cancel();
   burst = null;
-  if (b !== null && b.blits > 0) for (const m of b.moves) blitted.add(m.key);
+  if (b !== null && b.blits > 0) {
+    for (const m of b.moves) {
+      const p = pictures.get(m.key)?.picture;
+      blitted.set(m.key, p?.kind === 'raster' ? p.cells : (m.frames.at(-1) ?? m.from));
+    }
+  }
   return b;
 }
 
@@ -2147,6 +2158,7 @@ export const register: Register = (on) => {
   chartsBusy = false;
   chartsAgain = false;
   stopChartTimers();
+  isCutHidden = false;
   blitted.clear();
   probeTries = 0;
   probeMounted = false;

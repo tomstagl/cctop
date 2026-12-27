@@ -233,6 +233,22 @@ test('charts that go back in the middle of a burst are painted again', async () 
   }
 });
 
+test('words that come before the tree in between do not lose it', async () => {
+  const b = await boot();
+  const last = cols105().bare.page.charts;
+  const was: Move = Object.fromEntries(['cost', 'context'].map((id) => [id, last.find((c) => c.id === id)!.spec.series[0]!.points.at(-1)!.y]));
+  await b.answer(await moved('$19.75', FIRST));
+  while (b.blits().length < 4) await b.run(10);
+  const back = await moved('$20.25', was, FIRST);
+  await b.answer(back, false);
+  await b.run(20);
+  // The redraw waits for its turn; words alone start another pass meanwhile.
+  await b.answer({ ...back, bare: (await moved('$20.75', was, FIRST)).bare, pictures: {} });
+  await b.run(1500);
+  assert.ok(b.last().text.includes('$20.75'));
+  assert.ok(b.isFinal(back));
+});
+
 test('words alone in the middle still end on the final cells', async () => {
   const b = await boot();
   const a = await moved('$19.75', FIRST);
