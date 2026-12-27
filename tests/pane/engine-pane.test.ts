@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { RenderElement } from 'claude-code';
 import { fakeEngine, fakeOn, hostReload, paneRender, type FakeChild, type FakeEngine, type ProcessScript } from './harness';
-import { BODY, MANIFEST, MARKER, SESSION, T0, chartNodes, chartsBoot, cols105, local, manifest, ok, settle, type RawOverview } from './charts-boot';
+import { BODY, CHART_HELP, MANIFEST, MARKER, SESSION, T0, chartNodes, chartsBoot, cols105, local, manifest, ok, settle, type RawOverview } from './charts-boot';
 import { renderToText } from './render';
 import { whole } from './slices';
 import { QUERY_FIXTURES, fixture } from './fixture';
@@ -582,6 +582,57 @@ test('the engine exits: the poll fallback asks --columns and still calls no wasm
   assert.ok(asked.includes(`cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY} --palette dark`), asked.join('\n'));
   assert.equal(chartsRenderer()?.renders, 0);
   assert.equal(chartNodes(await b.render(), 'Raster').length, 4);
+});
+
+// #112: the read under way when a number is pressed answers for the page before.
+test('polling: an answer for the page before does not make the pane draw the next page itself', async () => {
+  const { full, bare } = cols105();
+  const r = await local();
+  const drawings = new Map(pictureJobs(overviewOf(bare)!, BODY, undefined, DETAILS.context).map((j) => [j.key, { key: j.key, cols: j.cols, rows: j.rows, palette: 'dark', cells: r.cells(j.spec, j.cols, j.rows)! } as Drawn]));
+  assert.ok(drawings.size > 0);
+  // The overview with the drawings of what is behind `ctx`, as `--body context` gives it.
+  const context = JSON.parse(JSON.stringify(bare)) as RawOverview;
+  for (const c of context.charts) {
+    const [d, bar] = [drawings.get(`chart-${c.id}`), drawings.get(`chart-${c.id}-bar`)];
+    if (d) c.drawn = d;
+    if (bar) c.bar_drawn = bar;
+  }
+  const later = { ...full, later: 1 };
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' }, { children: null });
+  await b.open();
+  await b.advance(1);
+  const query = `cctop query overview --session ${SESSION} --surface pane --max-turns 16 --columns ${BODY} --palette dark`;
+  const pending = new Map<string, (o: unknown) => void>();
+  for (const argv of [query, `${query} --body context`]) {
+    b.$.process.script[argv] = () => new Promise((resolve) => pending.set(argv, (o) => resolve(ok(JSON.stringify(o)))));
+  }
+  await b.advance(10_000);
+  assert.ok(pending.has(query), 'a round reads the page');
+  b.$.ui.press('page-open-1');
+  await b.advance(1);
+  assert.ok(pending.has(`${query} --body context`), 'the next page is read at once');
+  pending.get(query)!(later);
+  for (let i = 0; i < 4; i++) await b.advance(1);
+  assert.equal(chartsRenderer()?.renders ?? 0, 0, 'the answer for the page before draws nothing');
+  pending.get(`${query} --body context`)!(context);
+  for (let i = 0; i < 4; i++) await b.advance(1);
+  assert.equal(chartsRenderer()?.renders ?? 0, 0, 'cctop drew them');
+  assert.deepEqual(chartNodes(await b.render(), 'Raster').map((n) => String(n.props?.key)).sort(), [...drawings.keys()].sort());
+});
+
+test('polling an older cctop: the wasm draws the next page once its answer is there', async () => {
+  const { bare } = cols105();
+  const b = chartsBoot({ TERM_PROGRAM: 'Apple_Terminal' }, { children: null });
+  b.$.process.script['cctop query --help'] = ok(CHART_HELP.replace(/ {6}--columns[^]*$/, ''));
+  b.$.process.script[`cctop query overview --session ${SESSION} --surface pane --max-turns 16`] = ok(JSON.stringify(bare));
+  await b.open();
+  await b.advance(1);
+  const before = chartsRenderer()?.renders ?? 0;
+  assert.equal(before, pageJobs(pageOf(bare)!, BODY).length);
+  await b.render();
+  b.$.ui.press('page-open-1');
+  for (let i = 0; i < 4; i++) await b.advance(1);
+  assert.equal((chartsRenderer()?.renders ?? 0) - before, pictureJobs(overviewOf(bare)!, BODY, undefined, DETAILS.context).length);
 });
 
 // -- #78: the charts follow Claude Code's dark or light theme --------------

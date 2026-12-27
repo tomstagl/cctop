@@ -72,7 +72,7 @@ export type Poller = {
    * into view or the turns that fit change); a no-op while stopped, before
    * the session is known, without the binary or for a verb it lacks.
    */
-  queryNow(verb: QueryVerb): Promise<void>;
+  queryNow(verb: QueryVerb, onAnswer?: () => void): Promise<void>;
   /** Re-arms the timer when the cadence changed with the turn state; a no-op while stopped. */
   reschedule(): void;
   running(): boolean;
@@ -357,7 +357,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
 
   // `gen`: the generation the round began in (a round's later queries are
   // judged by its start, not their own).
-  const query = async (verb: QueryVerb, sessionId: string, gen = generation): Promise<boolean> => {
+  const query = async (verb: QueryVerb, sessionId: string, gen = generation, onAnswer?: () => void): Promise<boolean> => {
     asked += 1;
     const seq = asked;
     try {
@@ -384,6 +384,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       const data = JSON.parse(result.stdout) as unknown;
       applied.set(verb, seq);
       lastText.set(verb, result.stdout);
+      onAnswer?.();
       dispatch({ type: 'query', verb, data });
       lastApplied.set(verb, getModel().query[verb]);
       failing.delete(verb);
@@ -750,7 +751,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
         });
       return inflight;
     },
-    async queryNow(verb) {
+    async queryNow(verb, onAnswer) {
       const model = getModel();
       if (!active || model.sessionId === null || model.binary !== 'present' || !isSupported(model, verb)) return;
       if (engineMode()) {
@@ -770,7 +771,7 @@ export function createPoller($: PollerEngine, getModel: () => Model, setModel: (
       if (model.verbs === null) await readVerbs();
       const now = getModel();
       if (!active || now.sessionId === null || !isSupported(now, verb)) return;
-      await query(verb, now.sessionId);
+      await query(verb, now.sessionId, generation, onAnswer);
     },
     pollNow() {
       if (!active || isPaused) return;

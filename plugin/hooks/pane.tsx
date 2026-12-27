@@ -172,6 +172,8 @@ let resizeTimer: Timer | null = null;
 // read again with the next refresh: they came into view, or the turns that fit
 // the width changed.
 let chartsQuery = false;
+// The reads of the charts' verb under way (`isChartRead`).
+let chartReads = new Set<object>();
 // A redraw a model change asked for that waits for the refresh of its charts:
 // words and charts of one answer go to the screen in one tree (#108).
 let renderOwed = false;
@@ -546,6 +548,14 @@ function modeOf(m: Model): ChartsMode {
   return m.charts === null ? 'cells' : chartsDecision(m.charts).mode;
 }
 
+// Whether the verb behind the charts is being read for what is on screen now.
+// Polled, an answer that lands meanwhile was asked for the page before: its
+// charts are not drawn for this one, and the wasm would draw them for nothing
+// (#112). The engine names what it drew for (`drawnFor`), so nothing waits there.
+function isChartRead(): boolean {
+  return chartReads.size > 0 && model.feed.kind !== 'engine';
+}
+
 // What changed for the charts on screen, the overview's or the coach's (#88):
 // they just came into view (their verb is read at once, not at the next tick), or their object or what the
 // pane knows of picture-or-cells, or the palette, moved while it is shown (the pictures are
@@ -567,7 +577,7 @@ function chartsChanged($: EngineInterface, before: Model): boolean {
   const isMoved = opened || recoloured || turned || model.query[screen] !== before.query[screen] || model.charts !== before.charts || model.drawn !== before.drawn || model.engineDraws !== before.engineDraws;
   if (!isMoved) return false;
   scheduleCharts($);
-  return !chartsQuery && resizeTimer === null;
+  return !chartsQuery && resizeTimer === null && !isChartRead();
 }
 
 // (Re)arms the resize settle: the refresh waits until the width has held
@@ -597,8 +607,16 @@ function scheduleCharts($: EngineInterface): void {
     // The pictures wait for the read: drawn before it, a new set of turns
     // would be a second pass. An answer that changed nothing draws here too.
     const screen = screenOf(model);
-    if (ask && poller && screen !== null) void poller.queryNow(screen).finally(draw);
-    else draw();
+    if (ask && poller && screen !== null) {
+      const [reads, read] = [chartReads, {}];
+      reads.add(read);
+      const done = () => void reads.delete(read);
+      // Its own answer is drawn with its words, in one render.
+      void poller.queryNow(screen, done).finally(() => {
+        done();
+        if (!isChartRead()) draw();
+      });
+    } else if (!isChartRead()) draw();
   });
 }
 
@@ -2165,6 +2183,7 @@ export const register: Register = (on) => {
   cellFailureLogged = false;
   paletteFailureLogged = false;
   chartsQuery = false;
+  chartReads = new Set();
 
   // The command is declared once the session is ready; session.start is
   // awaited before the first prompt, so the command is listed from turn one.
