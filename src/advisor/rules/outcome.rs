@@ -2756,6 +2756,7 @@ mod tests {
                 kind: "shell".into(),
                 status: "running".into(),
                 description: String::new(),
+                since_ms: 0,
             });
         assert!(Checkpoint.evaluate(&busy).is_none());
         let mut committed = big(312_000);
