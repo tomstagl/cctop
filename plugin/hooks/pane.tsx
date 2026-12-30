@@ -38,7 +38,7 @@ import { mapAgents } from './agentmap';
 import { spoolText } from './breakdown';
 import { DEFAULT_CELL, PROBE_KEY, PROBE_PNG, cellPx, chartsDecision, drawPicture, imagePlan, nativePicture, needsProbe, paletteOf, pictureKey, probeOf, startCharts, svgPictures, type CellPx, type ChartRenderer, type ChartsEnv, type ChartsMode, type Drawn, type Palette, type Picture, type PictureJob, type SvgCache } from './charts';
 import { MOTION_AFTER_MS, MOTION_STEP_MS, burstSteps, mayMove, type Blit, type Move, type MotionEnv } from './motion';
-import { createPoller, verbArgs, writeMarker, type Poller, type PollerEngine } from './poller';
+import { createPoller, isSafeSessionId, verbArgs, writeMarker, type Poller, type PollerEngine } from './poller';
 import type { Children } from './engine';
 import { initialNotifyState, nudgeActions, noteFailure, noteResult, resetActions, resetCancels, resetFired, settledRules, type NotifyState } from './notify';
 import { coachOf, copiedText, DRAFT_KEPT, MIXED_FILL, openerFor, pressTip, settingsPath, settingsScope, PROJECT_SETTINGS, USER_SETTINGS, type CoachActions, type LightId, type SettingsKind } from './views/coach';
@@ -1914,7 +1914,7 @@ function readUsage($: EngineInterface): void {
 // writes nothing: the answer describes the new session, the path the old.
 async function writeBreakdown($: EngineInterface): Promise<void> {
   const sessionId = model.sessionId;
-  if (sessionId === null) return;
+  if (sessionId === null || !isSafeSessionId(sessionId)) return;
   const at = await clockNow($);
   if (!breakdownDue(model, at)) {
     if (breakdownTimer === null && model.lastBreakdownAt !== null) {

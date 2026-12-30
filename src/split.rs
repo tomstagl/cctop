@@ -19,6 +19,9 @@ pub fn pane_marker_open(home: &str, session_id: &str) -> bool {
 }
 
 fn pane_marker_open_at(home: &str, session_id: &str, now_ms: i64) -> bool {
+    if !crate::status::is_safe_session_id(session_id) {
+        return false;
+    }
     let path = format!("{home}/.cctop/pane/{session_id}.json");
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
@@ -307,6 +310,9 @@ pub fn running_pid(home: &str, session_id: &str) -> Option<u32> {
 }
 
 fn running_pid_with(home: &str, session_id: &str, alive: &dyn Fn(u32) -> bool) -> Option<u32> {
+    if !crate::status::is_safe_session_id(session_id) {
+        return None;
+    }
     let text = std::fs::read_to_string(pid_path(home, session_id)).ok()?;
     let pid: u32 = text.trim().parse().ok()?;
     alive(pid).then_some(pid)
@@ -321,8 +327,12 @@ pub struct PidFile {
 
 impl PidFile {
     /// Write this process's pid for `session_id`. `None` when the file
-    /// cannot be written; the dashboard runs regardless.
+    /// cannot be written or the id is not a plain name; the dashboard runs
+    /// regardless.
     pub fn write(home: &str, session_id: &str) -> Option<PidFile> {
+        if !crate::status::is_safe_session_id(session_id) {
+            return None;
+        }
         let path = pid_path(home, session_id);
         let _ = std::fs::create_dir_all(format!("{home}/.cctop/run"));
         std::fs::write(&path, format!("{}\n", std::process::id())).ok()?;
@@ -627,6 +637,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let home = home.to_str().unwrap();
         let alive = |pid: u32| pid == std::process::id();
+
+        // An id with a path in it writes nothing.
+        assert!(PidFile::write(home, "../../escape").is_none());
+        assert!(!std::path::Path::new(home).exists());
 
         // Missing: nothing running.
         assert_eq!(running_pid_with(home, "abc", &alive), None);

@@ -178,6 +178,12 @@ function markerFacts(model: Model): Record<string, unknown> | undefined {
   return Object.keys(out).length === 0 ? undefined : out;
 }
 
+// Whether an id can name a file under `~/.cctop`: the rule of
+// `is_safe_session_id` in src/status.rs, so no id reaches another folder.
+export function isSafeSessionId(id: string): boolean {
+  return /^[A-Za-z0-9_-]{1,128}$/.test(id);
+}
+
 // The marker other cctop processes read to learn what the pane is doing in
 // this session: `cctop split` refuses a second dashboard while it is open
 // (US-009) and `cctop pane status` reports it. Written once the module knows
@@ -188,7 +194,7 @@ function markerFacts(model: Model): Record<string, unknown> | undefined {
 // `$.fs` cannot delete, so a reader treats `open: false` or a `heartbeatAt`
 // older than 30 s as "not open".
 export async function writeMarker($: PollerEngine, model: Model): Promise<void> {
-  if (model.sessionId === null) return;
+  if (model.sessionId === null || !isSafeSessionId(model.sessionId)) return;
   const home = await $.home();
   if (home === undefined) return;
   const now = await $.clock.now();

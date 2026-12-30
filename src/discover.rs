@@ -215,7 +215,7 @@ mod tests {
 
     fn q() -> Query {
         Query {
-            pwd: PathBuf::from("/Users/tom/code/finsight"),
+            pwd: PathBuf::from("/home/user/code/shop"),
             ..Default::default()
         }
     }
@@ -224,10 +224,10 @@ mod tests {
     fn explicit_session_by_id_name_pid_and_prefix() {
         let s = sessions();
         for key in [
-            "12f423aa-fbba-43f3-9f4b-d27cd5a78070",
+            "101881e8-ea16-afea-db72-aaf463ae0aec",
             "cctop-46",
             "86143",
-            "12f423aa",
+            "101881e8",
         ] {
             let q = Query {
                 session: Some(key.into()),
@@ -265,28 +265,22 @@ mod tests {
     #[test]
     fn cwd_flag_beats_env_and_tmux() {
         let q = Query {
-            cwd: Some("/Users/tom/code/finsight".into()),
-            claude_session_id: Some("12f423aa-fbba-43f3-9f4b-d27cd5a78070".into()),
+            cwd: Some("/home/user/code/shop".into()),
+            claude_session_id: Some("101881e8-ea16-afea-db72-aaf463ae0aec".into()),
             in_tmux: true,
             ..q()
         };
-        assert_eq!(
-            resolve(&sessions(), &q, &fake()).unwrap().name,
-            "finsight-3"
-        );
+        assert_eq!(resolve(&sessions(), &q, &fake()).unwrap().name, "shop-3");
     }
 
     #[test]
     fn claude_session_id_env_beats_tmux() {
         let q = Query {
-            claude_session_id: Some("0f118e31-84b7-4a96-ad68-3508a705e468".into()),
+            claude_session_id: Some("fe03f8d3-6a11-daa5-3279-05c108a93f8a".into()),
             in_tmux: true,
             ..q()
         };
-        assert_eq!(
-            resolve(&sessions(), &q, &fake()).unwrap().name,
-            "finsight-3"
-        );
+        assert_eq!(resolve(&sessions(), &q, &fake()).unwrap().name, "shop-3");
     }
 
     #[test]
@@ -308,14 +302,14 @@ mod tests {
             in_tmux: true,
             ..q()
         };
-        assert_eq!(resolve(&sessions(), &q, &f).unwrap().name, "finsight-3");
+        assert_eq!(resolve(&sessions(), &q, &f).unwrap().name, "shop-3");
     }
 
     #[test]
     fn zellij_uses_pwd() {
         let q = Query {
             in_zellij: true,
-            pwd: "/Users/tom/code/cctop".into(),
+            pwd: "/home/user/code/cctop".into(),
             ..q()
         };
         assert_eq!(resolve(&sessions(), &q, &fake()).unwrap().name, "cctop-46");
@@ -324,7 +318,7 @@ mod tests {
     #[test]
     fn dead_sessions_are_ignored_in_fallbacks() {
         let q = Query {
-            pwd: "/Users/tom/code/old".into(),
+            pwd: "/home/user/code/old".into(),
             ..q()
         };
         assert!(matches!(
@@ -336,15 +330,15 @@ mod tests {
     #[test]
     fn busy_beats_newer_idle() {
         let mut s = sessions();
-        // Make the idle finsight session newer than the busy cctop one, same cwd.
+        // Make the idle shop session newer than the busy cctop one, same cwd.
         for x in &mut s {
-            if x.name == "finsight-3" {
-                x.cwd = "/Users/tom/code/cctop".into();
+            if x.name == "shop-3" {
+                x.cwd = "/home/user/code/cctop".into();
                 x.updated_at = u64::MAX;
             }
         }
         let q = Query {
-            pwd: "/Users/tom/code/cctop".into(),
+            pwd: "/home/user/code/cctop".into(),
             ..q()
         };
         assert_eq!(resolve(&s, &q, &fake()).unwrap().name, "cctop-46");

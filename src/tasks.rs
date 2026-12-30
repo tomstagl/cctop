@@ -113,8 +113,8 @@ mod tests {
         assert_eq!(out.description, "first line of output");
         assert!(out.started_at_ms > 0);
         assert!(load(Path::new("/nonexistent")).is_empty());
-        assert!(dir_for("12f423aa-fbba")
+        assert!(dir_for("101881e8-ea16")
             .unwrap()
-            .ends_with("session-12f423aa"));
+            .ends_with("session-101881e8"));
     }
 }
