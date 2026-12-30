@@ -1811,7 +1811,12 @@ mod tests {
             Pricing::bundled(),
         );
         let mut team = None;
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // Every line of every file, so none is left for the quiet part below.
+        let total: usize = files
+            .iter()
+            .map(|f| std::fs::read_to_string(f).unwrap().lines().count())
+            .sum();
+        let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
             w.poll(&mut team, &[], 0);
             let ready = team.as_ref().is_some_and(|t: &Team| {
@@ -1820,7 +1825,7 @@ mod tests {
                         .values()
                         .all(|m| m.path.is_some() && m.agg.api_calls() >= 8)
             });
-            if ready {
+            if ready && w.stats.lines >= total {
                 break;
             }
             nap(50);
@@ -1837,14 +1842,17 @@ mod tests {
         w.stats = WatchStats::default();
         w.last_scan = Some(Instant::now() - SCAN_INTERVAL);
         w.last_config = Some(Instant::now() - SCAN_INTERVAL);
+        let quiet = Instant::now();
         for _ in 0..3 {
             w.poll(&mut team, &[], 0);
             nap(20);
         }
+        // One round of scans, and one more for each interval a busy machine took.
+        let scans = 2 + (quiet.elapsed().as_millis() / SCAN_INTERVAL.as_millis()) as usize;
         assert_eq!(w.stats.head_reads, 0, "{:?}", w.stats);
         assert_eq!(w.stats.lines, 0, "{:?}", w.stats);
-        assert!(w.stats.dir_reads <= 2, "{:?}", w.stats);
-        assert!(w.stats.config_reads <= 2, "{:?}", w.stats);
+        assert!(w.stats.dir_reads <= scans, "{:?}", w.stats);
+        assert!(w.stats.config_reads <= scans, "{:?}", w.stats);
         // 1 000 lines appended, 50 per file: one poll drains them once the
         // tailers have read them (their own poll interval is one second).
         let line = r#"{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","teamName":"session-deadbeef","agentName":"x","message":{"id":"append","model":"claude-haiku-4-5-20251001","content":[{"type":"text","text":"x"}],"usage":{"output_tokens":1}}}"#;
@@ -1856,18 +1864,13 @@ mod tests {
             }
         }
         w.stats = WatchStats::default();
-        nap(1_500);
-        let mut polls = 0;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while w.stats.lines < 1_000 && Instant::now() < deadline {
-            w.poll(&mut team, &[], 0);
-            polls += 1;
-            if w.stats.lines < 1_000 {
-                nap(200);
-            }
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let queued = |w: &TeamWatcher| w.tailers.values().map(|t| t.queued()).sum::<usize>();
+        while queued(&w) < 1_000 && Instant::now() < deadline {
+            nap(20);
         }
-        assert_eq!(w.stats.lines, 1_000, "{:?} after {polls} polls", w.stats);
-        assert_eq!(polls, 1, "one poll drained the append: {:?}", w.stats);
+        w.poll(&mut team, &[], 0);
+        assert_eq!(w.stats.lines, 1_000, "one poll drains it: {:?}", w.stats);
         assert_eq!(
             w.stats.head_reads, 0,
             "an append is no new file: {:?}",

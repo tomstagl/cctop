@@ -82,6 +82,12 @@ impl Tailer {
         self.rx.try_recv().ok()
     }
 
+    /// Lines read and not yet taken.
+    #[cfg(test)]
+    pub fn queued(&self) -> usize {
+        self.rx.len()
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
