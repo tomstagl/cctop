@@ -206,6 +206,17 @@ pub struct Turn {
 }
 
 impl Turn {
+    /// A line of this turn at `at`. An interrupted turn gets no
+    /// `turn_duration`, so it ends at its last line.
+    fn reach(&mut self, at: &Option<String>) {
+        if at.is_some() {
+            self.last_at.clone_from(at);
+        }
+        if self.interrupted_after_calls.is_some() && self.duration_ms.is_none() {
+            self.ended_at.clone_from(&self.last_at);
+        }
+    }
+
     /// Wall time so far: exact once `turn_duration` arrived; else to the
     /// turn's end when the next turn closed it (`ended_at`, its last line);
     /// else `now − start`.
@@ -591,13 +602,13 @@ impl Aggregate {
                             ) {
                                 t.last_human_input_at = u.timestamp.clone();
                             }
-                            t.last_at = u.timestamp.clone().or(t.last_at.take());
+                            t.reach(&u.timestamp);
                         }
                     }
                     PromptKind::Interrupt => {
                         if let Some(t) = self.turns.last_mut() {
                             t.interrupted_after_calls = Some(t.tool_calls);
-                            t.last_at = u.timestamp.clone().or(t.last_at.take());
+                            t.reach(&u.timestamp);
                             let calls = t.tool_calls;
                             self.interrupts.push((turn, calls));
                         }
@@ -865,7 +876,7 @@ impl Aggregate {
             let turn = self.turn_number();
             let t = self.turns.last_mut().expect("turn exists");
             t.api_errors += 1;
-            t.last_at = a.timestamp.clone().or(t.last_at.take());
+            t.reach(&a.timestamp);
             let q = a.quota_limits.as_ref();
             self.api_errors.push(ApiError {
                 at: a.timestamp.clone(),
@@ -912,7 +923,7 @@ impl Aggregate {
         }
         t.tool_calls += uses;
         t.calls_since_text += uses;
-        t.last_at = a.timestamp.clone().or(t.last_at.take());
+        t.reach(&a.timestamp);
         let prose = a.text_chars();
         if prose > 0 {
             t.ended_with_question = a.ends_with_question();
@@ -1150,6 +1161,23 @@ mod tests {
         assert_eq!(agg.model.as_deref(), Some("claude-sonnet-5"));
         assert_eq!(last.effort.as_deref(), Some("medium"));
         assert_eq!(agg.context_size(), last.context_size);
+    }
+
+    /// An interrupted turn gets no `turn_duration`: its time stops at its
+    /// last line, whatever the clock says (#102).
+    #[test]
+    fn an_interrupted_turn_stops_at_its_last_line() {
+        let mut agg = Aggregate::default();
+        fixture("session-a").iter().for_each(|l| agg.push(l));
+        let t = &agg.turns[13];
+        assert_eq!((t.number, t.duration_ms), (14, None));
+        assert!(t.interrupted_after_calls.is_some());
+        let parse = |s: &Option<String>| crate::metrics::cost::parse_ts_ms(s.as_deref()?);
+        let own = parse(&t.last_at).unwrap() - parse(&t.started_at).unwrap();
+        let end = parse(&t.last_at).unwrap();
+        for later in [0, 60_000, 86_400_000] {
+            assert_eq!(t.elapsed_ms(end + later), Some(own));
+        }
     }
 
     /// A response after `turn_duration` reopens the turn (fixture E, the
