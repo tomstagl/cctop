@@ -1001,7 +1001,7 @@ mod tests {
     }
 
     /// https://platform.claude.com/docs/en/about-claude/pricing, read on
-    /// 2026-12-20: every row of "Model pricing", in its order.
+    /// 2026-12-30: every row of "Model pricing", in its order.
     #[test]
     fn every_model_has_the_price_lists_prices() {
         #[rustfmt::skip]

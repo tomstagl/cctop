@@ -459,6 +459,7 @@ mod tests {
             "claude-opus-4-5-20251101",
             "claude-sonnet-4-5",
             "us.anthropic.claude-sonnet-4-20250514-v1:0",
+            "claude-code-proxy/claude-sonnet-4-5",
         ] {
             assert_eq!(default_window(Some(m)), 200_000, "{m}");
         }
@@ -468,6 +469,8 @@ mod tests {
             "claude-opus-5-6",
             "claude-opus-4-6",
             "claude-sonnet-4-6",
+            "claude-opus-4-6:beta",
+            "anthropic/claude-sonnet-4.6:nitro",
             "claude-sonnet-5-6",
             "claude-fable-5-2",
             "claude-fable-5-3-20270101",

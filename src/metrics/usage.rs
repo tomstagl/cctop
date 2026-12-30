@@ -158,7 +158,8 @@ pub struct Turn {
     pub hook_errors: usize,
     /// The person interrupted the turn after this many tool calls.
     pub interrupted_after_calls: Option<usize>,
-    /// When the `turn_duration` line landed (the turn's end).
+    /// The turn's end: when the `turn_duration` line landed, else the
+    /// interrupt, else its last line once the next turn started.
     pub ended_at: Option<String>,
     /// The last response's text ended with a question mark.
     pub ended_with_question: bool,
@@ -206,14 +207,10 @@ pub struct Turn {
 }
 
 impl Turn {
-    /// A line of this turn at `at`. An interrupted turn gets no
-    /// `turn_duration`, so it ends at its last line.
+    /// A line of this turn at `at`.
     fn reach(&mut self, at: &Option<String>) {
         if at.is_some() {
             self.last_at.clone_from(at);
-        }
-        if self.interrupted_after_calls.is_some() && self.duration_ms.is_none() {
-            self.ended_at.clone_from(&self.last_at);
         }
     }
 
@@ -609,6 +606,10 @@ impl Aggregate {
                         if let Some(t) = self.turns.last_mut() {
                             t.interrupted_after_calls = Some(t.tool_calls);
                             t.reach(&u.timestamp);
+                            // No `turn_duration` follows an interrupt.
+                            if t.duration_ms.is_none() {
+                                t.ended_at.clone_from(&t.last_at);
+                            }
                             let calls = t.tool_calls;
                             self.interrupts.push((turn, calls));
                         }
@@ -940,9 +941,10 @@ impl Aggregate {
             // PRD dashboard-v2 §3.2 — a 205 ms attempt, `/login`, then 316
             // calls under `elapsed 0:00`.
             t.duration_ms = None;
-            t.ended_at = None;
             t.reopened += 1;
         }
+        // Also after an interrupt: a new response means the turn goes on.
+        t.ended_at = None;
         let u = Usage::from_api(&a.message.usage);
         if t.api_calls == 0 {
             t.first_call_prefix = u.cache_read + u.cache_write();
@@ -1178,6 +1180,33 @@ mod tests {
         for later in [0, 60_000, 86_400_000] {
             assert_eq!(t.elapsed_ms(end + later), Some(own));
         }
+    }
+
+    /// A response after the interrupt without a new prompt: the turn runs
+    /// again, and its time with it.
+    #[test]
+    fn a_response_after_an_interrupt_lets_the_turn_go_on() {
+        let mut agg = Aggregate::default();
+        let start = "2026-01-01T00:00:00Z";
+        let now = crate::metrics::cost::parse_ts_ms(start).unwrap() + 600_000;
+        let mut push = |line: &str| {
+            agg.push(&Line::parse(line).unwrap());
+            agg.current_turn().unwrap().elapsed_ms(now)
+        };
+        let answer = |id: &str, at: &str| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-01-01T00:{at}Z","message":{{"id":"{id}","model":"claude-opus-5-6","content":[{{"type":"text","text":"x"}}],"usage":{{"output_tokens":1}}}}}}"#
+            )
+        };
+        push(&format!(
+            r#"{{"type":"user","timestamp":"{start}","message":{{"role":"user","content":"go"}}}}"#
+        ));
+        assert_eq!(push(&answer("a", "00:05")), Some(600_000));
+        let cut = r#"{"type":"user","timestamp":"2026-01-01T00:00:10Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+        assert_eq!(push(cut), Some(10_000));
+        // A second block of the response that was cut opens nothing.
+        assert_eq!(push(&answer("a", "00:11")), Some(10_000));
+        assert_eq!(push(&answer("b", "01:05")), Some(600_000));
     }
 
     /// A response after `turn_duration` reopens the turn (fixture E, the

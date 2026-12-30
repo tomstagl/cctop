@@ -362,15 +362,17 @@ pub mod context_suggestions {
 
 /// The `(major, minor)` of a model id of `family` (`opus`, `sonnet`, …); None
 /// for another family or an id without a version. Dated, `[1m]` and
-/// provider-prefixed ids match, and a date is no minor version.
+/// provider-prefixed ids match, also with a word after it (`4-6:beta`), and a
+/// date is no minor version.
 pub fn version_in(model: &str, family: &str) -> Option<(u32, u32)> {
     let model = model.to_ascii_lowercase();
     let model = model.split(['[', '@']).next()?;
-    let rest = &model[model.find("claude-")? + "claude-".len()..];
+    let rest = &model[model.rfind("claude-")? + "claude-".len()..];
     let tail = rest.strip_prefix(family)?.strip_prefix('-')?;
-    let mut parts = tail
-        .split(['-', '.'])
-        .map_while(|g| g.parse::<u32>().ok().filter(|_| g.len() <= 3));
+    let mut parts = tail.split(['-', '.']).map_while(|g| {
+        let digits = g.bytes().take_while(u8::is_ascii_digit).count();
+        g[..digits].parse::<u32>().ok().filter(|_| digits <= 3)
+    });
     Some((parts.next()?, parts.next().unwrap_or(0)))
 }
 
@@ -384,9 +386,9 @@ pub const SMALL_WINDOW: u64 = 200_000;
 /// `effort_cost_index` per model in Claude Code's catalog (2.1.332, every row
 /// verified by `scripts/check-harness-facts.py`): what a level costs relative to `high`, as
 /// `[low, medium, high, xhigh, max]`. Models without an entry there (Haiku
-/// 4.5, Sonnet ≤ 4.6, Opus ≤ 4.7, Mythos 5) have none here either. Matched
-/// by the longest id contained in the model name, so `claude-fable-5-1`
-/// does not read as Fable 5.
+/// 4.5, Sonnet ≤ 4.6, Opus ≤ 4.7, Mythos 5) have none here either, nor do
+/// the ones newer than it (Opus 5.6, Sonnet 5.6, Fable 5.2): builds from
+/// 2.1.339 cannot be read. An id counts for its own version only.
 pub const EFFORT_COST_INDEX: &[(&str, [f64; 5])] = &[
     ("claude-haiku-5-5", [0.38, 0.52, 1.0, 2.03, 4.34]),
     ("claude-opus-5-5", [0.48, 0.66, 1.0, 1.66, 3.44]),
