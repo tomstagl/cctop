@@ -13,7 +13,8 @@ pub struct Task {
     pub id: String,
     pub kind: String,
     pub description: String,
-    /// Epoch ms of the file's creation (mtime as a fallback).
+    /// Epoch ms of the file's creation (mtime as a fallback), or of the
+    /// first `Stop` hook that listed the task.
     pub started_at_ms: i64,
     /// Present in the file when it is JSON with a `status` field.
     pub status: Option<String>,
@@ -113,8 +114,8 @@ mod tests {
         assert_eq!(out.description, "first line of output");
         assert!(out.started_at_ms > 0);
         assert!(load(Path::new("/nonexistent")).is_empty());
-        assert!(dir_for("12f423aa-fbba")
+        assert!(dir_for("101881e8-ea16")
             .unwrap()
-            .ends_with("session-12f423aa"));
+            .ends_with("session-101881e8"));
     }
 }

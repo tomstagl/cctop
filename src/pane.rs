@@ -813,7 +813,7 @@ pub enum ReadFacts {
 
 /// The marker's `facts` for a session id.
 pub fn read_facts(session_id: &str) -> ReadFacts {
-    if session_id.is_empty() || session_id.contains(['/', '\\']) {
+    if !crate::status::is_safe_session_id(session_id) {
         return ReadFacts::Absent;
     }
     let Some(home) = std::env::var_os("HOME") else {

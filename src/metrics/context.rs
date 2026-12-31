@@ -12,9 +12,18 @@ use super::usage::{Aggregate, DropMark};
 /// output reserve. From 2.1.334 `auto` can be 400 000 on a model with 1M,
 /// which the log shows as 380 000.
 pub fn default_window(model: Option<&str>) -> u64 {
-    match model {
-        Some(m) if m.contains("-3-") || m.contains("-4-5") || m.contains("-4-1") => 200_000,
-        _ => 1_000_000,
+    use crate::harness_facts::{version_in, MILLION_SINCE, SMALL_WINDOW};
+    let is_small = model.is_some_and(|m| {
+        // Claude 3 names the version before the family.
+        m.contains("claude-3-")
+            || MILLION_SINCE
+                .iter()
+                .any(|(family, since)| version_in(m, family).is_some_and(|v| v < *since))
+    });
+    if is_small {
+        SMALL_WINDOW
+    } else {
+        1_000_000
     }
 }
 
@@ -441,10 +450,34 @@ mod tests {
             v.threshold, 167_000,
             "200 k − the 20 k output reserve − 13 k"
         );
-        assert_eq!(default_window(Some("claude-haiku-4-5-20251001")), 200_000);
-        assert_eq!(default_window(Some("claude-3-5-haiku-20241022")), 200_000);
-        assert_eq!(default_window(Some("claude-haiku-5-5")), 1_000_000);
-        assert_eq!(default_window(Some("claude-opus-5")), 1_000_000);
+        for m in [
+            "claude-haiku-4-5-20251001",
+            "claude-3-5-haiku-20241022",
+            "claude-opus-4-20250514",
+            "claude-sonnet-4-20250514",
+            "claude-opus-4-1-20250805",
+            "claude-opus-4-5-20251101",
+            "claude-sonnet-4-5",
+            "us.anthropic.claude-sonnet-4-20250514-v1:0",
+            "claude-code-proxy/claude-sonnet-4-5",
+        ] {
+            assert_eq!(default_window(Some(m)), 200_000, "{m}");
+        }
+        for m in [
+            "claude-haiku-5-5",
+            "claude-opus-5",
+            "claude-opus-5-6",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-opus-4-6:beta",
+            "anthropic/claude-sonnet-4.6:nitro",
+            "claude-sonnet-5-6",
+            "claude-fable-5-2",
+            "claude-fable-5-3-20270101",
+            "my-proxy",
+        ] {
+            assert_eq!(default_window(Some(m)), 1_000_000, "{m}");
+        }
         assert_eq!(default_window(None), 1_000_000);
     }
 

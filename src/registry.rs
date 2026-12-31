@@ -131,6 +131,11 @@ pub fn live_ids() -> HashSet<String> {
 fn read_one(path: &Path) -> anyhow::Result<Session> {
     let text = std::fs::read_to_string(path)?;
     let mut s: Session = serde_json::from_str(&text)?;
+    // The id names files under `~/.cctop`, so one that is not a plain name is refused here.
+    anyhow::ensure!(
+        crate::status::is_safe_session_id(&s.session_id),
+        "the session id is not a plain name"
+    );
     s.path = path.to_path_buf();
     Ok(s)
 }
@@ -148,7 +153,24 @@ mod tests {
         let sessions = list(&fixtures());
         let mut names: Vec<_> = sessions.iter().map(|s| s.name.as_str()).collect();
         names.sort();
-        assert_eq!(names, ["cctop-46", "finsight-3", "old-1"]);
+        assert_eq!(names, ["cctop-46", "old-1", "shop-3"]);
+    }
+
+    #[test]
+    fn a_session_id_with_a_path_in_it_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("cctop-registry-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, id) in ["../../escape", "a/b", "..", "", "plain-1"]
+            .iter()
+            .enumerate()
+        {
+            let v = serde_json::json!({"pid": 1, "sessionId": id, "cwd": "/x"});
+            std::fs::write(dir.join(format!("{i}.json")), v.to_string()).unwrap();
+        }
+        let ids: Vec<_> = list(&dir).into_iter().map(|s| s.session_id).collect();
+        assert_eq!(ids, ["plain-1"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -163,8 +185,8 @@ mod tests {
         let sessions = list(&fixtures());
         let busy = sessions.iter().find(|s| s.name == "cctop-46").unwrap();
         assert_eq!(busy.pid, 86143);
-        assert_eq!(busy.session_id, "12f423aa-fbba-43f3-9f4b-d27cd5a78070");
-        assert_eq!(busy.cwd, PathBuf::from("/Users/tom/code/cctop"));
+        assert_eq!(busy.session_id, "101881e8-ea16-afea-db72-aaf463ae0aec");
+        assert_eq!(busy.cwd, PathBuf::from("/home/user/code/cctop"));
         assert_eq!(busy.status(), Status::Busy);
         assert_eq!(busy.version, "2.1.269");
         assert_eq!(busy.kind, "interactive");
@@ -173,7 +195,7 @@ mod tests {
             Some(Path::new("/tmp/cc-socks/86143.sock"))
         );
         assert_eq!(busy.started_at, 1789151862854);
-        let idle = sessions.iter().find(|s| s.name == "finsight-3").unwrap();
+        let idle = sessions.iter().find(|s| s.name == "shop-3").unwrap();
         assert_eq!(idle.status(), Status::Idle);
         let old = sessions.iter().find(|s| s.name == "old-1").unwrap();
         assert!(old.messaging_socket_path.is_none());

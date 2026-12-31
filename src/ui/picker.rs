@@ -202,17 +202,17 @@ mod tests {
         let out = render_to_string(&app, 100, 30);
         assert!(out.contains("sessions — 3 shown incl. dead"), "{out}");
         assert!(
-            out.contains("cctop-46") && out.contains("finsight-3") && out.contains("old-1"),
+            out.contains("cctop-46") && out.contains("shop-3") && out.contains("old-1"),
             "{out}"
         );
         assert!(out.contains("dead"), "pid 4194000 is never alive: {out}");
-        // Rows are newest-first: cctop-46, finsight-3, old-1.
+        // Rows are newest-first: cctop-46, shop-3, old-1.
         app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.state.picker.is_none());
         assert_eq!(
             app.pending_switch.as_ref().map(|s| s.name.as_str()),
-            Some("finsight-3")
+            Some("shop-3")
         );
         app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE));
         assert!(

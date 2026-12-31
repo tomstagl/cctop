@@ -977,8 +977,12 @@ impl Engine {
 
     /// Attach the persisted state of a session. `writer` = this process is
     /// the TUI and takes the single-writer lock; anyone else reads, and
-    /// writes only while no live lock exists.
+    /// writes only while no live lock exists. An id that is not a plain name
+    /// keeps nothing.
     pub fn attach(&mut self, home: &Path, session_id: &str, writer: bool) {
+        if !crate::status::is_safe_session_id(session_id) {
+            return;
+        }
         let path = persist_path(home, session_id);
         if let Ok(text) = std::fs::read_to_string(&path) {
             if let Ok(p) = serde_json::from_str::<Persisted>(&text) {
@@ -2237,6 +2241,16 @@ mod tests {
     /// Two NOW rules fire; the writer promoted the lower-ranked one first
     /// and keeps it (a same-class newcomer waits). A reader ranking afresh
     /// would show the other: it adopts the writer's slot instead.
+    #[test]
+    fn a_session_id_with_a_path_in_it_keeps_nothing() {
+        let home = std::env::temp_dir().join(format!("cctop-advisor-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let mut e = Engine::default();
+        e.attach(&home, "../escape", true);
+        assert!(e.path.is_none() && !e.writer);
+        assert!(!home.exists());
+    }
+
     #[test]
     fn a_reader_adopts_the_writers_occupant() {
         let home = std::env::temp_dir().join(format!("cctop-adopt-{}", std::process::id()));

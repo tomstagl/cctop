@@ -1855,7 +1855,7 @@ mod tests {
             .clone();
         let mut rotated = registry
             .iter()
-            .find(|s| s.name == "finsight-3")
+            .find(|s| s.name == "shop-3")
             .unwrap()
             .clone();
         rotated.session_id = "9d337130-79ad-4df0-8bd5-1365210208b1".into();

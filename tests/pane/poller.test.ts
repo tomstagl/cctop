@@ -507,6 +507,11 @@ test('every tick refreshes the marker file', async () => {
   $.fs.files.clear();
   await writeMarker({ ...$, home: () => $.env.get('HOME') }, { ...model(), sessionId: null });
   assert.equal($.fs.files.size, 0);
+  // Nor with one that is not a plain name.
+  for (const sessionId of ['../../escape', 'a/b', '..', 'x.y', 'a\n', '']) {
+    await writeMarker({ ...$, home: () => $.env.get('HOME') }, { ...model(), sessionId });
+    assert.equal($.fs.files.size, 0, JSON.stringify(sessionId));
+  }
 });
 
 // Through the hooks: session.start detects the binary after `next(e)`, the

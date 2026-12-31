@@ -2027,6 +2027,7 @@ mod tests {
             kind: "monitor".into(),
             status: "running".into(),
             description: SECRET.into(),
+            since_ms: 0,
         }];
         let all = json(&page(&s));
         assert!(!all.contains(SECRET), "{all}");

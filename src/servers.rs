@@ -38,9 +38,10 @@ pub fn dir(home: &Path) -> PathBuf {
 }
 
 impl Servers {
-    /// None for a session without a process, an id or a configured server.
+    /// None for a session without a process, a plain id or a configured server.
     pub fn of(home: &Path, session: &SessionInfo) -> Option<Servers> {
-        let pid = session.pid.filter(|_| !session.session_id.is_empty())?;
+        let is_safe = crate::status::is_safe_session_id(&session.session_id);
+        let pid = session.pid.filter(|_| is_safe)?;
         let configs = crate::procs::mcp_configs(&session.cwd);
         if configs.is_empty() {
             return None;
@@ -228,6 +229,25 @@ mod tests {
     }
 
     const T: i64 = 1_000_000;
+
+    #[test]
+    fn a_session_id_with_a_path_in_it_keeps_no_look() {
+        let home = home("servers-id");
+        std::fs::create_dir_all(&home.0).unwrap();
+        let config = r#"{"mcpServers":{"github":{"command":"/bin/github-mcp"}}}"#;
+        std::fs::write(home.0.join(".mcp.json"), config).unwrap();
+        let of = |id: &str| {
+            let session = SessionInfo {
+                session_id: id.into(),
+                pid: Some(100),
+                cwd: home.0.clone(),
+                ..Default::default()
+            };
+            Servers::of(&home.0, &session).is_some()
+        };
+        assert!(of("plain-1"));
+        assert!(!of("../escape") && !of(""));
+    }
 
     #[test]
     fn a_stopped_server_stays_stopped_until_it_runs_again() {

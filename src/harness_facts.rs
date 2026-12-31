@@ -279,29 +279,9 @@ pub mod autocompact {
     /// first version. Dated, `[1m]` and provider-prefixed ids match; a model
     /// id without a version number does not.
     pub fn auto_is_400k(model: &str) -> bool {
-        let model = model.to_ascii_lowercase();
-        let model = model.split(['[', '@']).next().unwrap_or_default();
-        let Some(at) = model.find("claude-") else {
-            return false;
-        };
-        let rest = &model[at + "claude-".len()..];
-        AUTO_400K_FAMILIES.iter().any(|(family, min)| {
-            let Some(tail) = rest.strip_prefix(family).and_then(|t| t.strip_prefix('-')) else {
-                return false;
-            };
-            let mut groups = Vec::with_capacity(2);
-            for g in tail.split(['-', '.']).take(2) {
-                if g.is_empty() || g.len() > 3 || !g.bytes().all(|b| b.is_ascii_digit()) {
-                    break;
-                }
-                groups.push(g.parse::<u32>().unwrap_or(0));
-            }
-            match groups.as_slice() {
-                [] => false,
-                [major] => (*major, 0) >= *min,
-                [major, minor, ..] => (*major, *minor) >= *min,
-            }
-        })
+        AUTO_400K_FAMILIES
+            .iter()
+            .any(|(family, min)| super::version_in(model, family).is_some_and(|v| v >= *min))
     }
 
     /// `auto` for this model on this Claude Code: `min(400K, model window)`
@@ -380,12 +360,35 @@ pub mod context_suggestions {
     pub const CONTEXT_SHARE: f64 = 0.80;
 }
 
+/// The `(major, minor)` of a model id of `family` (`opus`, `sonnet`, …); None
+/// for another family or an id without a version. Dated, `[1m]` and
+/// provider-prefixed ids match, also with a word after it (`4-6:beta`), and a
+/// date is no minor version.
+pub fn version_in(model: &str, family: &str) -> Option<(u32, u32)> {
+    let model = model.to_ascii_lowercase();
+    let model = model.split(['[', '@']).next()?;
+    let rest = &model[model.rfind("claude-")? + "claude-".len()..];
+    let tail = rest.strip_prefix(family)?.strip_prefix('-')?;
+    let mut parts = tail.split(['-', '.']).map_while(|g| {
+        let digits = g.bytes().take_while(u8::is_ascii_digit).count();
+        g[..digits].parse::<u32>().ok().filter(|_| digits <= 3)
+    });
+    Some((parts.next()?, parts.next().unwrap_or(0)))
+}
+
+/// The first version of each family with a 1M window ("Claude 4.6 and later
+/// models", the price list's "Long context pricing", read 2026-12-30; Haiku
+/// from 5.5). The ones before it have [`SMALL_WINDOW`].
+pub const MILLION_SINCE: &[(&str, (u32, u32))] =
+    &[("opus", (4, 6)), ("sonnet", (4, 6)), ("haiku", (5, 5))];
+pub const SMALL_WINDOW: u64 = 200_000;
+
 /// `effort_cost_index` per model in Claude Code's catalog (2.1.332, every row
 /// verified by `scripts/check-harness-facts.py`): what a level costs relative to `high`, as
 /// `[low, medium, high, xhigh, max]`. Models without an entry there (Haiku
-/// 4.5, Sonnet ≤ 4.6, Opus ≤ 4.7, Mythos 5) have none here either. Matched
-/// by the longest id contained in the model name, so `claude-fable-5-1`
-/// does not read as Fable 5.
+/// 4.5, Sonnet ≤ 4.6, Opus ≤ 4.7, Mythos 5) have none here either, nor do
+/// the ones newer than it (Opus 5.6, Sonnet 5.6, Fable 5.2): builds from
+/// 2.1.339 cannot be read. An id counts for its own version only.
 pub const EFFORT_COST_INDEX: &[(&str, [f64; 5])] = &[
     ("claude-haiku-5-5", [0.38, 0.52, 1.0, 2.03, 4.34]),
     ("claude-opus-5-5", [0.48, 0.66, 1.0, 1.66, 3.44]),
@@ -399,7 +402,7 @@ pub const EFFORT_COST_INDEX: &[(&str, [f64; 5])] = &[
 ];
 
 /// `effort_cost_index` for a model and level; None when the catalog has no
-/// entry for the model or the level is not one of the five.
+/// entry for this version of the model or the level is not one of the five.
 pub fn effort_cost_index(model: &str, level: &str) -> Option<f64> {
     let i = match level {
         "low" => 0,
@@ -411,7 +414,10 @@ pub fn effort_cost_index(model: &str, level: &str) -> Option<f64> {
     };
     EFFORT_COST_INDEX
         .iter()
-        .filter(|(id, _)| model.contains(id))
+        .filter(|(id, _)| {
+            let at = model.find(id);
+            at.is_some_and(|at| crate::metrics::cost::covers(id, &model[at..]))
+        })
         .max_by_key(|(id, _)| id.len())
         .map(|(_, table)| table[i])
 }
@@ -461,6 +467,13 @@ mod tests {
         assert_eq!(effort_cost_index("claude-opus-4-8", "max"), Some(1.88));
         assert_eq!(effort_cost_index("claude-haiku-4-5-20251001", "high"), None);
         assert_eq!(effort_cost_index("claude-opus-5", "turbo"), None);
+        // A version without an entry does not read as the one before it.
+        assert_eq!(effort_cost_index("claude-opus-5-6", "max"), None);
+        assert_eq!(effort_cost_index("claude-fable-5-2", "max"), None);
+        assert_eq!(
+            effort_cost_index("us.anthropic.claude-opus-5-5-v1:0", "max"),
+            Some(3.44)
+        );
         assert_eq!(effort_cost_index("claude-opus-5-5", "max"), Some(3.44));
         assert_eq!(effort_cost_index("claude-sonnet-5-5", "xhigh"), Some(1.87));
         assert_eq!(effort_cost_index("claude-haiku-5-5", "low"), Some(0.38));

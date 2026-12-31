@@ -1886,6 +1886,18 @@ mod state_tests {
         assert_eq!(s.tasks.len(), 1);
         assert_eq!(s.tasks[0].description, "builds the thing");
         assert!(s.events.iter().any(|e| e.text == "Stop · 1 background"));
+        // Listed again 10 s later, it has run since the first list; one new
+        // to the list has not (#103).
+        let task = |id: &str| serde_json::json!({"id": id, "type": "shell", "status": "running"});
+        s.apply_hook(&with(
+            "Stop",
+            t0 + 70_000,
+            "",
+            serde_json::json!({"background_tasks": [task("b1"), task("b2")]}),
+        ));
+        s.refresh_tasks(Vec::new());
+        let starts: Vec<i64> = s.tasks.iter().map(|t| t.started_at_ms).collect();
+        assert_eq!(starts, [t0 + 60_000, t0 + 70_000]);
         // The new events.
         s.apply_hook(&with(
             "StopFailure",

@@ -209,6 +209,8 @@ pub struct BackgroundTask {
     pub kind: String,
     pub status: String,
     pub description: String,
+    /// When a `Stop` hook first listed it (epoch ms): the hook gives no start.
+    pub since_ms: i64,
 }
 
 /// Rate-limit figures from the status line (shim), plus cctop's projection.
@@ -1262,9 +1264,15 @@ impl State {
                 let listed = p.get("background_tasks").and_then(|v| v.as_array());
                 if let Some(a) = listed {
                     self.session.tasks_listed_at = Some(at);
+                    let before = std::mem::take(&mut self.session.background_tasks);
+                    let since = |id: &str| {
+                        let known = before.iter().find(|b| !id.is_empty() && b.id == id);
+                        known.map_or(at, |b| b.since_ms)
+                    };
                     self.session.background_tasks = a
                         .iter()
                         .map(|t| BackgroundTask {
+                            since_ms: since(t.get("id").and_then(|v| v.as_str()).unwrap_or("")),
                             id: t
                                 .get("id")
                                 .and_then(|v| v.as_str())
@@ -1990,8 +1998,6 @@ impl State {
             self.tasks = dir_tasks;
             return;
         }
-        // The hook gives no start; the clock would move with every answer.
-        let since = listed_at.unwrap_or_else(|| self.clock_ms());
         self.tasks = self
             .session
             .background_tasks
@@ -2000,7 +2006,7 @@ impl State {
                 id: t.id.clone(),
                 kind: t.kind.clone(),
                 description: t.description.clone(),
-                started_at_ms: since,
+                started_at_ms: t.since_ms,
                 status: Some(t.status.clone()),
             })
             .chain(dir_tasks)
